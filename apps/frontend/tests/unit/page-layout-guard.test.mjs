@@ -117,3 +117,8 @@ test('native table markup opts into sticky column headers', () => {
   }
   assert.match(css('style.css'), /\.wb-native-table thead th\s*\{[^{}]*position:\s*sticky/);
 });
+
+test('autoHeight business grids do not trap vertical wheel scrolling', () => {
+  const layout = css('page-layout.css');
+  assert.match(layout, /\.ag-layout-auto-height[^{}]*\{[^{}]*overscroll-behavior-y:\s*auto/);
+});

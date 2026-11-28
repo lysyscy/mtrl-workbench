@@ -343,3 +343,32 @@ def test_equipment_rental_drags_and_persists_project_order(server, browser_page,
             restored = api.put(path, json={'month': month, 'projects': original})
             restored.raise_for_status()
             assert project_order(rental_data(api, month)['projects']) == original
+
+
+def test_equipment_rental_wheel_scrolls_over_project_grid(server, browser_page, api):
+    page, _ = browser_page
+    open_rental(page, server, api)
+    scroll = page.get_by_role('region', name='月租赁明细', exact=True)
+    first_cell = scroll.locator('.equipment-project .ag-row[row-id] .ag-cell').first
+    expect(first_cell).to_be_visible(timeout=30000)
+    scrollable = scroll.evaluate('el => el.scrollHeight > el.clientHeight + 20')
+    if not scrollable:
+        pytest.skip('真实副本当前月租赁表不足一屏，无需滚动')
+    bounds = first_cell.bounding_box()
+    assert bounds
+    before = scroll.evaluate('el => el.scrollTop')
+    page.mouse.move(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+    page.mouse.wheel(0, 400)
+    page.wait_for_function(
+        '([el, start]) => el.scrollTop > start + 50',
+        arg=[scroll.element_handle(), before],
+        timeout=5000,
+    )
+    after_down = scroll.evaluate('el => el.scrollTop')
+    assert after_down > before + 50
+    page.mouse.wheel(0, -400)
+    page.wait_for_function(
+        '([el, peak]) => el.scrollTop < peak - 50',
+        arg=[scroll.element_handle(), after_down],
+        timeout=5000,
+    )

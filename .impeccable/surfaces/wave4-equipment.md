@@ -21,7 +21,7 @@ related_targets: ["apps/frontend/src/equipment.css", "apps/frontend/src/equipmen
 ## 三账结构与精修
 
 - **分布表（工机具 / 周转材料 / 调拨记录）**按 `DESIGN.md` 保留并由 `redline-guard.test.mjs` 正式登记 `equipment-distribution.tsx` 唯一允许的 `singleLine` 网格。编号、名称、规格型号、备注四列取消逐格自定义 renderer，改由网格容器级 `DelegatedCellPreview` 在文本实际截断时展示可选取复制的全文浮层（悬停或聚焦触发，滚动/Escape/切页关闭），短文本不弹出。`当前状态` 列宽微调为 `88–104`（原 `70–84`），消除表头折行。
-- **租赁表**拆除 `>= 1360px` 双列并排与外层冗余卡片，统一为单列项目分组（`<h2>` 标题带与顶部分隔线）。行内校验错误提升至 `ProjectGrid` 并通过 `measurement.signature` 参与离屏测高，失焦或焦点切到下一格时错误行自动增高以完整呈现提示与「取消修改」按钮，取消后恢复原高；`rows` 变化时仅清理已不在当前可见行中的错误键，避免可见行的未保存草稿失去告警与取消入口。未计租项目标签由破折号改为明确文本「· 未计租」（零金额显示「· ¥0.00」）。`类别` 列宽微调为 `80–96`（原 `48–66`），修复多行挤压。
+- **租赁表**拆除 `>= 1360px` 双列并排与外层冗余卡片，统一为单列项目分组（`<h2>` 标题带与顶部分隔线）。行内校验错误提升至 `ProjectGrid` 并通过 `measurement.signature` 参与离屏测高，失焦或焦点切到下一格时错误行自动增高以完整呈现提示与「取消修改」按钮，取消后恢复原高；`rows` 变化时仅清理已不在当前可见行中的错误键，避免可见行的未保存草稿失去告警与取消入口。共享 `page-layout.css` 为 `.ag-layout-auto-height` 恢复 `overscroll-behavior-y: auto`（常规 `normal` 网格保持 `contain`），避免 `autoHeight` 分组网格截断鼠标滚轮向 `.equipment-rental-scroll` 传递。未计租项目标签由破折号改为明确文本「· 未计租」（零金额显示「· ¥0.00」）。`类别` 列宽微调为 `80–96`（原 `48–66`），修复多行挤压。
 - **盘点表与 5 个弹窗**保持盘点跨页签定位与工具栏单行层次。`LedgerModal` 对齐共享 `BusinessModal` 尺寸、内边距与标题分隔线：`LocationDialog` 改用 `pane` 布局与共享 `.wb-native-table`；`EquipmentForm`、`MovementForm`、`SyncDetails` 采用 `scroll-body`；`DeleteTransferDialog` 采用 `compact` 宽度；修正 `.equipment-project-field > .business-project-picker` 满宽显示。
 
 ## 业务护栏
@@ -38,6 +38,6 @@ related_targets: ["apps/frontend/src/equipment.css", "apps/frontend/src/equipmen
 
 主检出受管目录 `.artifacts/runs/mtrl-site-polish-plan-20261127/w4-evidence/` 保存改前基线、首轮双代理批评、采集脚本与最终复测数据（`after-final/after-metrics.json`、`after-final/after-comparison.json`、`after-final/scroll-recheck.json`、`after-final/live-detect.json`、`after-final/unit-tests.log`、`after-final/playwright.log`）。
 
-- **测试基线**新增 [equipment-page-behavior.test.mjs](../../apps/frontend/tests/unit/equipment-page-behavior.test.mjs)（9 项行为单测）与 [test_equipment_ui.py](../../apps/frontend/tests/test_equipment_ui.py)（7 项 Playwright 端到端用例，覆盖三账切换与固定导出、表头本地筛选与勾选联动、跨页签定位、弹窗无写入关闭、租赁校验/取消/保存回读与项目拖排）。前端单测 317/317 通过，受影响 Playwright 35/35 通过。
+- **测试基线**新增 [equipment-page-behavior.test.mjs](../../apps/frontend/tests/unit/equipment-page-behavior.test.mjs)（9 项行为单测）与 [test_equipment_ui.py](../../apps/frontend/tests/test_equipment_ui.py)（8 项 Playwright 端到端用例，覆盖三账切换与固定导出、表头本地筛选与勾选联动、跨页签定位、弹窗无写入关闭、租赁校验/取消/保存回读、项目拖排及租赁表滚轮滚动）。前端单测 318/318 通过，受影响 Playwright 全数通过。
 - **几何与扫描**四档视口（含 960 展开侧栏）下文档横向溢出、对比度告警、金额裁切与焦点框裁切均为 0；5 个弹窗在 1920 实测开启无溢出；静态 `impeccable detect --changed` 为 `[]`，实机登录态 `/preview/equipment`、`#rental`、`#inventory` 三路由均为 0 告警。
 - **滚动与切页性能**1080P 分布表滚动均值 −4.83%、p95 −1.44%，0 个新增 >100ms 长任务、0 露白帧；2K 下 10 轮固定距离（200 帧）复测均值 22.78ms（改前 22.50ms，+1.24%）、p95 28.0ms（改前 28.0ms，0.0%），0 个 >100ms 长任务（最大 60ms）、0 露白帧；`/equipment ↔ /oilcard` 路由切换在 2K 降幅 −9.39%（p95 −32.48%，0 新增慢任务），在 1080P 降幅 −7.83%（慢任务 27→21）。

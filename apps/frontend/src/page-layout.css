@@ -84,4 +84,5 @@
 .bounded-grid .business-grid{flex:1 1 auto;min-height:0;height:100%;display:flex;flex-direction:column}
 .bounded-grid .business-grid>div{flex:1 1 auto;min-height:0;height:100%}
 .business-grid .ag-grid-viewport,.business-grid .ag-body-viewport{overscroll-behavior:contain;scrollbar-color:var(--bd3) var(--sf2)}
+.business-grid .ag-layout-auto-height :is(.ag-grid-viewport,.ag-body-viewport),.business-grid :is(.ag-grid-viewport,.ag-body-viewport).ag-layout-auto-height{overscroll-behavior-y:auto}
 .bounded-grid .ag-body-horizontal-scroll.ag-scrollbar-invisible:not(.ag-invisible){position:static}
