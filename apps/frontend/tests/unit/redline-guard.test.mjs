@@ -29,7 +29,6 @@ test('R05: single-line mode stays on the approved pages and their shared grids',
     if (file.endsWith('.css')) source = source.replace(/\/\*[\s\S]*?\*\//g, '');
     if (file === 'styles.css') source = source.replace(/^@import '\.\/grid-single-line\.css';\s*$/m, '');
 
-    // PR-W4: review the existing equipment distribution grid from d454dc90.
     if (file === 'equipment-distribution.tsx') {
       assert.match(source, /<BusinessGrid\s+key=\{category\}\s+table=\{'equipment-' \+ category\}[^<]*\s+singleLine\s+className="equipment-grid-slot"/);
       assert.deepEqual([...source.matchAll(usage)].map(match => match[0]), ['singleLine'], file);

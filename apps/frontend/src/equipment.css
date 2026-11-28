@@ -33,6 +33,11 @@
 }
 .equipment-top-tabs > .ant-tabs-nav {
   margin-block-end: 0;
+  padding-inline: calc(16px * var(--fscale));
+  border-bottom: 1px solid var(--bd2);
+}
+.equipment-top-tabs > .ant-tabs-nav::before {
+  border-bottom: 0;
 }
 .equipment-grid-slot,
 .equipment-rental-scroll {
@@ -43,6 +48,31 @@
 .equipment-grid-slot .business-grid {
   height: 100%;
 }
+.equipment-preview-cell .ag-cell-value {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.equipment-distribution-grid .ag-cell:focus-visible {
+  outline: 2px solid var(--pri) !important;
+  outline-offset: -2px;
+}
+.equipment-cell-preview {
+  position: fixed;
+  z-index: 900;
+  inline-size: max-content;
+  max-inline-size: min(40rem, calc(100% - 24px));
+  max-block-size: min(32rem, var(--equipment-preview-room, calc(100dvh - 24px)));
+  overflow: auto;
+  padding: calc(8px * var(--fscale)) calc(12px * var(--fscale));
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-inner);
+  background: var(--sf);
+  color: var(--tx);
+  box-shadow: var(--shadow-pop);
+  font-size: calc(var(--font-ui-size, 13.5) * 1px * var(--fscale));
+  pointer-events: auto;
+}
 .equipment-rental-scroll {
   overflow: auto;
 }
@@ -51,12 +81,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding-block: 0 0.7em;
-  padding-inline: 5px;
+  padding: calc(8px * var(--fscale)) calc(16px * var(--fscale));
   max-block-size: 9em;
   overflow: auto;
 }
-.equipment-rental-nav .equipment-project-zero {
+.equipment-rental-nav :is(.equipment-project-zero, .equipment-project-unbilled) {
   color: var(--tx2);
 }
 .equipment-project-pill[draggable='true'] {
@@ -90,13 +119,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 16px;
-  margin-block-end: 16px;
-}
-@media (min-width: 1360px) {
-  .equipment-rental-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  gap: calc(16px * var(--fscale));
+  padding: calc(12px * var(--fscale)) calc(16px * var(--fscale));
 }
 .equipment-flash-row {
   animation: equipment-row-highlight 700ms ease-in-out 2;
@@ -146,7 +170,10 @@
   align-items: center;
 }
 .equipment-toolbar {
-  margin-block: 0.6em;
+  margin-block: 0;
+  padding: calc(4px * var(--fscale)) calc(16px * var(--fscale));
+  min-height: 0;
+  border-bottom: 1px solid var(--bd2);
 }
 .equipment-workspace-bar {
   justify-content: space-between;
@@ -163,7 +190,12 @@
 }
 .equipment-dialog {
   width: min(calc(680px * var(--fscale)), calc(100vw - 24px));
-  padding: 1.4em;
+  padding: calc(20px * var(--fscale)) calc(24px * var(--fscale));
+  font-size: calc(var(--font-ui-size) * 1px * var(--fscale));
+}
+.business-modal .equipment-dialog .dialog-close-heading {
+  padding-block-end: calc(8px * var(--fscale));
+  border-block-end: 1px solid var(--bd);
 }
 .equipment-dialog-compact {
   width: min(calc(480px * var(--fscale)), calc(100vw - 24px));
@@ -179,8 +211,8 @@
   grid-template-columns: repeat(auto-fit, minmax(min(17em, 100%), 1fr));
   gap: 0.5em;
 }
-.equipment-project-field .business-project-picker {
-  max-inline-size: 100%;
+.equipment-project-field > .business-project-picker {
+  width: 100%;
 }
 .equipment-location-toolbar {
   display: flex;
@@ -208,7 +240,6 @@
   max-inline-size: 100%;
 }
 .equipment-location-scroll {
-  max-block-size: 48dvh;
   overflow: auto;
   border: 0.5px solid var(--bd);
   border-radius: 6px;
@@ -227,12 +258,6 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
-.equipment-location-table thead {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  background: var(--sf2);
-}
 .equipment-location-table thead th:nth-child(3) {
   width: 6em;
 }
@@ -241,9 +266,6 @@
 }
 .equipment-location-table tbody th {
   font-weight: 400;
-}
-.equipment-location-table tbody tr:hover {
-  background: var(--sf2);
 }
 .equipment-location-table tbody tr:last-child > * {
   border-block-end: 0;
@@ -285,13 +307,17 @@
   overflow-wrap: anywhere;
 }
 .equipment-total,
-.equipment-project h3 {
+.equipment-project h2 {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 1em;
   font-weight: 600;
+}
+.equipment-total {
+  padding-inline: calc(16px * var(--fscale));
+  border-top: 1px solid var(--bd);
 }
 .equipment-total small {
   font-size: 0.95em;
@@ -300,11 +326,13 @@
 }
 .equipment-project {
   min-inline-size: 0;
+  border-block-start: 1px solid var(--bd);
 }
-.equipment-project h3 {
+.equipment-project h2 {
   margin: 0;
+  padding: calc(10px * var(--fscale)) calc(16px * var(--fscale));
   font-size: 1em;
-  font-weight: 600;
+  background: var(--sf2);
 }
 .equipment-project .ag-row-pinned {
   font-weight: 600;
@@ -321,6 +349,33 @@
   gap: 0.3em;
   line-height: 1.4;
   padding-block: 0.3em;
+}
+.equipment-edit-cell,
+.equipment-edit-cell [role='alert'] {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--fscale));
+}
+.equipment-edit-cell {
+  min-inline-size: 0;
+  inline-size: 100%;
+  padding-block: calc(2px * var(--fscale));
+}
+.equipment-edit-cell [role='alert'] {
+  align-items: flex-start;
+  min-inline-size: 0;
+  padding-block-end: calc(2px * var(--fscale));
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.equipment-edit-cell [role='alert'] > .ant-btn {
+  max-inline-size: 100%;
+  min-block-size: var(--control-sm);
+  block-size: auto;
+  padding-inline: calc(4px * var(--fscale));
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .equipment-dialog pre {
   overflow-wrap: anywhere;

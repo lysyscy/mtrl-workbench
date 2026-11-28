@@ -136,7 +136,7 @@ function LocationDialog({ close }: { close: () => void }) {
     edit.defaultProjectId !== edit.original.default_project_id);
   const visible = locations.data?.items.filter(location => filter === '全部' || location.is_active);
   return (
-    <LedgerModal title="非系统项目维护" className="equipment-location-dialog" busy={action.busy}
+    <LedgerModal title="非系统项目维护" layout="pane" className="equipment-location-dialog" busy={action.busy}
       dirty={editDirty || !!add.name.trim() || add.default_project_id !== null} close={close}>
       <div className="equipment-location-toolbar">
         <form className="equipment-location-add" onSubmit={event => {
@@ -164,7 +164,7 @@ function LocationDialog({ close }: { close: () => void }) {
       {projects.error && <LoadState query={projects} />}
       {action.error && <p role="alert">{action.error}</p>}
       {visible && (
-        <div className="equipment-location-scroll" tabIndex={0} role="region" aria-label="非系统项目列表">
+        <div className="wb-native-table-scroll equipment-location-scroll" tabIndex={0} role="region" aria-label="非系统项目列表">
           <table className="wb-native-table equipment-location-table">
             <thead><tr>
               <th scope="col">非系统项目名称</th>
@@ -342,6 +342,7 @@ function EquipmentForm({ state, close, done }: Props) {
   }
   return (
     <LedgerModal
+      layout="scroll-body"
       title={item ? '编辑设备资料' : category === 'equipment' ? '新增设备' : '新增周转材料'}
       busy={action.busy}
       dirty={dirty}
@@ -349,6 +350,7 @@ function EquipmentForm({ state, close, done }: Props) {
     >
       {sync.waiting && <EquipmentSyncWait cancel={sync.cancelWaiting} saved />}
       <Form
+        className="dialog-form"
         layout="vertical"
         form={form}
         initialValues={initial}
@@ -356,57 +358,59 @@ function EquipmentForm({ state, close, done }: Props) {
         onValuesChange={() => setDirty(true)}
         onFinish={(v) => void action.run(() => save(v))}
       >
-        <div className="equipment-fields">
-          <Form.Item name="name" label="名称" rules={required}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="spec" label="规格型号">
-            <Input />
-          </Form.Item>
-          <Form.Item name="unit" label="单位">
-            <Input />
-          </Form.Item>
-          {!item && (
-            <Form.Item name="quantity" label="数量" rules={required}>
-              <InputNumber
-                stringMode
-                {...decimalField}
-                min={category === 'equipment' ? '1' : '0.0001'}
-                precision={category === 'equipment' ? 0 : 4}
-              />
+        <div className="dialog-body">
+          <div className="equipment-fields">
+            <Form.Item name="name" label="名称" rules={required}>
+              <Input />
             </Form.Item>
-          )}
-          <Form.Item name="purchase_date" label="购买日期" rules={item ? [] : required}>
-            <DateField label="购买日期" />
-          </Form.Item>
-          <Form.Item className="equipment-project-form-item" name="purchase" label="购买项目"
-            rules={!item || hasProject(initial.purchase) ? [projectRequired] : []}>
-            <ProjectDualField label="购买项目" busy={!writable || action.busy} />
-          </Form.Item>
-          <Form.Item name="purchase_price" label="购买价格">
-            <InputNumber stringMode {...moneyField} min="0" />
-          </Form.Item>
-          <Form.Item name="asset_scope" label="资产归属">
-            <Select options={options(scopeLabels)} />
-          </Form.Item>
-          <Form.Item name="in_rental" label="列租赁表">
-            <Select options={options(flagLabels)} />
-          </Form.Item>
-          <Form.Item name="status" label="当前状态">
-            <Select options={options(statusLabels).filter((x) => x.value !== 'scrapped')} />
-          </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input.TextArea />
-          </Form.Item>
-        </div>
-        {validPreview && (
-          <div aria-live="polite" className="equipment-preview">
-            <strong>编号预览</strong>
-            <LoadState query={codes} />
-            {(unknownCodes ?? codes.data?.codes)?.join('、')}
+            <Form.Item name="spec" label="规格型号">
+              <Input />
+            </Form.Item>
+            <Form.Item name="unit" label="单位">
+              <Input />
+            </Form.Item>
+            {!item && (
+              <Form.Item name="quantity" label="数量" rules={required}>
+                <InputNumber
+                  stringMode
+                  {...decimalField}
+                  min={category === 'equipment' ? '1' : '0.0001'}
+                  precision={category === 'equipment' ? 0 : 4}
+                />
+              </Form.Item>
+            )}
+            <Form.Item name="purchase_date" label="购买日期" rules={item ? [] : required}>
+              <DateField label="购买日期" />
+            </Form.Item>
+            <Form.Item className="equipment-project-form-item" name="purchase" label="购买项目"
+              rules={!item || hasProject(initial.purchase) ? [projectRequired] : []}>
+              <ProjectDualField label="购买项目" busy={!writable || action.busy} />
+            </Form.Item>
+            <Form.Item name="purchase_price" label="购买价格">
+              <InputNumber stringMode {...moneyField} min="0" />
+            </Form.Item>
+            <Form.Item name="asset_scope" label="资产归属">
+              <Select options={options(scopeLabels)} />
+            </Form.Item>
+            <Form.Item name="in_rental" label="列租赁表">
+              <Select options={options(flagLabels)} />
+            </Form.Item>
+            <Form.Item name="status" label="当前状态">
+              <Select options={options(statusLabels).filter((x) => x.value !== 'scrapped')} />
+            </Form.Item>
+            <Form.Item name="remark" label="备注">
+              <Input.TextArea />
+            </Form.Item>
           </div>
-        )}
-        {action.error && <p role="alert">{action.error}</p>}
+          {validPreview && (
+            <div aria-live="polite" className="equipment-preview">
+              <strong>编号预览</strong>
+              <LoadState query={codes} />
+              {(unknownCodes ?? codes.data?.codes)?.join('、')}
+            </div>
+          )}
+          {action.error && <p role="alert">{action.error}</p>}
+        </div>
         <div className="dialog-actions">
           <Button
             type="primary"
@@ -463,48 +467,52 @@ function MovementForm({ state, close, done }: Props) {
   }
   return (
     <LedgerModal
+      layout="scroll-body"
       title={transfer ? (items.length > 1 ? '批量调拨' : '设备调拨') : '登记报废'}
       busy={action.busy}
       dirty={dirty}
       close={close}
     >
       {sync.waiting && <EquipmentSyncWait cancel={sync.cancelWaiting} saved />}
-      <div className="equipment-selection" tabIndex={0} role="region" aria-label="已选设备">
-        <ReadGrid<EquipmentItem>
-          table="equipment-movement"
-          label={transfer ? '调出设备' : '报废设备'}
-          rows={items}
-          columns={[
-            { field: 'code', headerName: '编号' },
-            { field: 'name', headerName: '名称' },
-            { field: 'spec', headerName: '规格型号' },
-            { field: 'current_project', headerName: transfer ? '调出项目' : '所在项目' },
-          ]}
-          rowId={(row) => String(row.id)}
-          domLayout="normal"
-          style={{ height: Math.min(15, 4 + items.length * 2.4) + 'em' }}
-        />
-      </div>
-      {!transfer && items[0] && <ScrapImpact item={items[0]} />}
       <Form
+        className="dialog-form"
         layout="vertical"
         initialValues={{ date: today() }}
         disabled={!writable || action.busy}
         onValuesChange={() => setDirty(true)}
         onFinish={(v) => void action.run(() => save(v))}
       >
-        {transfer && (
-          <Form.Item name="project" label="调入项目" rules={[projectRequired]}>
-            <ProjectDualField label="调入项目" busy={!writable || action.busy} />
+        <div className="dialog-body">
+          <div className="equipment-selection" tabIndex={0} role="region" aria-label="已选设备">
+            <ReadGrid<EquipmentItem>
+              table="equipment-movement"
+              label={transfer ? '调出设备' : '报废设备'}
+              rows={items}
+              columns={[
+                { field: 'code', headerName: '编号' },
+                { field: 'name', headerName: '名称' },
+                { field: 'spec', headerName: '规格型号' },
+                { field: 'current_project', headerName: transfer ? '调出项目' : '所在项目' },
+              ]}
+              rowId={(row) => String(row.id)}
+              domLayout="normal"
+              style={{ height: Math.min(15, 4 + items.length * 2.4) + 'em' }}
+            />
+          </div>
+          {!transfer && items[0] && <ScrapImpact item={items[0]} />}
+          {transfer && (
+            <Form.Item name="project" label="调入项目" rules={[projectRequired]}>
+              <ProjectDualField label="调入项目" busy={!writable || action.busy} />
+            </Form.Item>
+          )}
+          <Form.Item name="date" label={transfer ? '调拨日期' : '报废日期'} rules={required}>
+            <DateField label={transfer ? '调拨日期' : '报废日期'} />
           </Form.Item>
-        )}
-        <Form.Item name="date" label={transfer ? '调拨日期' : '报废日期'} rules={required}>
-          <DateField label={transfer ? '调拨日期' : '报废日期'} />
-        </Form.Item>
-        <Form.Item name="note" label={transfer ? '调拨备注' : '报废原因'}>
-          <Input.TextArea />
-        </Form.Item>
-        {action.error && <p role="alert">{action.error}</p>}
+          <Form.Item name="note" label={transfer ? '调拨备注' : '报废原因'}>
+            <Input.TextArea />
+          </Form.Item>
+          {action.error && <p role="alert">{action.error}</p>}
+        </div>
         <div className="dialog-actions">
           <Button type="primary" htmlType="submit" danger={!transfer} loading={action.busy}>
             {transfer ? '确认调拨' : '确认报废'}
@@ -538,42 +546,44 @@ function SyncDetails({ id, close }: { id: number; close: () => void }) {
   const detail = query.data;
   const transfers = detail?.transfers.filter(row => issue(row.i8_sync_status)) ?? [];
   return (
-    <LedgerModal title="i8 同步与来源" compact busy={action.busy} close={close}>
-      <LoadState query={query} />
-      {detail && <>
-        <p><SyncTag status={detail.i8_sync.status} showNormal /></p>
-        {issue(detail.i8_sync.status) && <>
-          {detail.i8_sync.message && <p>{detail.i8_sync.message}</p>}
-          {detail.i8_sync.snapshot_json && (
-            <details><summary>i8 设备快照</summary><pre>{detail.i8_sync.snapshot_json}</pre></details>
-          )}
-          {transfers.map(row => row.i8_conflict_json && (
-            <details key={row.id}>
-              <summary>{row.transfer_date ?? '日期未登记'} 调拨冲突快照</summary>
-              {row.i8_sync_message && <p>{row.i8_sync_message}</p>}
-              <pre>{row.i8_conflict_json}</pre>
-            </details>
-          ))}
-          <Button disabled={!writable || action.busy} onClick={() => void action.run(async () => {
-            const result = await runWhenReady(choice => api.retry({
-              equipment_ids: transfers.length ? [] : [id],
-              transfer_ids: transfers.map(row => row.id),
-            }, choice));
-            if (result) setReceipt(syncReceipt([...result.equipment, ...result.transfers]));
-          })}>补同步 i8</Button>
+    <LedgerModal title="i8 同步与来源" layout="scroll-body" compact busy={action.busy} close={close}>
+      <div className="dialog-body">
+        <LoadState query={query} />
+        {detail && <>
+          <p><SyncTag status={detail.i8_sync.status} showNormal /></p>
+          {issue(detail.i8_sync.status) && <>
+            {detail.i8_sync.message && <p>{detail.i8_sync.message}</p>}
+            {detail.i8_sync.snapshot_json && (
+              <details><summary>i8 设备快照</summary><pre>{detail.i8_sync.snapshot_json}</pre></details>
+            )}
+            {transfers.map(row => row.i8_conflict_json && (
+              <details key={row.id}>
+                <summary>{row.transfer_date ?? '日期未登记'} 调拨冲突快照</summary>
+                {row.i8_sync_message && <p>{row.i8_sync_message}</p>}
+                <pre>{row.i8_conflict_json}</pre>
+              </details>
+            ))}
+            <Button disabled={!writable || action.busy} onClick={() => void action.run(async () => {
+              const result = await runWhenReady(choice => api.retry({
+                equipment_ids: transfers.length ? [] : [id],
+                transfer_ids: transfers.map(row => row.id),
+              }, choice));
+              if (result) setReceipt(syncReceipt([...result.equipment, ...result.transfers]));
+            })}>补同步 i8</Button>
+          </>}
+          <details className="equipment-history-source">
+            <summary>历史接续来源</summary>
+            <dl>
+              <dt>分布来源</dt><dd>{detail.equipment.source_info ?? '—'}</dd>
+              <dt>盘点底稿行</dt><dd>{detail.equipment.inventory_source_row ?? '—'}</dd>
+              <dt>租赁底稿行</dt><dd>{detail.equipment.rental_source_row ?? '—'}</dd>
+            </dl>
+          </details>
         </>}
-        <details className="equipment-history-source">
-          <summary>历史接续来源</summary>
-          <dl>
-            <dt>分布来源</dt><dd>{detail.equipment.source_info ?? '—'}</dd>
-            <dt>盘点底稿行</dt><dd>{detail.equipment.inventory_source_row ?? '—'}</dd>
-            <dt>租赁底稿行</dt><dd>{detail.equipment.rental_source_row ?? '—'}</dd>
-          </dl>
-        </details>
-      </>}
-      {waiting && <EquipmentSyncWait cancel={cancelWaiting} />}
-      {receipt && <p role="status">{receipt}</p>}
-      {action.error && <p role="alert">{action.error}</p>}
+        {waiting && <EquipmentSyncWait cancel={cancelWaiting} />}
+        {receipt && <p role="status">{receipt}</p>}
+        {action.error && <p role="alert">{action.error}</p>}
+      </div>
     </LedgerModal>
   );
 }
@@ -582,7 +592,7 @@ function DeleteTransferDialog({ transfer, close, done }: { transfer: TransferRow
   const { writable } = useAccess();
   const action = useLedgerAction();
   return (
-    <LedgerModal compact title="删除调拨记录" busy={action.busy} close={close}>
+    <LedgerModal layout="compact" compact title="删除调拨记录" busy={action.busy} close={close}>
       <p>{transfer.code} · {transfer.transfer_date ?? '日期未登记'} · {transfer.from_project} → {transfer.to_project}</p>
       <p>删除后，设备将回到上一次调入的项目；没有更早的调拨记录时，回到购买项目。系统会同时清理这笔调拨的草稿租赁归属。</p>
       {action.error && <p role="alert">{action.error}</p>}

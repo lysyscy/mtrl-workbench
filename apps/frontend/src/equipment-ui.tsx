@@ -8,6 +8,7 @@ import dayjs from 'dayjs';
 import Decimal from 'decimal.js';
 import type { ColDef } from 'ag-grid-community';
 import { BusinessModal } from './business-modal';
+import type { BusinessModalLayout } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import type { SyncStatus } from './equipment-api';
 import { uncertainWrite } from './api';
@@ -165,7 +166,9 @@ export function LedgerModal({
   dirty = false,
   compact = false,
   className = '',
+  layout = 'compact',
   close,
+  footer,
   children,
 }: {
   title: string;
@@ -173,7 +176,9 @@ export function LedgerModal({
   dirty?: boolean;
   compact?: boolean;
   className?: string;
+  layout?: BusinessModalLayout;
   close: () => void;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const closing = useDialogClose({ busy, dirty, close });
@@ -183,8 +188,9 @@ export function LedgerModal({
       titleId="equipment-dialog"
       className={['equipment-dialog', compact ? 'equipment-dialog-compact' : '', className].filter(Boolean).join(' ')}
       requestClose={closing.requestClose}
+      layout={layout}
     >
-      <DialogContents titleId="equipment-dialog" title={title} closing={closing}>
+      <DialogContents titleId="equipment-dialog" title={title} closing={closing} footer={footer}>
         {children}
       </DialogContents>
     </BusinessModal>

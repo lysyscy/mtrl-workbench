@@ -18,11 +18,7 @@ test('style contract: colors are supplied by theme variables', () => {
     }
   }
 
-  // PR-W4: remove both exceptions when these oilcard declarations use theme roles.
-  assert.deepEqual(hits, [
-    ['oilcard.css', '.oilcard-preview-stage { flex: 1 1 auto; min-height: calc(240px * var(--fscale)); height: min(72dvh, 850px); overflow: auto; overscroll-behavior: contain; padding: 12px; background: var(--surface-soft, #eef2f1); }'],
-    ['oilcard.css', '.oilcard-preview-page canvas { display: block; width: 100%; height: auto; background: white; }'],
-  ]);
+  assert.deepEqual(hits, []);
 });
 
 test('style contract: sections and sticky table headers require explicit classes', () => {

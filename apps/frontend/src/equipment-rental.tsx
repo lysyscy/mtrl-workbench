@@ -1,5 +1,5 @@
 import { layoutCallback } from './grid-layout-callback';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import Button from 'antd/es/button';
 import Checkbox from 'antd/es/checkbox';
@@ -44,15 +44,22 @@ const choices: Record<Exclude<Pending, 'none'>, [Choice, string][]> = {
   ],
 };
 type Editable = 'quantity' | 'custom_unit_price' | 'distribution_note';
-type RentalContext = {
+type RentalActions = {
   locked: boolean;
   act: (fn: () => Promise<unknown>) => Promise<void>;
   goToDistribution: (ids: readonly number[]) => void;
 };
-type Cell = ICellRendererParams<RentalLine, unknown, RentalContext>;
-function EditCell({ data, context, field }: { field: Editable } & Cell) {
-  const [draft, setDraft] = useState<string | null>(null),
-    [error, setError] = useState('');
+const RentalContext = createContext<{
+  errors: Record<string, string>;
+  setCellError: (lineId: number, field: Editable, message: string) => void;
+} | null>(null);
+const cellKey = (lineId: number, field: Editable) => `${lineId}:${field}`;
+type Cell = ICellRendererParams<RentalLine, unknown, RentalActions>;
+function EditCell({ data, context, api: grid, node, field }: { field: Editable } & Cell) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const { errors, setCellError } = useContext(RentalContext)!;
+  const editor = useRef<HTMLDivElement>(null);
+  const error = data && errors[cellKey(data.id, field)];
   const client = useQueryClient();
   const write = useMutation({
     mutationKey: ['equipment-rental-edit', data?.month],
@@ -68,6 +75,27 @@ function EditCell({ data, context, field }: { field: Editable } & Cell) {
       }
     },
   });
+  // constraint: shared grid measurement waits for editable controls to lose focus.
+  useLayoutEffect(() => {
+    if (!error || !grid) return;
+    const frame = requestAnimationFrame(() => {
+      const content = editor.current;
+      const cell = content?.closest('.ag-cell');
+      const row = cell?.closest('.ag-row');
+      const focused = document.activeElement;
+      if (!content || !cell || !row || grid.isDestroyed() ||
+        !focused?.matches('input, select, textarea') || !row.closest('.business-grid')?.contains(focused)) return;
+      const cellStyle = getComputedStyle(cell);
+      const rowStyle = getComputedStyle(row);
+      const insets = [cellStyle.paddingTop, cellStyle.paddingBottom, cellStyle.borderTopWidth, cellStyle.borderBottomWidth,
+        rowStyle.borderTopWidth, rowStyle.borderBottomWidth].reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
+      const height = Math.ceil(content.getBoundingClientRect().height + insets);
+      if (height <= (node.rowHeight ?? 0)) return;
+      node.setRowHeight(height);
+      grid.onRowHeightChanged();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [error, grid, node]);
   const busy = write.isPending;
   if (!data) return null;
   const row = data,
@@ -77,11 +105,13 @@ function EditCell({ data, context, field }: { field: Editable } & Cell) {
   const label = { quantity: '数量', custom_unit_price: '租赁单价', distribution_note: '分布' }[field];
   const price = field === 'custom_unit_price';
   const format = price ? formatMoney : formatNum;
+  const setError = (message: string) => setCellError(row.id, field, message);
   async function save() {
     if (busy || draft === null || context.locked) return;
     const value = draft.trim();
     if (value === current) {
       setDraft(null);
+      setError('');
       return;
     }
     if (
@@ -101,7 +131,7 @@ function EditCell({ data, context, field }: { field: Editable } & Cell) {
     }
   }
   return (
-    <div>
+    <div ref={editor} className="equipment-edit-cell">
       <Input
         size="small"
         aria-label={row.name + ' ' + label}
@@ -202,7 +232,7 @@ function rentalColumns(scale: number): ColDef<RentalLine>[] {
     { field: 'unit_price', headerName: '租赁单价(元)', ...contentWidth(81, 94, scale), cellRenderer: Price },
     { field: 'amount', headerName: '金额(元)', ...contentWidth(78, 106, scale),
       cellClass: 'ag-right-aligned-cell', valueFormatter: ({ value }) => formatMoney(value) },
-    { field: 'category_label', headerName: '类别', ...contentWidth(48, 66, scale) },
+    { field: 'category_label', headerName: '类别', ...contentWidth(80, 96, scale) },
     { field: 'distribution_note', headerName: '分布', ...contentWidth(62, 102, scale, 0.7), cellRenderer: Note },
     { colId: 'billing', headerName: '本月计租', ...contentWidth(155, 178, scale), autoHeight: true, cellRenderer: Decision },
   ];
@@ -222,10 +252,32 @@ function ProjectGrid({
   group: RentGroup;
   month: string;
   only: boolean;
-  context: RentalContext;
+  context: RentalActions;
   columns: ColDef<RentalLine>[];
   scale: number;
 }) {
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const setCellError = useCallback((lineId: number, field: Editable, message: string) => {
+    const key = cellKey(lineId, field);
+    setErrors(previous => {
+      if ((previous[key] ?? '') === message) return previous;
+      const next = { ...previous };
+      if (message) next[key] = message;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+  const errorContext = useMemo(() => ({ errors, setCellError }), [errors, setCellError]);
+  const measurement = useMemo(() => ({
+    signature(row: RentalLine, column: string, pinned: boolean) {
+      if (column === 'quantity' || column === 'unit_price' || column === 'distribution_note') {
+        if (pinned) return 'subtotal';
+        const field = column === 'unit_price' ? 'custom_unit_price' : column;
+        return errors[cellKey(row.id, field)] ?? '';
+      }
+      return JSON.stringify(row);
+    },
+  }), [errors]);
   const drag = useGridRowDrag<RentalLine>({
     disabled: context.locked || only,
     sourceId: (r) => r.id,
@@ -238,6 +290,14 @@ function ProjectGrid({
     const ordered = rowsInOrder(group.lines, order, r => r.id);
     return only ? ordered.filter(r => r.pending_action_type !== 'none') : ordered;
   }, [group.lines, order, only]);
+  useEffect(() => {
+    const visible = new Set(rows.map(r => r.id));
+    setErrors(previous => {
+      const entries = Object.entries(previous);
+      if (entries.every(([key]) => visible.has(Number(key.split(':', 1)[0])))) return previous;
+      return Object.fromEntries(entries.filter(([key]) => visible.has(Number(key.split(':', 1)[0]))));
+    });
+  }, [rows]);
   const totals = useMemo(() => {
     const [line] = group.lines;
     return line ? [{
@@ -246,9 +306,9 @@ function ProjectGrid({
     }] : [];
   }, [group.lines, group.subtotal]);
   return (
-    <section className="wb-surface equipment-project" id={projectAnchor(group)}>
-      <h3>{group.project_name}</h3>
-      {rows.length ? <BusinessGrid
+    <section className="equipment-project" id={projectAnchor(group)}>
+      <h2>{group.project_name}</h2>
+      {rows.length ? <RentalContext.Provider value={errorContext}><BusinessGrid
         table="equipment-rental"
         scope={month + groupKey(group)}
         rows={rows}
@@ -260,7 +320,8 @@ function ProjectGrid({
         scale={scale}
         grid={drag.grid}
         context={context}
-      /> : <p className="equipment-project-empty">{only ? '没有待定项' : '暂无租赁明细'}</p>}
+        measurement={measurement}
+      /></RentalContext.Provider> : <p className="equipment-project-empty">{only ? '没有待定项' : '暂无租赁明细'}</p>}
     </section>
   );
 }
@@ -285,7 +346,7 @@ export function Rental({ target, scale, goToDistribution }: {
   const client = useQueryClient();
   const locked = !writable || query.isError || action.busy;
   const canReorder = !locked && !savingCells && (data?.projects.length ?? 0) > 1;
-  const context: RentalContext = {
+  const context: RentalActions = {
     locked,
     goToDistribution,
     act: (fn) =>
@@ -349,10 +410,10 @@ export function Rental({ target, scale, goToDistribution }: {
     let flashTimer = 0;
     const stop = whenEquipmentTargetReady(root, () => {
       if (root.querySelector('.business-grid[data-layout-state="preparing"]')) return false;
-      const card = document.getElementById(projectAnchor(group));
-      const row = card?.querySelector<HTMLElement>(line
+      const project = document.getElementById(projectAnchor(group));
+      const row = project?.querySelector<HTMLElement>(line
         ? `.ag-row[row-id="${line.id}"]`
-        : 'h3');
+        : 'h2');
       if (!row || (line && row.closest('[inert]'))) return false;
       resolved.current = target;
       inView = new IntersectionObserver(entries => {
@@ -407,7 +468,7 @@ export function Rental({ target, scale, goToDistribution }: {
             const zeroTotal = group.subtotal !== null && Number(group.subtotal) === 0;
             return (
               <Button key={key} size="small" shape="round"
-                className="equipment-project-pill"
+                className={group.subtotal === null ? 'equipment-project-pill equipment-project-unbilled' : 'equipment-project-pill'}
                 draggable={canReorder}
                 data-drop={dropSpot?.key === key ? (dropSpot.after ? 'after' : 'before') : undefined}
                 aria-controls={projectAnchor(group)}
@@ -439,13 +500,13 @@ export function Rental({ target, scale, goToDistribution }: {
                   moveProject(source, key, dropAfter(event));
                 }}
                 onClick={() => {
-                  const card = document.getElementById(projectAnchor(group));
-                  if (card) scrollToEquipmentTarget(card);
+                  const project = document.getElementById(projectAnchor(group));
+                  if (project) scrollToEquipmentTarget(project);
                 }}>
                 {group.project_name}
-                <span className={zeroTotal ? 'equipment-project-zero' : undefined}>
-                  · {group.subtotal === null ? '—' : '¥' + formatMoney(group.subtotal)}
-                </span>
+                {group.subtotal === null ? <span>· 未计租</span> : <span className={zeroTotal ? 'equipment-project-zero' : undefined}>
+                  · ¥{formatMoney(group.subtotal)}
+                </span>}
                 {!!pending && <span className="equipment-nav-pending" aria-label={pending + ' 项待定'}>{pending}</span>}
               </Button>
             );

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import Button from 'antd/es/button';
 import Checkbox from 'antd/es/checkbox';
 import Dropdown from 'antd/es/dropdown';
@@ -13,6 +14,7 @@ import { equipmentFlashDuration, whenEquipmentTargetReady } from './equipment-na
 import type { RentalTarget } from './equipment-navigation';
 import { contentWidth, numberColumnWidth } from './grid';
 import { I8ConnectionWaitStatus, useI8ActionWait } from './i8-session';
+import { MotionAccess } from './workspace-motion';
 import {
   flagLabels,
   formatMoney,
@@ -41,6 +43,7 @@ const moreActions = [
   { key: 'sync', label: 'i8 同步与来源' },
 ];
 const headerFilters = { enableFilterHandlers: true, popupParent: document.body, enableBrowserTooltips: true };
+const previewColumn = { cellClass: 'equipment-preview-cell', suppressAutoSize: true };
 
 function TransferActions({ transfer, writable, openSync, remove }: {
   transfer: TransferRow;
@@ -113,10 +116,135 @@ function useHistoryColumns(
 
 type DistributionTarget = { category: ItemCategory; ids: ReadonlySet<number> };
 
-function PreviewText({ value }: ICellRendererParams<EquipmentItem, string | null>) {
-  return <span className="grid-ellipsis" onMouseEnter={({ currentTarget }) => {
-    currentTarget.title = currentTarget.scrollWidth > currentTarget.clientWidth ? value ?? '' : '';
-  }}>{value}</span>;
+function DelegatedCellPreview({ sheet, active }: { sheet: RefObject<HTMLDivElement | null>; active: boolean }) {
+  useEffect(() => {
+    const root = sheet.current?.querySelector<HTMLElement>('.equipment-grid-slot:has(.equipment-distribution-grid)');
+    if (!root || !active) return;
+    let hovered: HTMLElement | null = null;
+    let anchor: HTMLElement | null = null;
+    let panel: HTMLDivElement | null = null;
+    let hoverTimer = 0;
+    let leaveTimer = 0;
+    let dismissal: AbortController | null = null;
+
+    function cell(target: EventTarget | null) {
+      return target instanceof Element ? target.closest<HTMLElement>('.ag-cell.equipment-preview-cell') : null;
+    }
+    function hide() {
+      window.clearTimeout(leaveTimer);
+      panel?.remove();
+      panel = null;
+      anchor = null;
+    }
+    function close() {
+      hide();
+      window.clearTimeout(hoverTimer);
+      hovered = null;
+      dismissal?.abort();
+      dismissal = null;
+    }
+    function watchDismissal() {
+      if (dismissal) return;
+      dismissal = new AbortController();
+      const { signal } = dismissal;
+      window.addEventListener('scroll', event => {
+        if (event.target !== panel) close();
+      }, { capture: true, passive: true, signal });
+      window.addEventListener('resize', close, { signal });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') close();
+      }, { capture: true, signal });
+      document.addEventListener('pointerdown', event => {
+        if (event.target instanceof Node && !panel?.contains(event.target) && !anchor?.contains(event.target)) close();
+      }, { capture: true, signal });
+    }
+    function show(target: HTMLElement) {
+      const value = target.querySelector<HTMLElement>('.ag-cell-value') ?? target;
+      if (!root?.contains(target) || value.scrollWidth <= value.clientWidth + 1 || !value.textContent) return;
+      if (target === anchor) {
+        window.clearTimeout(leaveTimer);
+        return;
+      }
+      hide();
+      watchDismissal();
+      anchor = target;
+      panel = document.createElement('div');
+      panel.className = 'grid-full-text equipment-cell-preview';
+      panel.role = 'tooltip';
+      panel.textContent = value.textContent;
+      panel.addEventListener('pointerenter', () => {
+        window.clearTimeout(leaveTimer);
+        window.clearTimeout(hoverTimer);
+        hovered = null;
+      });
+      panel.addEventListener('pointerleave', leave);
+      document.body.append(panel);
+      const rect = value.getBoundingClientRect();
+      const width = document.documentElement.clientWidth;
+      const height = document.documentElement.clientHeight;
+      const below = height - rect.bottom - 12;
+      const above = rect.top - 12;
+      const flip = panel.offsetHeight > below && above > below;
+      panel.style.left = `${Math.max(12, Math.min(rect.left, width - panel.offsetWidth - 12))}px`;
+      panel.style.setProperty('--equipment-preview-room', `${Math.max(0, flip ? above : below)}px`);
+      if (flip) panel.style.bottom = `${height - rect.top}px`;
+      else panel.style.top = `${rect.bottom}px`;
+    }
+    function leave() {
+      window.clearTimeout(leaveTimer);
+      leaveTimer = window.setTimeout(() => {
+        if (hovered) hide();
+        else close();
+      }, 150);
+    }
+    function move(event: PointerEvent) {
+      if (event.pointerType === 'touch') return;
+      const target = cell(event.target);
+      if (target === hovered) return;
+      hovered = target;
+      window.clearTimeout(hoverTimer);
+      if (!target) return;
+      if (target === anchor) {
+        window.clearTimeout(leaveTimer);
+        return;
+      }
+      watchDismissal();
+      hoverTimer = window.setTimeout(() => {
+        show(target);
+        if (!panel) {
+          dismissal?.abort();
+          dismissal = null;
+        }
+      }, 250);
+    }
+    function pointerOut(event: PointerEvent) {
+      const target = cell(event.target);
+      if (!target || target === cell(event.relatedTarget)) return;
+      hovered = null;
+      window.clearTimeout(hoverTimer);
+      if (panel) leave();
+      else close();
+    }
+    function focusIn(event: FocusEvent) {
+      const target = cell(event.target);
+      if (target) show(target);
+    }
+    function focusOut(event: FocusEvent) {
+      if (anchor && cell(event.target) === anchor && hovered !== anchor && !panel?.matches(':hover')) close();
+    }
+    root.addEventListener('pointermove', move);
+    root.addEventListener('pointerout', pointerOut);
+    root.addEventListener('focusin', focusIn);
+    root.addEventListener('focusout', focusOut);
+    return () => {
+      close();
+      root.removeEventListener('pointermove', move);
+      root.removeEventListener('pointerout', pointerOut);
+      root.removeEventListener('focusin', focusIn);
+      root.removeEventListener('focusout', focusOut);
+    };
+  }, [active, sheet]);
+  return null;
 }
 
 export function Distribution({ goToRental, targetIds, scale }: {
@@ -137,6 +265,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
   const highlighted = useRef<DistributionTarget | null>(null);
   const flashIds = useRef<ReadonlySet<number>>(new Set());
   const { enabled, writable } = useAccess();
+  const visible = useContext(MotionAccess);
   const action = useLedgerAction();
   const { waiting, cancelWaiting, runWhenReady } = useI8ActionWait(tab);
   const listTab = tab === 'equipment' || tab === 'turnover';
@@ -225,9 +354,9 @@ export function Distribution({ goToRental, targetIds, scale }: {
   }
 
   const columns = useMemo<ColDef<EquipmentItem>[]>(() => [
-    ledgerColumn({ field: 'code', headerName: '工机具编号', ...contentWidth(165, 225, scale), cellRenderer: PreviewText }, r => r.code),
-    ledgerColumn({ field: 'name', headerName: '名称', ...contentWidth(108, 175, scale, 0.7), cellRenderer: PreviewText }, r => r.name),
-    ledgerColumn({ field: 'spec', headerName: '规格型号', ...contentWidth(92, 165, scale, 0.5), cellRenderer: PreviewText }, r => r.spec),
+    ledgerColumn({ field: 'code', headerName: '工机具编号', ...contentWidth(165, 225, scale), ...previewColumn }, r => r.code),
+    ledgerColumn({ field: 'name', headerName: '名称', ...contentWidth(108, 175, scale, 0.7), ...previewColumn }, r => r.name),
+    ledgerColumn({ field: 'spec', headerName: '规格型号', ...contentWidth(92, 165, scale, 0.5), ...previewColumn }, r => r.spec),
     ledgerColumn({ field: 'unit', headerName: '单位', ...contentWidth(52, 66, scale) }, r => r.unit),
     ledgerColumn({ field: 'quantity', headerName: '数量', ...contentWidth(60, 76, scale) }, r => r.quantity, 'number'),
     ledgerColumn({ field: 'purchase_date', headerName: '购买日期', ...contentWidth(96, 110, scale) }, r => r.purchase_date ?? r.purchase_date_text, 'date'),
@@ -243,14 +372,14 @@ export function Distribution({ goToRental, targetIds, scale }: {
       field: 'current_project', headerName: '当前所在项目', ...contentWidth(108, 155, scale),
       tooltipValueGetter: ({ data }) => data && projectTitle(data.current_project_disp, data.current_project_custom, data.current_project),
     }, r => r.current_project),
-    ledgerColumn({ field: 'status', headerName: '当前状态', ...contentWidth(70, 84, scale) }, r => statusLabels[r.status]),
+    ledgerColumn({ field: 'status', headerName: '当前状态', ...contentWidth(88, 104, scale) }, r => statusLabels[r.status]),
     ledgerColumn({ field: 'asset_scope', headerName: '资产归属', ...contentWidth(80, 94, scale) }, r => scopeLabels[r.asset_scope]),
     ledgerColumn({ field: 'in_rental', headerName: '列租赁表', ...contentWidth(72, 86, scale) }, r => flagLabels[r.in_rental]),
     ledgerColumn({
       colId: 'sync', headerName: '同步/待办', ...contentWidth(80, 98, scale),
       cellRenderer: ({ data }: ICellRendererParams<EquipmentItem>) => data && <SyncTag status={data.i8_sync_status} />,
     }, r => issue(r.i8_sync_status) ? syncLabels[r.i8_sync_status] : null),
-    ledgerColumn({ field: 'remark', headerName: '备注', ...contentWidth(180, 440, scale, 2), cellRenderer: PreviewText }, r => r.remark),
+    ledgerColumn({ field: 'remark', headerName: '备注', ...contentWidth(180, 440, scale, 2), ...previewColumn }, r => r.remark),
     {
       colId: 'actions', headerName: '操作', ...contentWidth(188, 210, scale), pinned: 'right',
       cellRenderer: ({ data }: ICellRendererParams<EquipmentItem>) => data && (
@@ -314,7 +443,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
               {category === 'equipment' ? '新增设备' : '新增周转材料'}
             </Button>
           </>}
-          <Button size="small" onClick={() => setDialog({ kind: 'locations' })}>非系统项目维护</Button>
+          <Button onClick={() => setDialog({ kind: 'locations' })}>非系统项目维护</Button>
           <Button disabled={action.busy} onClick={() => void action.run(() => exportEquipment('distribution'), false)}>
             导出分布 Excel
           </Button>
@@ -339,7 +468,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
       {problems.error && <LoadState query={problems} />}
       {listTab && <>
         <LoadState query={list} />
-        {list.data && (
+        {list.data && <>
           <BusinessGrid
             key={category}
             table={'equipment-' + category}
@@ -351,8 +480,10 @@ export function Distribution({ goToRental, targetIds, scale }: {
             scale={scale}
             singleLine
             className="equipment-grid-slot"
+            gridClassName="equipment-distribution-grid"
             grid={{
               ...headerFilters,
+              suppressCellFocus: false,
               rowSelection: {
                 mode: 'multiRow', enableClickSelection: false, selectAll: 'filtered',
                 isRowSelectable: ({ data }) => !!data && data.status !== 'scrapped',
@@ -363,7 +494,8 @@ export function Distribution({ goToRental, targetIds, scale }: {
               onFilterChanged: event => updateSelection(event.api),
             }}
           />
-        )}
+          <DelegatedCellPreview key={category + '-preview'} sheet={sheet} active={enabled && visible && !dialog} />
+        </>}
       </>}
       {tab === 'transfers' && <>
         <LoadState query={transfers} />

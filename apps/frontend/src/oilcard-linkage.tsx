@@ -24,6 +24,11 @@ const labels: Record<Field, string> = { custom_amount: '特殊费用自定义额
 const isBig = (field: Field) => field === 'big_amount' || field === 'big_remark';
 const valueOf = (row: OilFeeMonth, field: Field) => (field === 'big_amount' ? row.big.extra_amount : field === 'big_remark' ? row.big.remark : row[field]) ?? '';
 const keyOf = (row: OilFeeMonth, field: Field) => `${row.project_id}:${row.ym}:${field}`;
+const bigAutoAmount = (row: OilFeeMonth) => decimal(cents(row.big.recharge_amount) + cents(row.big.fee_custom_amount));
+function linkageMoneyWidth(rows: OilFeeMonth[], value: (row: OilFeeMonth) => string, scale: number) {
+  const { minWidth } = fullTextWidth(rows.map(row => money(value(row))), scale);
+  return contentWidth(Math.max(108, minWidth / scale), 200, scale, 0.8);
+}
 interface Cells { rows: OilFeeMonth[]; projects: Project[]; drafts: Record<string, Draft>; disabled: boolean; structuralDisabled: boolean; enable: (row: OilFeeMonth, big: boolean) => void; change: (row: OilFeeMonth, field: Field, value: string) => void; save: (key: string) => void }
 const LinkageCells = createContext<Cells | null>(null);
 function Editor({ data: rendered, colDef }: ICellRendererParams<OilFeeMonth>) {
@@ -90,26 +95,26 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
     return rows.filter(row => status === 'active' ? inUse.has(row.project_id) : withAccount.has(row.project_id) && !inUse.has(row.project_id));
   }, [accounts, rows, status]);
   const columns = useMemo<(ColDef<OilFeeMonth> | ColGroupDef<OilFeeMonth>)[]>(() => [
-    { colId: 'project', headerName: '项目', pinned: 'left', valueGetter: layoutCallback(p => { const project = projects.find(project => project.id === p.data?.project_id); return project ? projectLabel(project) : `项目 #${p.data?.project_id}`; }), ...contentWidth(180, 340, scale, 1) },
+    { colId: 'project', headerName: '项目', pinned: 'left', valueGetter: layoutCallback(p => { const project = projects.find(project => project.id === p.data?.project_id); return project ? projectLabel(project) : `项目 #${p.data?.project_id}`; }), ...contentWidth(124, 240, scale, 1) },
     { headerName: '当月特殊费用', marryChildren: true, children: [
-    { colId: 'linkage_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(150, 200, scale) },
-    { field: 'recharge_amount', headerName: '当月充值', cellClass: 'money', valueFormatter: p => money(p.value), ...contentWidth(Math.max(130, fullTextWidth(rows.map(row => money(row.recharge_amount)), scale).minWidth / scale), 240, scale, 1) },
-    { field: 'custom_amount', headerName: '特殊费用自定义额', cellRenderer: Editor, ...contentWidth(180, 260, scale, 1) },
-    { field: 'remark', headerName: '特殊费用用油备注', cellRenderer: Editor, ...contentWidth(220, 460, scale, 2) },
-    { field: 'fee_amount', headerName: '特殊费用用油', cellClass: 'money', valueFormatter: p => p.data?.enabled ? money(p.value) : '待接续核对', ...contentWidth(Math.max(150, fullTextWidth(rows.map(row => money(row.fee_amount)), scale).minWidth / scale), 260, scale, 1) },
+      { colId: 'linkage_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(104, 140, scale) },
+      { field: 'recharge_amount', headerName: '当月充值', cellClass: 'money', valueFormatter: p => money(p.value), ...linkageMoneyWidth(rows, row => row.recharge_amount, scale) },
+      { field: 'custom_amount', headerName: '特殊费用自定义额', cellRenderer: Editor, ...contentWidth(116, 180, scale, 0.8) },
+      { field: 'remark', headerName: '特殊费用用油备注', cellRenderer: Editor, ...contentWidth(140, 340, scale, 1.4) },
+      { field: 'fee_amount', headerName: '特殊费用用油', cellClass: 'money', valueFormatter: p => p.data?.enabled ? money(p.value) : '待接续核对', ...linkageMoneyWidth(rows, row => row.fee_amount, scale) },
     ] },
     { headerName: '截至月会议大表', marryChildren: true, children: [
-      { colId: 'big_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(150, 200, scale) },
-      { colId: 'big_auto', headerName: '累计自动金额', cellClass: 'money', valueGetter: layoutCallback(p => p.data ? decimal(cents(p.data.big.recharge_amount) + cents(p.data.big.fee_custom_amount)) : ''),
-        tooltipValueGetter: p => p.data ? `累计充值 ${money(p.data.big.recharge_amount)}＋累计特殊费用自定义额 ${money(p.data.big.fee_custom_amount)}` : '', valueFormatter: p => money(p.value), ...contentWidth(160, 240, scale, 1) },
-      { colId: 'big_amount', headerName: '额外自定义额', autoHeight: true, cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.extra_amount), ...contentWidth(170, 250, scale, 1) },
-      { colId: 'big_remark', headerName: '独立备注', cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.remark), ...contentWidth(200, 420, scale, 2) },
-      { colId: 'big_total', headerName: '大表工程用油', cellClass: 'money', valueGetter: layoutCallback(p => p.data?.big.amount), valueFormatter: p => p.data?.big.enabled ? money(p.value) : '待接续核对', ...contentWidth(160, 260, scale, 1) },
+      { colId: 'big_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(104, 140, scale) },
+      { colId: 'big_auto', headerName: '累计自动金额', cellClass: 'money', valueGetter: layoutCallback(p => p.data ? bigAutoAmount(p.data) : ''),
+        tooltipValueGetter: p => p.data ? `累计充值 ${money(p.data.big.recharge_amount)}＋累计特殊费用自定义额 ${money(p.data.big.fee_custom_amount)}` : '', valueFormatter: p => money(p.value), ...linkageMoneyWidth(rows, bigAutoAmount, scale) },
+      { colId: 'big_amount', headerName: '额外自定义额', autoHeight: true, cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.extra_amount), ...contentWidth(116, 180, scale, 0.8) },
+      { colId: 'big_remark', headerName: '独立备注', cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.remark), ...contentWidth(140, 340, scale, 1.4) },
+      { colId: 'big_total', headerName: '大表工程用油', cellClass: 'money', valueGetter: layoutCallback(p => p.data?.big.amount), valueFormatter: p => p.data?.big.enabled ? money(p.value) : '待接续核对', ...linkageMoneyWidth(rows, row => row.big.amount, scale) },
     ] },
   ], [projects, rows, scale]);
   const readState = readPhase(query);
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
-  return <section className="wb-surface" aria-label="用油联动"><div data-page-chrome className="oilcard-toolbar"><label>核算月<TimePicker label="用油联动核算月" modes={['月']} value={ym} onChange={setYm} disabled={blocked || busy || dirty || uncertain} /></label>
+  return <section className="oilcard-flow-sheet" aria-label="用油联动"><div data-page-chrome className="oilcard-toolbar"><label>核算月<TimePicker label="用油联动核算月" modes={['月']} value={ym} onChange={setYm} disabled={blocked || busy || dirty || uncertain} /></label>
     <label>账户状态<Select aria-label="用油联动账户状态" value={status} onChange={setStatus} disabled={blocked || busy || dirty || uncertain} options={[{ value: 'active', label: '在用' }, { value: 'archived', label: '归档' }, { value: 'all', label: '全部' }]} /></label></div>
     {visibleRows.some(row => !row.enabled) && <p className="muted">待接续项目仅显示当月充值供核对，原特殊费用和导出仍取旧记录；核对旧用油总额后启用联动。</p>}
     {error && <p role="alert" className="notice">{error}<Button disabled={blocked || busy || !active} onClick={() => void saves.reread()}>重读核对</Button></p>}

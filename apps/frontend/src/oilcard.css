@@ -2,7 +2,7 @@
 .page-view:has(> .oilcard-page-bounded) { padding-block-end: 0; }
 .oilcard-page-bounded { --page-split-min: 180px; gap: 12px; }
 .oilcard-tabs, .oilcard-toolbar, .oilcard-toolbar > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.oilcard-workspace-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; border-bottom: .5px solid var(--bd); }
+.oilcard-workspace-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; padding: 0 calc(16px * var(--fscale)); border-bottom: 1px solid var(--bd2); }
 .oilcard-tabs { gap: 24px; }
 .oilcard-tab { appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--tx2); cursor: pointer; font: inherit; font-weight: 500; padding: 12px 0; min-height: var(--control-h); }
 .oilcard-tab:hover { color: var(--pri); }
@@ -12,20 +12,24 @@
 .oilcard-tab:focus-visible { outline: 2px solid var(--pri); outline-offset: 3px; }
 .oilcard-total-export { flex: none; padding-block: 4px; }
 .oilcard-total-export .notice { max-width: 32ch; margin: 8px 0 0; }
-.oilcard-toolbar { justify-content: space-between; }
+.oilcard-toolbar { justify-content: space-between; padding: calc(3px * var(--fscale)) calc(16px * var(--fscale)); min-height: 0; }
 .oilcard-toolbar h2 { font-size: calc(14px * var(--fscale, 1)); font-weight: 600; margin: 0; }
 .oilcard-toolbar + .grid-frame { margin-top: 12px; }
-.oilcard-archive-panes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; gap: 16px; }
-.oilcard-archive-section { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
-.oilcard-archive-section > .oilcard-toolbar { margin-bottom: 12px; }
+.oilcard-flow-sheet { padding-inline: calc(16px * var(--fscale)); padding-block-end: calc(12px * var(--fscale)); }
+.oilcard-flow-sheet > .oilcard-toolbar { padding-inline: 0; }
+.oilcard-archive-panes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.oilcard-ledger-pane, .oilcard-archive-section { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-width: 0; min-height: 0; }
+:is(.oilcard-ledger-pane, .oilcard-archive-section):nth-child(2) { border-inline-start: 1px solid var(--bd); }
+.oilcard-archive-section > .oilcard-toolbar { align-content: start; margin-bottom: 0; }
 .oilcard-row-actions, .oilcard-opening-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.oilcard-original-preview { width: min(990px, calc(100dvw - 48px)); padding: calc(20px * var(--fscale)) calc(24px * var(--fscale)); }
+.oilcard-history-active { flex: none; }
+.oilcard-original-preview { width: min(calc(990px * var(--fscale)), calc(100vw - 24px)); }
 .oilcard-preview-toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 12px; }
 .oilcard-preview-toolbar > span:first-child { margin-inline-end: auto; }
-.oilcard-preview-stage { flex: 1 1 auto; min-height: calc(240px * var(--fscale)); height: min(72dvh, 850px); overflow: auto; overscroll-behavior: contain; padding: 12px; background: var(--surface-soft, #eef2f1); }
+.oilcard-preview-stage { flex: 1 1 auto; min-height: calc(240px * var(--fscale)); height: min(72dvh, 850px); overflow: auto; overscroll-behavior: contain; padding: 12px; background: var(--sf3); }
 .oilcard-preview-page { width: min(100%, 840px); margin: 0 auto 12px; }
 .oilcard-preview-stage[data-zoom="true"] .oilcard-preview-page { width: max(1120px, 100%); }
-.oilcard-preview-page canvas { display: block; width: 100%; height: auto; background: white; }
+.oilcard-preview-page canvas { display: block; width: 100%; height: auto; background: var(--sf); }
 .oilcard-preview-page canvas[data-ready="false"] { aspect-ratio: 1.414; }
 .oilcard-preview-page canvas[hidden] { display: none; }
 .oilcard-openings { margin-block: 6px 8px; }
@@ -34,21 +38,30 @@
 .oilcard-toolbar label > .ant-select { min-width: calc(100px * var(--fscale, 1)); }
 .oilcard-cell { width: 100%; padding-block: 2px; }
 .oilcard-cell > .ant-input, .oilcard-cell > .ant-select { width: 100%; }
+.oilcard-page .ant-select.ant-select-disabled {
+  --ant-select-color: var(--tx2);
+  --ant-select-background-color: var(--sf2);
+  --ant-select-border-color: var(--bd3);
+  background: var(--sf2);
+  border-color: var(--bd3);
+  color: var(--tx2);
+}
+.oilcard-page .ant-select-disabled .ant-select-selector { background: var(--sf2); border-color: var(--bd3); }
+.oilcard-page .ant-select-disabled :is(.ant-select-selection-item, .ant-select-content, .ant-select-arrow, .ant-select-suffix) { color: var(--tx2); }
 .oilcard-cell-error { color: var(--dg-d); margin: 4px 0; white-space: normal; line-height: 1.5; }
 .oilcard-draft-error { color: var(--dg-d); display: flex; align-items: center; gap: 8px; margin: 0; }
 .oilcard-pending-hint { margin: 0; }
 .oilcard-selected { background: var(--pri-l); }
-.oilcard-assignment-history { flex: none; border-top: .5px solid var(--bd); padding-top: 16px; }
+.oilcard-assignment-history { flex: none; border-top: 1px solid var(--bd); }
 .oilcard-assignment-history h2 { margin: 0; font-size: inherit; font-weight: 600; }
 .oilcard-assignment-history > .oilcard-toolbar { margin-bottom: 8px; }
 .oilcard-primary { display: flex; align-items: center; gap: 8px; }
 .oilcard-primary-row { background: var(--sf2); }
 .oilcard-child-card { width: 100%; padding-inline-start: 16px; border-inline-start: 2px solid var(--bd); }
 .oilcard-ledger-sheet { display: flex; flex-direction: column; height: 100%; }
-.oilcard-ledger-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr); column-gap: 16px; flex: 1; min-height: 0; }
-.oilcard-ledger-pane { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-width: 0; min-height: 0; }
-.oilcard-ledger-chrome { padding-bottom: 8px; }
-.oilcard-ledger-chrome > .oilcard-toolbar { align-items: flex-start; }
+.oilcard-ledger-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr); flex: 1; min-height: 0; }
+.oilcard-ledger-chrome { padding: 0 calc(16px * var(--fscale)) calc(2px * var(--fscale)); }
+.oilcard-ledger-chrome > .oilcard-toolbar { align-items: flex-start; padding-inline: 0; }
 .oilcard-grid-slot { min-height: 0; }
 .oilcard-grid-slot :is(.first-read-content, .oilcard-read-reserve, .oilcard-grid-frame, .business-grid-view, .business-grid) { height: 100%; }
 .oilcard-ledger-pane h2 { margin: 0; font-size: inherit; font-weight: 600; }
@@ -56,15 +69,16 @@
 .oilcard-ledger-pane .oilcard-amount { text-align: right; font-variant-numeric: tabular-nums; }
 .oilcard-invoice-detail:not(:empty) { max-height: 22dvh; overflow: auto; margin-top: 8px; }
 .oilcard-invoice-detail > p { margin-block: 4px; }
-.oilcard-invoice-detail label { display: flex; align-items: center; gap: 8px; }
-.oilcard-invoice-detail label > .ant-select { width: auto; min-width: 200px; }
-.oilcard-invoice-dialog { max-width: min(calc(520px * var(--fscale)), calc(100vw - 24px)); }
-.oilcard-invoice-dialog-wide { max-width: min(calc(960px * var(--fscale)), calc(100vw - 24px)); }
+.oilcard-invoice-detail label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.oilcard-invoice-detail label > .ant-select { width: auto; min-width: min(100%, calc(200px * var(--fscale))); }
+.oilcard-invoice-dialog { width: min(calc(560px * var(--fscale)), calc(100vw - 24px)); }
+.oilcard-invoice-dialog-wide { width: min(calc(760px * var(--fscale)), calc(100vw - 24px)); }
+.oilcard-delete-dialog { width: min(calc(460px * var(--fscale)), calc(100vw - 24px)); }
 .oilcard-invoice-dialog label { display: flex; flex-direction: column; gap: 6px; margin-block: 12px; min-width: 0; }
 .oilcard-invoice-dialog .ant-select, .oilcard-invoice-dialog .ant-picker { width: 100%; }
 .oilcard-invoice-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .oilcard-invoice-parts { border: .5px solid var(--bd); padding: 12px; border-radius: var(--radius-inner); }
-.oilcard-invoice-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(100px, .7fr) auto; gap: 8px; align-items: end; }
+.oilcard-invoice-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr) auto; gap: 8px; align-items: end; }
 .oilcard-invoice-part > .ant-btn { margin-bottom: 12px; }
 .oilcard-invoice-part-single { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .oilcard-allocation-summary { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; font-variant-numeric: tabular-nums; }
@@ -90,9 +104,9 @@
 .oilcard-receive-detail h3 { margin-block: 12px 6px; }
 .oilcard-receive-detail h3 span { font-weight: 400; }
 .oilcard-receive-detail .oilcard-receive-actions { margin-block-start: 12px; }
-.oilcard-archive-relations { display: grid; gap: 8px; padding-block-end: 12px; }
-#oilcard-panel-archives:has(.oilcard-archive-relations) { display: flex; flex-direction: column; }
-#oilcard-panel-archives:has(.oilcard-archive-relations) .oilcard-archive-panes { flex: 1; min-height: 0; height: auto; }
+.oilcard-archive-relations { display: grid; gap: 8px; padding: calc(10px * var(--fscale)) calc(16px * var(--fscale)); }
+#oilcard-panel-archives { display: flex; flex-direction: column; }
+#oilcard-panel-archives .oilcard-archive-panes { flex: 1; height: auto; }
 @media (max-width: 700px) { .oilcard-invoice-facts { grid-template-columns: 1fr; } .oilcard-invoice-part { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .oilcard-date-text { display: flex; width: 100%; align-items: center; gap: 4px; }
 .oilcard-date-text > .ant-input { min-width: 0; flex: 1; }
@@ -100,19 +114,43 @@
 .oilcard-calendar .ant-picker-input > input { width: 0; min-width: 0; flex: 0 0 0; padding: 0; }
 .oilcard-calendar .ant-picker-suffix { margin: 0; color: var(--tx2); }
 .oilcard-calendar .ant-picker-suffix svg { width: 16px; height: 16px; }
-.oilcard-transfer-dialog { max-width: min(calc(860px * var(--fscale)), calc(100vw - 24px)); }
+.oilcard-transfer-dialog { width: min(calc(760px * var(--fscale)), calc(100vw - 24px)); }
 .oilcard-transfer-sides, .oilcard-transfer-common { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .oilcard-transfer-sides fieldset { border: .5px solid var(--bd); border-radius: var(--radius-inner); padding: 12px; min-width: 0; }
 .oilcard-transfer-dialog label { display: flex; flex-direction: column; gap: 6px; margin-block: 12px; }
 .oilcard-date-field { display: flex; flex-direction: column; gap: 6px; margin-block: 12px; min-width: 0; }
 .oilcard-date-field > label { margin: 0; }
 .oilcard-transfer-dialog .ant-select { width: 100%; }
-.business-modal :is(.oilcard-transfer-dialog, .oilcard-invoice-dialog, .oilcard-receive-dialog) { padding: calc(20px * var(--fscale)) calc(24px * var(--fscale)); font-size: calc(var(--font-ui-size) * 1px * var(--fscale)); overflow-wrap: anywhere; }
+.business-modal :is(.oilcard-transfer-dialog, .oilcard-invoice-dialog, .oilcard-receive-dialog, .oilcard-delete-dialog, .oilcard-original-preview) {
+  padding: calc(20px * var(--fscale)) calc(24px * var(--fscale));
+  font-size: calc(var(--font-ui-size) * 1px * var(--fscale));
+  overflow-wrap: anywhere;
+}
+.business-modal :is(.oilcard-transfer-dialog, .oilcard-invoice-dialog, .oilcard-receive-dialog, .oilcard-delete-dialog, .oilcard-original-preview) .dialog-close-heading {
+  padding-block-end: calc(8px * var(--fscale));
+  border-block-end: 1px solid var(--bd);
+}
 @media (max-width: 700px) { .oilcard-transfer-sides, .oilcard-transfer-common { grid-template-columns: 1fr; } }
 @media (max-width: 760px) { .oilcard-workspace-bar { flex-wrap: wrap; gap: 8px 16px; } .oilcard-tabs { gap: 16px; } .oilcard-total-export { margin-inline-start: auto; } }
-@media (max-width: 900px) {
-  .oilcard-page-bounded:has(#oilcard-panel-archives[aria-hidden="false"]) { --page-split-min: 300px; }
-  .oilcard-archive-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container (max-width: 780px) {
+  .oilcard-page .page-split-panels { --page-split-min: 520px; }
+  .oilcard-page .page-split-panels :is(.oilcard-ledger-panes, .oilcard-archive-panes) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(260px, 1fr);
+  }
+  :is(.oilcard-ledger-pane, .oilcard-archive-section) { grid-row: auto; grid-template-rows: auto minmax(0, 1fr); }
+  :is(.oilcard-ledger-pane, .oilcard-archive-section):nth-child(2) { border-inline-start: 0; border-block-start: 1px solid var(--bd); }
+}
+@media (max-width: 960px) {
+  .oilcard-page .page-split-panels { --page-split-min: 520px; }
+  .oilcard-page .page-split-panels :is(.oilcard-ledger-panes, .oilcard-archive-panes) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(260px, 1fr);
+  }
+  :is(.oilcard-ledger-pane, .oilcard-archive-section) { grid-row: auto; grid-template-rows: auto minmax(0, 1fr); }
+  :is(.oilcard-ledger-pane, .oilcard-archive-section):nth-child(2) { border-inline-start: 0; border-block-start: 1px solid var(--bd); }
 }
 /* 读数未完成时用占位占住表区：不出现"尚无…"结论，也不让页签工具栏随表格落位跳动。
    overflow 由 read-region.css 的 .read-reserve 统一负责，这里只补本页的内边距与外框。 */

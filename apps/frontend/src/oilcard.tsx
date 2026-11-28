@@ -49,6 +49,7 @@ interface Cells {
   change: (kind: ArchiveKind, row: OilCard | OilAccount, field: Field, value: string) => void;
   save: (kind: ArchiveKind, row: OilCard | OilAccount, field: Field) => void;
   showHistory: (row: OilAccount) => void;
+  historyAccount: number;
   structuralDisabled: boolean;
   remove: (kind: ArchiveKind, row: OilCard | OilAccount) => void;
   addSecondary: (row: OilCard) => void;
@@ -80,10 +81,15 @@ function ArchiveEditor({ kind, row: rendered, field }: { kind: ArchiveKind; row:
 const cardFields = (row: OilCard): CardFields => ({ card_no: row.card_no, kind: row.kind, parent_card_id: row.parent_card_id, status: row.status, remark: row.remark });
 const accountFields = (row: OilAccount): AccountFields => ({ name: row.name, project_id: row.project_id, card_id: row.card_id, status: row.status, remark: row.remark });
 
-function AccountActions({ row }: { row: OilAccount }) {
-  const state = useContext(ArchiveCells)!, current = state.accounts.find(item => item.id === row.id);
+function AccountActions({ data: row }: ICellRendererParams<OilAccount>) {
+  const state = useContext(ArchiveCells)!;
+  if (!row) return null;
+  const current = state.accounts.find(item => item.id === row.id);
+  const viewing = current?.id === state.historyAccount;
   return <div className="oilcard-row-actions">
-    {current && <Button size="small" disabled={state.busy} aria-label={`查看${current.name}的用卡记录`} onClick={() => state.showHistory(current)}>用卡记录</Button>}
+    {current && <Button size="small" disabled={state.busy} aria-label={`查看${current.name}的用卡记录`}
+      aria-pressed={viewing} onClick={() => state.showHistory(current)}>用卡记录</Button>}
+    {viewing && <span className="status-tag status-info oilcard-history-active">查看中</span>}
     <Button size="small" danger disabled={row.id ? state.structuralDisabled : state.disabled || state.busy}
       onMouseDown={event => { if (!row.id) event.preventDefault(); }} onClick={() => state.remove('account', row)}>删除</Button>
   </div>;
@@ -287,10 +293,10 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
     { field: 'card_id', headerName: '关联卡片', ...contentWidth(190, 260, scale, 1), cellRenderer: ({ data: row }: ICellRendererParams<OilAccount>) => row && <ArchiveEditor kind="account" row={row} field="card_id" /> },
     { field: 'status', headerName: '状态', ...contentWidth(90, 120, scale), cellRenderer: ({ data: row }: ICellRendererParams<OilAccount>) => row && <ArchiveEditor kind="account" row={row} field="status" /> },
     { field: 'remark', headerName: '备注', ...contentWidth(130, 280, scale, 1), cellRenderer: ({ data: row }: ICellRendererParams<OilAccount>) => row && <ArchiveEditor kind="account" row={row} field="remark" /> },
-    { colId: 'actions', headerName: '操作', pinned: 'right', ...contentWidth(150, 180, scale), cellRenderer: ({ data: row }: ICellRendererParams<OilAccount>) => row && <AccountActions row={row} /> },
+    { colId: 'actions', headerName: '操作', pinned: 'right', ...contentWidth(180, 210, scale), cellRenderer: AccountActions },
   ], [scale]);
   const state: Cells = { drafts, disabled, busy, projects: projects.data ?? [], cards, accounts: data?.accounts ?? [], pending, change, save, showHistory: row => setHistoryAccount(row.id),
-    structuralDisabled, remove, addSecondary: row => void addCard(row), collapsed, visibleParents,
+    structuralDisabled, remove, addSecondary: row => void addCard(row), collapsed, visibleParents, historyAccount,
     toggleGroup: id => setCollapsed(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next; }) };
   const readState = readPhase(query);
   const projectsWait = projects.isPending && !projects.data;
@@ -319,10 +325,10 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
       <WorkspacePanel id="oilcard-panel-ledger" labelledBy="oilcard-tab-ledger" active={tab === 'ledger'}>{visited.has('ledger') && data && !projectsWait && <PageActivity.Provider value={active && tab === 'ledger'}><OilLedgerSheet me={me} archives={data} projects={projects.data ?? []} active={active && tab === 'ledger'} blocked={blocked} scale={scale} archiveLocked={busy || uncertain || linkageLocked || query.isError || projects.isError} onWriteLock={setLedgerLocked} onUncertain={setLedgerUncertain} /></PageActivity.Provider>}</WorkspacePanel>
       <WorkspacePanel id="oilcard-panel-linkage" labelledBy="oilcard-tab-linkage" active={tab === 'linkage'}>{visited.has('linkage') && data && !projectsWait && <PageActivity.Provider value={active && tab === 'linkage'}><OilLinkageSheet me={me} projects={projects.data ?? []} accounts={data.accounts} active={active && tab === 'linkage'} blocked={blocked} scale={scale} otherLocked={busy || uncertain || ledgerLocked || query.isError || projects.isError} onWriteLock={setLinkageLocked} onUncertain={setLinkageUncertain} /></PageActivity.Provider>}</WorkspacePanel>
       <WorkspacePanel id="oilcard-panel-archives" labelledBy="oilcard-tab-archives" active={tab === 'archives'}>{visited.has('archives') && <PageActivity.Provider value={active && tab === 'archives'}>
-        {data && <div className="oilcard-archive-relations">
+        <div className="oilcard-archive-relations">
           <div data-page-chrome className="oilcard-receive-actions">
-            <label>按主卡核对<Select aria-label="按主卡核对" allowClear showSearch={{ optionFilterProp: 'label' }} placeholder="输入卡号或尾号"
-              value={focusPrimaryId} options={cards.filter(card => card.kind === 'primary').map(card => ({ value: card.id, label: cardLabel(card) }))}
+            <label>按主卡核对<Select aria-label="按主卡核对" disabled={!data} allowClear showSearch={{ optionFilterProp: 'label' }} placeholder="输入卡号或尾号"
+              value={focusPrimaryId} options={data ? cards.filter(card => card.kind === 'primary').map(card => ({ value: card.id, label: cardLabel(card) })) : []}
               onChange={id => {
                 setFocusPrimaryId(id ?? null);
                 if (id) {
@@ -332,14 +338,14 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
               }} /></label>
             {focusPrimary && <span>主卡 {focusPrimary.status === 'active' ? '在用' : '已归档'}</span>}
           </div>
-          {focusPrimary && <OilCardRelationsTable archives={data} projects={projects.data ?? []} cards={focusCards} />}
-        </div>}
-        <div className="oilcard-archive-panes wb-split-grid"><section className="wb-surface oilcard-archive-section" aria-label="用卡账户"><div data-page-chrome className="oilcard-toolbar"><h2>用卡账户</h2><div><label>状态<Select aria-label="账户状态筛选" value={status} onChange={setStatus} options={[{ value: 'all', label: '全部' }, { value: 'active', label: '在用' }, { value: 'archived', label: '归档' }]} /></label><Button type="primary" disabled={structuralDisabled} onClick={addAccount}>新增账户</Button></div></div>
+          {data && focusPrimary && <OilCardRelationsTable archives={data} projects={projects.data ?? []} cards={focusCards} />}
+        </div>
+        <div className="oilcard-archive-panes wb-split-grid"><section className="oilcard-archive-section" aria-label="用卡账户"><div data-page-chrome className="oilcard-toolbar"><h2>用卡账户</h2><div><label>状态<Select aria-label="账户状态筛选" value={status} onChange={setStatus} options={[{ value: 'all', label: '全部' }, { value: 'active', label: '在用' }, { value: 'archived', label: '归档' }]} /></label><Button type="primary" disabled={structuralDisabled} onClick={addAccount}>新增账户</Button></div></div>
         <FirstReadRegion className="oilcard-grid-slot" phase={dependencyPhase} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={dependencyPhase === 'error'} /></div>}>
         {!accounts.length ? <p className="state">尚无符合条件的用卡账户。</p> : <BusinessGrid table="oilcard-accounts" label="用卡账户档案" rows={accounts} columns={accountColumns} rowId={row => row.id ? String(row.id) : `draft-${row.request_id}`} scale={scale} domLayout="normal" grid={{ ...accountDrag.grid,
           rowClassRules: { 'oilcard-selected': p => Boolean(p.data?.id && p.data.id === historyAccount), 'grid-row-dragging': p => p.node.id === accountDrag.rowId },
         }} />}</FirstReadRegion></section>
-        <section className="wb-surface oilcard-archive-section" aria-label="实体油卡"><div data-page-chrome className="oilcard-toolbar"><h2>实体油卡</h2><div><label>状态<Select aria-label="油卡状态筛选" value={cardStatus} onChange={setCardStatus} options={[{ value: 'all', label: '全部' }, { value: 'active', label: '在用' }, { value: 'archived', label: '归档' }]} /></label><Button type="primary" disabled={structuralDisabled} onClick={() => void addCard()}>新增主卡</Button></div></div>
+        <section className="oilcard-archive-section" aria-label="实体油卡"><div data-page-chrome className="oilcard-toolbar"><h2>实体油卡</h2><div><label>状态<Select aria-label="油卡状态筛选" value={cardStatus} onChange={setCardStatus} options={[{ value: 'all', label: '全部' }, { value: 'active', label: '在用' }, { value: 'archived', label: '归档' }]} /></label><Button type="primary" disabled={structuralDisabled} onClick={() => void addCard()}>新增主卡</Button></div></div>
         <FirstReadRegion className="oilcard-grid-slot" phase={dependencyPhase} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={dependencyPhase === 'error'} /></div>}>
         {!visibleCards.length ? <p className="state">尚无符合条件的实体油卡。</p> : <BusinessGrid table="oilcard-cards" label="实体油卡档案" rows={visibleCards} columns={cardColumns} rowId={row => String(row.id)} scale={scale} domLayout="normal" grid={{ ...cardDrag.grid,
           rowClassRules: { 'oilcard-primary-row': p => p.data?.kind === 'primary', 'grid-row-dragging': p => p.node.id === cardDrag.rowId },
@@ -353,7 +359,7 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
       <p>{'name' in deletion.row ? deletion.row.name : cardLabel(deletion.row)}</p>
       <p>仅可删除未被业务使用的档案。主卡须先处理所属副卡。</p>
     </OilDeleteDialog>}</DialogPresence>
-    {historyAccount > 0 && tab === 'archives' && <section className="wb-surface oilcard-assignment-history" aria-label="用卡账户关联历史"><div className="oilcard-toolbar"><h2>{data?.accounts.find(a => a.id === historyAccount)?.name}的用卡记录</h2><Button onClick={() => setHistoryAccount(0)}>收起用卡记录</Button></div>
+    {historyAccount > 0 && tab === 'archives' && <section className="oilcard-assignment-history" aria-label="用卡账户关联历史"><div className="oilcard-toolbar"><h2>{data?.accounts.find(a => a.id === historyAccount)?.name}的用卡记录</h2><Button onClick={() => setHistoryAccount(0)}>收起用卡记录</Button></div>
       {assignments.isPending ? <p role="status">正在读取关联历史…</p> : assignments.isError ? <p role="alert" className="notice">{assignments.error.message}<Button disabled={blocked} onClick={() => void assignments.refetch()}>重读关联历史</Button></p> : <BoundedGrid maxHeight="24dvh" minRows={2} table="oilcard-assignments" label="账户关联历史" rows={assignments.data ?? []} rowId={row => String(row.id)} scale={scale} columns={[
         { field: 'changed_at', headerName: '关联时间' },
         { colId: 'change', headerName: '操作', valueGetter: layoutCallback(p => p.data?.change_kind === 'replacement' ? '换卡' : '关联维护') },
