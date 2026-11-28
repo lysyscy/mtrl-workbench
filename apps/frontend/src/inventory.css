@@ -1,6 +1,6 @@
 .inventory-page{min-width:0;overflow:visible;font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .inventory-toolbar,.inventory-toolbar-field{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
-.inventory-toolbar{flex-wrap:wrap;padding:calc(6px * var(--fscale)) calc(16px * var(--fscale));border-bottom:1px solid var(--bd2)}
+.inventory-toolbar{flex-wrap:wrap;padding:calc(4px * var(--fscale)) calc(16px * var(--fscale));border-bottom:1px solid var(--bd2)}
 .inventory-toolbar-field{max-width:100%;white-space:nowrap}
 .inventory-toolbar .business-period-trigger{width:auto;gap:calc(8px * var(--fscale))}
 .inventory-toolbar .business-project-picker{min-width:min(calc(180px * var(--fscale)),100%);max-width:min(calc(360px * var(--fscale)),100%)}
@@ -14,6 +14,7 @@
 .inventory-grid .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
 .inventory-grid{width:100%;scrollbar-color:var(--bd3) var(--sf2)}
 .business-modal .inventory-dialog{width:min(calc(620px * var(--fscale)),calc(100vw - 24px));font-size:calc(var(--font-ui-size) * 1px * var(--fscale));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale))}
+.business-modal .inventory-dialog .dialog-frame .dialog-body{padding:4px;scroll-padding:4px}
 .inventory-dialog h2{font-size:calc(18px * var(--fscale));line-height:1.4;margin:0;font-weight:600}
 .inventory-dialog .dialog-close-button{width:2rem;height:2rem;min-height:0;padding:.35rem}
 .inventory-dialog p{line-height:1.55;overflow-wrap:anywhere}
@@ -23,6 +24,8 @@
 .inventory-fields{flex-wrap:wrap;margin-block:calc(16px * var(--fscale))}
 .inventory-fields label{display:flex;flex:1;min-width:min(12em,100%);flex-direction:column;align-items:stretch;gap:calc(6px * var(--fscale))}
 .inventory-fields .ant-input{height:calc(32px * var(--fscale));border-radius:var(--radius-input);font-variant-numeric:tabular-nums}
+.inventory-fields :is(.ant-input,.ant-select),.inventory-remark .ant-input{border-color:var(--bd3)}
+.inventory-fields :is(.ant-input:focus,.ant-select-focused),.inventory-remark .ant-input:focus{border-color:var(--pri)}
 .inventory-fields output{display:block;padding:calc(7px * var(--fscale)) 0;font-variant-numeric:tabular-nums}
 .inventory-remark{align-items:stretch;flex-direction:column}
 .inventory-trail{background:var(--sf2);padding:calc(12px * var(--fscale));border-radius:var(--radius-input);overflow-wrap:anywhere}
@@ -34,7 +37,13 @@
 
 .inventory-grid .ag-root-wrapper{border:0;border-radius:0 0 var(--radius-card) var(--radius-card)}
 .inventory-grid .ag-cell{line-height:1.55;padding:calc(6px * var(--fscale));overflow-wrap:anywhere}
-.inventory-grid .ag-header-cell,.inventory-grid .ag-header-group-cell{font-size:calc(12px * var(--fscale));font-weight:500;padding-inline:calc(6px * var(--fscale))}
+.workspace .inventory-page .inventory-grid .ag-cell{padding-inline:calc(2px * var(--fscale))}
+.inventory-grid .ag-cell[col-id=actions]{display:flex;align-items:center;padding-block:0}
+.workspace .inventory-grid .ag-cell .ant-btn:focus-visible{outline-offset:1px}
+.inventory-grid .ag-header-cell,.inventory-grid .ag-header-group-cell{font-size:calc(12px * var(--fscale));font-weight:500;padding-inline:calc(3px * var(--fscale))}
+.inventory-grid .ag-header-cell :is(.ag-header-cell-filter-button,.ag-sort-indicator-icon){padding-inline:calc(1px * var(--fscale))}
+.inventory-grid .ag-header-cell :is(.ag-header-cell-filter-button,.ag-sort-indicator-icon) .ag-icon{font-size:calc(14px * var(--fscale))}
+.inventory-grid .ag-header-cell .ag-header-cell-text{white-space:nowrap}
 .inventory-grid .ag-cell.money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .inventory-grid .ag-row-pinned{font-weight:600;background:var(--sf2)}
 .inventory-grid .ag-row-pinned .ag-cell{border-top:1px solid var(--bd3)}

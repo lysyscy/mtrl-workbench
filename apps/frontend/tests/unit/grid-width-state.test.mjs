@@ -16,6 +16,23 @@ test('measured widths protect amounts and send constrained space to columns with
   assert.deepEqual(layout(columns, 220), { amount: 113, title: 68, project: 64, remark: 40 });
 });
 
+test('expandable amounts fill surplus only without unpinned demand and keep their measured widths in tight grids', () => {
+  const name = text('name', 140, 160, true);
+  const columns = [
+    name,
+    { ...width('prior', 90), expand: true },
+    { ...width('current', 110), expand: true },
+    { ...width('pinned', 50), expand: true, pinned: true },
+    width('status', 40),
+  ];
+  assert.deepEqual(layout(columns, 550), { name: 160, prior: 140, current: 160, pinned: 50, status: 40 });
+  assert.deepEqual(layout([...columns, text('note', 60, 60)], 550),
+    { name: 160, prior: 90, current: 110, pinned: 50, status: 40, note: 100 });
+  for (const available of [430, 400]) {
+    assert.deepEqual(layout(columns, available), { name: 140, prior: 90, current: 110, pinned: 50, status: 40 });
+  }
+});
+
 test('manual widths use the viewport budget unchanged until reset restores measured demand', () => {
   const material = text('material', 68, 240, true);
   const supplier = text('supplier', 64, 160);

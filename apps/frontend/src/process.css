@@ -1,8 +1,9 @@
 .process-page{--page-grid-min:calc(220px * var(--fscale));width:100%;max-width:100%;margin-inline:auto;min-width:0;overflow:visible;font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
-.process-toolbar,.process-filters,.process-tabs,.process-export-tools{display:flex;align-items:center;gap:calc(8px * var(--fscale));flex-wrap:wrap}
-.process-toolbar{justify-content:space-between;gap:calc(12px * var(--fscale));padding:calc(16px * var(--fscale));border-bottom:1px solid var(--bd2)}
-.process-toolbar h2{margin:0;font-size:calc(15px * var(--fscale));line-height:1.4;font-weight:600}
-.process-filters .business-project-picker{min-width:calc(180px * var(--fscale));max-width:min(calc(360px * var(--fscale)),100%)}
+.process-export-tools{display:flex;align-items:center;gap:calc(8px * var(--fscale));flex-wrap:wrap}
+.process-toolbar{border-bottom:1px solid var(--bd2)}
+.process-filters>span{white-space:nowrap}
+.process-filters .business-project-picker{display:inline-flex;align-items:center;min-width:min(calc(180px * var(--fscale)),100%);max-width:min(calc(360px * var(--fscale)),100%)}
+.process-filters .ant-select{height:var(--control-h);min-height:var(--control-h)}
 .process-page .ant-btn,.process-source-dialog .ant-btn,.process-export-dialog .ant-btn{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
 .process-grid .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
 .process-history{display:flex;align-items:center;gap:calc(8px * var(--fscale));flex-wrap:wrap;margin-inline-start:auto}
@@ -11,35 +12,37 @@
    taller than the filter row's other controls, so the row grew when the tools appeared and pushed
    everything below it. Pin it to the shared control height instead. */
 .process-history .ant-input{width:calc(150px * var(--fscale));height:var(--control-h);min-height:var(--control-h)}
-.process-filters{padding:calc(16px * var(--fscale));gap:calc(8px * var(--fscale));font-size:calc(12px * var(--fscale));color:var(--tx2)}
-.process-tabs{justify-content:space-between;padding:0 calc(16px * var(--fscale)) calc(12px * var(--fscale));color:var(--tx2);font-size:calc(12px * var(--fscale))}
+.process-filters{font-size:calc(12px * var(--fscale));color:var(--tx2)}
+.process-tabs{justify-content:space-between;color:var(--tx2);font-size:calc(12px * var(--fscale))}
 .process-diff-count{display:inline-block;margin-inline-start:calc(6px * var(--fscale));padding:0 calc(6px * var(--fscale));border-radius:var(--radius-pill);background:var(--sf2);font-variant-numeric:tabular-nums}
-.process-grid .row-button{display:inline-flex;align-items:center;justify-content:center;min-height:calc(28px * var(--fscale));padding:calc(3px * var(--fscale)) calc(10px * var(--fscale));border:1px solid var(--pri-bd);border-radius:var(--radius-pill);background:var(--sf);color:var(--pri-d);text-decoration:none;line-height:1.5;white-space:nowrap}
+.process-grid .row-button{display:inline-flex;align-items:center;justify-content:center;min-height:var(--control-sm);padding:calc(3px * var(--fscale)) calc(10px * var(--fscale));border:1px solid var(--bd3);border-radius:var(--radius-input);background:var(--sf);color:var(--pri-d);text-decoration:none;line-height:1.5;white-space:nowrap}
 .process-grid .row-button:hover{background:var(--pri-l)}
-.process-grid .row-button:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+.process-grid .row-button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
 .process-grid{width:100%;min-width:0;scrollbar-color:var(--bd3) var(--sf2)}
-.process-grid .process-segment{border-inline-start:1px solid var(--bd3)}
 .process-cell{display:flex;flex-direction:column;gap:calc(2px * var(--fscale));width:100%;padding-block:0;line-height:1.5}
-.process-cell .ant-input{width:100%;min-width:0;height:calc(32px * var(--fscale));text-align:right;font:inherit;font-variant-numeric:tabular-nums;border-radius:var(--radius-input);background:var(--sf2);padding-inline:calc(6px * var(--fscale))}
-.process-cell .ant-input:hover,.process-cell .ant-input:focus{background:var(--sf)}
-.process-cell small{font-size:calc(12px * var(--fscale));line-height:1.3;color:var(--tx2)}
+.process-cell .ant-input{width:100%;min-width:0;height:calc(32px * var(--fscale));text-align:right;font:inherit;font-variant-numeric:tabular-nums;border-radius:var(--radius-input);border-color:var(--bd3);background:var(--sf2);padding-inline:calc(6px * var(--fscale))}
+.process-cell .ant-input:hover,.process-cell .ant-input:focus{background:var(--sf);border-color:var(--pri)}
+.process-cell small{align-self:flex-start;padding-inline:calc(4px * var(--fscale));border:1px solid var(--bd);border-radius:var(--radius-input);background:var(--sf2);color:var(--tx2);font-size:calc(12px * var(--fscale));line-height:1.25}
 .process-cell .ant-btn{align-self:flex-end}
 .process-matrix .process-adjusted{background:var(--pri-l)}
+.process-matrix .process-adjusted::before{content:"";position:absolute;inset-block-start:2px;inset-inline-start:2px;width:6px;height:6px;background:var(--pri);clip-path:polygon(0 0,100% 0,0 100%);pointer-events:none}
 .process-matrix-scroll{display:flex;flex-direction:column;max-width:100%;overflow:hidden;scrollbar-color:var(--bd3) var(--sf2);border-radius:0 0 var(--radius-card) var(--radius-card)}
 .process-matrix-scroll:focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
 .process-matrix{width:100%;min-width:0;font-size:inherit;border-collapse:separate;border-spacing:0}
-.process-matrix .process-segment{border-inline-start:.5px solid var(--bd)}
+.process-matrix .process-segment,.process-matrix .ag-cell.process-segment{border-inline-start:1px solid var(--bd3)}
 .process-matrix .process-cell .ant-input{field-sizing:content;width:auto;min-width:0;max-width:100%;height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-block:0;font-size:inherit}
 .process-matrix .process-empty{text-align:center;color:var(--tx2);padding-block:calc(24px * var(--fscale))}
 .business-modal .process-source-dialog,.business-modal .process-export-dialog{width:min(calc(560px * var(--fscale)),calc(100vw - 24px));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale));font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .process-source-dialog h2,.process-export-dialog h2{font-size:calc(18px * var(--fscale));line-height:1.4;font-weight:600;margin:0}
 .process-source-dialog .dialog-close-button,.process-export-dialog .dialog-close-button{width:2rem;height:2rem;min-height:0;padding:.35rem}
 .process-source-dialog p,.process-export-dialog p{line-height:1.55;overflow-wrap:anywhere}
-.process-export-projects{display:flex;flex-direction:column;flex:0 1 auto;min-height:min(100%,calc(140px * var(--fscale)));gap:calc(10px * var(--fscale));overflow:auto;overscroll-behavior:contain;margin-block:calc(12px * var(--fscale));padding:calc(8px * var(--fscale));background:var(--sf2);border-radius:var(--radius-input);scrollbar-color:var(--bd3) var(--sf2)}
+.process-export-dialog .dialog-body{display:flex;flex-direction:column;min-height:0;padding:4px}
+.process-export-projects{display:flex;flex-direction:column;flex:0 1 auto;max-height:52dvh;scroll-padding:4px;gap:calc(10px * var(--fscale));overflow:auto;overscroll-behavior:contain;margin-block:calc(12px * var(--fscale));padding:calc(8px * var(--fscale));background:var(--sf2);border-radius:var(--radius-input);scrollbar-color:var(--bd3) var(--sf2)}
 @media(max-width:800px){.process-tabs .ant-segmented{max-width:100%;overflow-x:auto}.business-modal .process-source-dialog,.business-modal .process-export-dialog{padding:calc(16px * var(--fscale))}}
 
 .process-grid .ag-root-wrapper{border:0;border-radius:0 0 var(--radius-card) var(--radius-card)}
 .process-grid .ag-cell{line-height:1.55;padding:calc(6px * var(--fscale));overflow-wrap:anywhere}
+.process-grid .ag-cell[col-id=locate]{display:flex;align-items:center;padding-block:0}
 .process-grid .ag-header-cell,.process-grid .ag-header-group-cell{font-size:calc(12px * var(--fscale));font-weight:500;padding-inline:calc(6px * var(--fscale))}
 .process-grid .ag-cell.money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .process-grid .ag-row-pinned{font-weight:600;background:var(--sf2)}
@@ -49,7 +52,6 @@
 .process-matrix-scroll>.business-grid-view{flex:1;min-height:0;display:flex;flex-direction:column}
 .process-matrix-scroll .business-grid{flex:1;min-height:0}
 .process-matrix .process-cell .ant-input{width:100%;field-sizing:fixed}
-.process-matrix .ag-cell.process-segment{border-inline-start:.5px solid var(--bd)}
 .process-cell-error{display:flex;flex-direction:column;gap:calc(3px * var(--fscale));font-size:calc(12px * var(--fscale));line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--dg-d)}
 .process-cell-error>div{display:flex;gap:calc(4px * var(--fscale));flex-wrap:wrap}
 .process-matrix .process-cell-error .ant-btn{height:auto;min-height:calc(24px * var(--fscale));padding-inline:calc(4px * var(--fscale));font-size:inherit}

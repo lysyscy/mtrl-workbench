@@ -9,7 +9,8 @@ import type { ColDef, ColGroupDef, ICellRendererParams, IHeaderParams } from 'ag
 import { Link } from 'react-router';
 import { readProjects, requestJson } from './api';
 import type { Identity, Project } from './api';
-import { contentWidth, fixedWidth, numberColumnWidth, gridTheme } from './grid';
+import { fixedWidth, numberColumnWidth, gridTheme } from './grid';
+import { contentColumn } from './grid-content-widths';
 import { BusinessGrid } from './business-grid';
 import { ProjectPicker } from './ledger-controls';
 import { useCellSaveQueue } from './use-cell-save';
@@ -24,6 +25,23 @@ import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhas
 type DifferenceSummary = Pick<Difference, 'id' | 'doc_no' | 'before' | 'after' | 'delta'>;
 type DifferenceGridRow = Difference | DifferenceSummary;
 const differenceRowId = (row: DifferenceGridRow) => String(row.id);
+const differenceColumns: ColDef<DifferenceGridRow>[] = [
+  {field:'doc_no',headerName:'单据编号',pinned:'left',wrapText:true,autoHeight:true,...contentColumn('bounded')},
+  {field:'seq',headerName:'序号',...contentColumn('bounded')},
+  {field:'material',headerName:'物料',wrapText:true,autoHeight:true,...contentColumn('demand')},
+  {field:'warehouse',headerName:'仓库',wrapText:true,autoHeight:true,...contentColumn('demand')},
+  ...([['before','原值（i8）'],['after','调整后'],['delta','差额']] as const).map(([field,headerName]):ColDef<DifferenceGridRow> => ({
+    field,headerName,cellClass:'money',valueFormatter:p=>show(p.value),
+    ...contentColumn<DifferenceGridRow>('bounded',(row,measure,pinned)=>measure.text(show(row[field]),{tabular:true,weight:pinned?600:400})),
+  })),
+  {field:'changes',headerName:'调整内容',wrapText:true,autoHeight:true,...contentColumn('demand')},
+  {field:'remark',headerName:'备注',wrapText:true,autoHeight:true,...contentColumn('demand')},
+  {field:'operator',headerName:'操作人',...contentColumn('bounded')},
+  {field:'at',headerName:'时间',...contentColumn('bounded')},
+  {colId:'locate',headerName:'操作',pinned:'right',
+    ...contentColumn('bounded',undefined,measure=>measure.text('定位原行')+measure.px(20)+2),
+    cellRenderer:(p:ICellRendererParams<DifferenceGridRow>)=>p.data&&!p.node.rowPinned&&<Link className="row-button" to={`/inventory?row=${p.data.id}`}>定位原行</Link>},
+];
 
 interface Draft { warehouse:string; ym:string; column:string; value:string; expected:string|null; revision:number; error:string }
 const acknowledgeDraft=(current:Draft,submitted:Draft)=>current.revision===submitted.revision?undefined:{...current,expected:submitted.value.trim()?submitted.value:null};
@@ -69,8 +87,11 @@ const AmountInput = memo(function AmountInput({cellKey,ym,column,label,amount,dr
 function MechanicalCell({data,column}:{data:ProcessRow;column:string}) {
   return <ProcessAmountCell data={data} column={column} label={mechLabels[mechKeys.indexOf(column)]!} mechanical/>;
 }
-function MaterialCell({data,column,label}:{data:ProcessRow;column:string;label:string}) {
-  if(data.materialEditable!=='yes') return <>{show(data[column])}</>;
+function MaterialCell({data,column,label,adjusted}:{data:ProcessRow;column:string;label:string;adjusted:boolean}) {
+  if(data.materialEditable!=='yes') {
+    const amount=show(data[column]);
+    return adjusted ? <span role="group" title="与原表不同" aria-label="与原表不同">{amount}</span> : amount;
+  }
   return <ProcessAmountCell data={data} column={column} label={label}/>;
 }
 export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolean;active:boolean}) {
@@ -174,10 +195,6 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     const added=(extraMonths[warehouse]??[]).filter(ym=>!rows.some(row=>row.ym===ym)).map(ym=>({...Object.fromEntries(dataKeys.map(key=>[key,null])),ym,materialEditable:'yes'}) as ProcessRow);
     return [...rows,...added].sort((a,b)=>a.ym.localeCompare(b.ym));
   },[matrix,kind,extraMonths,warehouse]);
-  const diffs=useMemo<ColDef<DifferenceGridRow>[]>(()=>[
-    ...(['doc_no','seq','material','warehouse','before','after','delta','changes','remark','operator','at'] as const).map((field,i):ColDef<DifferenceGridRow>=>({field,headerName:['单据编号','序号','物料','仓库','原值（i8）','调整后','差额','调整内容','备注','操作人','时间'][i]!,...(field==='doc_no'?{pinned:'left' as const}:{}),...contentWidth(field==='seq'?52:['before','after','delta'].includes(field)?130:field==='operator'?96:['material','warehouse','at'].includes(field)?128:140,field==='seq'?80:260,scale,field==='remark'?1:0),wrapText:true,autoHeight:true,...(['before','after','delta'].includes(field)?{cellClass:'money',valueFormatter:(p:{value:unknown})=>show(p.value)}:{})})),
-    {colId:'locate',headerName:'操作',pinned:'right',...contentWidth(100,130,scale),cellRenderer:(p:ICellRendererParams<DifferenceGridRow>)=>p.data&&!p.node.rowPinned&&<Link className="row-button" to={`/inventory?row=${p.data.id}`}>定位原行</Link>},
-  ],[scale]);
   const dirty=Object.keys(drafts).length>0,reason=uncertain?'先重读核对保存结果':busy?'正在保存':dirty?'先处理未保存输入':query.isError||projects.isError?'先重读资料':query.isFetching?'正在重读':'';
   const currentDrafts=Object.entries(drafts).filter(([,d])=>d.warehouse===warehouse);
   const errors=JSON.stringify(currentDrafts.filter(([,draft])=>draft.error).map(([key,draft])=>[key,draft.error]));
@@ -193,9 +210,11 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const pageLayout = tab === 2 ? 'flow' : 'fill';
   const readBodyClass = pageLayout === 'fill' ? 'process-read-body page-fill-stage read-reserve' : 'process-read-body';
   return <section className={`wb-surface process-page page-shell page-shell--${pageLayout}`} data-page-layout={pageLayout} aria-label="过程资料">
-    <div data-page-chrome className="process-toolbar"><h2>过程资料</h2><ProcessExport projects={candidates} current={warehouse} tab={tab} paused={paused} reason={reason} /></div>
-    <div data-page-chrome className="process-filters"><span>项目</span><ProjectPicker label="过程资料项目" projects={candidates} selected={candidates.filter(p=>p.warehouse_name===warehouse).map(p=>p.id)} pick={ids=>{const p=candidates.find(p=>p.id===ids[0]);if(p?.warehouse_name){setWarehouse(p.warehouse_name);saves.clearFeedback();}}} disabled={paused||projects.isPending||projects.isError||query.isPending} />{tab!==2&&matrix&&<div className="process-history"><label>增加历史月份 <Input type="month" aria-label="增加历史月份" max="2025-11" value={newMonth} onChange={e=>setNewMonth(e.target.value)} /></label><Button disabled={disabled||!/^\d{4}-(0[1-9]|1[0-2])$/.test(newMonth)||newMonth>'2025-11'||displayRows.some(row=>row.ym===newMonth)} onClick={()=>{setExtraMonths(current=>({...current,[warehouse]:[...(current[warehouse]??[]),newMonth]}));setNewMonth('');}}>增加月份</Button><span>填写金额后保存月份</span></div>}</div>
-    <div data-page-chrome className="process-tabs"><Segmented aria-label="过程资料表" value={tab} options={tabLabels.map((label,value)=>({label:value===2?<span>{label}{matrix&&<span className="process-diff-count">{matrix.diffs.length}</span>}</span>:label,value}))} onChange={value=>setTab(Number(value))} disabled={paused} />{Object.values(drafts).some(draft=>draft.error)&&<span>有未保存的修改，请查看对应金额格。</span>}</div>
+    <div data-page-chrome className="wb-toolbar process-toolbar process-filters"><span>项目</span><ProjectPicker label="过程资料项目" projects={candidates} selected={candidates.filter(p=>p.warehouse_name===warehouse).map(p=>p.id)} pick={ids=>{const p=candidates.find(p=>p.id===ids[0]);if(p?.warehouse_name){setWarehouse(p.warehouse_name);saves.clearFeedback();}}} disabled={paused||projects.isPending||projects.isError||query.isPending} />
+      <ProcessExport projects={candidates} current={warehouse} tab={tab} paused={paused} reason={reason} />
+      {tab!==2&&matrix&&<div className="process-history"><label>增加历史月份 <Input type="month" aria-label="增加历史月份" max="2025-11" value={newMonth} onChange={e=>setNewMonth(e.target.value)} /></label><Button disabled={disabled||!/^\d{4}-(0[1-9]|1[0-2])$/.test(newMonth)||newMonth>'2025-11'||displayRows.some(row=>row.ym===newMonth)} onClick={()=>{setExtraMonths(current=>({...current,[warehouse]:[...(current[warehouse]??[]),newMonth]}));setNewMonth('');}}>增加月份</Button><span>填写金额后保存月份</span></div>}
+    </div>
+    <div data-page-chrome className="wb-toolbar process-tabs"><Segmented aria-label="过程资料表" value={tab} options={tabLabels.map((label,value)=>({label:value===2?<span>{label}{matrix&&<span className="process-diff-count">{matrix.diffs.length}</span>}</span>:label,value}))} onChange={value=>setTab(Number(value))} disabled={paused} />{Object.values(drafts).some(draft=>draft.error)&&<span>有未保存的修改，请查看对应金额格。</span>}</div>
     <ReadStatusLane phase={readState} announce="正在读取过程资料…" className="process-read-status">
       {(readState==='error'||readState==='stale')&&<ReadFailure read={query}/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}
@@ -204,7 +223,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     {uncertain&&<div className="notice process-uncertain" role="alert">{attempt.current&&<p>{name(attempt.current.warehouse)}，{attempt.current.ym} {matrixColumns.find(column=>column.field===attempt.current!.column)?.label}，本次输入：{attempt.current.value.trim()?displayAmount(attempt.current.value):'留空'}。</p>}<p>{query.isFetching?'正在重新核对…':verified?'已重读，请对照当前金额和本次输入核对结果。':'保存结果待核实，核对前暂停后续保存。'}</p><Button disabled={paused||!me||busy||!verified||query.isFetching||query.isError||projects.isError} onClick={confirmResult}>已核对，保留输入继续</Button></div>}
     <FirstReadRegion className={pageLayout === 'fill' ? 'page-fill-stage' : undefined} phase={query.data !== undefined ? 'content' : readState==='error' ? 'error' : 'pending'} canPublish={!query.data?.projects.length || Boolean(warehouse)} placeholder={<div className={readBodyClass}><ReadPlaceholder rows={6} quiet={readState==='error'} /></div>}>
     {matrix?<>
-      {tab===2?<DifferenceGrid matrix={matrix} diffs={diffs} warehouse={warehouse} scale={scale} active={active} />:<>
+      {tab===2?<DifferenceGrid matrix={matrix} warehouse={warehouse} scale={scale} active={active} />:<>
       <ProcessCells.Provider value={{drafts,warehouse,disabled,source:detailSource,actions}}>
         <MatrixGrid matrix={matrix} rows={displayRows} kind={kind} warehouse={warehouse} scale={scale} sources={query.data?.sources[warehouse]} errors={errors}/>
       </ProcessCells.Provider></>}
@@ -220,7 +239,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
 
 type MatrixRow=ProcessRow&{rowkind?:'total'|'segments'};
 function MatrixHeader(p:IHeaderParams){useLayoutEffect(()=>{const label=p.column.getColDef().headerTooltip;p.eGridHeader.setAttribute('aria-label',typeof label==='string'?label:p.displayName);},[p]);return <span>{p.displayName}</span>;}
-function MatrixCell(p:ICellRendererParams<MatrixRow>){
+function MatrixCell(p:ICellRendererParams<MatrixRow>&{adjusted?:(row:MatrixRow|undefined,field:string)=>boolean}){
   const row=p.data!,field=p.colDef!.field!;
   if(row.rowkind==='segments'){
     if(!row[field])return '';
@@ -228,7 +247,7 @@ function MatrixCell(p:ICellRendererParams<MatrixRow>){
     return <span className="process-segment-total"><span>{label}</span>{' '}<span>{amount.join(' ')}</span></span>;
   }
   if(p.node.rowPinned)return show(row[field]);
-  const column=matrixColumns.find(column=>column.field===field)!;return field.startsWith('mech_')?<MechanicalCell data={row} column={field}/>:<MaterialCell data={row} column={field} label={column.label}/>;
+  const column=matrixColumns.find(column=>column.field===field)!;return field.startsWith('mech_')?<MechanicalCell data={row} column={field}/>:<MaterialCell data={row} column={field} label={column.label} adjusted={Boolean(p.adjusted?.(row,field))}/>;
 }
 const matrixRowId=(row:MatrixRow)=>row.ym;
 const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sources,errors}:{
@@ -247,19 +266,40 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
     {...matrix.totals[kind],ym:'合计',rowkind:'total'} as MatrixRow,
     {...Object.fromEntries(dataKeys.map(field=>[field,null])),ym:'总求和（本表）',rowkind:'segments',...Object.fromEntries([0,5,10,14].map((start,index)=>[matrixColumns[start]!.field,['入库合计','出库合计','机械合计','不含税合计'][index]+' '+show(matrix.segments[kind][index]!.total)]))} as MatrixRow,
   ],[matrix,kind]);
-  const columns=useMemo<(ColDef<MatrixRow>|ColGroupDef<MatrixRow>)[]>(()=>[
-    {field:'ym',headerName:'核算月',pinned:'left',...fixedWidth(112,scale)},
-    ...[['入库',0,5],['出库',5,10],['机械',10,14],['机械（不含税）',14,16]].map(([name,start,end])=>({headerName:String(name),children:matrixColumns.slice(Number(start),Number(end)).map((column,index):ColDef<MatrixRow>=>({field:column.field,headerName:column.header,headerTooltip:column.label,headerComponentParams:{innerHeaderComponent:MatrixHeader},...numberColumnWidth([...rows.map(row=>show(row[column.field])),show(matrix.totals[kind][column.field])],scale,true,1),wrapText:false,cellClass:p=>'money'+(column.segment?' process-segment':'')+(kind==='adjusted'&&!column.field.startsWith('mech_')&&matrix.raw.some(raw=>raw.ym===p.data?.ym&&raw[column.field]!==p.data?.[column.field])?' process-adjusted':''),colSpan:layoutCallback(p=>p.data?.rowkind==='segments'&&index===0?Number(end)-Number(start):1),cellRenderer:MatrixCell}))})),
-  ],[matrix,rows,kind,scale]);
-  return <div className="process-matrix-scroll page-fill-stage" role="region" aria-label="过程资料月度表，可横向滚动"><BusinessGrid table="process-matrix" className="process-matrix-view" gridClassName="process-matrix" label={tabLabels[kind==='raw'?0:1]+'，金额单位：元'} domLayout="normal" rows={rows} totals={totals} columns={columns} measurement={measurement} rowId={matrixRowId} scope={warehouse+':'+kind} scale={scale} rowMinimum={56*scale} style={{height:'100%'}} grid={{overlayNoRowsTemplate:'当前项目没有月度记录',groupHeaderHeight:34*scale}}/></div>;
+  const columns=useMemo<(ColDef<MatrixRow>|ColGroupDef<MatrixRow>)[]>(()=>{
+    const rawByMonth=new Map(matrix.raw.map(row=>[row.ym,row]));
+    const isAdjusted=(row:MatrixRow|undefined,field:string)=>{
+      if(kind!=='adjusted'||!row||field.startsWith('mech_'))return false;
+      const raw=rawByMonth.get(row.ym);
+      return Boolean(raw&&raw[field]!==row[field]);
+    };
+    return [
+      {field:'ym',headerName:'核算月',pinned:'left',...fixedWidth(112,scale)},
+      ...([['入库',0,5],['出库',5,10],['机械',10,14],['机械（不含税）',14,16]] as const).map(([name,start,end])=>({
+        headerName:name,headerClass:'process-segment',
+        children:matrixColumns.slice(start,end).map((column,index):ColDef<MatrixRow>=>({
+          field:column.field,headerName:column.header,headerTooltip:column.label,headerClass:column.segment?'process-segment':'',
+          headerComponentParams:{innerHeaderComponent:MatrixHeader},
+          ...numberColumnWidth([...rows.map(row=>show(row[column.field])),show(matrix.totals[kind][column.field])],scale,true,1),
+          wrapText:false,
+          cellClass:p=>'money'+(column.segment?' process-segment':'')+(isAdjusted(p.data,column.field)?' process-adjusted':''),
+          colSpan:layoutCallback(p=>p.data?.rowkind==='segments'&&index===0?end-start:1),
+          cellRenderer:MatrixCell,
+          cellRendererParams:{adjusted:isAdjusted},
+        })),
+      })),
+    ];
+  },[matrix,rows,kind,scale]);
+  return <div className="process-matrix-scroll page-fill-stage" role="region" aria-label="过程资料月度表，可横向滚动"><BusinessGrid table="process-matrix" className="process-matrix-view" gridClassName="process-matrix" label={tabLabels[kind==='raw'?0:1]+'，金额单位：元'} domLayout="normal" rows={rows} totals={totals} columns={columns} measurement={measurement} rowId={matrixRowId} scope={warehouse+':'+kind} scale={scale} rowMinimum={56*scale} style={{height:'100%'}} grid={{overlayNoRowsTemplate:'当前项目没有月度记录',groupHeaderHeight:34*scale,rowBuffer:25}}/></div>;
 });
-function DifferenceGrid({matrix,diffs,warehouse,scale,active}: {
-  matrix: Awaited<ReturnType<typeof getProcess>>['matrices'][string]; diffs: ColDef<DifferenceGridRow>[]; warehouse: string; scale: number; active: boolean;
+function DifferenceGrid({matrix,warehouse,scale,active}: {
+  matrix: ProcessData['matrices'][string]; warehouse: string; scale: number; active: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const diffRows = matrix.diffs;
   const diffTotals = useMemo<DifferenceSummary[]>(() => [{id:-1,doc_no:'合计',before:matrix.diff_totals.before ?? null,after:matrix.diff_totals.after ?? null,delta:matrix.diff_totals.delta ?? null}], [matrix]);
-  const presentation = useGridPresentation({table:'process-differences',root,active,rows:diffRows,totals:diffTotals,columns:diffs,rowId:differenceRowId,scale,scope:warehouse,identity:warehouse});
+  const presentation = useGridPresentation({table:'process-differences',root,active,rows:diffRows,totals:diffTotals,columns:differenceColumns,rowId:differenceRowId,scale,
+    contentWidths:{rows:diffRows,totals:diffTotals},scope:warehouse,identity:warehouse});
   return <PreparedGrid presentation={presentation} className="process-grid" grid={{domLayout:'autoHeight',theme:gridTheme,
     getRowId:p=>String(p.data.id),defaultColDef:{resizable:true,sortable:false,suppressMovable:true,wrapHeaderText:true},suppressScrollOnNewData:true,suppressColumnVirtualisation:true,overlayNoRowsTemplate:'当前项目没有调整差异',animateRows:false}} />;
 }

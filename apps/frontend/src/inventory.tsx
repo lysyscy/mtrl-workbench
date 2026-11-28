@@ -11,7 +11,8 @@ import { readProjects, requestJson } from './api';
 import type { Identity } from './api';
 import { ProjectPicker, reportMonth } from './ledger-controls';
 import { TimePicker } from './time-picker';
-import { cacheFontMeasurement, contentWidth, fixedWidth, gridTheme, numberColumnWidth, fullTextWidth } from './grid';
+import { gridTheme } from './grid';
+import { contentColumn } from './grid-content-widths';
 import { money } from './notices-api';
 import { coarseRows, effectiveValues, fields, getInventory, sumRows } from './inventory-api';
 import type { Field, InventoryRow } from './inventory-api';
@@ -36,11 +37,16 @@ const defaultColumn: ColDef<InventoryGridRow> = {resizable:true,suppressMovable:
 const inventoryRowId = (row: InventoryRow) => String(row.id);
 const formatFilterAmount = (value: unknown) => money(String(value));
 const emptyResult = '当前筛选条件下没有库存单据';
+const demandFields = new Set<Field>(['material','spec','vendor','warehouse','wbs_name','cbs_name']);
 // constraint: AG Grid resets a column filter when its handler changes.
 const filterColumns = fields.map(([field, headerName, type]) => ({
   field, type,
   definition: valueFilterColumn<InventoryGridRow>({
     field, headerName,
+    ...contentColumn<InventoryGridRow>(demandFields.has(field)?'demand':'bounded',(row,measure,pinned)=>{
+      const value = row[field];
+      return measure.text(type==='num' && value ? formatFilterAmount(value):value,{tabular:type==='num',weight:pinned?600:400});
+    },measure=>measure.text(headerName,{size:12,weight:500})+measure.px(26),{compact:true}),
     ...(field === 'doc_date' ? { comparator: (a, b) => compareFilterValues(a, b, 'date') } : {}),
   }, {
     kind: field === 'doc_date' ? 'date' : type === 'num' ? 'number' : 'text',
@@ -51,24 +57,6 @@ const filterColumns = fields.map(([field, headerName, type]) => ({
 }));
 const layoutColumns = fields.map(([id,,type]) => ({ id, text: (row: InventoryRow) => type === 'num' ? row[id] ? money(row[id]) : '' : row[id] ?? '', wrap: type !== 'num' && !['doc_no','doc_date','biz_type'].includes(id), className: 'inventory-cell-text' }));
 const totalsOf = (rows: InventoryRow[]) => rows.length ? [{id:-1,doc_no:'合计',qty:sumRows(rows,'qty'),amount:sumRows(rows,'amount'),adj_amount:sumRows(rows,'adj_amount'),tax_total:sumRows(rows,'tax_total')}] : [];
-
-function inventoryWidths(rows: InventoryRow[], totals: ReturnType<typeof totalsOf>, scale: number) {
-  const widths: Partial<Record<Field, ReturnType<typeof contentWidth>>> = {};
-  const withTotals = [...rows, ...totals];
-  for (const [field, , type] of fields) {
-    if (type === 'num') {
-      const values = new Set<string>();
-      for (const row of withTotals) {
-        const value = row[field as keyof typeof row];
-        if (value != null && value !== '') values.add(String(value));
-      }
-      widths[field] = numberColumnWidth([...values].map(value => money(value)), scale);
-    } else if (field === 'doc_no' || field === 'doc_date' || field === 'biz_type') {
-      widths[field] = fullTextWidth(rows.map(row => row[field]), scale);
-    }
-  }
-  return widths;
-}
 
 export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:boolean;active:boolean}) {
   const location = useLocation(), navigate = useNavigate();
@@ -121,20 +109,20 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const controls = useRef({ unavailable: false, pendingId: null as number | null });
   const coarseTotals = useMemo(() => totalsOf(coarse), [coarse]);
   const totals = useMemo(() => rows === coarse ? coarseTotals : totalsOf(rows), [rows, coarse, coarseTotals]);
-  const coarseWidths = useMemo(() => cacheFontMeasurement(() => inventoryWidths(coarse, coarseTotals, scale)),
-    [coarse, coarseTotals, scale]);
-  const widths = useMemo(() => rows === coarse ? coarseWidths() : inventoryWidths(rows, totals, scale), [rows, totals, scale, coarse, coarseWidths]);
   const compareAmounts = useAmountComparator(displayedRows);
   const columns = useMemo<ColDef<InventoryGridRow>[]>(() => ([
     ...filterColumns.map(({field,type,definition}):ColDef<InventoryGridRow> => ({...definition,wrapText:type !== 'num' && !['doc_no','doc_date','biz_type'].includes(field),
       ...(type === 'num' ? {cellClass:'money',valueFormatter:(p:{value:unknown}) => p.value === '' || p.value == null ? '' : formatFilterAmount(p.value),comparator:compareAmounts} : {}),
       ...(field === 'doc_no' ? {pinned:'left' as const} : {}),
-      ...(widths[field] ?? contentWidth(['seq','unit'].includes(field)?40:field==='spec'?56:['wbs_name','cbs_name'].includes(field)?60:field==='material_property'?64:76,['seq','unit'].includes(field)?85:300,scale,['material','vendor','warehouse','spec','wbs_name','cbs_name'].includes(field)?1:0)),
       ...(['doc_no','doc_date','biz_type'].includes(field)?{cellClass:'inventory-identifier',suppressAutoSize:true}:{}),
     })),
-    {colId:'actions',headerName:'调整单',pinned:'right',sortable:false,...fixedWidth(100,scale),cellRenderer:(p:ICellRendererParams<InventoryGridRow>) => p.data && !p.node.rowPinned && <Button size="small" disabled={controls.current.unavailable || Boolean(controls.current.pendingId !== null && controls.current.pendingId !== p.data.id)} onClick={() => { if (!controls.current.unavailable && (controls.current.pendingId === null || controls.current.pendingId === p.data!.id)) setEditing(p.data!); }}>{p.data.adjusted ? '查看 / 调整' : '办理调整'}</Button>},
-  ] satisfies ColDef<InventoryGridRow>[]),[scale, widths, compareAmounts]);
-  const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked, rows, totals: totals as InventoryGridRow[], columns, measurement:layoutColumns, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
+    {colId:'actions',headerName:'调整单',pinned:'right',sortable:false,
+      ...contentColumn('bounded',undefined,measure=>Math.max(measure.buttons(['查看 / 调整']),measure.buttons(['办理调整']))),
+      cellRenderer:(p:ICellRendererParams<InventoryGridRow>) => p.data && !p.node.rowPinned && <Button size="small" disabled={controls.current.unavailable || Boolean(controls.current.pendingId !== null && controls.current.pendingId !== p.data.id)} onClick={() => { if (!controls.current.unavailable && (controls.current.pendingId === null || controls.current.pendingId === p.data!.id)) setEditing(p.data!); }}>{p.data.adjusted ? '查看 / 调整' : '办理调整'}</Button>},
+  ] satisfies ColDef<InventoryGridRow>[]),[compareAmounts]);
+  const contentWidths = useMemo(() => ({rows,totals:totals as InventoryGridRow[],retainBy:inventoryRowId}),[rows,totals]);
+  const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked, rows, totals: contentWidths.totals, columns, measurement:layoutColumns,
+    contentWidths, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
   useLayoutEffect(() => {
     controls.current = { unavailable: paused || query.isError || query.isFetching || presentation.state === 'updating', pendingId: pending?.id ?? null };
     if (active) grid.current?.refreshCells({ force: true, columns: ['actions'] });
@@ -145,7 +133,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
   const singleMonth = /^\d{4}-\d{2}$/.test(period);
   return <section className="wb-surface inventory-page page-shell page-shell--fill" data-page-layout="fill" aria-label="库存单据与调整单">
-    <div className="inventory-toolbar" data-page-chrome>
+    <div className="wb-toolbar inventory-toolbar" data-page-chrome>
       <div className="inventory-toolbar-field"><span>核算期间</span><TimePicker singleEntry label="库存核算期间" value={period} modes={['月','跨月','年','全部']} onChange={setPeriod} disabled={paused} /></div>
       <ProjectPicker label="库存项目" projects={(projects.data ?? []).filter(p => query.data?.projects.includes(p.warehouse_name ?? ''))} selected={ids} pick={setIds} multiple emptyLabel="全部项目" disabled={paused || projects.isPending || projects.isError} />
       <label className="inventory-toolbar-field">方向<Select aria-label="库存方向" value={direction} onChange={setDirection} options={['全部','入库','出库'].map(value => ({value,label:value}))} disabled={paused} /></label>
@@ -163,7 +151,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
     {pending && <p className="inventory-warning" role="alert">{pending.doc_no} #{pending.seq} 的调整结果待核实。<Button disabled={paused} onClick={() => setEditing(pending)}>核对这条调整</Button></p>}
     {storageError && <p className="notice" role="alert">{storageError}</p>}
     <ReadStatusLane phase={readState} announce="正在读取库存单据…" className="inventory-read-status">{(readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained={query.data ? '读取更新失败，保留上次读取的内容。' : undefined} />}{projects.isError && <ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。" />}</ReadStatusLane>
-    {placeheld ? <div className="inventory-grid page-fill-stage inventory-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : <PreparedGrid presentation={presentation} className="inventory-grid page-fill-stage" errorClassName="notice" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:2,
+    {placeheld ? <div className="inventory-grid page-fill-stage inventory-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : <PreparedGrid presentation={presentation} className="inventory-grid page-fill-stage" errorClassName="notice" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:20,
       rowData:gridRows,enableFilterHandlers:true,popupParent:document.body,onModelUpdated:syncVisibleRows,
       getRowId:p=>String(p.data.id),defaultColDef:defaultColumn,suppressScrollOnNewData:true,suppressColumnVirtualisation:true,
       localeText:{noRowsToShow:emptyResult,noMatchingRows:emptyResult},onGridReady:e=>{grid.current=e.api;}}} />}

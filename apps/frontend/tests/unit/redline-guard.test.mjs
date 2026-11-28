@@ -87,7 +87,20 @@ test('R13: contracts do not show 最近抓取结果', () => {
   forbidCopy(uiSources.filter(file => /^(?:contracts|contract-).*\.tsx$/.test(file)), ['最近抓取结果']);
 });
 
+test('R14: process history stops at November 2025 and mechanical confirmation shows both amounts', () => {
+  const process = read('process.tsx');
+  assert.match(process, /<Input\b[^>]*\btype="month"[^>]*\bmax="2025-11"/);
+  assert.match(process, /<p>原金额 \{[^}]+\} → 新金额 \{[^}]+\}<\/p>/);
+});
+
+test('R15: inventory renders every column and buffers at least 20 rows', () => {
+  const inventory = read('inventory.tsx');
+  assert.match(inventory, /\bsuppressColumnVirtualisation:\s*true\b/);
+  const buffers = [...inventory.matchAll(/\browBuffer:\s*(\d+)\b/g)];
+  assert.ok(buffers.length > 0);
+  for (const [, value] of buffers) assert.ok(Number(value) >= 20, 'inventory rowBuffer is ' + value);
+});
+
 test('R16 and R17: retired report summaries and mechanical submit buttons stay retired', () => {
-  forbidCopy(['settlement.tsx', 'big.tsx', 'fees.tsx'], ['报表待核对汇总']);
-  forbidCopy(uiSources.filter(file => /^mechanical.*\.tsx$/.test(file)), ['确认汇总', '确认内租']);
+  forbidCopy(modules, ['报表待核对汇总', '确认汇总', '确认内租']);
 });

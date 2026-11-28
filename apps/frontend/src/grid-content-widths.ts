@@ -2,7 +2,7 @@ import type { ColDef, ColumnResizedEvent, GridApi } from 'ag-grid-community';
 import { loadTextFonts } from './appearance-ready';
 
 type ColumnWidth = { id: string } & (
-  | { kind: 'bounded'; width: number }
+  | { kind: 'bounded'; width: number; expand?: boolean; pinned?: boolean }
   | { kind: 'demand'; minimum: number; typical: number; preferred: number; pinned?: boolean }
 );
 
@@ -17,7 +17,10 @@ export function allocateColumnWidths(columns: readonly ColumnWidth[], available:
   const toLongest = longerNeed ? Math.max(0, Math.min(1, (extra - typicalNeed) / longerNeed)) : 0;
   const candidates = columns.filter(column => column.kind === 'demand').filter(column => !column.pinned);
   const withText = candidates.filter(column => column.preferred > column.minimum);
-  const fill = new Set((withText.length ? withText : candidates).map(column => column.id));
+  const fillColumns = candidates.length
+    ? (withText.length ? withText : candidates)
+    : columns.filter(column => column.kind === 'bounded' && column.expand && !column.pinned);
+  const fill = new Set(fillColumns.map(column => column.id));
   const surplus = fill.size ? Math.max(0, extra - typicalNeed - longerNeed) / fill.size : 0;
   let allocated = 0;
   let rounded = 0;
@@ -37,7 +40,8 @@ export interface WidthMeasure {
   px: (width: number) => number;
 }
 type Sample<T> = (row: T, measure: WidthMeasure, pinned: boolean) => number;
-interface ColumnContent<T> {
+type ColumnContentOptions = { expand?: boolean; compact?: boolean };
+interface ColumnContent<T> extends ColumnContentOptions {
   kind: ColumnWidth['kind'];
   sample?: Sample<T>;
   minimum?: (measure: WidthMeasure) => number;
@@ -49,8 +53,9 @@ export interface ColumnWidthData<T> {
   retainBy?: (row: T) => string | number;
 }
 
-export function contentColumn<T>(kind: ColumnContent<T>['kind'], sample?: Sample<T>, minimum?: ColumnContent<T>['minimum']) {
-  return { initialWidth: 100, initialFlex: 0, suppressAutoSize: true, context: { columnContent: { kind, sample, minimum } } };
+export function contentColumn<T>(kind: ColumnContent<T>['kind'], sample?: Sample<T>, minimum?: ColumnContent<T>['minimum'],
+  options?: ColumnContentOptions) {
+  return { initialWidth: 100, initialFlex: 0, suppressAutoSize: true, context: { columnContent: { kind, sample, minimum, ...options } } };
 }
 
 function columnContent<T>(definition: ColDef<T>): ColumnContent<T> | undefined {
@@ -60,25 +65,36 @@ function columnContent<T>(definition: ColDef<T>): ColumnContent<T> | undefined {
 const horizontalInsets = (css: CSSStyleDeclaration) =>
   [css.paddingLeft, css.paddingRight, css.borderLeftWidth, css.borderRightWidth].reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
 
+const loadedCharsByWeight = new Map<number, Set<string>>();
+
 function createMeasure(scale: number, body: CSSStyleDeclaration, context: CanvasRenderingContext2D,
-  fonts?: Map<number, Set<string>>): WidthMeasure {
+  unseenChars?: Map<number, Set<string>>): WidthMeasure {
   const px = (width: number) => width * scale;
   const metrics = new Map<string, Map<string, number>>();
   const digitsByFont = new Map<string, number>();
   const text: WidthMeasure['text'] = (value, { size, weight = 400, tabular } = {}) => {
     const label = String(value ?? '');
-    if (fonts) {
-      let group = fonts.get(weight);
-      if (!group) fonts.set(weight, group = new Set());
-      group.add(label);
-      return 0;
-    }
     const font = `${weight} ${size === undefined ? body.fontSize : px(size) + 'px'} ${body.fontFamily}`;
     const key = font + (tabular ? ':tabular' : '');
     let widths = metrics.get(key);
     if (!widths) metrics.set(key, widths = new Map());
     const cached = widths.get(label);
     if (cached !== undefined) return cached;
+    if (unseenChars) {
+      const loaded = loadedCharsByWeight.get(weight);
+      let hasUnseen = false;
+      for (const char of label) {
+        if (loaded?.has(char)) continue;
+        let unseen = unseenChars.get(weight);
+        if (!unseen) unseenChars.set(weight, unseen = new Set());
+        unseen.add(char);
+        hasUnseen = true;
+      }
+      if (hasUnseen) {
+        widths.set(label, 0);
+        return 0;
+      }
+    }
     context.font = font;
     let width = 0;
     let digitWidth = digitsByFont.get(font) ?? 0;
@@ -142,17 +158,23 @@ async function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: numb
     for (const row of data.totals ?? []) widest = Math.max(widest, measureCell(row, measure, true));
     const headerWidth = Math.max(column.minWidth, Math.ceil(floor));
     const preferred = Math.max(headerWidth, Math.ceil(widest + cellInsets));
-    if (content.kind === 'bounded') return [id, { id, kind: 'bounded', width: preferred }];
+    if (content.kind === 'bounded') return [id, { id, kind: 'bounded', width: preferred, expand: content.expand ?? false, pinned }];
     samples.sort((a, b) => a - b);
     const typical = Math.max(headerWidth, Math.ceil((samples[Math.ceil(samples.length * .95) - 1] ?? 0) + cellInsets));
-    const shortTextWidth = typical <= 132 * scale ? typical : headerWidth;
+    const shortTextWidth = !content.compact && typical <= 132 * scale ? typical : headerWidth;
     const minimum = Math.max(shortTextWidth, Math.min(typical, Math.ceil((data.readableTextWidth ?? 0) * scale)));
     const width: ColumnWidth = { id, kind: 'demand', minimum, typical, preferred, pinned };
     return [id, width];
   }));
-  const fonts = new Map<number, Set<string>>();
-  measure(createMeasure(scale, body, context, fonts));
-  await Promise.all([...fonts].map(([weight, texts]) => loadTextFonts([...texts].join(''), [weight])));
+  const unseenChars = new Map<number, Set<string>>();
+  const firstPass = measure(createMeasure(scale, body, context, unseenChars));
+  if (!unseenChars.size) return firstPass;
+  await Promise.all([...unseenChars].map(async ([weight, chars]) => {
+    await loadTextFonts([...chars].join(''), [weight]);
+    let loaded = loadedCharsByWeight.get(weight);
+    if (!loaded) loadedCharsByWeight.set(weight, loaded = new Set());
+    for (const char of chars) loaded.add(char);
+  }));
   return measure(createMeasure(scale, body, context));
 }
 

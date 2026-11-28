@@ -232,6 +232,7 @@ function walk(node, hit, found = []) {
     if (node.type !== undefined) {
       if (hit(node)) found.push(node);
       walk(node.props?.children, hit, found);
+      walk(node.props?.footer, hit, found);
     }
   }
   return found;

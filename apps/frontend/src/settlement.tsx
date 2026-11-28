@@ -9,7 +9,8 @@ import { createContext, useContext, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import type { Identity } from './api';
-import { contentWidth, fixedWidth, gridTheme } from './grid';
+import { gridTheme } from './grid';
+import { contentColumn } from './grid-content-widths';
 import { reportMonth } from './ledger-controls';
 import { TimePicker } from './time-picker';
 import { money } from './notices-api';
@@ -24,12 +25,28 @@ import { ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-
 const settlementRowId = (row: SettlementRow) => row.id;
 const annualRowId = (row: AnnualRow) => row.warehouse;
 const emptySettlement: SettlementRow[] = [];
+const balancePlaceholder = '未录入';
+
+const settlementColumns: ColDef<SettlementRow>[] = [
+  {field:'name',headerName:'仓库名',pinned:'left',wrapText:true,autoHeight:true,
+    ...contentColumn('demand',undefined,measure=>measure.px(144))},
+  {field:'rows',headerName:'行数',cellClass:'money',...contentColumn<SettlementRow>('bounded',
+    (row,measure,pinned)=>measure.text(row.rows,{tabular:true,weight:pinned?600:400}))},
+  ...([['begin','期初金额'],['in','收金额'],['out','发金额'],['end','结存金额']] as const).map(([field,headerName]):ColDef<SettlementRow>=>({
+    field,headerName,cellClass:'money',valueFormatter:p=>money(String(p.value)),
+    ...contentColumn<SettlementRow>('bounded',(row,measure,pinned)=>measure.text(money(row[field]),{tabular:true,weight:pinned?600:400}),
+      undefined,{expand:true}),
+  })),
+  {colId:'check',headerName:'校验',
+    ...contentColumn('bounded',undefined,measure=>measure.text('未对平')+measure.px(14)+2),
+    cellRenderer:(p: ICellRendererParams<SettlementRow>) => p.data && <Tag className={`status-tag ${balanced(p.data) ? 'status-positive' : 'status-negative'}`}>{balanced(p.data) ? '已对平' : '未对平'}</Tag>},
+];
 
 type Props = { me: Identity | null; blocked: boolean; active: boolean };
 export function SettlementPage(props: Props) {
   const [tab,setTab] = useState('month');
-  return <section className={`wb-surface settlement-page page-shell page-shell--flow${tab === 'month' ? ' settlement-month-page' : ''}`} data-page-layout="flow" aria-label="收发结存与提取">
-    <Segmented data-page-chrome className="settlement-tabs" aria-label="收发结存页面" value={tab} options={[{value:'month',label:'收发结存月报'},{value:'extract',label:'焊材 / 气体提取'}]} onChange={setTab} disabled={props.blocked} />
+  return <section className={`wb-surface settlement-page page-shell page-shell--flow${tab==='month'?' settlement-month-page':''}`} data-page-layout="flow" aria-label="收发结存与提取">
+    <div data-page-chrome className="wb-toolbar settlement-tabs"><Segmented aria-label="收发结存页面" value={tab} options={[{value:'month',label:'收发结存月报'},{value:'extract',label:'焊材 / 气体提取'}]} onChange={setTab} disabled={props.blocked} /></div>
     <div hidden={tab !== 'month'} inert={tab !== 'month'}><Monthly {...props} active={props.active && tab === 'month'} /></div>
     <div hidden={tab !== 'extract'} inert={tab !== 'extract'}><Extract {...props} active={props.active && tab === 'extract'} /></div>
   </section>;
@@ -47,19 +64,15 @@ function Monthly({ me, blocked, active }: Props) {
   }
   const query = useQuery({ queryKey:['settlement',ym], enabled: active && !blocked, queryFn:({signal}) => getSettlement(ym,signal) });
   const scale = Number(me?.ui_scale_css ?? 1);
-  const columns = useMemo<ColDef<SettlementRow>[]>(() => [
-    {field:'name',headerName:'仓库名',pinned:'left',wrapText:true,autoHeight:true,...contentWidth(200,500,scale,1)},
-    {field:'rows',headerName:'行数',cellClass:'money',...fixedWidth(85,scale)},
-    ...(['begin','in','out','end'] as const).map((field,i) => ({field,headerName:['期初金额','收金额','发金额','结存金额'][i]!,cellClass:'money',wrapText:true,autoHeight:true,valueFormatter:(p: {value: unknown}) => money(String(p.value)),...contentWidth(160,260,scale)})),
-    {colId:'check',headerName:'校验',...fixedWidth(100,scale),cellRenderer:(p: ICellRendererParams<SettlementRow>) => p.data && <Tag className={`status-tag ${balanced(p.data) ? 'status-positive' : 'status-negative'}`}>{balanced(p.data) ? '已对平' : '未对平'}</Tag>},
-  ],[scale]);
+  const rows = query.data?.rows ?? emptySettlement;
   const total = useMemo(() => query.data?.rows.length ? [{ id:'__total',name:'合计',rows:query.data.counts.rows,
     begin:settlementTotal(query.data.rows,'begin'),in:settlementTotal(query.data.rows,'in'),out:settlementTotal(query.data.rows,'out'),end:settlementTotal(query.data.rows,'end') }] : [],[query.data]);
-  const presentation = useGridPresentation({table: 'settlement-month', root, active, rows: query.data?.rows ?? emptySettlement, totals: total, columns, rowId: settlementRowId, scale, scope: ym, identity: ym});
+  const presentation = useGridPresentation({table: 'settlement-month', root, active, rows, totals: total, columns: settlementColumns, rowId: settlementRowId, scale,
+    contentWidths: { rows, totals: total }, scope: ym, identity: ym});
   const readState = readPhase(query, query.data !== undefined && query.data.rows.length === 0);
   const placeheld = query.data === undefined;
   return <>
-    <div data-page-chrome className="settlement-toolbar"><label>核算月<TimePicker value={ym} onChange={setYm} modes={['月']} label="收发结存核算月" disabled={paused} /></label>
+    <div data-page-chrome className="wb-toolbar settlement-toolbar"><label>核算月<TimePicker value={ym} onChange={setYm} modes={['月']} label="收发结存核算月" disabled={paused} /></label>
       <div><Button type="primary" disabled={paused || !me} onClick={() => setFetchMonth(pending.month ?? ym)}>{pending.month ? '核对抓取…' : '抓取 i8…'}</Button>
       <SettlementExport scope={`${ym} 收发结存`} url={`/api/m07/settlement/export?${new URLSearchParams({period:ym})}`} paused={!active || blocked} disabled={!query.data?.rows.length || query.isFetching || query.isError}>
         <p>{query.data?.counts.warehouses} 个分仓库工作簿 ＋ 1 个总表，打包 ZIP。</p>
@@ -89,7 +102,7 @@ function BalanceInput({data,node,colDef}: ICellRendererParams<AnnualRow>) {
   const cells = useContext(Cells)!, kind = colDef?.context.kind as ExtractKind;
   if (!data || node.rowPinned) return null;
   const key = keyOf(kind,data.warehouse), draft = cells.drafts[key];
-  return <Input className="record-value" aria-label={`${kind}，${data.warehouse}，2025-11及之前`} value={draft?.value ?? data.balance ?? ''} placeholder="未录入" disabled={cells.disabled}
+  return <Input className="record-value" aria-label={`${kind}，${data.warehouse}，2025-11及之前`} value={draft?.value ?? data.balance ?? ''} placeholder={balancePlaceholder} disabled={cells.disabled}
     status={draft?.error ? 'error' : ''} onChange={e => cells.change(kind,data.warehouse,data.balance ?? '',e.target.value)} onBlur={() => cells.save(key)}
     onKeyDown={e => { if(e.nativeEvent.isComposing) return; if(e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if(e.key === 'Escape') {e.stopPropagation(); cells.cancel(key);} }} />;
 }
@@ -118,7 +131,7 @@ function Extract({ me, blocked, active }: Props) {
   const readState = readPhase(query, query.data !== undefined && kinds.every(kind => query.data!.annual[kind].rows.length === 0));
   const placeheld = query.data === undefined;
   return <>
-    <div data-page-chrome className="settlement-toolbar"><div><label>年份<TimePicker value={year} onChange={setYear} modes={['年']} label="提取年份" disabled={blocked} /></label>
+    <div data-page-chrome className="wb-toolbar settlement-toolbar"><div><label>年份<TimePicker value={year} onChange={setYear} modes={['年']} label="提取年份" disabled={blocked} /></label>
       <label>项目状态<Select aria-label="提取项目状态" value={status} onChange={setStatus} options={['在建','归档','全部'].map(value => ({value,label:value}))} disabled={blocked} /></label></div>
       <SettlementExport scope={`${year} 焊材 / 气体`} url={`/api/m07/extract/export?${new URLSearchParams({period:year,status})}`} paused={!active || blocked} disabled={!query.data || query.isFetching || query.isError || busy || dirty || uncertain}>
         <p>{year}，{status}，焊材 {query.data?.annual.焊材.rows.length} 仓 / 气体 {query.data?.annual.气体.rows.length} 仓</p>
@@ -145,21 +158,25 @@ function Extract({ me, blocked, active }: Props) {
 function AnnualTable({grid,scale,active}:{grid: import('./settlement-api').AnnualGrid;scale:number;active:boolean}) {
   const root = useRef<HTMLDivElement>(null), history = grid.year <= '2025';
   const columns = useMemo<ColDef<AnnualRow>[]>(() => {
-    const amountWidth = (values: (string | null | undefined)[], minimum = 72) => {
-      const width = Math.max(minimum, ...values.map(value => value == null ? 0 : money(value).length * 8.2 + 20));
-      return contentWidth(width,width + 64,scale,1);
-    };
+    const amountWidth = (value: (row: AnnualRow) => string | null | undefined) =>
+      contentColumn<AnnualRow>('bounded', (row,measure,pinned) => {
+        const amount = value(row);
+        return measure.text(amount == null ? '' : money(amount), {tabular:true,weight:pinned?600:400});
+      },undefined,{expand:true});
+    const balanceWidth = contentColumn<AnnualRow>('bounded', (row,measure,pinned) => pinned ? 0 :
+      measure.text(row.balance || balancePlaceholder, {tabular:true}) + measure.px(16) + 2,undefined,{expand:true});
     return [
-      {field:'warehouse',headerName:'仓库名',pinned:'left',wrapText:true,autoHeight:true,...contentWidth(160,320,scale,1)},
-      {field:'prior',headerName:'往年金额',cellClass:'money',valueFormatter:p => p.value == null ? '' : money(p.value),...amountWidth([...grid.rows.map(row => row.prior),grid.sum_row[0]])},
-      ...grid.months.map((_month,i):ColDef<AnnualRow> => ({colId:`month-${i+1}`,headerName:`${i+1}月`,valueGetter:layoutCallback(p => p.data?.cells[i]),valueFormatter:p => p.value == null ? '' : money(p.value),cellClass:'money',...amountWidth([...grid.rows.map(row => row.cells[i]),grid.sum_row[i+1]])})),
-      {field:'total',headerName:'合计',cellClass:'money',valueFormatter:p => p.value == null ? '' : money(p.value),...amountWidth([...grid.rows.map(row => row.total),grid.sum_row[13]])},
-      ...(history ? [{field:'balance' as const,headerName:'2025-11及之前',cellRenderer:BalanceInput,...amountWidth(grid.rows.map(row => row.balance),148),context:{kind:grid.kind}}] : []),
+      {field:'warehouse',headerName:'仓库名',pinned:'left',wrapText:true,autoHeight:true,...contentColumn('demand',undefined,measure=>measure.px(144))},
+      {field:'prior',headerName:'往年金额',cellClass:'money',valueFormatter:p => p.value == null ? '' : money(p.value),...amountWidth(row=>row.prior)},
+      ...grid.months.map((_month,i):ColDef<AnnualRow> => ({colId:`month-${i+1}`,headerName:`${i+1}月`,valueGetter:layoutCallback(p => p.data?.cells[i]),valueFormatter:p => p.value == null ? '' : money(p.value),cellClass:'money',...amountWidth(row=>row.cells[i])})),
+      {field:'total',headerName:'合计',cellClass:'money',valueFormatter:p => p.value == null ? '' : money(p.value),...amountWidth(row=>row.total)},
+      ...(history ? [{field:'balance' as const,headerName:'2025-11及之前',cellRenderer:BalanceInput,...balanceWidth,context:{...balanceWidth.context,kind:grid.kind}}] : []),
     ];
-  },[grid,history,scale]);
+  },[grid.months,grid.kind,history]);
   const total = useMemo<AnnualRow[]>(() => [{warehouse:`${grid.kind}合计`,prior:grid.sum_row[0]!,cells:grid.sum_row.slice(1,13),total:grid.sum_row[13]!,balance:null}], [grid]);
-  const presentation = useGridPresentation({table: `extract-${grid.kind}`, root, active, rows: grid.rows, totals: total, columns, rowId: annualRowId, scale, scope: grid.year, identity: grid.year});
-  return <section className="wb-surface settlement-annual" aria-label={`${grid.kind}年度汇总`}><h2>{grid.kind}</h2><PreparedGrid presentation={presentation} className={`settlement-grid annual-grid${grid.rows.length ? '' : ' is-empty'}`} grid={{theme:gridTheme,domLayout:'autoHeight',
+  const presentation = useGridPresentation({table: `extract-${grid.kind}`, root, active, rows: grid.rows, totals: total, columns, rowId: annualRowId, scale,
+    contentWidths: {rows:grid.rows,totals:total,retainBy:annualRowId}, scope: grid.year, identity: grid.year});
+  return <section className="settlement-annual" aria-label={`${grid.kind}年度汇总`}><h2>{grid.kind}</h2><PreparedGrid presentation={presentation} className={`settlement-grid annual-grid${grid.rows.length ? '' : ' is-empty'}`} grid={{theme:gridTheme,domLayout:'autoHeight',
     getRowId:p=>p.data.warehouse,defaultColDef:{resizable:true,sortable:false,suppressMovable:true},
     overlayNoRowsTemplate:`当前筛选条件下没有${grid.kind}数据`,suppressScrollOnNewData:true,suppressColumnVirtualisation:true}} /></section>;
 }
