@@ -1,7 +1,7 @@
 ---
 id: mtrl-site-polish-plan-20261127
 kind: plan
-status: ready-for-agent
+status: done
 parent: null
 children: []
 blocked_by: []
@@ -9,15 +9,13 @@ worktree: null
 worktree_state: null
 branch: null
 managed_runs: ["mtrl-site-polish-plan-20261127"]
-remaining_acceptance: ["PR-W1a 共享壳与首页/集采标杆页隔离预览点验", "PR-W1b 至 PR-W4 分波实现与隔离预览点验"]
-next_step: "在独立工作树推进 PR-W1a（共享壳 + 首页 / 与集采台账 /contracts 标杆页）。"
-updated_at: "2026-11-28T01:32:00+08:00"
+remaining_acceptance: []
+next_step: "全部波次已验收、合入 master 并完成正式 /app 发布加载。"
+updated_at: "2026-11-29T08:05:00+08:00"
 ---
 
 # 全站前端打磨
 
-Step A 已完成，用户选定方向 A（精工深墨松绿）。离线样板在 2560×1440 @ 1.12× 和 1920×1080 @ 1.0× 审计通过 6/6。
+全部 6 个波次（Step A 方向 A 精工深墨松绿定调、PR-W0 共享底座与守卫、PR-W1a、PR-W1b、PR-W2、PR-W3、PR-W4 及设备租赁表滚轮滚动修复）均已完成隔离预览验收并快进合入 `master`（最终提交 `1ceb0ec56de1cbf6d9f2f16a7a41dde42cea3f8b`），已推送至 `origin/master`。
 
-PR-W0（单主题新版松绿方向 A、共享样式与 49/4 迁移、静态守卫、文档归位及集采付款方式列标签跳动修复）已完成隔离预览实机点验并合入 `master`（`48951265`），旧 `前端打磨` 预览实例、临时 schema 与 Git 工作树登记已清理，未重启或部署正式 `/app` 服务。下一步在新独立工作树进入 `PR-W1a`。
-
-本机受管目录 `.artifacts/runs/mtrl-site-polish-plan-20261127/` 保存 `plan.md`、各波次台账、交接材料 `handoff-w1a.md`、样板入口 `visual-comps/index.html` 和 `w0-evidence/`。各波次验收并正式发布核验后结束该运行的留存用途。
+2026-11-29 已通过 `ops/server_ctl.ps1 -Action publish` 完成正式 `/app` 发布（运行 `160344-898368-35908`，`product_commit: 1ceb0ec56de1cbf6d9f2f16a7a41dde42cea3f8b`，校验 51 项资源、`GET /app` 200 OK、PID 44548，保留上一版本 `bfdbc4143505` 作回退）。本机受管目录 `.artifacts/runs/mtrl-site-polish-plan-20261127/` 已按发布核验条件结项。
