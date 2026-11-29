@@ -27,6 +27,7 @@ def main(argv=None) -> int:
         command.add_argument('--root', type=Path, default=Path.cwd(), help='Git checkout root')
         if name == 'closeout-plan':
             command.add_argument('--out', type=Path, help='write the plan to a new JSON file')
+            command.add_argument('--strict', action='store_true', help='fail on pending actions, review, or disk orphans')
         if name == 'closeout-apply':
             command.add_argument('--plan', type=Path, required=True)
     args = parser.parse_args(argv)
@@ -42,7 +43,7 @@ def main(argv=None) -> int:
         else:
             from tools.audit.doc_ops.closeout import apply, plan
             if args.command == 'closeout-plan':
-                result = plan(root, config)
+                result = plan(root, config, strict=args.strict)
                 if args.out:
                     with args.out.open('x', encoding='utf-8', newline='\n') as output:
                         output.write(json_text(result))

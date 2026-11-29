@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import runpy
+import stat
 import subprocess
 import sys
 
@@ -83,7 +85,7 @@ def checkout(tmp_path):
         'closeout': {'worktrees': []},
     }
     config_path = put_json(tmp_path / 'settings.json', config)
-    put(root / '.gitignore', '/proof/\n/runtime/\n/outputs/\n')
+    put(root / '.gitignore', '/proof/\n/runtime/\n/outputs/\n/.artifacts/\n')
     status = put(root / 'handbook/index.md', '# Dashboard\n\n## Running now\n\n'
                  '<!-- Begin activity -->\n\n<!-- End activity -->\n')
     receipt(root, 'old', 'rollout', COMMIT, '2026-11-26T12:00:00+00:00', 421)
@@ -177,15 +179,25 @@ def test_refresh_rebuilds_release_and_active_view_and_check_detects_drift(checko
     assert not doc(root, config_path, 'check')['diagnostics']
 
 
-def test_closeout_rechecks_plan_and_finalizers_and_converges(checkout, tmp_path):
-    root, config_path, config, _ = checkout
+def commit(root, *parents):
     tree = git(root, 'write-tree')
-    base = git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-               'commit-tree', tree, '-m', 'Disposable closeout fixture')
+    return git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+               'commit-tree', tree, *parents, '-m', 'Disposable closeout fixture')
+
+
+@pytest.fixture
+def closeout_repo(checkout, tmp_path):
+    root, config_path, config, _ = checkout
+    base = commit(root)
     git(root, 'update-ref', 'refs/heads/trunk', base)
     bare = tmp_path / 'archive.git'
     git(root, 'clone', '--bare', '--no-hardlinks', str(root), str(bare))
     git(root, 'remote', 'add', 'archive', str(bare))
+    return root, config_path, config, base, bare
+
+
+def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, tmp_path):
+    root, config_path, config, base, bare = closeout_repo
     receipt(root, 'saved-job', 'rollout', base, '2026-11-25T12:00:00+00:00', 550)
     handoff = put(root / 'outputs/old.md', '# Superseded handoff\n')
     unknown = put(root / 'outputs/releases/unknown/value.txt', 'unknown')
@@ -295,3 +307,195 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(checkout, tmp_path)
     second = doc(root, config_path, 'closeout-plan')
     assert second['actions'] == []
     assert [item['id'] for item in second['blocked']] == ['blocked-tree']
+
+
+def add_worktree(root, name):
+    path = root.parent / 'trees' / name
+    git(root, 'worktree', 'add', '-b', name, str(path), 'trunk')
+    spec = {'id': name, 'branch': name, 'head': git(path, 'rev-parse', 'HEAD'),
+            'state': 'retiring', 'label': name, 'reason': 'Finished fixture',
+            'consumers_checked': True, 'thread_bindings': []}
+    return path, spec
+
+
+def apply_with_plan(root, config_path, plan_path):
+    doc(root, config_path, 'closeout-plan', '--out', str(plan_path))
+    return doc(root, config_path, 'closeout-apply', '--plan', str(plan_path))
+
+
+def apply_in_process(root, config_path, plan_path, patch):
+    patch.setattr(sys, 'path', [str(REPO), *sys.path])
+    main = runpy.run_path(str(CLI))['main']
+    return main(['closeout-apply', '--root', str(root), '--config', str(config_path), '--plan', str(plan_path)])
+
+
+def test_disk_orphan_cleanup_and_zero_change_rerun(closeout_repo, tmp_path):
+    root, config_path, _, _, _ = closeout_repo
+    orphan = tmp_path / 'trees' / 'disk-only'
+    old = put_json(orphan / '.artifacts/runs/expired/run.json', {
+        'state': 'closed', 'kind': 'evidence', 'expires_at': '2000-01-01T00:00:00+00:00',
+    })
+    old.chmod(stat.S_IREAD)
+    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert plan['disk_orphans'] == [{
+        'id': orphan.name, 'path': str(orphan), 'protected_runs': [], 'disposition': 'removable',
+    }]
+    assert plan['actions'] == [{'kind': 'remove_disk_orphan', 'id': orphan.name, 'path': str(orphan)}]
+    assert old.exists()
+
+    result = apply_with_plan(root, config_path, tmp_path / 'orphan.json')
+    assert [item['kind'] for item in result['applied']] == ['remove_disk_orphan']
+    assert not orphan.exists()
+    verified = doc(root, config_path, 'closeout-plan', '--strict')
+    assert verified['actions'] == verified['disk_orphans'] == []
+    assert not apply_with_plan(root, config_path, tmp_path / 'rerun.json')['applied']
+
+
+def test_disk_orphan_with_unexpired_evidence_is_blocked(closeout_repo, tmp_path):
+    root, config_path, _, _, _ = closeout_repo
+    orphan = tmp_path / 'trees' / 'disk-only'
+    evidence = put_json(orphan / '.artifacts/runs/proof/run.json', {
+        'state': 'closed', 'kind': 'evidence', 'expires_at': '2099-01-01T00:00:00+00:00',
+    })
+    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert plan['actions'] == plan['review'] == []
+    assert plan['blocked'][0]['reasons'] == ['ORPHAN_HAS_PROTECTED_RUNS']
+    assert plan['disk_orphans'][0]['disposition'] == 'blocked'
+    assert plan['disk_orphans'][0]['protected_runs'][0]['record'] == str(evidence)
+    assert not apply_with_plan(root, config_path, tmp_path / 'protected.json')['applied']
+    assert evidence.exists()
+
+
+@pytest.mark.parametrize('deletion_error', [PermissionError('directory in use'), None])
+def test_disk_orphan_cleanup_reports_unremoved_directory(closeout_repo, tmp_path, monkeypatch, capsys, deletion_error):
+    root, config_path, _, _, _ = closeout_repo
+    orphan = tmp_path / 'trees' / 'disk-only'
+    orphan.mkdir(parents=True)
+    approved = tmp_path / 'orphan.json'
+    doc(root, config_path, 'closeout-plan', '--out', str(approved))
+
+    def incomplete_removal(*args, **kwargs):
+        if deletion_error is not None:
+            raise deletion_error
+
+    with monkeypatch.context() as patch:
+        patch.setattr('shutil.rmtree', incomplete_removal)
+        assert apply_in_process(root, config_path, approved, patch) == 1
+    failed = json.loads(capsys.readouterr().out)
+    diagnostic, = failed['diagnostics']
+    assert diagnostic['code'] == 'APPLY_STEP_FAILED' and diagnostic['id'] == orphan.name
+    assert (str(deletion_error) if deletion_error else 'still present after removal') in diagnostic['detail']
+    assert failed['applied'] == [] and orphan.exists()
+    assert apply_with_plan(root, config_path, tmp_path / 'retry.json')['applied']
+    assert not orphan.exists()
+
+
+def test_apply_reports_git_error_and_resumes_unregistered_worktree(closeout_repo, tmp_path, monkeypatch, capsys):
+    root, config_path, config, head, _ = closeout_repo
+    git(root, 'remote', 'remove', 'archive')
+    path, spec = add_worktree(root, 'finished-tree')
+    config['closeout']['worktrees'] = [spec]
+    put_json(config_path, config)
+    approved = tmp_path / 'approved.json'
+    doc(root, config_path, 'closeout-plan', '--out', str(approved))
+    run = subprocess.run
+    stderr = 'error: failed to remove worktree directory\nAccess is denied.\n'
+
+    def half_remove(args, **kwargs):
+        if args[:5] == ['git', '--no-optional-locks', '-c', 'core.longpaths=true', 'worktree'] and args[5] == 'remove':
+            detached = tmp_path / 'detached'
+            path.rename(detached)
+            git(root, 'worktree', 'prune', '--expire=now')
+            detached.rename(path)
+            return subprocess.CompletedProcess(args, 128, b'', stderr.encode('utf-8'))
+        return run(args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, 'run', half_remove)
+        assert apply_in_process(root, config_path, approved, patch) == 1
+    failed = json.loads(capsys.readouterr().out)
+    assert failed['diagnostics'] == [{
+        'code': 'APPLY_STEP_FAILED', 'id': path.name,
+        'detail': 'git worktree failed (exit 128): ' + stderr.strip(),
+    }]
+    assert failed['applied'] == [] and path.exists()
+    assert path.name not in git(root, 'worktree', 'list', '--porcelain')
+    assert git(root, 'rev-parse', 'refs/heads/finished-tree') == head
+
+    resumed = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert resumed['disk_orphans'][0]['id'] == path.name
+    assert resumed['actions'][0]['kind'] == 'retire_worktree'
+    applied = apply_with_plan(root, config_path, tmp_path / 'resumed.json')
+    assert [step['step'] for step in applied['applied'][0]['steps']] == ['remove_disk_orphan', 'remove_local_branch']
+    assert not path.exists()
+    assert git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/finished-tree') == ''
+    assert doc(root, config_path, 'closeout-plan', '--strict')['actions'] == []
+
+
+def test_strict_flags_unowned_worktree_and_accepts_declared_in_use(closeout_repo):
+    root, config_path, config, _, _ = closeout_repo
+    path, spec = add_worktree(root, 'active-tree')
+    unknown = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert unknown['actions'] == unknown['disk_orphans'] == []
+    assert [(item['id'], item['reason']) for item in unknown['review']] == [(path.name, 'unknown-worktree-ownership')]
+    config['closeout']['worktrees'] = [{**spec, 'state': 'in-use'}]
+    put_json(config_path, config)
+    retained = doc(root, config_path, 'closeout-plan', '--strict')
+    assert [item['id'] for item in retained['blocked']] == [path.name]
+    assert retained['review'] == retained['actions'] == retained['disk_orphans'] == []
+
+
+def test_only_remote_branch_requires_remote_base_inclusion(closeout_repo, tmp_path):
+    root, config_path, config, base, bare = closeout_repo
+    local = commit(root, '-p', base)
+    git(root, 'update-ref', 'refs/heads/trunk', local)
+    path, spec = add_worktree(root, 'local-merge')
+    config['closeout']['worktrees'] = [spec]
+    put_json(config_path, config)
+    git(bare, 'fetch', str(root), 'refs/heads/local-merge:refs/heads/local-merge')
+    blocked = doc(root, config_path, 'closeout-plan')
+    assert blocked['actions'] == []
+    assert blocked['blocked'][0]['reasons'] == ['HEAD_NOT_IN_BOTH_MAINLINES']
+
+    git(bare, 'update-ref', '-d', 'refs/heads/local-merge')
+    pending = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert len(pending['actions']) == 1
+    assert pending['review'] == pending['disk_orphans'] == []
+    assert apply_with_plan(root, config_path, tmp_path / 'local.json')['applied']
+    assert not path.exists()
+    assert git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/local-merge') == ''
+    assert git(bare, 'rev-parse', 'refs/heads/trunk') == base
+    assert doc(root, config_path, 'closeout-plan', '--strict')['actions'] == []
+
+
+def test_worktree_local_active_run_is_detected_without_declared_runs(closeout_repo):
+    root, config_path, config, _, _ = closeout_repo
+    path, spec = add_worktree(root, 'finished-tree')
+    config['closeout']['worktrees'] = [spec]
+    put_json(config_path, config)
+    record = put_json(path / '.artifacts/runs/local-proof/run.json', {'state': 'active', 'kind': 'work'})
+    plan = doc(root, config_path, 'closeout-plan')
+    assert plan['actions'] == plan['disk_orphans'] == []
+    assert [(item['code'], item['record']) for item in plan['blocked'][0]['finalizers']] == [
+        ('WORKTREE_LOCAL_RUN_RETAINED', str(record)),
+    ]
+
+
+def test_worktree_local_retention_covers_permanent_held_and_deleting_runs(closeout_repo):
+    root, config_path, _, _, _ = closeout_repo
+    orphan = root.parent / 'trees' / 'orphan-protected-states'
+    records = [
+        put_json(orphan / '.artifacts/runs/perm-run/run.json',
+                 {'state': 'closed', 'kind': 'permanent', 'expires_at': None, 'hold': None, 'consumers': []}),
+        put_json(orphan / '.artifacts/runs/held-expired/run.json',
+                 {'state': 'closed', 'kind': 'evidence', 'expires_at': '2000-01-01T00:00:00+00:00',
+                  'hold': {'reason': 'keep'}, 'consumers': []}),
+        put_json(orphan / '.artifacts/runs/mid-delete/run.json',
+                 {'state': 'deleting', 'kind': 'work', 'expires_at': '2000-01-01T00:00:00+00:00',
+                  'hold': None, 'consumers': []}),
+    ]
+    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert plan['actions'] == []
+    assert plan['disk_orphans'][0]['disposition'] == 'blocked'
+    retained = {item['record'] for item in plan['disk_orphans'][0]['protected_runs']}
+    assert retained == {str(item) for item in records}

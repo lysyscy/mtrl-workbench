@@ -55,7 +55,11 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py check --confi
 
 核对刷新后的状态页。以 Git 索引识别任务和仓内链接的目标。历史运行从状态页的 Git 历史及本机发布回执追溯。
 
-收尾时用同一入口运行 `closeout-plan --config tools/audit/doc-ops.config.json`。先核 `actions`、`blocked`、`retained`、`review`。需执行时，用 `--out <新 JSON 路径>` 保存待审批计划。得到当次授权后，执行 `closeout-apply --config tools/audit/doc-ops.config.json --plan <JSON 路径>`。遇到 `PLAN_STALE` 就重新生成计划并核对变化。再跑一次预检，确认已执行的动作退出清单。
+没有待删远端分支时，合入本地主线即可满足本地工作树和分支的合并条件。删除远端分支还须确认提交已合入远端主线。退出前核实任务、消费者和保留证据。附加工作树新开的默认开发运行直接登记到主检出的 `.artifacts/runs/`，运行记录保留来源工作树。
+
+收尾时在主检出运行 `closeout-plan --config tools/audit/doc-ops.config.json`。核对 `actions`、`blocked`、`retained`、`review` 和 `disk_orphans`。需执行时，用 `--out <新 JSON 路径>` 保存待审批计划。得到当次授权后，执行 `closeout-apply --config tools/audit/doc-ops.config.json --plan <JSON 路径>`。遇到 `PLAN_STALE` 或 `APPLY_STEP_FAILED`，根据当前现场重新生成计划并核对变化。
+
+复跑 `closeout-plan --config tools/audit/doc-ops.config.json --strict`。有待执行动作、待定归属或磁盘孤儿目录时，退出码为 1。已声明在用的工作树可留在 `blocked`。核对其余阻碍和保留理由，再确认应删 refs、Git 登记及原目录已退出，保留证据仍可读。
 
 ## 共享记忆
 

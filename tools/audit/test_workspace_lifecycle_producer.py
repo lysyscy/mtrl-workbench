@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,54 @@ class ProjectProducerTests(unittest.TestCase):
                                capture_output=True, text=True, encoding='utf-8')
         self.assertNotEqual(child.returncode, 0)
         self.assertEqual(self.records(), [])
+
+    def test_linked_worktree_registers_in_primary_checkout(self):
+        primary = Path(self.temp.name) / 'primary'
+        linked = Path(self.temp.name) / 'linked'
+        primary.mkdir()
+
+        def git(*args):
+            result = subprocess.run(['git', *args], cwd=primary, check=True,
+                                    capture_output=True, text=True, encoding='utf-8')
+            return result.stdout.strip()
+
+        git('init', '--initial-branch=trunk')
+        sources = ['tools/audit/workspace_paths.py', 'tools/audit/doc_ops/repo.py', str(ENGINE.relative_to(ROOT))]
+        for name in sources:
+            target = primary / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        git('add', '--', *sources)
+        revision = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                       'commit-tree', git('write-tree'), '-m', 'Producer fixture')
+        git('update-ref', 'refs/heads/trunk', revision)
+        git('worktree', 'add', '--detach', str(linked), revision)
+        area = primary / '.artifacts/runs'
+        self.engine.enroll(area, project=primary)
+        env = {**self.env, 'PYTHONPATH': str(linked)}
+        del env['MTRL_LIFECYCLE_ROOT']
+        code = """
+import subprocess
+import sys
+from tools.audit.workspace_paths import close_runs, output, owned_run
+
+report = output('parent.txt')
+report.write_text('primary', encoding='utf-8')
+assert owned_run(report.parent.parent, writing=True) == report.parent.parent
+subprocess.run([sys.executable, '-B', '-c',
+                "from tools.audit.workspace_paths import output; output('child.txt').write_text('child')"],
+               check=True)
+assert all(item['ok'] for item in close_runs())
+"""
+        result = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-c', code], cwd=linked, env=env,
+                                capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record_path, = area.glob('*/run.json')
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+        self.assertTrue(Path(record['workspace']).samefile(linked))
+        self.assertEqual(record['state'], 'closed')
+        self.assertEqual(set(record['inventory']), {'reports/parent.txt', 'reports/child.txt'})
+        self.assertFalse((linked / '.artifacts/runs').exists())
 
 
 if __name__ == '__main__':

@@ -19,10 +19,15 @@ def git(root: Path, *args: str, allowed=(0,), stdin: str | None = None) -> subpr
         input=stdin.encode('utf-8') if stdin is not None else None,
         capture_output=True, check=False, timeout=45,
     )
+    stderr = result.stderr.decode('utf-8', errors='replace')
     if result.returncode not in allowed:
-        raise RuntimeError(f'git {args[0]} failed (exit {result.returncode})')
-    return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode('utf-8'),
-                                       result.stderr.decode('utf-8', errors='replace'))
+        index = 0
+        while index + 2 < len(args) and args[index] in {'-c', '-C'}:
+            index += 2
+        message = f'git {args[index]} failed (exit {result.returncode})'
+        detail = stderr.strip()
+        raise RuntimeError(f'{message}: {detail}' if detail else message)
+    return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode('utf-8'), stderr)
 
 
 def checkout(path: Path) -> Path:

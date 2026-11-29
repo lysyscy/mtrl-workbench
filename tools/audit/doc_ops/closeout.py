@@ -9,6 +9,8 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
 import sys
 
@@ -23,7 +25,7 @@ class GitState:
     base_ref: str
     remote: str
     local_refs: dict[str, str]
-    remote_refs: dict[str, str]
+    remote_refs: dict[str, str] | None
     remote_error: str | None
     bare_remote: Path | None
     endpoint_hash: str | None
@@ -34,7 +36,7 @@ class GitState:
 
     @property
     def remote_base(self):
-        return self.remote_refs.get(self.base_ref)
+        return (self.remote_refs or {}).get(self.base_ref)
 
 
 def git_state(root: Path, settings: dict, trees: dict[str, dict]) -> GitState:
@@ -56,28 +58,32 @@ def git_state(root: Path, settings: dict, trees: dict[str, dict]) -> GitState:
     bare_remote, endpoint_hash = None, None
     try:
         # A tracking ref can be stale. Query the configured endpoint without fetching.
-        fetch = git(root, 'remote', 'get-url', '--all', remote).stdout.splitlines()
+        fetch = git(root, 'remote', 'get-url', '--all', remote, allowed=(0, 2))
+        if fetch.returncode == 2:
+            return GitState(base_ref, remote, local_refs, {}, fetch.stderr.strip(), None, None)
+        urls = fetch.stdout.splitlines()
         push = git(root, 'remote', 'get-url', '--push', '--all', remote).stdout.splitlines()
-        if len(fetch) != 1 or fetch != push:
+        if len(urls) != 1 or urls != push:
             raise ValueError('closeout needs one matching remote fetch and push endpoint')
-        endpoint_hash = sha256(fetch[0].encode())
+        endpoint_hash = sha256(urls[0].encode())
         advertised = git(root, 'ls-remote', '--refs', '--', remote, *sorted(branches)).stdout
         remote_refs = {ref: head for head, ref in (line.split('\t') for line in advertised.splitlines())}
         error = None if base_ref in remote_refs else 'remote base ref absent'
-        local_endpoint = Path(fetch[0])
+        local_endpoint = Path(urls[0])
         if local_endpoint.is_absolute() and local_endpoint.is_dir():
             endpoint = local_endpoint.resolve()
             if git(endpoint, 'rev-parse', '--is-bare-repository').stdout.strip() == 'true':
                 bare_remote = endpoint
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-        remote_refs, error = {}, str(exc)
+        remote_refs, error = None, str(exc)
     return GitState(base_ref, remote, local_refs, remote_refs, error, bare_remote, endpoint_hash)
 
 
-def included(root: Path, head: str | None, state: GitState) -> bool:
+def included(root: Path, head: str | None, state: GitState, *, require_remote: bool = True) -> bool:
+    bases = (state.local_base, state.remote_base) if require_remote else (state.local_base,)
     return bool(head and re.fullmatch(COMMIT_PATTERN, head) and all(
         base and git(root, 'merge-base', '--is-ancestor', head, base, allowed=(0, 1, 128)).returncode == 0
-        for base in (state.local_base, state.remote_base)
+        for base in bases
     ))
 
 
@@ -126,10 +132,7 @@ class RunRecords:
             receipt, _, value = self.open(project, run_id)
             state = value['state']
             expiry = value.get('expires_at')
-            protected = (value.get('hold') or self.runtime.consumption_state(value) != 'ended'
-                         or state in {'active', 'deleting'}
-                         or (state == 'closed' and (expiry is None or timestamp(expiry) > now)))
-            if not protected:
+            if not run_is_retained(value, now, self):
                 return None
             return {'code': 'MANAGED_RUN_RETAINED', 'run_id': run_id, 'state': state,
                     'expires_at': expiry, 'record': str(receipt)}
@@ -198,6 +201,41 @@ def preview_source(record: Path, root: Path) -> Path:
     return path.resolve(strict=True)
 
 
+def run_is_retained(value: dict, now: datetime, runs: RunRecords | None = None) -> bool:
+    state = value['state']
+    expiry = value.get('expires_at')
+    consumed = runs.runtime.consumption_state(value) != 'ended' if runs else bool(value.get('consumers'))
+    return bool(
+        value.get('hold')
+        or consumed
+        or state in {'active', 'deleting'}
+        or (state == 'closed' and (expiry is None or timestamp(expiry) > now))
+    )
+
+
+def local_run_finalizers(path: Path, now: datetime, runs: RunRecords | None = None) -> list[dict]:
+    area = path / '.artifacts/runs'
+    protected = []
+    try:
+        safe_path(area, path)
+        for run in sorted(area.iterdir()):
+            if not run.is_dir(follow_symlinks=False):
+                continue
+            record = safe_path(run / 'run.json', path)
+            try:
+                value = read_json(record)
+            except FileNotFoundError:
+                continue
+            if run_is_retained(value, now, runs):
+                protected.append({'code': 'WORKTREE_LOCAL_RUN_RETAINED', 'run_id': run.name, 'state': value['state'],
+                                  'expires_at': value.get('expires_at'), 'record': str(record)})
+    except FileNotFoundError:
+        pass
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        protected.append({'code': 'WORKTREE_LOCAL_RUN_UNCONFIRMED', 'path': str(area), 'detail': str(error)})
+    return protected
+
+
 def tree_finalizers(root, path, tree, runs, now, active_owners, settings, registered) -> list[dict]:
     blocked = []
     if tree['state'] != 'retiring' or active_owners:
@@ -234,20 +272,21 @@ def tree_finalizers(root, path, tree, runs, now, active_owners, settings, regist
 
 
 def inspect_tree(root: Path, path: Path, tree: dict, records: dict[Path, dict], state: GitState,
-                 runs: RunRecords | None, now: datetime, active_owners: list[str], settings: dict) -> dict:
+                 runs: RunRecords | None, now: datetime, active_owners: list[str], settings: dict,
+                 protected_runs: list[dict]) -> dict:
     record = records.get(path)
     branch = tree.get('branch')
     ref = f'refs/heads/{branch}' if branch else None
-    local, remote = state.local_refs.get(ref), state.remote_refs.get(ref)
+    local, remote = state.local_refs.get(ref), (state.remote_refs or {}).get(ref)
     tracking = state.local_refs.get(f'refs/remotes/{state.remote}/{branch}') if branch else None
     head = record['HEAD'] if record else tree.get('head')
     observation = {'id': tree['id'], 'path': str(path), 'branch': branch, 'head': head, 'registered': bool(record),
                    'local_branch_tip': local, 'remote_branch_tip': remote, 'tracking_tip': tracking,
                    'reason': tree['reason']}
     absent = not record and not path.exists() and local is None and remote is None and tracking is None
-    if absent and state.remote_error is None and tree['state'] in {'retired', 'retiring'}:
+    if absent and (not ref or state.remote_refs is not None) and tree['state'] in {'retired', 'retiring'}:
         return {**observation, 'disposition': 'already_absent'}
-    finalizers = tree_finalizers(root, path, tree, runs, now, active_owners, settings, records)
+    finalizers = tree_finalizers(root, path, tree, runs, now, active_owners, settings, records) + protected_runs
     reasons = [item['code'] for item in finalizers]
     inventory = None
     try:
@@ -255,7 +294,7 @@ def inspect_tree(root: Path, path: Path, tree: dict, records: dict[Path, dict], 
             inventory = tree_inventory(path)
             if any(inventory.values()):
                 reasons.append('WORKTREE_HAS_LOCAL_CONTENT')
-        elif record or path.exists():
+        elif record or (path.exists() and not path.is_dir()):
             reasons.append('WORKTREE_REGISTRATION_UNCONFIRMED')
     except (OSError, RuntimeError, subprocess.SubprocessError):
         reasons.append('WORKTREE_INVENTORY_UNCONFIRMED')
@@ -263,12 +302,18 @@ def inspect_tree(root: Path, path: Path, tree: dict, records: dict[Path, dict], 
         reasons.append('WORKTREE_IDENTITY_CHANGED')
     if tree['state'] == 'retiring' and not tree.get('head'):
         reasons.append('WORKTREE_HEAD_UNPINNED')
+    if any(other != path and other.is_relative_to(path) for other in records):
+        reasons.append('WORKTREE_CONTAINS_REGISTERED_TREE')
+    if not record and protected_runs:
+        reasons.append('ORPHAN_HAS_PROTECTED_RUNS')
     if ref and (ref == state.base_ref or any(r.get('branch') == ref for p, r in records.items() if p != path)):
         reasons.append('BRANCH_IN_USE')
     if ref and ((record and local != head) or any(tip not in (None, head) for tip in (local, remote, tracking))):
         reasons.append('BRANCH_TIP_UNCONFIRMED')
-    if not included(root, head, state):
-        reasons.append('HEAD_NOT_IN_BOTH_MAINLINES')
+    if ref and state.remote_refs is None:
+        reasons.append('REMOTE_BRANCH_UNCONFIRMED')
+    if not included(root, head, state, require_remote=remote is not None):
+        reasons.append('HEAD_NOT_IN_BOTH_MAINLINES' if remote else 'HEAD_NOT_IN_LOCAL_MAINLINE')
     diff = None
     if head and re.fullmatch(COMMIT_PATTERN, head) and state.remote_base:
         comparison = git(root, 'rev-list', '--left-right', '--count', f'{head}...{state.remote_base}', allowed=(0, 128))
@@ -327,18 +372,22 @@ def release_directories(root: Path, policy: dict, latest) -> tuple[list[dict], l
     return kept, review
 
 
-def tree_path(root: Path, config: dict, tree_id: str) -> Path:
+def worktree_directory(root: Path, config: dict) -> Path:
     configured = Path(config['git']['worktree_root'])
     if configured.is_absolute():
         raise ValueError('worktree root must be relative to the checkout')
-    directory = safe_path(root / configured, root.parent)
+    return safe_path(root / configured, root.parent)
+
+
+def tree_path(root: Path, config: dict, tree_id: str) -> Path:
+    directory = worktree_directory(root, config)
     path = safe_path(directory / tree_id, directory)
     if path == root or root.is_relative_to(path) or path.is_relative_to(root):
         raise ValueError('retirement candidate overlaps the primary checkout')
     return path
 
 
-def plan(root: Path, config: dict) -> dict:
+def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
     settings = config['closeout']
     trees = tree_specs(settings)
     tasks, errors = load_tasks(root, config['tasks'], trees)
@@ -352,14 +401,19 @@ def plan(root: Path, config: dict) -> dict:
     runs = RunRecords(settings['runs']) if 'runs' in settings else None
     verified = receipts(root, config['entry'])
     actions, blocked, observations, retained, review = [], [], [], [], []
+    disk_orphans = []
     known_paths = {root}
     for tree in trees.values():
         path = tree_path(root, config, tree['id'])
         known_paths.add(path)
         active = sorted(task.id for task in tasks.values()
                         if task.worktree == tree['id'] and task.status not in config['tasks']['finished_states'])
-        seen = inspect_tree(root, path, tree, records, state, runs, now, active, settings)
+        protected_runs = local_run_finalizers(path, now, runs) if path.is_dir() else []
+        seen = inspect_tree(root, path, tree, records, state, runs, now, active, settings, protected_runs)
         observations.append(seen)
+        if not seen['registered'] and path.is_dir():
+            disk_orphans.append({'id': tree['id'], 'path': str(path.resolve()), 'protected_runs': protected_runs,
+                                 'disposition': seen['disposition']})
         if seen['disposition'] == 'blocked':
             blocked.append({'id': tree['id'], 'reasons': seen['reasons'], 'finalizers': seen['finalizers']})
         elif seen['disposition'] == 'retiring':
@@ -371,6 +425,24 @@ def plan(root: Path, config: dict) -> dict:
         if path not in known_paths:
             review.append({'id': path.name, 'path': str(path), 'head': record.get('HEAD'),
                            'branch': record.get('branch'), 'reason': 'unknown-worktree-ownership'})
+    directory = worktree_directory(root, config)
+    if directory.exists():
+        for path in sorted(directory.iterdir()):
+            if path in records or path in known_paths or not path.is_dir(follow_symlinks=False) or path.is_junction():
+                continue
+            path = tree_path(root, config, path.name)
+            protected_runs = local_run_finalizers(path, now, runs)
+            orphan = {'id': path.name, 'path': str(path.resolve()), 'protected_runs': protected_runs}
+            reasons = []
+            if protected_runs:
+                reasons.append('ORPHAN_HAS_PROTECTED_RUNS')
+            if any(registered.is_relative_to(path) for registered in records):
+                reasons.append('WORKTREE_CONTAINS_REGISTERED_TREE')
+            disk_orphans.append({**orphan, 'disposition': 'blocked' if reasons else 'removable'})
+            if reasons:
+                blocked.append({'id': path.name, 'reasons': reasons, 'finalizers': protected_runs})
+            else:
+                actions.append({'kind': 'remove_disk_orphan', 'id': path.name, 'path': orphan['path']})
     verified_keys = {(run.run_id, run.action, run.product_commit): run for run in verified}
     for handoff in settings.get('handoffs', []):
         action, pending = handoff_action(root, handoff, verified_keys, state)
@@ -401,11 +473,13 @@ def plan(root: Path, config: dict) -> dict:
         retained.extend(keep)
         review.extend(unknown)
     return {
-        'ok': True, 'schema_version': 1, 'repo': str(root), 'config_sha256': sha256(json_text(config).encode()),
+        'ok': not (strict and (actions or review or disk_orphans)),
+        'schema_version': 1, 'repo': str(root), 'config_sha256': sha256(json_text(config).encode()),
         'head': git(root, 'rev-parse', 'HEAD').stdout.strip(), 'local_base': state.local_base,
         'remote_base': state.remote_base, 'remote_error': state.remote_error,
         'remote_endpoint_sha256': state.endpoint_hash,
         'actions': actions, 'blocked': blocked, 'worktrees': observations, 'retained': retained, 'review': review,
+        'disk_orphans': disk_orphans,
     }
 
 
@@ -424,6 +498,31 @@ def apply_lock(root: Path):
         yield
 
 
+def retry_readonly(remove, path: str, error: OSError) -> None:
+    if (os.name != 'nt' or not isinstance(error, PermissionError) or remove not in (os.unlink, os.rmdir)
+            or not os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY):
+        raise error
+    os.chmod(path, stat.S_IWRITE, follow_symlinks=False)
+    remove(path)
+
+
+def remove_disk_tree(root: Path, path: Path) -> None:
+    if any(registered.is_relative_to(path) for registered in registered_trees(root)):
+        raise RuntimeError(f'cannot remove a registered worktree as a disk orphan: {path}')
+    native = str(path)
+    if os.name == 'nt' and not native.startswith('\\\\?\\'):
+        native = '\\\\?\\UNC\\' + native[2:] if native.startswith('\\\\') else '\\\\?\\' + native
+    try:
+        shutil.rmtree(native, onexc=retry_readonly)
+        try:
+            os.lstat(native)
+        except FileNotFoundError:
+            return
+    except OSError as error:
+        raise RuntimeError(f'cannot remove disk orphan {path}: {error}') from error
+    raise RuntimeError(f'disk orphan still present after removal: {path}')
+
+
 def retire(root: Path, config: dict, action: dict, completed: list[dict]) -> None:
     proof = action['proof']
     path = tree_path(root, config, action['id'])
@@ -431,10 +530,11 @@ def retire(root: Path, config: dict, action: dict, completed: list[dict]) -> Non
     state = git_state(root, config['git'], tree_specs(config['closeout']))
     ref = f'refs/heads/{branch}' if branch else None
     tracking = f'refs/remotes/{state.remote}/{branch}' if branch else None
-    if (state.local_base != action['local_base'] or state.remote_base != action['remote_base']
+    if ((ref and state.remote_refs is None)
+            or state.local_base != action['local_base'] or state.remote_base != action['remote_base']
             or state.endpoint_hash != action['remote_endpoint_sha256']
             or state.local_refs.get(ref) != proof['local_branch_tip']
-            or state.remote_refs.get(ref) != proof['remote_branch_tip']
+            or (state.remote_refs or {}).get(ref) != proof['remote_branch_tip']
             or state.local_refs.get(tracking) != proof['tracking_tip']
             or (str(state.bare_remote) if state.bare_remote else None) != action['bare_remote']):
         raise RuntimeError('mainline or branch changed before retirement')
@@ -443,6 +543,9 @@ def retire(root: Path, config: dict, action: dict, completed: list[dict]) -> Non
         if path.exists() or path in registered_trees(root):
             raise RuntimeError('worktree still present after removal')
         completed.append({'step': 'remove_worktree', 'path': str(path)})
+    elif path.exists():
+        remove_disk_tree(root, path)
+        completed.append({'step': 'remove_disk_orphan', 'path': str(path)})
     if branch is None:
         return
     head = proof['head']
@@ -468,7 +571,7 @@ def retire(root: Path, config: dict, action: dict, completed: list[dict]) -> Non
             git(root, 'update-ref', '-d', tracking, head)
             completed.append({'step': 'remove_tracking_ref', 'ref': tracking})
     after = git_state(root, config['git'], tree_specs(config['closeout']))
-    if after.remote_error or ref in after.local_refs or ref in after.remote_refs or tracking in after.local_refs:
+    if after.remote_refs is None or ref in after.remote_refs or ref in after.local_refs or tracking in after.local_refs:
         raise RuntimeError('branch exit could not be verified')
 
 
@@ -490,6 +593,10 @@ def apply(root: Path, config: dict, approved: dict) -> dict:
                     return {'ok': False, 'diagnostics': [{'code': 'PLAN_STALE', 'id': action['id']}], 'applied': applied}
                 if action['kind'] == 'retire_worktree':
                     retire(root, config, action, steps)
+                elif action['kind'] == 'remove_disk_orphan':
+                    path = tree_path(root, config, action['id'])
+                    remove_disk_tree(root, path)
+                    steps.append({'step': 'remove_disk_orphan', 'path': str(path)})
                 elif action['kind'] == 'remove_stale_handoff':
                     path = relative_path(root, action['id'])
                     if sha256(path.read_bytes()) != action['sha256']:

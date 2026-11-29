@@ -12,6 +12,8 @@ import json
 import sys
 from contextlib import contextmanager
 
+from .doc_ops.repo import git
+
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_SOURCE = ROOT / 'tools/_vendor/setup_solo_workflow/artifact_lifecycle.py'
 STATE = ROOT / 'var/state/verification'
@@ -24,7 +26,16 @@ _abandonment_safe = False
 _protection = None
 
 
-def _lifecycle(*, root=ROOT, managed_root=None):
+def _project_root(root: Path) -> Path:
+    if (root / '.git').is_file():
+        paths = git(root, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir').stdout.splitlines()
+        git_dir, common = map(Path, paths)
+        if git_dir != common:
+            return common.parent.resolve()
+    return root
+
+
+def _lifecycle(*, root=ROOT, managed_root=None, run=None):
     source = RUNTIME_SOURCE
     if not source.is_file():
         raise RuntimeError('项目产物工具尚未部署，请通过setup部署固定版本')
@@ -36,12 +47,15 @@ def _lifecycle(*, root=ROOT, managed_root=None):
         spec.loader.exec_module(module)
     finally:
         sys.dont_write_bytecode = previous
-    target = managed_root or root / '.artifacts/runs'
     if managed_root is None and root == ROOT and os.environ.get('MTRL_LIFECYCLE_ROOT'):
-        target = Path(os.environ['MTRL_LIFECYCLE_ROOT'])
+        managed_root = Path(os.environ['MTRL_LIFECYCLE_ROOT'])
+    if managed_root is None and run is not None and run.parent == root / '.artifacts/runs':
+        managed_root = run.parent
+    project = root if managed_root is not None else _project_root(root)
+    target = managed_root or project / '.artifacts/runs'
     module.enrolled(target)
     config = module.configuration(target)
-    if config.get('layout') == 'runs' and not Path(config['project']).samefile(root):
+    if config.get('layout') == 'runs' and not Path(config['project']).samefile(project):
         raise RuntimeError('产物区属于另一项目或工作树')
     return module, target
 
@@ -69,8 +83,6 @@ def _binding(module, managed_root, run, *, workspace=ROOT):
     config = module.configuration(managed_root)
     project_layout = config.get('layout') == 'runs'
     if project_layout:
-        if not Path(config['project']).samefile(workspace):
-            raise ValueError('产物区项目归属不符')
         name = run.name
     else:
         if run.name != 'files' or run.parent.parent.name != 'groups':
@@ -79,7 +91,8 @@ def _binding(module, managed_root, run, *, workspace=ROOT):
     _, files, record = module.load(managed_root, name)
     if not files.samefile(run) or record['state'] not in {'active', 'closed'}:
         raise ValueError('运行归属或状态不符')
-    if record.get('workspace') and not Path(record['workspace']).samefile(workspace):
+    owner = record.get('workspace') or config.get('project')
+    if owner and not Path(owner).samefile(workspace):
         raise ValueError('运行属于另一工作树')
     return name, files, record
 
@@ -92,7 +105,7 @@ def consume_run(path, *, root=None, writing=True):
     if run.is_relative_to(root / '.artifacts/active'):
         yield run
         return
-    module, managed_root = _lifecycle()
+    module, managed_root = _lifecycle(root=root, run=run)
     name, files, _ = _binding(module, managed_root, run, workspace=root)
     if module.configuration(managed_root).get('layout') != 'runs':
         yield files
@@ -109,7 +122,7 @@ def attach_run(path, *, root=None):
         os.environ.pop('MTRL_LIFECYCLE_OUTPUT', None)
         os.environ.update(MTRL_EFFORT=run.parent.name, MTRL_RUN_ID=run.name)
         return run
-    module, managed_root = _lifecycle()
+    module, managed_root = _lifecycle(root=root, run=run)
     name, files, _ = _binding(module, managed_root, run, workspace=root)
     os.environ.update(MTRL_RUN_ID=name, MTRL_LIFECYCLE_OUTPUT=str(files))
     if files not in _managed and files not in _borrowed and module.configuration(managed_root).get('layout') == 'runs':
@@ -149,7 +162,7 @@ def owned_run(path: Path, *, root: Path = ROOT, writing: bool = False) -> Path:
     if run.is_relative_to(Path(root).resolve() / '.artifacts/active'):
         return run
     try:
-        module, managed_root = _lifecycle(root=root)
+        module, managed_root = _lifecycle(root=root, run=run)
         managed_root = module.enrolled(managed_root)
         _, files, record = _binding(module, managed_root, run, workspace=root)
         if writing and (record['state'] != 'active' or record['hold']):
@@ -176,11 +189,12 @@ def owned_work(path: Path, *, root: Path = ROOT, writing: bool = False) -> Path:
 def retire_preview_builds(path, *, root):
     """Release only rebuildable build directories from one stopped preview run."""
     root = Path(root).resolve()
-    area = _checked_path(root / '.artifacts/runs', root)
     run = _checked_path(path, root)
+    project = root if run.parent == root / '.artifacts/runs' else _project_root(root)
+    area = _checked_path(project / '.artifacts/runs', project)
     if run.parent != area:
         return {'retained': 'outside-local-runs'}
-    module, managed_root = _lifecycle(root=root, managed_root=area)
+    module, managed_root = _lifecycle(root=project, managed_root=area)
 
     def raise_walk_error(error):
         raise error
@@ -222,11 +236,11 @@ def output_dir(kind: str = 'reports', *, root: Path = ROOT) -> Path:
     for value in (effort, run):
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,79}', value):
             raise ValueError('effort/run 必须是安全的短标识')
-    inherited = os.environ.get('MTRL_LIFECYCLE_OUTPUT')
+    inherited = Path(value) if (value := os.environ.get('MTRL_LIFECYCLE_OUTPUT')) else None
     if root == ROOT and (inherited or _owns_run):
-        module, managed_root = _lifecycle()
+        module, managed_root = _lifecycle(root=root, run=inherited)
         if inherited:
-            name, base, record = _binding(module, managed_root, Path(inherited), workspace=root)
+            name, base, record = _binding(module, managed_root, inherited, workspace=root)
             if name != run:
                 raise ValueError('继承的生命周期输出身份不符')
             module.safe(base)

@@ -17,6 +17,14 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py check --confi
 backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/directory_audit.py --staged
 ~~~
 
+For closeout verification, run the strict plan from the primary checkout.
+
+~~~powershell
+backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py closeout-plan --config tools/audit/doc-ops.config.json --strict
+~~~
+
+Exit 1 flags pending actions, items for review, or disk orphans. Check `blocked` and `retained` for anything that needs to stay.
+
 Before a browser test, confirm the registered owner, current worktree, loopback port, actual `/visual-version`, source commit, and disposable schema. Follow the database identity checks in the [verification reference](../../../docs/guides/development-and-verification.md). Use an authorized **non-production** source. Keep the production database and service out of the run. If an approved non-production source or a dedicated test database is unavailable, stop at Doctor.
 
 ## Launch
@@ -32,3 +40,11 @@ Run the feature's Playwright pytest node against its registered instance. The `p
 ## Cleanup
 
 Use `frontend_preview.py --stop --port <owned-port>` after checking the run's registration. The entry stops the owned process and removes its disposable schema. Use [artifact_lifecycle.py](../../../tools/artifact_lifecycle.py) to register, lease, and close the run or retain evidence under the [artifact lifecycle rules](../../../docs/guides/artifact-lifecycle.md). Confirm the owned preview exited and record any retained evidence and its release condition.
+
+After approved worktree closeout, verify all five outcomes.
+
+1. The local refs and any remote or tracking refs approved for deletion are absent.
+2. Retired worktrees are absent from Git's worktree list and from disk. Named in-use worktrees remain registered.
+3. The strict plan reports an empty `disk_orphans` list.
+4. Retained evidence still exists at its recorded location and has a release condition.
+5. The strict plan exits 0 with empty `actions` and `review` lists. Applying a fresh zero-action plan makes no changes.
