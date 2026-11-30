@@ -6,8 +6,8 @@ import { numberColumnWidth, fullTextWidth } from './grid';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, record, requestFile, requestJson } from './api';
-import { body, money } from './notices-api';
-import type { NoticeRow } from './notices-api';
+import { body, money, partitionPrintableNoticeRows } from './notices-api';
+import type { FilteredNotice, NoticeRow } from './notices-api';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { SESSION_MODE_BROWSER, sessionPayload } from './i8-browser-relay';
 import { readI8KickConfirmation, revokeI8KickToken } from './i8-api';
@@ -67,6 +67,7 @@ export interface BatchView {
   reason: string;
   kick_token: string;
   items: (Delivery & { notice_id: number; bill_no: string; status: string; reason: string })[];
+  filtered_items: FilteredNotice[];
   a4_blocked: A4Block | null;
   result: Result | null;
 }
@@ -80,6 +81,8 @@ const nullableInteger = v.nullable(integer);
 const attempt = v.looseObject({
   channel: v.string(), status: v.picklist(['accepted', 'failed', 'unknown']), job_id: nullableInteger, reason: v.string(),
 });
+const filteredNoticeSchema = v.object({notice_id: integer, bill_no: v.string(), reason: v.string()});
+const filteredNoticesSchema = v.array(filteredNoticeSchema);
 const batch = v.looseObject({
   mode: v.picklist(['pdf', 'print']), batch_id: v.pipe(v.string(), v.nonEmpty()),
   stage: v.picklist(['connecting', 'preparing', 'dispatching', 'done']),
@@ -92,6 +95,7 @@ const batch = v.looseObject({
     delivery_status: v.picklist(['pending', 'in_flight', 'accepted', 'failed', 'unknown']),
     job_id: nullableInteger, attempts: v.array(attempt),
   })),
+  filtered_items: v.optional(filteredNoticesSchema),
 });
 const a4Block = v.nullable(v.looseObject({
   code: v.literal('a4_blocked'), reason: v.string(), can_switch_channel: v.boolean(), export_action: v.string(),
@@ -112,7 +116,17 @@ function readBatch(value: unknown, mode: BatchMode): BatchView {
   }
   const result = value.result;
   if (!v.is(batchResult, result)) throw new ApiError('执行回执不完整，请重查批次。');
-  return { ...value, a4_blocked: block, result };
+  return { ...value, a4_blocked: block, result, filtered_items: value.filtered_items ?? [] };
+}
+
+function readFilteredErrorItems(failure: unknown): FilteredNotice[] {
+  if (!(failure instanceof ApiError) || !record(failure.detail)) return [];
+  const items = failure.detail.filtered_items;
+  return v.is(filteredNoticesSchema, items) ? items : [];
+}
+
+function mergeFilteredList(existing: readonly FilteredNotice[], incoming: readonly FilteredNotice[]): FilteredNotice[] {
+  return [...new Map([...existing, ...incoming].map(row => [row.notice_id, row])).values()];
 }
 
 const stageLabel: Record<BatchStage, string> = {
@@ -158,10 +172,28 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
 }) {
   const session = useI8Session();
   const lock = useRef(false);
-  const [scope, setScope] = useState<ScopeRow[]>(() => rows.length || !resumed
-    ? [...rows] : resumed.items.map(({notice_id, bill_no}) => ({notice_id, bill_no})));
+  const [{printableRows: scope, filteredRows}, setSelection] = useState<{
+    printableRows: ScopeRow[]; filteredRows: FilteredNotice[];
+  }>(() => {
+    if (!resumed) return partitionPrintableNoticeRows(rows);
+    const resumedScope: (ScopeRow & { is_manual?: boolean })[] = resumed.items.map(({notice_id, bill_no}) => {
+      const current = rows.find(row => row.notice_id === notice_id);
+      return current ? {notice_id, bill_no, is_manual: current.is_manual} : {notice_id, bill_no};
+    });
+    const resumedFailedPrep = resumed.status === 'failed' && resumed.stage !== 'dispatching' && resumed.stage !== 'done';
+    if (!resumedFailedPrep) {
+      return {printableRows: resumedScope, filteredRows: resumed.filtered_items ?? []};
+    }
+    const split = partitionPrintableNoticeRows(resumedScope);
+    return {
+      printableRows: split.printableRows,
+      filteredRows: mergeFilteredList(resumed.filtered_items ?? [], split.filteredRows),
+    };
+  });
+  const filteredIds = new Set(filteredRows.map(row => row.notice_id));
+  const activeScope = scope.filter(row => !filteredIds.has(row.notice_id));
   const {waiting, cancelWaiting, runWhenReady} = useI8ActionWait(
-    JSON.stringify([owner, mode, blocked, scope.map(row => row.notice_id)]),
+    JSON.stringify([owner, mode, blocked, activeScope.map(row => row.notice_id)]),
   );
   const [busy, setBusy] = useState(false);
   const [batch, setBatch] = useState<BatchView | null>(resumed ?? null);
@@ -190,11 +222,11 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
   const preparationFailed = batch?.status === 'failed' && !deliveryStage;
   const recoveredItems = resumed && batch?.batch_id === resumed.batch_id ? batch.items : null;
   const recoveredLabels = new Map(recoveredItems?.map(item => [item.notice_id, item.bill_no]));
-  const listedScope = scope.map(row => ({...row, bill_no: recoveredLabels.get(row.notice_id) ?? row.bill_no}));
-  const hiddenCount = scope.filter(row => hiddenIds?.has(row.notice_id)).length;
-  const visibleScope = scope.length > 0 && (!recoveredItems || (
-    recoveredLabels.size === batch?.total && scope.length === batch.total
-    && scope.every(row => recoveredLabels.get(row.notice_id))
+  const listedScope = activeScope.map(row => ({...row, bill_no: recoveredLabels.get(row.notice_id) ?? row.bill_no}));
+  const hiddenCount = activeScope.filter(row => hiddenIds?.has(row.notice_id)).length;
+  const visibleScope = activeScope.length > 0 && (!recoveredItems || (
+    recoveredLabels.size === batch?.total && activeScope.length === batch.total
+    && activeScope.every(row => recoveredLabels.get(row.notice_id))
   ));
   const failedIds = new Set(preparationFailed && batch.failed_notice_id !== null
     ? batch.items.filter(item => item.status === 'failed').map(item => item.notice_id) : []);
@@ -253,6 +285,23 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
   }, [blocked, session.mode, owner, scope]);
 
   useEffect(() => {
+    if (!resumed || !preparationFailed || !rows.length) return;
+    const byId = new Map(rows.map(row => [row.notice_id, row]));
+    setSelection(selection => {
+      const checked = selection.printableRows.map(row => {
+        const current = byId.get(row.notice_id);
+        return current ? {...row, bill_no: current.bill_no, is_manual: current.is_manual} : row;
+      });
+      const split = partitionPrintableNoticeRows(checked);
+      if (!split.filteredRows.length) return selection;
+      return {
+        printableRows: split.printableRows,
+        filteredRows: mergeFilteredList(selection.filteredRows, split.filteredRows),
+      };
+    });
+  }, [resumed, preparationFailed, rows]);
+
+  useEffect(() => {
     if (!resumed) return;
     const recovery = new AbortController();
     void follow(resumed, {signal: recovery.signal});
@@ -302,6 +351,13 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
         printSelection?.observe(current);
         if (dialogOpen()) {
           if (mode === 'print') rememberBatch(owner, current.batch_id);
+          if (current.filtered_items?.length) {
+            const filtered = current.filtered_items;
+            setSelection(selection => ({
+              ...selection,
+              filteredRows: mergeFilteredList(selection.filteredRows, filtered),
+            }));
+          }
           setBatch(current);
         }
         if (!dialogOpen() && current.status !== 'running') return;
@@ -371,9 +427,9 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
   }
 
   async function prepare(choice: SessionChoice, token = '', frozen: PrepareScope = {
-    ids: scope.map(row => row.notice_id), mode, expected_account: owner,
+    ids: activeScope.map(row => row.notice_id), mode, expected_account: owner,
   }) {
-    if (!alive.current || blockedRef.current || lock.current || !scope.length) return;
+    if (!alive.current || blockedRef.current || lock.current || !frozen.ids.length) return;
     lock.current = true;
     setBusy(true);
     setBatch(null);
@@ -395,7 +451,16 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
     } catch (failure) {
       const conflict = readI8KickConfirmation(failure);
       if (conflict) onKick(conflict.token, conflict.message);
-      else if (alive.current) setError(messageOf(failure, '连接 i8 失败，请重试全批。'));
+      else if (alive.current) {
+        const filtered = readFilteredErrorItems(failure);
+        if (filtered.length > 0) {
+          setSelection(selection => ({
+            ...selection,
+            filteredRows: mergeFilteredList(selection.filteredRows, filtered),
+          }));
+        }
+        setError(messageOf(failure, '连接 i8 失败，请重试全批。'));
+      }
     } finally {
       lock.current = false;
       setBusy(false);
@@ -414,7 +479,7 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
 
   function removeFailed() {
     void cancelKick();
-    setScope(remaining);
+    setSelection(selection => ({...selection, printableRows: remaining}));
     setBatch(null);
     setError('');
     clearFile();
@@ -438,7 +503,7 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
       <Button htmlType="button" onClick={() => void cancelKick()}>取消下线确认</Button>
       <Button htmlType="button" type="primary" danger disabled={blocked} onClick={confirmKick}>让现有会话下线并继续</Button>
     </>}
-    {!busy && !waiting && !kick && !readFailed && scope.length > 0 && (!batch || preparationFailed) &&
+    {!busy && !waiting && !kick && !readFailed && activeScope.length > 0 && (!batch || preparationFailed) &&
       <Button htmlType="button" type="primary" disabled={blocked} onClick={() => void runWhenReady(prepare)}>
         {preparationFailed || error ? '重试全批' : '确认本批'}
       </Button>}
@@ -455,11 +520,17 @@ export function NoticePrint({rows, hiddenIds, scale = 1, mode, owner, resumed, b
   </div>;
   return <BusinessModal open={!blocked} layout="scroll-body" className="project-dialog notice-dialog notice-print-dialog" titleId="notice-print-title" requestClose={closing.requestClose}>
     <DialogContents title={title} titleId="notice-print-title" closing={closing} footer={footer}>
-      <p>本批 {batch?.total ?? scope.length} 条通知书{hiddenCount > 0 && '（含搜索隐藏行）'}。</p>
-      {scope.length > 0 && <BoundedGrid maxHeight="calc(220px * var(--fscale))" minRows={3} scale={scale} table="notice-print-list" className="notice-print-list" label="本批通知书" rows={listedScope} rowId={row => String(row.notice_id)} columns={[
+      <p>本批 {batch?.total ?? activeScope.length} 条通知书{hiddenCount > 0 && '（含搜索隐藏行）'}。</p>
+      {filteredRows.length > 0 && <details className="notice notice-print-filtered" open={filteredRows.length <= 4}>
+        <summary>已跳过 {filteredRows.length} 条通知书</summary>
+        <ul>{filteredRows.map(({notice_id, bill_no, reason}) => <li key={notice_id}>
+          {bill_no || `单号缺失（ID ${notice_id}）`}：{reason}
+        </li>)}</ul>
+      </details>}
+      {listedScope.length > 0 && <BoundedGrid maxHeight="calc(220px * var(--fscale))" minRows={3} scale={scale} table="notice-print-list" className="notice-print-list" label="本批通知书" rows={listedScope} rowId={row => String(row.notice_id)} columns={[
         { field: 'bill_no', headerName: '单据编码', ...fullTextWidth(listedScope.map(row => row.bill_no || '—'), scale), wrapText: false, valueFormatter: p => p.value || '—' },
         { field: 'project_display', headerName: '付款项目' },
-        { field: 'amount_approved', headerName: '审批金额（元）', ...numberColumnWidth(scope.map(row => row.amount_approved ? money(row.amount_approved) : '—'), scale), cellClass: 'money', valueFormatter: p => p.value ? money(p.value) : '—' },
+        { field: 'amount_approved', headerName: '审批金额（元）', ...numberColumnWidth(listedScope.map(row => row.amount_approved ? money(row.amount_approved) : '—'), scale), cellClass: 'money', valueFormatter: p => p.value ? money(p.value) : '—' },
       ]} />}
       {(waiting || busy || batch?.status === 'running') && <div>
         <p role="status">{stageLabel[stage]}{stage !== 'connecting' && <> {completed}/{batch?.total}</>}{batch?.current_bill_no && <>，当前单据 {batch.current_bill_no}</>}</p>

@@ -172,7 +172,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
       }
       if (printLock.current) return;
       printLock.current = true;
-      setPrint({mode: 'print', rows: [], resumed});
+      setPrint({mode: 'print', rows: query.data ?? [], resumed});
     } catch (failure) {
       if (signal?.aborted || !mounted.current || (failure instanceof DOMException && failure.name === 'AbortError')) return;
       if (!signal) void message.error(failure instanceof Error ? failure.message : '无法读取原打印批次，请重试。');
@@ -609,7 +609,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         : maintenance?.kind === 'ownership' ? <OwnershipDialog document={maintenance.document} blocked={blocked || !active} close={() => setMaintenance(null)} refresh={() => refresh('ownership')} announce={announce} />
         : maintenance && <NoticeDeleteDialog row={maintenance.row} blocked={blocked || !active} close={() => setMaintenance(null)} refresh={() => refresh()} announce={announce} />}</DialogPresence>
     </section>
-    <DialogPresence>{print && <NoticePrint key={printOwner} rows={print.rows} hiddenIds={print.hiddenIds} scale={scale} mode={print.mode} owner={printOwner} resumed={print.resumed} blocked={blocked || !active}
+    <DialogPresence>{print && <NoticePrint key={printOwner} rows={print.resumed ? (query.data ?? print.rows) : print.rows} hiddenIds={print.hiddenIds} scale={scale} mode={print.mode} owner={printOwner} resumed={print.resumed} blocked={blocked || !active}
       printSelection={{
         start: batchId => { if (print.single) pendingPrintSelections.current.set(batchId, print.single); },
         observe: observePrintBatch,

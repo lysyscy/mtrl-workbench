@@ -65,7 +65,9 @@ registerHooks({
 
 const { NoticePrint, PrinterSettings, recoverNoticePrint } = await import('../../src/notice-print.tsx');
 const { NoticesPage } = await import('../../src/notices.tsx');
-const rows = [1, 2, 3].map(notice_id => ({notice_id, bill_no: 'PN-' + notice_id, amount_approved: '1.00'}));
+const rows = [1, 2, 3].map(notice_id => ({notice_id, bill_no: `FKTZS202512000${notice_id}`, amount_approved: '1.00'}));
+const manualRow = {...rows[1], bill_no: 'I6-202512-0192', is_manual: true};
+const legacyRow = {...rows[2], bill_no: 'FKTZS-202512-0192'};
 const root = '/api/m03/print-batches';
 
 function walk(value) {
@@ -93,7 +95,7 @@ function view(batch_id, mode, overrides = {}) {
   };
 }
 
-function mount(t, mode, handler, session = {mode: 'browser', connected: true}) {
+function mount(t, mode, handler, session = {mode: 'browser', connected: true}, selection = rows) {
   hooks.cells = [];
   hooks.session = session;
   const calls = [];
@@ -104,7 +106,7 @@ function mount(t, mode, handler, session = {mode: 'browser', connected: true}) {
     return result instanceof Response ? result : Response.json(result);
   });
   t.after(() => hooks.cells.forEach(cell => cell.cleanup?.()));
-  let initialRows = rows, resumed;
+  let initialRows = selection, resumed;
   const owner = 'notice-test-owner';
   function render() {
     hooks.index = 0;
@@ -138,7 +140,7 @@ async function until(predicate) {
   assert.fail('expected dialog state did not arrive');
 }
 
-function mountNotices(t, handle) {
+function mountNotices(t, handle, selection = rows) {
   const pageCells = [];
   let dialogCells = [];
   const storage = new Map();
@@ -162,7 +164,7 @@ function mountNotices(t, handle) {
     delete globalThis.requestAnimationFrame;
   });
 
-  const query = {isSuccess: true, data: rows.map(row => ({...row, ownership_id: null,
+  const query = {isSuccess: true, data: selection.map(row => ({...row, ownership_id: null,
     pay_status: '未付清', amount_paid: '0.00', pay_amount: '1.00', stat_settle: '1.00', stat_paid: '0.00'}))};
   const projects = {isSuccess: true, data: []};
   const me = {account: 'notice-test-owner'};
@@ -350,6 +352,125 @@ test('a multi-notice print narrowed to one preserves both original checkboxes', 
   assert.equal(page.count(), '已勾选 2 行');
   assert.equal(page.checkbox(2).checked, true);
   assert.deepEqual(page.visibleOrder(), [2, 1, 3]);
+});
+
+test('a mixed print preserves both checkboxes when only the standard notice is accepted', async t => {
+  const ready = view('mixed', 'print', {total: 1, status: 'ready', stage: 'preparing', items: [item(1)]});
+  const page = mountNotices(t, (path, request) => {
+    if (path === root + '/prepare') {
+      assert.deepEqual(JSON.parse(request.body).ids, [1]);
+      return ready;
+    }
+    assert.equal(path, root + '/mixed/dispatch');
+    return {...ready, stage: 'done', status: 'complete', dispatched_count: 1,
+      items: [item(1, {delivery_status: 'accepted'})]};
+  }, [rows[0], manualRow]);
+  page.check(1, true);
+  page.check(2, true);
+  page.click('批量打印');
+  assert.match(text(page.dialog()), /已跳过 1 条通知书.*I6-202512-0192.*手工付款通知书/);
+  page.click('确认本批', page.dialog);
+  await until(() => text(page.dialog()).includes('打印机已接收 1 / 共 1 张'));
+  assert.equal(page.count(), '已勾选 2 行');
+  assert.equal(page.checkbox(1).checked, true);
+  assert.equal(page.checkbox(2).checked, true);
+});
+
+test('PDF confirmation preserves eligible order and combines local and server skip reasons', async t => {
+  const serverSkip = {notice_id: 4, bill_no: 'FKTZS2025130004', reason: '单号非标准付款通知书格式'};
+  const staleRow = {...rows[0], notice_id: 4, bill_no: 'FKTZS2025120004'};
+  const dialog = mount(t, 'pdf', ({path, payload}) => {
+    assert.equal(path, root + '/prepare');
+    assert.deepEqual(payload.ids, [4, 1]);
+    return view('filtered', 'pdf', {total: 1, status: 'complete', stage: 'preparing',
+      items: [item(1)], filtered_items: [serverSkip]});
+  }, undefined, [staleRow, manualRow, legacyRow, rows[0]]);
+  const scope = () => walk(dialog.render()).find(node => node.type === 'grid').props.rows.map(row => row.notice_id);
+  assert.deepEqual(scope(), [4, 1]);
+  assert.match(text(dialog.render()), /已跳过 2 条通知书.*I6-202512-0192.*手工付款通知书.*FKTZS-202512-0192.*单号非标准/);
+  dialog.click('确认本批');
+  await until(() => text(dialog.render()).includes('已跳过 3 条通知书'));
+  assert.deepEqual(scope(), [1]);
+  assert.match(text(dialog.render()), /FKTZS2025130004：单号非标准/);
+});
+
+for (const mode of ['print', 'pdf']) {
+  test(`a completely filtered ${mode} selection shows reasons and cannot be confirmed`, t => {
+    const selection = [manualRow, legacyRow, {...rows[0], is_manual: true},
+      {...rows[0], notice_id: 4, bill_no: 'FKTZS2025130004'},
+      {...rows[0], notice_id: 5, bill_no: '  FKTZS2025120005  '}];
+    const dialog = mount(t, mode, () => assert.fail('a fully filtered selection requested a batch'), undefined, selection);
+    const tree = dialog.render();
+    assert.match(text(tree), /本批 0 条通知书.*已跳过 5 条通知书/);
+    assert.match(text(tree), /FKTZS2025120001：手工付款通知书/);
+    assert.match(text(tree), /FKTZS2025130004：单号非标准/);
+    assert.match(text(tree), /FKTZS2025120005：单号非标准/);
+    assert.equal(walk(tree).some(node => node.type === 'grid' || text(node.props.children) === '确认本批'), false);
+    assert.deepEqual(dialog.calls, []);
+  });
+}
+
+test('server 400 all-filtered error clears retry scope and surfaces filtered reasons', async t => {
+  const staleRow = {...rows[0], notice_id: 4, bill_no: 'FKTZS2025120004'};
+  const dialog = mount(t, 'print', ({path}) => {
+    assert.equal(path, root + '/prepare');
+    return Response.json({
+      code: 'must_report',
+      message: '所选通知书均已过滤，无法打印或导出 PDF。单据不存在：单号非标准',
+      detail: {filtered_items: [{notice_id: 4, bill_no: '单据不存在', reason: '单号非标准付款通知书格式（须为 FKTZS+6位年月+4位序号）'}]},
+    }, {status: 400});
+  }, undefined, [staleRow]);
+  dialog.click('确认本批');
+  await until(() => text(dialog.render()).includes('已跳过 1 条通知书'));
+  const tree = dialog.render();
+  assert.match(text(tree), /本批 0 条通知书/);
+  assert.match(text(tree), /单据不存在：单号非标准/);
+  assert.equal(walk(tree).some(node => text(node.props?.children) === '重试全批' || text(node.props?.children) === '确认本批'), false);
+});
+
+test('recovered failed batch containing only non-standard bill numbers disables retry', t => {
+  const failed = view('legacy-failed', 'print', {
+    status: 'failed', stage: 'preparing', failed_notice_id: 2,
+    items: [item(2, {bill_no: 'I6-202512-0192', status: 'failed'})],
+  });
+  const dialog = mount(t, 'print', () => assert.fail('must not retry non-standard recovered batch'));
+  dialog.remount(failed);
+  const tree = dialog.render();
+  assert.match(text(tree), /已跳过 1 条通知书.*I6-202512-0192：单号非标准/);
+  assert.equal(walk(tree).some(node => text(node.props?.children) === '重试全批'), false);
+});
+
+test('NoticesPage recovery passes current rows so a manual notice with standard FKTZS code cannot be retried', async t => {
+  const failedManual = view('saved-manual', 'print', {
+    status: 'failed', stage: 'preparing', total: 1, failed_notice_id: 1,
+    items: [item(1, {bill_no: 'FKTZS2025120001', status: 'failed'})],
+  });
+  const page = mountNotices(t, path => {
+    if (path === root + '/saved-manual') return failedManual;
+    assert.fail(path);
+  }, [{...rows[0], is_manual: true}, rows[1], rows[2]]);
+  globalThis.window.sessionStorage.setItem('notice-print-batch:notice-test-owner', 'saved-manual');
+  page.click('查看打印批次');
+  await until(() => Boolean(page.dialog()));
+  const tree = page.dialog();
+  assert.match(text(tree), /已跳过 1 条通知书.*FKTZS2025120001：手工付款通知书/);
+  assert.equal(walk(tree).some(node => text(node.props?.children) === '重试全批'), false);
+});
+
+test('recoverNoticePrint reads old receipts and shows persisted filtered items from new receipts', async t => {
+  const filtered = [{notice_id: 2, bill_no: manualRow.bill_no, reason: '手工付款通知书'}];
+  const complete = view('saved', 'print', {total: 1, status: 'complete', stage: 'done', items: [item(1)]});
+  let response = complete;
+  const dialog = mount(t, 'print', ({path}) => {
+    assert.equal(path, root + '/active');
+    return response;
+  });
+  assert.deepEqual((await recoverNoticePrint(dialog.owner)).filtered_items, []);
+  response = {...complete, filtered_items: filtered};
+  const recovered = await recoverNoticePrint(dialog.owner);
+  assert.deepEqual(recovered.filtered_items, filtered);
+  dialog.remount(recovered);
+  assert.match(text(dialog.render()), /已跳过 1 条通知书.*I6-202512-0192：手工付款通知书/);
 });
 
 test('canceling before confirmation and exporting a single PDF both preserve selection', async t => {
@@ -609,7 +730,11 @@ test('recovered ready batch renders only its original bill numbers before allowi
 for (const removeFailed of [false, true]) {
   test('recovered failed preparation needs confirmation for ' + (removeFailed ? 'remaining scope' : 'original scope'), async t => {
     const failed = view('saved', 'print', {status: 'failed', stage: 'preparing', failed_notice_id: 2,
-      items: [item(8), item(2, {status: 'failed'}), item(5, {status: 'skipped'})]});
+      items: [
+        item(8, {bill_no: 'FKTZS2025120008'}),
+        item(2, {bill_no: 'FKTZS2025120002', status: 'failed'}),
+        item(5, {bill_no: 'FKTZS2025120005', status: 'skipped'}),
+      ]});
     const dialog = mount(t, 'print', ({path}) => {
       assert.equal(path, root + '/prepare');
       return view('new', 'print', {status: 'failed', stage: 'preparing'});

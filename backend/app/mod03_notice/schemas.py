@@ -55,6 +55,12 @@ class ItemOutcomeOut(DeliveryFields):
     download_url: str = ""
 
 
+class FilteredNoticeOut(BaseModel):
+    notice_id: int
+    bill_no: str
+    reason: str
+
+
 class BatchResponse(BaseModel):
     mode: str
     total: int
@@ -64,6 +70,7 @@ class BatchResponse(BaseModel):
     unprinted_bill_nos: list[str] = Field(default_factory=list, description="未产出单据的单号（001-07 / PDF-001-06）")
     batch_dir: str = ""
     items: list[ItemOutcomeOut] = Field(default_factory=list)
+    filtered_items: list[FilteredNoticeOut] = Field(default_factory=list)
 
 
 class PreparationItemOut(DeliveryFields):
@@ -108,6 +115,7 @@ class PrintBatchOut(BaseModel):
     session_stopped: bool = False
     kick_token: str = ""
     items: list[PreparationItemOut]
+    filtered_items: list[FilteredNoticeOut] = Field(default_factory=list)
     result: BatchResponse | None = None
     a4_blocked: A4BlockOut | None = None
 

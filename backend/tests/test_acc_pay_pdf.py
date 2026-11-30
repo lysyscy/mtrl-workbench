@@ -8,9 +8,9 @@
 from __future__ import annotations
 
 import shutil
+from contextlib import nullcontext
 from pathlib import Path
 
-from app.core.config import get_settings
 from app.core.errors import MustReportError
 from app.mod03_notice import pdf_cache as cache
 from app.mod03_notice.print.template import PrintTemplate
@@ -48,30 +48,31 @@ def _run(notices, mode, *, render=None, dispatch=None, batch_dir=None, fail_on=N
     )
 
 
-def _executor_factory(notices):
-    def _executor(ids: list[int], mode: str):
-        return _run(
-            [n for n in notices if n.id in ids],
-            mode,
-            render=RenderSpy(),
-            dispatch=(DispatchSpy() if mode == MODE_PRINT else None),
-        )
+def _batch_executor(notices, mode):
+    return _run(notices, mode, render=RenderSpy(), dispatch=DispatchSpy() if mode == MODE_PRINT else None)
 
-    return _executor
+
+def _stub_batch_inputs(monkeypatch, notices):
+    from app.mod03_notice import notice_executors, print_batch_store
+
+    by_id = {notice.id: notice for notice in notices}
+    monkeypatch.setattr(notice_executors, "load_batch_notices", lambda ids: [by_id[notice_id] for notice_id in ids])
+    monkeypatch.setattr(print_batch_store, "batch_i8_session", lambda *_: nullcontext())
 
 
 # ------------------------------------------------------------------ 001-01
 
 
-def test_与批量打印共用同一次勾选():
+def test_与批量打印共用同一次勾选(monkeypatch):
     from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
 
     from app.main import create_app
     from app.mod03_notice.router import get_batch_executor
 
-    notices = [make_notice(1, "PN-1", "material"), make_notice(2, "PN-2", "mechanical")]
+    notices = [make_notice(1, "FKTZS2025120001", "material"), make_notice(2, "FKTZS2025120002", "mechanical")]
+    _stub_batch_inputs(monkeypatch, notices)
     app = create_app()
-    app.dependency_overrides[get_batch_executor] = lambda: _executor_factory(notices)
+    app.dependency_overrides[get_batch_executor] = lambda: _batch_executor
     client = TestClient(app)
 
     selection = [1, 2]  # 同一次勾选
@@ -133,17 +134,18 @@ def test_产物不在本机留文件_直接交浏览器下载():
 # ------------------------------------------------------------------ 001-04
 
 
-def test_产物提供访问入口():
+def test_产物提供访问入口(monkeypatch):
     from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
 
     from app.main import create_app
     from app.mod03_notice.router import get_batch_executor
 
-    notices = [make_notice(1, "PN-DL", "material")]
+    notices = [make_notice(1, "FKTZS2025120001", "material")]
+    _stub_batch_inputs(monkeypatch, notices)
     created: list[str] = []
 
-    def _executor(ids: list[int], mode: str):
-        result = _run([n for n in notices if n.id in ids], mode, render=RenderSpy())
+    def _executor(selected, mode: str):
+        result = _run(selected, mode, render=RenderSpy())
         if result.batch_dir:
             created.append(result.batch_dir)
         return result

@@ -34,6 +34,28 @@ export function searchKey(value: string): string { return value.toLocaleLowerCas
 export { currentMonth } from './business-time';
 export function receipt(value: unknown): string { if (!record(value) || typeof value.message !== 'string') throw new ApiError('操作回执不完整，请重新读取列表核对。'); return value.message.replace(/<[^>]*>/g, '').replace(/\*\*/g, ''); }
 
+const standardNoticeCode = /^FKTZS\d{4}(?:0[1-9]|1[0-2])\d{4}$/;
+export type FilteredNotice = Pick<NoticeRow, 'notice_id' | 'bill_no'> & { reason: string };
+
+export function partitionPrintableNoticeRows<
+  Row extends Pick<NoticeRow, 'notice_id' | 'bill_no'> & Partial<Pick<NoticeRow, 'is_manual'>>
+>(rows: readonly Row[]) {
+  const printableRows: Row[] = [];
+  const filteredRows: FilteredNotice[] = [];
+  for (const row of rows) {
+    const rawBillNo = row.bill_no ?? '';
+    const bill_no = rawBillNo.trim();
+    if (row.is_manual) {
+      filteredRows.push({notice_id: row.notice_id, bill_no, reason: '手工付款通知书不支持按 i8 版式打印或导出 PDF'});
+    } else if (!standardNoticeCode.test(rawBillNo)) {
+      filteredRows.push({notice_id: row.notice_id, bill_no, reason: '单号非标准付款通知书格式（须为 FKTZS+6位年月+4位序号）'});
+    } else {
+      printableRows.push(row);
+    }
+  }
+  return {printableRows, filteredRows};
+}
+
 export function matchNoticeCodes(raw: string, rows: NoticeRow[]) {
   const tokens = raw.split(/[\s,，;；、/／\\|]+/).filter(Boolean), counts = new Map<string,number>(), byCode = new Map<string,NoticeRow[]>();
   const result = { total: tokens.length, ids: [] as number[], invalid: [] as string[], missing: [] as string[], ambiguous: [] as string[], duplicates: [] as string[], paid: [] as string[], blocked: [] as NoticeRow[] };
@@ -42,7 +64,7 @@ export function matchNoticeCodes(raw: string, rows: NoticeRow[]) {
       .replace(/^["“'‘(（[【]+/, '')
       .replace(/["”'’)）\]】]+$/, '')
       .toUpperCase();
-    if (!/^FKTZS\d{4}(?:0[1-9]|1[0-2])\d{4}$/.test(code)) result.invalid.push(token);
+    if (!standardNoticeCode.test(code)) result.invalid.push(token);
     else counts.set(code, (counts.get(code) ?? 0) + 1);
   }
   for (const row of rows) { const code = row.bill_no.trim().toUpperCase(); byCode.set(code, [...(byCode.get(code) ?? []), row]); }

@@ -72,6 +72,9 @@
 .notice-pay-ledger{margin-inline-end:auto;align-self:center}
 
 .notice-print-list{border:1px solid var(--bd);border-radius:var(--radius-input)}.notice-print-dialog ul{padding-inline-start:24px}.notice-pdf-preview{width:100%;height:55vh;border:1px solid var(--bd)}
+.notice-print-filtered{display:block;overflow-wrap:anywhere}
+.notice-print-filtered summary{cursor:pointer}
+.notice-print-filtered ul{margin-block:8px 0}
 .notice-print-footer,.printer-settings-actions,.ownership-footer{align-items:center}
 .notice-print-footer>a,.printer-settings-actions>p,.ownership-footer>p{margin:0;margin-inline-end:auto}
 .ownership-footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:calc(8px * var(--fscale))}

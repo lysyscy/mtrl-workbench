@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import httpx
 import pytest
@@ -355,16 +354,18 @@ def test_系统内勾选_单选多选端到端(monkeypatch):
     from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
 
     from app.main import create_app
+    from app.mod03_notice import notice_executors
     from app.mod03_notice.router import get_batch_executor, get_notice_lister
 
     notices = [
-        make_notice(1, "PN-1", "material"),
-        make_notice(2, "PN-2", "mechanical"),
-        make_notice(3, "PN-3", "material"),
+        make_notice(1, "FKTZS2025120001", "material"),
+        make_notice(2, "FKTZS2025120002", "mechanical"),
+        make_notice(3, "FKTZS2025120003", "material"),
     ]
+    by_id = {notice.id: notice for notice in notices}
+    monkeypatch.setattr(notice_executors, "load_batch_notices", lambda ids: [by_id[notice_id] for notice_id in ids])
 
-    def _executor(ids: list[int], mode: str):
-        selected = [n for n in notices if n.id in ids]
+    def _executor(selected, mode: str):
         return _run(
             selected,
             mode,

@@ -44,6 +44,7 @@ from app.mod01_projects.models import TYPE_SMALL
 from app.mod02_i8 import wh_cache
 from app.mod03_notice import fetch_jobs, pdf_cache, print_batch_store
 from app.mod03_notice.domain import still_unsettled
+from app.mod03_notice.models import PaymentNotice
 from app.mod03_notice.repository import latest_unresolved
 from app.mod03_notice.schemas import (
     AssignRequest,
@@ -74,6 +75,7 @@ from app.mod03_notice.notice_executors import (
     get_batch_executor,
     get_fetch_executor,
     get_notice_lister as get_notice_lister,
+    load_printable_notices,
 )
 
 logger = get_logger()
@@ -315,19 +317,20 @@ def warehouse_check(
 @router.post("/batch", response_model=BatchResponse)
 def batch(
     req: BatchRequest,
-    executor: Callable[[list[int], str], BatchResult] = Depends(get_batch_executor),
+    executor: Callable[[list[PaymentNotice], str], BatchResult] = Depends(get_batch_executor),
 ):
     """Synchronous compatibility entry point for printing or exporting PDFs."""
     require_expected_account(req.expected_account)
-    ids = print_batch_store.confirmed_ids(req)
     try:
+        notices, filtered = load_printable_notices(print_batch_store.confirmed_ids(req))
+        ids = tuple(notice.id for notice in notices)
         with print_batch_store.batch_i8_session(req, current_name(), ids):
-            result = executor(list(ids), req.mode)
+            result = executor(notices, req.mode)
     except AppError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise MustReportError(human_reason("批量执行失败", exc)) from exc
-    return print_batch_store.batch_response(result)
+    return print_batch_store.batch_response(result, filtered)
 
 
 @router.post("/print-batches/prepare", response_model=PrintBatchOut, status_code=202)

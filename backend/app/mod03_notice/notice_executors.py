@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,6 +43,7 @@ from app.mod03_notice.domain import APPROVE_STATUS_DONE
 from app.mod03_notice.classify import DEFAULT_RULES, decide_placement, rows_needing_ownership
 from app.mod03_notice.merge import apply_placement_to_new, plan_merge
 from app.mod03_notice.models import PaymentNotice
+from app.mod03_notice.notice_manual_actions import is_manual_row
 from app.mod03_notice.repository import (
     create_run_record,
     fetch_detail,
@@ -59,7 +61,7 @@ from app.mod03_notice.repository import (
     upsert_notice,
 )
 from app.mod03_notice.rules_repository import effective_rules
-from app.mod03_notice.schemas import FetchJobStage, FetchResponse
+from app.mod03_notice.schemas import FetchJobStage, FetchResponse, FilteredNoticeOut
 from app.mod03_notice.service import MODE_PRINT, BatchResult, run_batch
 from app.mod03_notice.print.design import DesignFetcher
 from app.mod03_notice.print.dispatch import lock_a4_channel
@@ -67,6 +69,7 @@ from app.mod03_notice.print.render import PdfRenderer
 from app.mod03_notice.print.signatures import SignatureStore
 
 logger = get_logger()
+_STANDARD_BILL_NO = re.compile(r"FKTZS\d{4}(?:0[1-9]|1[0-2])\d{4}", re.ASCII)
 
 
 class _PrintDetails(NoticeDetailFetcher):
@@ -81,6 +84,38 @@ def load_batch_notices(ids: tuple[int, ...]) -> list[PaymentNotice]:
     with session_scope() as session:
         found = {notice.id: notice for notice in get_notices_by_ids(session, list(ids))}
     return [found.get(notice_id) or PaymentNotice(id=notice_id, bill_no="单据不存在") for notice_id in ids]
+
+
+def partition_printable_notices(
+    notices: list[PaymentNotice],
+) -> tuple[list[PaymentNotice], list[FilteredNoticeOut]]:
+    eligible = []
+    filtered = []
+    for notice in notices:
+        raw_bill_no = str(notice.bill_no or "")
+        bill_no = raw_bill_no.strip()
+        if is_manual_row(notice):
+            reason = "手工付款通知书不支持按 i8 版式打印或导出 PDF"
+        elif not _STANDARD_BILL_NO.fullmatch(raw_bill_no):
+            reason = "单号非标准付款通知书格式（须为 FKTZS+6位年月+4位序号）"
+        else:
+            eligible.append(notice)
+            continue
+        filtered.append(FilteredNoticeOut(notice_id=notice.id, bill_no=bill_no, reason=reason))
+    return eligible, filtered
+
+
+def load_printable_notices(ids: tuple[int, ...]) -> tuple[list[PaymentNotice], list[FilteredNoticeOut]]:
+    eligible, filtered = partition_printable_notices(load_batch_notices(ids))
+    if not eligible:
+        items = "；".join(
+            f"{item.bill_no or f'单号缺失（ID {item.notice_id}）'}：{item.reason}" for item in filtered
+        )
+        raise MustReportError(
+            f"所选通知书均已过滤，无法打印或导出 PDF。{items}",
+            detail={"filtered_items": [item.model_dump() for item in filtered]},
+        )
+    return eligible, filtered
 
 
 @contextmanager
@@ -104,11 +139,10 @@ def batch_resources(owner: str):
         }
 
 
-def get_batch_executor() -> Callable[[list[int], str], BatchResult]:
+def get_batch_executor() -> Callable[[list[PaymentNotice], str], BatchResult]:
     """Synchronous compatibility entry point. The route owns the unified session."""
-    def execute(ids: list[int], mode: str) -> BatchResult:
+    def execute(notices: list[PaymentNotice], mode: str) -> BatchResult:
         started = datetime.now()
-        notices = load_batch_notices(tuple(ids))
         with batch_resources(current_name()) as resources:
             result = run_batch(
                 notices, mode=mode, **resources,

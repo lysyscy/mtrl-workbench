@@ -28,12 +28,13 @@ from app.mod02_i8.client import I8OnlineConflictError
 from app.mod02_i8.login import I8AuthFailedError
 from app.mod02_i8.session_policy import unified_i8_session
 from app.mod03_notice import pdf_cache
-from app.mod03_notice.notice_executors import batch_resources, load_batch_notices, persist_batch_run
+from app.mod03_notice.models import PaymentNotice
+from app.mod03_notice.notice_executors import batch_resources, load_printable_notices, persist_batch_run
 from app.mod03_notice.print.dispatch import (
     A4BlockedError, DispatchAttempt, DispatchOutcome, DispatchPlan, lock_a4_channel,
 )
 from app.mod03_notice.schemas import (
-    A4BlockOut, BatchRequest, BatchResponse, ItemOutcomeOut, PreparationItemOut,
+    A4BlockOut, BatchRequest, BatchResponse, FilteredNoticeOut, ItemOutcomeOut, PreparationItemOut,
     PrintBatchExportOut, PrintBatchOut, PrintDispatchRequest,
 )
 from app.mod03_notice.service import (
@@ -64,12 +65,13 @@ def batch_i8_session(req: BatchRequest, owner: str, ids: tuple[int, ...]):
     )
 
 
-def batch_response(result: BatchResult) -> BatchResponse:
+def batch_response(result: BatchResult, filtered_items: list[FilteredNoticeOut] | None = None) -> BatchResponse:
     token = pdf_cache.put(result.files) if result.files else ""
     batch_name = Path(result.batch_dir).name if result.batch_dir else ""
     return BatchResponse(
         mode=result.mode, total=result.total, success=len(result.success), failed=len(result.failed),
         unknown=len(result.unknown), unprinted_bill_nos=result.unprinted_bill_nos, batch_dir=result.batch_dir,
+        filtered_items=filtered_items or [],
         items=[
             ItemOutcomeOut(
                 notice_id=item.notice_id, bill_no=item.bill_no, ok=item.ok,
@@ -103,6 +105,7 @@ class _PrintBatch:
     session_stopped: bool = False
     kick_token: str = ""
     bill_nos: dict[int, str] = field(default_factory=dict)
+    filtered_items: list[FilteredNoticeOut] = field(default_factory=list)
     preparation: dict[int, ItemOutcome] = field(default_factory=dict)
     prepared: list[PreparedPdf] = field(default_factory=list)
     prepared_count: int = 0
@@ -147,7 +150,7 @@ class _PrintBatch:
             failed_notice_id=None if self.session_stopped else self.failed_id,
             failed_bill_no=self.bill_nos.get(self.failed_id, ""),
             reason=self.reason, session_stopped=self.session_stopped, kick_token=self.kick_token,
-            items=items, result=self.result, a4_blocked=self.a4_blocked,
+            items=items, filtered_items=self.filtered_items, result=self.result, a4_blocked=self.a4_blocked,
         )
 
     def begin_item(self, notice_id: int, bill_no: str) -> None:
@@ -192,7 +195,7 @@ class _PrintBatch:
             result = complete_preparation(
                 self.mode, self.ids, self.preparation, self.prepared, bill_nos=self.bill_nos,
             )
-            self.result = batch_response(result)
+            self.result = batch_response(result, self.filtered_items)
             self.prepared.clear()
             self.status = "failed" if self.reason else "complete"
             _checkpoint(self)
@@ -270,7 +273,7 @@ def _restore_batch(data: _StoredBatch) -> _PrintBatch:
         stage=view.stage, status=view.status, failed_id=view.failed_notice_id,
         reason=view.reason, session_stopped=view.session_stopped, prepared_count=view.prepared_count,
         dispatched_count=view.dispatched_count, result=view.result, a4_blocked=view.a4_blocked,
-        expires_at=data.expires_at, channels=data.channels,
+        expires_at=data.expires_at, channels=data.channels, filtered_items=view.filtered_items,
     )
     for item in view.items:
         batch.bill_nos[item.notice_id] = item.bill_no
@@ -363,7 +366,7 @@ def _persist(batch: _PrintBatch, result: BatchResult | None) -> None:
             log_exc("保存通知书批次运行记录失败", exc)
 
 
-def _prepare(batch: _PrintBatch, req: BatchRequest, startup: Future[None]) -> None:
+def _prepare(batch: _PrintBatch, req: BatchRequest, notices: list[PaymentNotice], startup: Future[None]) -> None:
     def connected() -> None:
         with batch.lock:
             batch.stage = "preparing"
@@ -373,7 +376,6 @@ def _prepare(batch: _PrintBatch, req: BatchRequest, startup: Future[None]) -> No
     try:
         # Browser context is copied at admission. HTTP confirmation is consumed by the worker.
         with (batch_i8_session(req, batch.owner, batch.ids) if req.session_mode == MODE_HTTP else nullcontext()):
-            notices = load_batch_notices(batch.ids)
             with batch_resources(batch.owner) as resources:
                 prepare_batch(
                     notices, mode=batch.mode, **resources,
@@ -394,15 +396,17 @@ def start_batch(owner: str, req: BatchRequest) -> PrintBatchOut:
     if not owner:
         raise MustReportError("请登录工作台后重新发起 i8 操作。")
     session_mode = resolve_mode(req.session_mode)
-    ids = confirmed_ids(req)
+    notices, filtered = load_printable_notices(confirmed_ids(req))
+    ids = tuple(notice.id for notice in notices)
     with (batch_i8_session(req, owner, ids) if session_mode == MODE_BROWSER else nullcontext()):
         context = copy_context()
-    bill_nos = {notice.id: (notice.bill_no or "").strip() or "单号缺失" for notice in load_batch_notices(ids)}
+    bill_nos = {notice.id: notice.bill_no.strip() for notice in notices}
     with _index_lock:
         if len(_pending_preparations) >= MAX_PENDING_PREPARE_BATCHES:
             raise MustReportError("当前待准备的打印批次较多，请稍候重试。")
         _sweep(time.time())
-        batch = _PrintBatch(secrets.token_urlsafe(24), owner, req.mode, ids, bill_nos=bill_nos)
+        batch = _PrintBatch(secrets.token_urlsafe(24), owner, req.mode, ids,
+                            bill_nos=bill_nos, filtered_items=filtered)
         initial = batch.snapshot()
         try:
             _save_state(batch)
@@ -418,7 +422,7 @@ def start_batch(owner: str, req: BatchRequest) -> PrintBatchOut:
 
     startup: Future[None] = Future()
     try:
-        worker = _workers.submit(context.run, _prepare, batch, req, startup)
+        worker = _workers.submit(context.run, _prepare, batch, req, notices, startup)
     except RuntimeError as exc:
         release_slot()
         with _index_lock:
@@ -536,7 +540,7 @@ def _dispatch(batch: _PrintBatch, prepared: tuple[PreparedPdf, ...], plan: Dispa
     result = BatchResult(mode=MODE_PRINT, outcomes=list(batch.dispatch_outcomes.values()))
     _persist(batch, result)
     with batch.lock:
-        batch.result = batch_response(result)
+        batch.result = batch_response(result, batch.filtered_items)
         batch.status = "complete"
         batch.current_id = None
         batch.prepared.clear()

@@ -57,11 +57,10 @@ def setup_batch(monkeypatch, tmp_path):
     monkeypatch.setattr(print_batch_store, "_batches", {})
     monkeypatch.setattr(print_batch_store, "_pending_preparations", set())
     monkeypatch.setattr(print_batch_store, "STATE_DIR", tmp_path / "print-batches")
-    local_rows = [make_notice(i, f"PN-{i}") for i in range(1, 4)]
+    local_rows = [make_notice(i, f"FKTZS202512{i:04d}") for i in range(1, 4)]
     def load(ids):
         by_id = {row.id: row for row in local_rows}
         return [by_id[notice_id] for notice_id in ids]
-    monkeypatch.setattr(print_batch_store, "load_batch_notices", load)
     monkeypatch.setattr(notice_executors, "load_batch_notices", load)
     records = []
     monkeypatch.setattr(print_batch_store, "persist_batch_run", lambda result, _started: records.append(result))
@@ -235,7 +234,7 @@ def test_print_stops_mid_batch_then_only_dispatches_reconfirmed_scope(setup_batc
         assert start.json()["ids"] == [1, 2, 3]
         assert relay.pending_second.wait(5), relay.requests
         progress = env.api.get(f"{PATH}/{handle}").json()
-        assert (progress["stage"], progress["prepared_count"], progress["current_bill_no"]) == ("preparing", 1, "PN-2")
+        assert (progress["stage"], progress["prepared_count"], progress["current_bill_no"]) == ("preparing", 1, "FKTZS2025120002")
         assert [item["status"] for item in progress["items"]] == ["prepared", "preparing", "pending"]
         assert progress["dispatched_count"] == 0 and env.operations == []
         assert env.api.post(f"{PATH}/{handle}/dispatch").status_code == 409
@@ -243,7 +242,7 @@ def test_print_stops_mid_batch_then_only_dispatches_reconfirmed_scope(setup_batc
         relay.release_second.set()
         failed = wait_batch(env.api, handle)
         assert failed["status"] == "failed"
-        assert failed["failed_bill_no"] == "PN-2"
+        assert failed["failed_bill_no"] == "FKTZS2025120002"
         assert failed["stage"] == "preparing"
         assert failed["dispatched_count"] == 0 and env.sent == []
         assert len(env.rendered) == 1
@@ -441,7 +440,7 @@ def test_blocked_channel_exports_or_switches_same_prepared_batch(setup_batch, mo
         assert export.status_code == 200, export.text
         download = env.api.get(export.json()["download_url"])
         with zipfile.ZipFile(io.BytesIO(download.content)) as zipped:
-            assert zipped.namelist() == ["PN-1.pdf", "PN-2.pdf", "PN-3.pdf"]
+            assert zipped.namelist() == ["FKTZS2025120001.pdf", "FKTZS2025120002.pdf", "FKTZS2025120003.pdf"]
             for name in zipped.namelist():
                 assert zipped.read(name) == a4_pdf
                 page = PdfReader(io.BytesIO(zipped.read(name))).pages[0]
@@ -511,7 +510,7 @@ def test_refresh_reads_original_progress_and_three_delivery_states(setup_batch, 
         items = done["result"]["items"]
         assert [item["delivery_status"] for item in items] == ["accepted", "failed", "unknown"]
         assert done["result"]["success"] == done["result"]["failed"] == done["result"]["unknown"] == 1
-        assert done["result"]["unprinted_bill_nos"] == ["PN-2"]
+        assert done["result"]["unprinted_bill_nos"] == ["FKTZS2025120002"]
         assert items[0]["job_id"] == 1 and items[0]["job_state"] == 3
         assert "queue disabled" in items[1]["attempts"][0]["reason"]
         assert items[2]["attempts"][0]["status"] == "unknown"
@@ -569,7 +568,7 @@ def test_restart_recovers_ready_scope_and_interrupted_dispatch_receipts(setup_ba
             print_batch_store._batches.clear()
         restored = env.api.get(f"{PATH}/active").json()
         assert (restored["batch_id"], restored["status"], restored["ids"]) == (original, "failed", [1, 2, 3])
-        assert [item["bill_no"] for item in restored["items"]] == ["PN-1", "PN-2", "PN-3"]
+        assert [item["bill_no"] for item in restored["items"]] == ["FKTZS2025120001", "FKTZS2025120002", "FKTZS2025120003"]
         assert "重新确认" in restored["reason"]
         assert env.api.post(f"{PATH}/{original}/dispatch").status_code == 409
         handle = env.api.post(f"{PATH}/prepare", json=body(restored["ids"])).json()["batch_id"]
@@ -661,24 +660,114 @@ def test_prepare_admission_releases_capacity_on_completion_and_submit_failure(se
 def test_queued_batch_checkpoints_document_numbers_before_any_worker_runs(setup_batch, monkeypatch, rollback_db):
     worker = _DeferredWorker()
     monkeypatch.setattr(print_batch_store, "_workers", worker)
-    monkeypatch.setattr(print_batch_store, "load_batch_notices", load_batch_notices)
+    monkeypatch.setattr(notice_executors, "load_batch_notices", load_batch_notices)
     with session_scope() as db:
-        db.add_all([make_notice(4001, "DB-PN-1"), make_notice(4002, "DB-PN-2"), make_notice(4003, "")])
+        db.add_all([make_notice(4001, "FKTZS2025124001"), make_notice(4002, "FKTZS2025124002"), make_notice(4003, "")])
 
     api = setup_batch.api
     start = api.post(f"{PATH}/prepare", json=body((4002, 4001, 4002, 4003, 4004)))
     assert start.status_code == 202
     queued = start.json()
-    labels = ["DB-PN-2", "DB-PN-1", "单号缺失", "单据不存在"]
+    labels = ["FKTZS2025124002", "FKTZS2025124001"]
     assert [item["bill_no"] for item in queued["items"]] == labels
+    assert [(item["notice_id"], item["bill_no"]) for item in queued["filtered_items"]] == [(4003, ""), (4004, "单据不存在")]
 
     print_batch_store._batches.clear()
     recovered = api.get(f"{PATH}/{queued['batch_id']}").json()
     assert recovered["status"] == "failed" and "重新确认" in recovered["reason"]
-    assert recovered["ids"] == [4002, 4001, 4003, 4004]
+    assert recovered["ids"] == [4002, 4001]
     assert [item["bill_no"] for item in recovered["items"]] == labels
+    assert recovered["filtered_items"] == queued["filtered_items"]
     assert recovered["dispatched_count"] == 0
     assert len(worker.jobs) == 1 and not setup_batch.rendered
+
+
+@pytest.fixture
+def mixed_selection(setup_batch):
+    setup_batch.notices[1].bill_no = "FKTZS-202512-0192"
+    manual = make_notice(4, "I6-202512-0192")
+    manual.ph_id = "MANUAL-test"
+    setup_batch.notices.append(manual)
+    padded = make_notice(5, "  FKTZS2025120005  ")
+    setup_batch.notices.append(padded)
+    return setup_batch
+
+
+@pytest.mark.parametrize("path", ["/batch", "/print-batches/prepare"])
+@pytest.mark.parametrize("mode", ["print", "pdf"])
+def test_batch_processes_only_standard_i8_notices_in_selection_order(mixed_selection, path, mode):
+    env = mixed_selection
+    relay = pump(env.broker)
+    try:
+        response = env.api.post(f"/api/m03{path}", json=body((3, 4, 2, 5, 1, 3), mode=mode))
+        assert response.status_code == (202 if path.endswith("/prepare") else 200), response.text
+        batch = response.json()
+        assert batch["total"] == 2
+        filtered = batch["filtered_items"]
+        assert [(item["notice_id"], item["bill_no"]) for item in filtered] == [
+            (4, "I6-202512-0192"),
+            (2, "FKTZS-202512-0192"),
+            (5, "FKTZS2025120005"),
+        ]
+        assert "手工付款通知书" in filtered[0]["reason"]
+        assert "单号非标准" in filtered[1]["reason"]
+        assert "单号非标准" in filtered[2]["reason"]
+        if "batch_id" in batch:
+            assert batch["ids"] == [3, 1]
+            finished = wait_batch(env.api, batch["batch_id"])
+            assert finished["filtered_items"] == filtered
+            if mode == "print":
+                assert finished["status"] == "ready"
+                with print_batch_store._index_lock:
+                    print_batch_store._batches.clear()
+                recovered = env.api.get(f"{PATH}/{batch['batch_id']}").json()
+                assert recovered["ids"] == [3, 1]
+                assert recovered["filtered_items"] == filtered
+                assert recovered["status"] == "failed"
+            else:
+                assert finished["result"]["success"] == 2
+                assert finished["result"]["filtered_items"] == filtered
+        else:
+            assert batch["success"] == 2
+            assert [item["notice_id"] for item in batch["items"]] == [3, 1]
+        assert [path for _, path in relay.requests if path.startswith("/sig/")] == ["/sig/ph-3.png", "/sig/ph-1.png"]
+    finally:
+        relay.done()
+
+
+@pytest.mark.parametrize("path", ["/batch", "/print-batches/prepare"])
+@pytest.mark.parametrize("session_mode", ["browser", "http"])
+def test_all_filtered_batches_report_reasons_before_entering_i8(mixed_selection, monkeypatch, path, session_mode):
+    def unexpected_session(*args):
+        pytest.fail("a fully filtered batch entered the i8 session")
+
+    monkeypatch.setattr(print_batch_store, "batch_i8_session", unexpected_session)
+    response = mixed_selection.api.post(f"/api/m03{path}", json=body((2, 4, 5), session_mode=session_mode))
+    assert response.status_code == 400, response.text
+    error = response.json()
+    assert error["code"] == "must_report"
+    assert "FKTZS-202512-0192：单号非标准" in error["message"]
+    assert "I6-202512-0192：手工付款通知书" in error["message"]
+    assert "FKTZS2025120005：单号非标准" in error["message"]
+    assert [(item["notice_id"], item["bill_no"]) for item in error["detail"]["filtered_items"]] == [
+        (2, "FKTZS-202512-0192"),
+        (4, "I6-202512-0192"),
+        (5, "FKTZS2025120005"),
+    ]
+    assert not list(print_batch_store.STATE_DIR.glob("*.json"))
+
+
+def test_restores_persisted_print_batch_without_filtered_items(setup_batch, monkeypatch):
+    monkeypatch.setattr(print_batch_store, "_workers", _DeferredWorker())
+    queued = setup_batch.api.post(f"{PATH}/prepare", json=body((1,))).json()
+    state_path = print_batch_store.STATE_DIR / f"{queued['batch_id']}.json"
+    stored = json.loads(state_path.read_text(encoding="utf-8"))
+    del stored["snapshot"]["filtered_items"]
+    state_path.write_text(json.dumps(stored), encoding="utf-8")
+    print_batch_store._batches.clear()
+    recovered = setup_batch.api.get(f"{PATH}/{queued['batch_id']}")
+    assert recovered.status_code == 200
+    assert recovered.json()["filtered_items"] == []
 
 
 def test_queued_browser_batch_never_switches_to_a_new_connection(setup_batch, monkeypatch):
