@@ -4,8 +4,8 @@
 
 | finished_at | run_id | action | product_commit | pid |
 | --- | --- | --- | --- | ---: |
+| 2026-11-30T23:25:15.395622+08:00 | `072443-670979-42796` | `publish` | `08a44e38dc0edb08d61b0eeae23ebaeb24812d0c` | 20284 |
 | 2026-11-29T08:04:15.351396+08:00 | `160344-898368-35908` | `publish` | `1ceb0ec56de1cbf6d9f2f16a7a41dde42cea3f8b` | 44548 |
-| 2026-11-27T11:50:42.262641+08:00 | `115016-512457-3216` | `restart` | `bfdbc414350545f39f477832a692bae3426e3067` | 10332 |
 
 较早的正式运行可从 Git 中的本页历史及本机 `.artifacts/runs/*/reports/deployment.json` 追溯。表中 PID 为 HTTP 监听进程。
 
