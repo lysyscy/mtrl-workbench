@@ -42,6 +42,8 @@ backend/.venv/Scripts/python.exe -B -X utf8 C:/Users/Administrator/.skills-manag
 
 ### 文档运维与阶段收尾试点
 
+项目通过 My-Skills 的 `deploy_workflow_tools.py --module doc-ops` 管理 `tools/audit/doc_ops.py` 和 `tools/audit/doc_ops/`，固定使用提交 `9a2cb0dc16bf7924097b56cea2a78ac256c314f2`。部署来源及文件哈希见 [doc-ops 部署清单](../../tools/audit/.setup-doc-ops.json)。项目直接维护 `tools/audit/doc-ops.config.json`、`directory_audit.py` 和 `comment_guard.py`。
+
 从[当前活动工作](../status.md)进入试点任务。试点任务的状态和验收写在 `docs/tasks/`。frontmatter 采用 YAML 顶层字段，列表用 JSON 形式（如 `["任务标识"]`）或缩进的 `-` 条目。工作树已退场时，将 `worktree` 和 `branch` 置空，`worktree_state` 记为 `retired`。
 
 现有 TAIL 命令仍读取 `.scratch/tails/issues/`。旧票退出前按上节核对实际依赖、引用和 Git 恢复位置。
@@ -59,7 +61,7 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py check --confi
 
 收尾时在主检出运行 `closeout-plan --config tools/audit/doc-ops.config.json`。核对 `actions`、`blocked`、`retained`、`review` 和 `disk_orphans`。需执行时，用 `--out <新 JSON 路径>` 保存待审批计划。得到当次授权后，执行 `closeout-apply --config tools/audit/doc-ops.config.json --plan <JSON 路径>`。遇到 `PLAN_STALE` 或 `APPLY_STEP_FAILED`，根据当前现场重新生成计划并核对变化。
 
-复跑 `closeout-plan --config tools/audit/doc-ops.config.json --strict`。有待执行动作、待定归属或磁盘孤儿目录时，退出码为 1。已声明在用的工作树可留在 `blocked`。核对其余阻碍和保留理由，再确认应删 refs、Git 登记及原目录已退出，保留证据仍可读。
+复跑 `closeout-plan --config tools/audit/doc-ops.config.json --strict`。有待执行动作、阻碍、待定归属、磁盘孤儿目录、尚未确认退出的运行或配置的远端无法核实时，退出码为 1。身份与 Git 登记核对通过的在用工作树在 `worktrees` 中标为 `in-use`，可通过严格检查。核对其余阻碍和保留理由，再确认应删 refs、Git 登记及原目录已退出，保留证据仍可读。
 
 ## 共享记忆
 

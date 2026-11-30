@@ -74,7 +74,7 @@ def value_at(value, accessor: str):
 
 def receipts(root: Path, entry: dict) -> list[ReleaseRun]:
     runs = {}
-    for source in entry['release_sources']:
+    for source in entry.get('release_sources', []):
         for path in sorted(root.glob(source['glob'])):
             record = read_json(safe_path(path, root))
             try:

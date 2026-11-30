@@ -112,7 +112,6 @@ def referrers(root: Path, target: str) -> list[dict]:
             raise ValueError(f'cannot check handoff references in {name}')
         text = path.read_text(encoding='utf-8-sig')
         matches.extend(asdict(link) for link in destinations(name, text) if link.target == target)
-        # Local handoffs can also be referenced by a literal command or inline path.
         if target in text.replace('\\', '/') and not any(match['source'] == name for match in matches):
             matches.append({'source': name, 'target': target})
     return matches

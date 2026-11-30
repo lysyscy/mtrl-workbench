@@ -218,37 +218,51 @@ def render_view(tasks: dict[str, Task], trees: dict[str, dict], config: dict) ->
 def inspect_entry(root: Path, config: dict, *, refresh: bool = False) -> dict:
     entry = config['entry']
     path = relative_path(root, entry['status_path'])
+    if path.relative_to(root).as_posix() not in tracked_paths(root):
+        return {'ok': False, 'changed': False,
+                'diagnostics': [{'code': 'STATUS_UNTRACKED', 'source': entry['status_path']}]}
     previous = path.read_bytes()
     text = previous.decode('utf-8-sig').replace('\r\n', '\n')
     begin, end = entry['view_start'], entry['view_end']
-    if text.splitlines().count(begin) != 1 or text.splitlines().count(end) != 1:
+    markers = [list(re.finditer(rf'(?m)^{re.escape(value)}$', text)) for value in (begin, end)]
+    if any(len(matches) != 1 for matches in markers):
         raise ValueError('expected one matched pair of view markers')
-    marker = text.index(begin)
-    view_start, view_end = marker + len(begin), text.index(end)
-    start, finish = section_bounds(text, entry['release_heading'])
-    finish = min(finish, marker)
-    if not (start < finish <= marker < view_start < view_end):
-        raise ValueError('release section and activity view must appear in order')
-    latest = receipts(root, entry)[:entry['release_limit']]
-    if not latest or not 1 <= entry['release_limit'] <= 2:
-        raise ValueError('expected one or two verified current runs')
+    opening, closing = (matches[0] for matches in markers)
+    view_start, view_end = opening.end(), closing.start()
+    if view_start >= view_end:
+        raise ValueError('activity view markers are out of order')
+    latest, release_section = [], None
+    if entry.get('release_sources'):
+        limit = entry['release_limit']
+        if type(limit) is not int or limit not in (1, 2):
+            raise ValueError('release_limit must be 1 or 2')
+        start, finish = section_bounds(text, entry['release_heading'])
+        finish = min(finish, opening.start())
+        if start >= finish:
+            raise ValueError('release section must precede the activity view')
+        latest = receipts(root, entry)[:limit]
+        if not latest:
+            raise ValueError('expected at least one verified current run')
+        release_section = (start, finish, render_table(latest, entry))
     trees = tree_specs(config.get('closeout', {}))
     tasks, errors = load_tasks(root, config['tasks'], trees)
     changed = False
     if not errors:
-        view, table = render_view(tasks, trees, config), render_table(latest, entry)
+        sections = [(view_start, view_end, render_view(tasks, trees, config), 'ACTIVE_VIEW_DRIFT')]
+        if release_section:
+            sections.append((*release_section, 'RELEASE_SECTION_DRIFT'))
         if refresh:
-            updated = text[:start] + table + text[finish:view_start] + view + text[view_end:]
+            updated = text
+            for start, finish, content, _ in sections:
+                updated = updated[:start] + content + updated[finish:]
             if changed := updated != text:
                 crlf = b'\r\n' in previous
                 encoding = 'utf-8-sig' if previous.startswith(b'\xef\xbb\xbf') else 'utf-8'
                 atomic_write(path, (updated.replace('\n', '\r\n') if crlf else updated).encode(encoding),
                              previous=previous)
         else:
-            if text[start:finish] != table:
-                errors.append({'code': 'RELEASE_SECTION_DRIFT'})
-            if text[view_start:view_end] != view:
-                errors.append({'code': 'ACTIVE_VIEW_DRIFT'})
+            errors.extend({'code': code} for start, finish, content, code in sections
+                          if text[start:finish] != content)
     link_report = scan(root, **config.get('links', {}))
     errors.extend(link_report['diagnostics'])
     return {'ok': not errors, 'changed': changed, 'task_count': len(tasks),

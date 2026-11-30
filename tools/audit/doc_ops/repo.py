@@ -4,30 +4,37 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import tempfile
 
 
-def git(root: Path, *args: str, allowed=(0,), stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    # Do not update the index while inspecting a checkout or prompt for remote credentials.
+def git_bytes(root: Path, *args: str, allowed=(0,), stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'GIT_TERMINAL_PROMPT': '0'}
     for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
         env.pop(key, None)
     result = subprocess.run(
         ['git', '--no-optional-locks', *args], cwd=root, env=env,
-        # The ref transaction protocol requires LF even on Windows.
-        input=stdin.encode('utf-8') if stdin is not None else None,
+        # external-constraint: Git's update-ref protocol requires LF on Windows.
+        input=stdin,
         capture_output=True, check=False, timeout=45,
     )
-    stderr = result.stderr.decode('utf-8', errors='replace')
     if result.returncode not in allowed:
         index = 0
         while index + 2 < len(args) and args[index] in {'-c', '-C'}:
             index += 2
         message = f'git {args[index]} failed (exit {result.returncode})'
-        detail = stderr.strip()
+        stderr = result.stderr.decode('utf-8', errors='replace')
+        detail = re.sub(r'(://)[^/\s@]+@', r'\1<redacted>@', stderr.strip())
         raise RuntimeError(f'{message}: {detail}' if detail else message)
-    return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode('utf-8'), stderr)
+    return result
+
+
+def git(root: Path, *args: str, allowed=(0,), stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    result = git_bytes(root, *args, allowed=allowed, stdin=stdin.encode('utf-8') if stdin is not None else None)
+    return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode('utf-8'),
+                                       result.stderr.decode('utf-8', errors='replace'))
 
 
 def checkout(path: Path) -> Path:
@@ -38,17 +45,38 @@ def checkout(path: Path) -> Path:
     return root
 
 
+def strip_windows_prefix(path: Path) -> Path:
+    text = str(path)
+    if text[:8].upper() == '\\\\?\\UNC\\':
+        rest = text[8:]
+        parts = rest.replace('/', '\\').split('\\')
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            raise ValueError(f'unsupported extended path: {path}')
+        return Path('\\\\' + rest)
+    if text.startswith('\\\\?\\'):
+        if len(text) >= 7 and text[4].isascii() and text[4].isalpha() and text[5] == ':' and text[6] in ('\\', '/'):
+            return Path(text[4:])
+        raise ValueError(f'unsupported extended path: {path}')
+    return path
+
+
 def safe_path(path: Path, boundary: Path) -> Path:
     """Reject path escape, symlink and junction traversal, including dangling links."""
-    path = Path(os.path.abspath(path))
+    boundary = Path(os.path.abspath(strip_windows_prefix(boundary)))
+    path = Path(os.path.abspath(strip_windows_prefix(path)))
     if not path.is_relative_to(boundary):
         raise ValueError(f'path outside declared root: {path}')
     for entry in (path, *path.parents):
-        if entry.is_symlink() or entry.is_junction():
-            raise ValueError(f'linked path: {entry}')
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError(f'linked path: {entry}')
         if entry == boundary:
             break
-    if not path.resolve().is_relative_to(boundary):
+    if not strip_windows_prefix(path.resolve()).is_relative_to(boundary):
         raise ValueError(f'path outside declared root: {path}')
     return path
 

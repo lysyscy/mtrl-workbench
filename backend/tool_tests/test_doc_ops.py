@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
-import stat
 import subprocess
 import sys
 
@@ -196,7 +195,24 @@ def closeout_repo(checkout, tmp_path):
     return root, config_path, config, base, bare
 
 
-def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, tmp_path):
+@pytest.fixture
+def runtime_cli(closeout_repo):
+    root, config_path, config, _, _ = closeout_repo
+    script = root / RUNTIME
+    script.parent.mkdir(parents=True)
+    script.write_bytes((REPO / RUNTIME).read_bytes())
+    config['closeout']['runs'] = {'runtime': RUNTIME, 'root': '.artifacts/runs'}
+    put_json(config_path, config)
+    return [sys.executable, '-B', '-X', 'utf8', str(script)]
+
+
+def register_run(project, runtime_cli, area, name, kind):
+    command(project, *runtime_cli, 'register', '--root', str(area), '--group', name, '--kind', kind,
+            '--owner', 'fixture', '--reason', 'Exercise the real lifecycle runtime')
+    return area / name / 'run.json'
+
+
+def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runtime_cli, tmp_path):
     root, config_path, config, base, bare = closeout_repo
     receipt(root, 'saved-job', 'rollout', base, '2026-11-25T12:00:00+00:00', 550)
     handoff = put(root / 'outputs/old.md', '# Superseded handoff\n')
@@ -207,11 +223,9 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, tmp_
                                              'enrolled': {current.parent.name: 'sample', 'rollback': 'sample'}})
 
     run_root = root / 'runtime'
-    runtime_cli = [sys.executable, '-B', '-X', 'utf8', str(REPO / RUNTIME)]
     command(root, *runtime_cli, 'enroll', '--root', str(run_root), '--project', str(root))
     for name, kind in [('temporary-run', 'work'), ('rejected-run', 'evidence'), ('protected-run', 'evidence')]:
-        command(root, *runtime_cli, 'register', '--root', str(run_root), '--group', name, '--kind', kind,
-                '--owner', 'fixture', '--reason', 'Exercise the real lifecycle runtime')
+        register_run(root, runtime_cli, run_root, name, kind)
         put(run_root / name / 'notes.txt', name)
     protected = put(root / 'outputs/keep.txt', 'other local material')
 
@@ -324,75 +338,43 @@ def apply_with_plan(root, config_path, plan_path):
 
 
 def apply_in_process(root, config_path, plan_path, patch):
-    patch.setattr(sys, 'path', [str(REPO), *sys.path])
+    patch.syspath_prepend(str(CLI.parent))
     main = runpy.run_path(str(CLI))['main']
     return main(['closeout-apply', '--root', str(root), '--config', str(config_path), '--plan', str(plan_path)])
 
 
-def test_disk_orphan_cleanup_and_zero_change_rerun(closeout_repo, tmp_path):
+def test_unowned_disk_orphan_requires_review_and_keeps_contents(closeout_repo, tmp_path):
     root, config_path, _, _, _ = closeout_repo
     orphan = tmp_path / 'trees' / 'disk-only'
-    old = put_json(orphan / '.artifacts/runs/expired/run.json', {
-        'state': 'closed', 'kind': 'evidence', 'expires_at': '2000-01-01T00:00:00+00:00',
-    })
-    old.chmod(stat.S_IREAD)
+    note = put(orphan / 'note.txt', 'local material')
     plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
     assert plan['disk_orphans'] == [{
-        'id': orphan.name, 'path': str(orphan), 'protected_runs': [], 'disposition': 'removable',
+        'id': orphan.name, 'path': str(orphan), 'kind': 'directory', 'protected_runs': [],
+        'disposition': 'review', 'reason': 'unknown-worktree-ownership',
     }]
-    assert plan['actions'] == [{'kind': 'remove_disk_orphan', 'id': orphan.name, 'path': str(orphan)}]
-    assert old.exists()
-
-    result = apply_with_plan(root, config_path, tmp_path / 'orphan.json')
-    assert [item['kind'] for item in result['applied']] == ['remove_disk_orphan']
-    assert not orphan.exists()
-    verified = doc(root, config_path, 'closeout-plan', '--strict')
-    assert verified['actions'] == verified['disk_orphans'] == []
-    assert not apply_with_plan(root, config_path, tmp_path / 'rerun.json')['applied']
+    assert plan['actions'] == []
+    assert apply_with_plan(root, config_path, tmp_path / 'orphan.json')['applied'] == []
+    assert note.read_text(encoding='utf-8') == 'local material'
 
 
-def test_disk_orphan_with_unexpired_evidence_is_blocked(closeout_repo, tmp_path):
-    root, config_path, _, _, _ = closeout_repo
-    orphan = tmp_path / 'trees' / 'disk-only'
-    evidence = put_json(orphan / '.artifacts/runs/proof/run.json', {
-        'state': 'closed', 'kind': 'evidence', 'expires_at': '2099-01-01T00:00:00+00:00',
-    })
-    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
-    assert plan['actions'] == plan['review'] == []
-    assert plan['blocked'][0]['reasons'] == ['ORPHAN_HAS_PROTECTED_RUNS']
-    assert plan['disk_orphans'][0]['disposition'] == 'blocked'
-    assert plan['disk_orphans'][0]['protected_runs'][0]['record'] == str(evidence)
-    assert not apply_with_plan(root, config_path, tmp_path / 'protected.json')['applied']
-    assert evidence.exists()
+def test_missing_configured_remote_blocks_retirement(closeout_repo):
+    root, config_path, config, _, _ = closeout_repo
+    path, spec = add_worktree(root, 'finished-tree')
+    config['closeout']['worktrees'] = [spec]
+    put_json(config_path, config)
+    assert doc(root, config_path, 'closeout-plan')['actions'][0]['id'] == path.name
 
-
-@pytest.mark.parametrize('deletion_error', [PermissionError('directory in use'), None])
-def test_disk_orphan_cleanup_reports_unremoved_directory(closeout_repo, tmp_path, monkeypatch, capsys, deletion_error):
-    root, config_path, _, _, _ = closeout_repo
-    orphan = tmp_path / 'trees' / 'disk-only'
-    orphan.mkdir(parents=True)
-    approved = tmp_path / 'orphan.json'
-    doc(root, config_path, 'closeout-plan', '--out', str(approved))
-
-    def incomplete_removal(*args, **kwargs):
-        if deletion_error is not None:
-            raise deletion_error
-
-    with monkeypatch.context() as patch:
-        patch.setattr('shutil.rmtree', incomplete_removal)
-        assert apply_in_process(root, config_path, approved, patch) == 1
-    failed = json.loads(capsys.readouterr().out)
-    diagnostic, = failed['diagnostics']
-    assert diagnostic['code'] == 'APPLY_STEP_FAILED' and diagnostic['id'] == orphan.name
-    assert (str(deletion_error) if deletion_error else 'still present after removal') in diagnostic['detail']
-    assert failed['applied'] == [] and orphan.exists()
-    assert apply_with_plan(root, config_path, tmp_path / 'retry.json')['applied']
-    assert not orphan.exists()
+    git(root, 'remote', 'remove', 'archive')
+    blocked = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert blocked['remote_error']
+    assert blocked['actions'] == []
+    assert blocked['blocked'][0]['reasons'] == ['REMOTE_BRANCH_UNCONFIRMED']
+    assert path.is_dir()
+    assert git(root, 'rev-parse', 'refs/heads/finished-tree') == spec['head']
 
 
 def test_apply_reports_git_error_and_resumes_unregistered_worktree(closeout_repo, tmp_path, monkeypatch, capsys):
     root, config_path, config, head, _ = closeout_repo
-    git(root, 'remote', 'remove', 'archive')
     path, spec = add_worktree(root, 'finished-tree')
     config['closeout']['worktrees'] = [spec]
     put_json(config_path, config)
@@ -441,8 +423,8 @@ def test_strict_flags_unowned_worktree_and_accepts_declared_in_use(closeout_repo
     config['closeout']['worktrees'] = [{**spec, 'state': 'in-use'}]
     put_json(config_path, config)
     retained = doc(root, config_path, 'closeout-plan', '--strict')
-    assert [item['id'] for item in retained['blocked']] == [path.name]
-    assert retained['review'] == retained['actions'] == retained['disk_orphans'] == []
+    assert [(item['id'], item['disposition']) for item in retained['worktrees']] == [(path.name, 'in-use')]
+    assert retained['blocked'] == retained['review'] == retained['actions'] == retained['disk_orphans'] == []
 
 
 def test_only_remote_branch_requires_remote_base_inclusion(closeout_repo, tmp_path):
@@ -468,34 +450,53 @@ def test_only_remote_branch_requires_remote_base_inclusion(closeout_repo, tmp_pa
     assert doc(root, config_path, 'closeout-plan', '--strict')['actions'] == []
 
 
-def test_worktree_local_active_run_is_detected_without_declared_runs(closeout_repo):
+def test_worktree_local_runs_require_enrollment(closeout_repo, runtime_cli):
     root, config_path, config, _, _ = closeout_repo
     path, spec = add_worktree(root, 'finished-tree')
     config['closeout']['worktrees'] = [spec]
     put_json(config_path, config)
-    record = put_json(path / '.artifacts/runs/local-proof/run.json', {'state': 'active', 'kind': 'work'})
-    plan = doc(root, config_path, 'closeout-plan')
+    area = path / '.artifacts/runs'
+    area.mkdir(parents=True)
+    unconfirmed = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
+    assert unconfirmed['actions'] == []
+    finding, = unconfirmed['blocked'][0]['finalizers']
+    assert (finding['code'], finding['path']) == ('WORKTREE_LOCAL_RUN_UNCONFIRMED', str(area))
+
+    command(path, *runtime_cli, 'enroll', '--root', str(area), '--project', str(path))
+    record = register_run(path, runtime_cli, area, 'local-proof', 'work')
+    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
     assert plan['actions'] == plan['disk_orphans'] == []
     assert [(item['code'], item['record']) for item in plan['blocked'][0]['finalizers']] == [
         ('WORKTREE_LOCAL_RUN_RETAINED', str(record)),
     ]
 
 
-def test_worktree_local_retention_covers_permanent_held_and_deleting_runs(closeout_repo):
+def test_disk_orphan_review_reports_protected_runs(closeout_repo, runtime_cli):
     root, config_path, _, _, _ = closeout_repo
     orphan = root.parent / 'trees' / 'orphan-protected-states'
-    records = [
-        put_json(orphan / '.artifacts/runs/perm-run/run.json',
-                 {'state': 'closed', 'kind': 'permanent', 'expires_at': None, 'hold': None, 'consumers': []}),
-        put_json(orphan / '.artifacts/runs/held-expired/run.json',
-                 {'state': 'closed', 'kind': 'evidence', 'expires_at': '2000-01-01T00:00:00+00:00',
-                  'hold': {'reason': 'keep'}, 'consumers': []}),
-        put_json(orphan / '.artifacts/runs/mid-delete/run.json',
-                 {'state': 'deleting', 'kind': 'work', 'expires_at': '2000-01-01T00:00:00+00:00',
-                  'hold': None, 'consumers': []}),
-    ]
+    orphan.mkdir(parents=True)
+    area = orphan / '.artifacts/runs'
+    command(orphan, *runtime_cli, 'enroll', '--root', str(area), '--project', str(orphan))
+    cases = (
+        ('unexpired', 'evidence', 'closed', '2099-01-01T00:00:00+00:00', None),
+        ('permanent', 'permanent', 'closed', None, None),
+        ('held-expired', 'evidence', 'closed', '2000-01-01T00:00:00+00:00', {'reason': 'keep'}),
+        ('mid-delete', 'evidence', 'deleting', '2000-01-01T00:00:00+00:00', None),
+        ('expired', 'evidence', 'closed', '2000-01-01T00:00:00+00:00', None),
+    )
+    for name, kind, state, expiry, hold in cases:
+        record = register_run(orphan, runtime_cli, area, name, kind)
+        value = json.loads(record.read_text(encoding='utf-8'))
+        put_json(record, {**value, 'state': state, 'expires_at': expiry, 'hold': hold})
+
     plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
-    assert plan['actions'] == []
-    assert plan['disk_orphans'][0]['disposition'] == 'blocked'
-    retained = {item['record'] for item in plan['disk_orphans'][0]['protected_runs']}
-    assert retained == {str(item) for item in records}
+    assert plan['actions'] == plan['blocked'] == []
+    observation, = plan['disk_orphans']
+    assert observation['id'] == orphan.name
+    assert observation['disposition'] == 'review'
+    assert {item['run_id']: item['code'] for item in observation['protected_runs']} == {
+        'unexpired': 'WORKTREE_LOCAL_RUN_RETAINED',
+        'permanent': 'WORKTREE_LOCAL_RUN_RETAINED',
+        'held-expired': 'WORKTREE_LOCAL_RUN_RETAINED',
+        'mid-delete': 'WORKTREE_LOCAL_RUN_RETAINED',
+    }

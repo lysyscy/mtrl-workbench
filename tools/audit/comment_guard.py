@@ -24,7 +24,7 @@ else:
 SUFFIXES = {'.py', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
 HUNK = re.compile(rb'^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@')
 ENCODING = re.compile(r'#.*?coding[:=][ \t]*[-\w.]+')
-EXTERNAL = re.compile(r'^(?:constraint:|外部约束:|NOTE\(external\):)')
+EXTERNAL = re.compile(r'^(?:constraint:|external-constraint:|外部约束:|NOTE\(external\):)')
 PY_DIRECTIVE = re.compile(r'^(?:noqa\b|type:|ruff:|pragma:|pylint:|fmt:|coupling-ignore\b)')
 JS_DIRECTIVE = re.compile(r'^(?:oxlint-disable\b|eslint-disable\b|@vite\b)')
 WORD = re.compile(r'[$\w]+')
