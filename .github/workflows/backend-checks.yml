@@ -1,0 +1,39 @@
+name: Backend checks
+
+on:
+  push:
+    paths:
+      - 'backend/app/**'
+      - 'backend/.python-version'
+      - 'backend/pyproject.toml'
+      - 'backend/uv.lock'
+      - 'backend/ty-baseline.json'
+      - '.gitignore'
+      - '.github/workflows/backend-checks.yml'
+  pull_request:
+    paths:
+      - 'backend/app/**'
+      - 'backend/.python-version'
+      - 'backend/pyproject.toml'
+      - 'backend/uv.lock'
+      - 'backend/ty-baseline.json'
+      - '.gitignore'
+      - '.github/workflows/backend-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  backend-ty:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.10'
+          enable-cache: false
+      - name: Check backend types
+        run: uv run --directory backend --locked --managed-python --isolated ty check

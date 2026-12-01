@@ -20,6 +20,14 @@ backend/.venv/Scripts/python.exe -X utf8 tools/audit/bytes_guard.py --staged
 backend/.venv/Scripts/python.exe -X utf8 tools/oneoff/_list_tails.py
 ```
 
+## 后端类型检查
+
+在 Windows 上从仓根运行 `uv run --directory backend --locked --managed-python --isolated ty check`。uv 在独立的临时环境中使用 `backend/.python-version` 和 `backend/uv.lock` 指定的版本。工作台运行中的虚拟环境可以继续使用。
+
+ty 检查 `backend/app` 的源码，无需连接数据库。后端应用、Python 版本、依赖或检查配置变化时，[GitHub Actions](.github/workflows/backend-checks.yml) 在 push 和 pull request 上运行同一命令。
+
+`backend/ty-baseline.json` 记录存量诊断，未匹配基线的类型错误会使检查失败。修复存量问题或重命名相关文件后，先核对检查结果。需要更新基线时，在命令末尾添加 `--update-baseline`，查看差异后复跑检查。ty 的基线格式仍处于预览阶段，升级 ty 时核对基线兼容性。
+
 ## 够用即止：按影响选测
 
 用户 2026-10-22 确认本项目为个人 Agent 开发、少量账号（大概率两个用户名），按实际发生可能性、业务后果与维护执行成本选保障。

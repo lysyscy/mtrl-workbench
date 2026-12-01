@@ -1,0 +1,1091 @@
+{
+  "version": 0,
+  "files": {
+    "app/core/db.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 15,
+        "lineCount": 1
+      }
+    ],
+    "app/core/history.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 40,
+        "endColumn": 45,
+        "lineCount": 1
+      }
+    ],
+    "app/core/identity.py": [
+      {
+        "rule": "missing-attribute",
+        "startColumn": 24,
+        "endColumn": 32,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 36,
+        "endColumn": 47,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 21,
+        "endColumn": 32,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 31,
+        "endColumn": 46,
+        "lineCount": 1
+      }
+    ],
+    "app/core/logging.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 21,
+        "endColumn": 37,
+        "lineCount": 1
+      }
+    ],
+    "app/core/period.py": [
+      {
+        "rule": "unsupported-operator",
+        "startColumn": 20,
+        "endColumn": 28,
+        "lineCount": 1
+      }
+    ],
+    "app/main.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 20,
+        "lineCount": 1
+      }
+    ],
+    "app/mod02_i8/browser_relay.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 15,
+        "lineCount": 1
+      }
+    ],
+    "app/mod02_i8/browser_session.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 19,
+        "endColumn": 41,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 45,
+        "endColumn": 53,
+        "lineCount": 1
+      }
+    ],
+    "app/mod02_i8/session_policy.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 15,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/fetch_jobs.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 67,
+        "endColumn": 84,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 8,
+        "endColumn": 23,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 18,
+        "endColumn": 53,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 25,
+        "endColumn": 40,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 22,
+        "endColumn": 25,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 22,
+        "endColumn": 25,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 33,
+        "endColumn": 36,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/list_view.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 31,
+        "endColumn": 36,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/notice_amounts.py": [
+      {
+        "rule": "missing-attribute",
+        "startColumn": 38,
+        "endColumn": 50,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 63,
+        "endColumn": 74,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 83,
+        "endColumn": 94,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/notice_api_router.py": [
+      {
+        "rule": "missing-attribute",
+        "startColumn": 22,
+        "endColumn": 34,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 21,
+        "endColumn": 32,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 17,
+        "endColumn": 28,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 22,
+        "endColumn": 28,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 17,
+        "endColumn": 26,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 23,
+        "endColumn": 34,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 24,
+        "endColumn": 36,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 24,
+        "endColumn": 36,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 35,
+        "endColumn": 54,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 31,
+        "endColumn": 46,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 29,
+        "endColumn": 42,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 28,
+        "endColumn": 44,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 41,
+        "endColumn": 47,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/notice_executors.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 44,
+        "endColumn": 74,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 76,
+        "endColumn": 95,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 83,
+        "endColumn": 115,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/notice_pay_actions.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 29,
+        "endColumn": 40,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 32,
+        "endColumn": 46,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/print/render.py": [
+      {
+        "rule": "unused-type-ignore-comment",
+        "startColumn": 57,
+        "endColumn": 71,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/print/signatures.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 27,
+        "endColumn": 31,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/print_batch_store.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 16,
+        "endColumn": 25,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 16,
+        "endColumn": 25,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 36,
+        "endColumn": 50,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 12,
+        "endColumn": 28,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 30,
+        "endColumn": 48,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 18,
+        "endColumn": 24,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/repository.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 50,
+        "endColumn": 72,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 74,
+        "endColumn": 94,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 13,
+        "endColumn": 85,
+        "lineCount": 2
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 8,
+        "endColumn": 31,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 76,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/schemas.py": [
+      {
+        "rule": "incompatible-attribute-override",
+        "startColumn": 4,
+        "endColumn": 19,
+        "lineCount": 1
+      }
+    ],
+    "app/mod03_notice/service.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 28,
+        "endColumn": 43,
+        "lineCount": 1
+      }
+    ],
+    "app/mod05_flow/debt_export.py": [
+      {
+        "rule": "possibly-missing-submodule",
+        "startColumn": 20,
+        "endColumn": 35,
+        "lineCount": 1
+      },
+      {
+        "rule": "possibly-missing-submodule",
+        "startColumn": 20,
+        "endColumn": 35,
+        "lineCount": 1
+      },
+      {
+        "rule": "possibly-missing-submodule",
+        "startColumn": 54,
+        "endColumn": 69,
+        "lineCount": 1
+      }
+    ],
+    "app/mod05_flow/history.py": [
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 56,
+        "endColumn": 75,
+        "lineCount": 1
+      }
+    ],
+    "app/mod05_flow/repository.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 47,
+        "endColumn": 53,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 71,
+        "endColumn": 80,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 24,
+        "endColumn": 52,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 22,
+        "endColumn": 48,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 16,
+        "endColumn": 19,
+        "lineCount": 1
+      }
+    ],
+    "app/mod05_flow/router.py": [
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 98,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 82,
+        "endColumn": 98,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 99,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 95,
+        "lineCount": 1
+      }
+    ],
+    "app/mod05_flow/service.py": [
+      {
+        "rule": "missing-attribute",
+        "startColumn": 39,
+        "endColumn": 56,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 25,
+        "endColumn": 32,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 35,
+        "endColumn": 42,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 53,
+        "endColumn": 86,
+        "lineCount": 1
+      }
+    ],
+    "app/mod06_proc/workbench.py": [
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 57,
+        "endColumn": 65,
+        "lineCount": 1
+      },
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 21,
+        "endColumn": 34,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 29,
+        "endColumn": 35,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 43,
+        "endColumn": 46,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 54,
+        "endColumn": 61,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 29,
+        "endColumn": 39,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 48,
+        "endColumn": 55,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 64,
+        "endColumn": 75,
+        "lineCount": 1
+      },
+      {
+        "rule": "unsupported-operator",
+        "startColumn": 23,
+        "endColumn": 35,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 53,
+        "endColumn": 62,
+        "lineCount": 1
+      }
+    ],
+    "app/mod07_setl/big_service.py": [
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 14,
+        "lineCount": 1
+      }
+    ],
+    "app/mod07_setl/extract.py": [
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 41,
+        "endColumn": 48,
+        "lineCount": 1
+      }
+    ],
+    "app/mod07_setl/inventory_extract.py": [
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 59,
+        "endColumn": 74,
+        "lineCount": 1
+      }
+    ],
+    "app/mod07_setl/repository.py": [
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 17,
+        "endColumn": 33,
+        "lineCount": 1
+      }
+    ],
+    "app/mod08_inv/domain.py": [
+      {
+        "rule": "unsupported-operator",
+        "startColumn": 40,
+        "endColumn": 55,
+        "lineCount": 1
+      },
+      {
+        "rule": "unsupported-operator",
+        "startColumn": 40,
+        "endColumn": 55,
+        "lineCount": 1
+      }
+    ],
+    "app/mod08_inv/repository.py": [
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 17,
+        "endColumn": 23,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 17,
+        "endColumn": 65,
+        "lineCount": 1
+      }
+    ],
+    "app/mod09_fee/domain.py": [
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 14,
+        "endColumn": 91,
+        "lineCount": 2
+      },
+      {
+        "rule": "unsupported-operator",
+        "startColumn": 23,
+        "endColumn": 93,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-iterable",
+        "startColumn": 72,
+        "endColumn": 85,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 32,
+        "endColumn": 46,
+        "lineCount": 1
+      },
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 37,
+        "endColumn": 84,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 28,
+        "endColumn": 42,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 28,
+        "endColumn": 42,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 28,
+        "endColumn": 42,
+        "lineCount": 1
+      },
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 21,
+        "endColumn": 60,
+        "lineCount": 1
+      }
+    ],
+    "app/mod09_fee/repository.py": [
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 17,
+        "endColumn": 23,
+        "lineCount": 1
+      }
+    ],
+    "app/mod09_fee/service.py": [
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 55,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 47,
+        "endColumn": 54,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 71,
+        "endColumn": 76,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 17,
+        "endColumn": 43,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 59,
+        "endColumn": 69,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 25,
+        "endColumn": 46,
+        "lineCount": 1
+      }
+    ],
+    "app/mod11_jc/fetch_service.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 49,
+        "endColumn": 60,
+        "lineCount": 1
+      }
+    ],
+    "app/mod11_jc/repository.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 90,
+        "endColumn": 95,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 45,
+        "endColumn": 49,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 35,
+        "endColumn": 39,
+        "lineCount": 1
+      }
+    ],
+    "app/mod11_jc/service.py": [
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 12,
+        "endColumn": 49,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 42,
+        "endColumn": 52,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 80,
+        "endColumn": 84,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 59,
+        "endColumn": 63,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 27,
+        "endColumn": 31,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 19,
+        "endColumn": 69,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 23,
+        "endColumn": 45,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 83,
+        "endColumn": 101,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 67,
+        "endColumn": 86,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 88,
+        "endColumn": 110,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 14,
+        "endColumn": 36,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 38,
+        "endColumn": 56,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 82,
+        "endColumn": 101,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 15,
+        "endColumn": 33,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 46,
+        "endColumn": 64,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 18,
+        "endColumn": 27,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 47,
+        "endColumn": 58,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 45,
+        "endColumn": 65,
+        "lineCount": 1
+      }
+    ],
+    "app/mod13_oilcard/continuation.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 43,
+        "endColumn": 54,
+        "lineCount": 1
+      }
+    ],
+    "app/mod15_user/api.py": [
+      {
+        "rule": "invalid-explicit-return",
+        "startColumn": 11,
+        "endColumn": 14,
+        "lineCount": 1
+      },
+      {
+        "rule": "redundant-condition",
+        "startColumn": 44,
+        "endColumn": 46,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 47,
+        "endColumn": 58,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 50,
+        "endColumn": 55,
+        "lineCount": 1
+      }
+    ],
+    "app/mod16_equipment/api.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 15,
+        "lineCount": 1
+      }
+    ],
+    "app/mod16_equipment/sync.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 50,
+        "endColumn": 60,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 15,
+        "endColumn": 32,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 51,
+        "endColumn": 69,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 11,
+        "endColumn": 36,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 26,
+        "endColumn": 51,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 40,
+        "endColumn": 54,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 73,
+        "endColumn": 92,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 37,
+        "endColumn": 53,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 74,
+        "endColumn": 88,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 11,
+        "endColumn": 29,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 35,
+        "endColumn": 53,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-subscriptable",
+        "startColumn": 69,
+        "endColumn": 83,
+        "lineCount": 1
+      }
+    ],
+    "app/report_export/naive_export.py": [
+      {
+        "rule": "redundant-condition",
+        "startColumn": 31,
+        "endColumn": 33,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 20,
+        "endColumn": 75,
+        "lineCount": 1
+      }
+    ],
+    "app/report_export/pivot_cache.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 32,
+        "endColumn": 33,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 32,
+        "endColumn": 34,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 23,
+        "endColumn": 30,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 43,
+        "endColumn": 48,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 38,
+        "endColumn": 49,
+        "lineCount": 1
+      }
+    ],
+    "app/report_export/save.py": [
+      {
+        "rule": "missing-attribute",
+        "startColumn": 8,
+        "endColumn": 20,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 8,
+        "endColumn": 20,
+        "lineCount": 1
+      }
+    ],
+    "app/report_export/setl_export.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 14,
+        "endColumn": 21,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 28,
+        "endColumn": 31,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 28,
+        "endColumn": 31,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 22,
+        "endColumn": 33,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-iterable",
+        "startColumn": 91,
+        "endColumn": 93,
+        "lineCount": 1
+      }
+    ],
+    "app/report_export/sheet_display.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 34,
+        "endColumn": 45,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 37,
+        "endColumn": 47,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 37,
+        "endColumn": 51,
+        "lineCount": 1
+      }
+    ]
+  }
+}
