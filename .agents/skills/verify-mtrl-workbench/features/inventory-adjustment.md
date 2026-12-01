@@ -10,7 +10,7 @@ Open **库存单据与调整单** at `/preview/inventory`. Choose the inventory 
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_inventory.py::test_actual_inventory_adjustment_save_readback_and_revoke`. Find the row in `.inventory-grid`, fill **调整后数量** and **调整备注**, then check **保存调整单**, API values, and **确认撤销调整单**. Use `backend/tests/test_inventory_adjustment_values.py` for field and amount rules.
+Run `apps/frontend/tests/test_inventory.py::test_actual_inventory_adjustment_save_readback_and_revoke`. Find the row in `.inventory-grid`. Change quantity and both unit prices, then override the amount and check the recalculated unit price. Save and read back the adjustment alongside the original values. Choose **撤销调整单…** and **确认撤销调整单**, then check that the original row is restored and its adjustment is gone. Use `backend/tests/test_inventory_adjustment_values.py` for field and amount rules.
 
 ## Gotchas
 

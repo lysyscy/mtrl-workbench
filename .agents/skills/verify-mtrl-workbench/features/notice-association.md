@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_notice_association.py::test_real_two_step_associat
 
 ## Gotchas
 
-Use the disposable preview and a notice with matching supplier evidence. An uncertain result requires **重读核对** before another write.
+The test needs an active, unlinked 集采 notice with a recommended contract whose supplier is nonempty and differs from the notice’s current supplier. After unlinking, check that the saved supplier remains. An uncertain result requires **重读核对** before another write.

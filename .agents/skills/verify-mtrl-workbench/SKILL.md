@@ -9,7 +9,7 @@ Run from the repository root with its existing backend virtual environment. Sele
 
 ## Doctor
 
-Run these read-only checks from the repository root.
+List previews and check the staged files from the checkout under test. Run the doc-ops check from the primary checkout, which owns the current run records.
 
 ~~~powershell
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --list
@@ -29,13 +29,19 @@ Before a browser test, confirm the registered owner, current worktree, loopback 
 
 ## Launch
 
-Use [frontend_preview.py](../../../tools/dev/frontend_preview.py) and the [preview guide](../../../docs/guides/frontend-preview.md). A new browser test instance uses a registered run, an unused loopback port (8065, 8066, or 8067), and explicit `--source-env <non-production-source.env> --copy-source --disposable`. The file must declare the approved source and a distinct dedicated `TEST_DATABASE_URL`. The entry verifies effective identities before connecting. Keep existing preview registrations in place. Use local writes only in the run's own disposable schema. External i8 and printer calls require separate authorization.
+Use [frontend_preview.py](../../../tools/dev/frontend_preview.py) and the [preview guide](../../../docs/guides/frontend-preview.md). Before starting a new instance, prepare its frontend build from the repository root. Use the directory returned by run registration and a new directory under its `work` folder.
+
+~~~powershell
+backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run "$run" --prepare-build "$run/work/frontend-build"
+~~~
+
+Start the instance with that same run, an unused loopback port (8065, 8066, or 8067), and explicit `--source-env <non-production-source.env> --copy-source --disposable`. The file must declare the approved source and a distinct dedicated `TEST_DATABASE_URL`. The entry verifies effective identities before connecting. Keep existing preview registrations in place. Use local writes only in the run's own disposable schema. External i8 and printer calls require separate authorization.
 
 For database-backed pytest, use [backend_verify.py](../../../tools/dev/backend_verify.py) with the same isolation policy and `--test <path-relative-to-backend>`. It owns the temporary `backend_verify_` schema and pytest temp directory.
 
 ## Evidence
 
-Run the feature's Playwright pytest node against its registered instance. The `preview_screenshot` fixture calls [frontend_capture.py](../../../tools/dev/frontend_capture.py) and records the image, identity, and metadata. Use [frontend_layout.py](../../../tools/dev/frontend_layout.py) for layout measurements. Pass `--preview-run` with the verified owner run and `--route` with the affected route. Report the action, response, or persisted result you observed.
+Run the feature's Playwright pytest node against its registered instance. Use `--junitxml <run>/reports/browser.xml` when a machine-readable result is needed. A node that calls `preview_screenshot(label)` also records an image, identity and metadata via [frontend_capture.py](../../../tools/dev/frontend_capture.py). The browser fixture attempts a screenshot on failure. Use [frontend_layout.py](../../../tools/dev/frontend_layout.py) for layout measurements. Pass the verified owner run as `--preview-run` and the affected route as `--route` to the layout tool. Report the action, response, or persisted result you observed.
 
 ## Cleanup
 
