@@ -10,7 +10,7 @@ Open the home page at `/preview`. Choose **去指定归属**, **去关联合同*
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_home.py::test_real_todo_counts_and_scope_links`. Find each `.home-tile` by its label. Compare `.home-tile-count` and the destination `todo` query with the notice API. Backend membership cases live in `backend/tests/test_acc_home_todo.py`.
+Run `apps/frontend/tests/test_home.py::test_real_todo_counts_and_scope_links`. Find each `.home-tile` by its label. Compare `.home-tile-count` and the destination `todo` query with the notice API. For membership changes after payments or contract links, run `backend/tests/test_notice_list_source.py::test_home_todos_match_list_window_through_payment_and_link_changes` through the backend verification entry.
 
 ## Gotchas
 
