@@ -35,22 +35,20 @@ tail_n() {
   printf '%s\n' "$_buf"
 }
 bad=""
-for spec in \
-  "tools/audit/directory_audit.py --staged" \
-  "tools/audit/syntax_audit.py --staged" \
-  "tools/audit/bytes_guard.py --staged" \
-  "tools/audit/comment_guard.py --staged" \
-  "tools/audit/staged_lint.py"
+for script in \
+  tools/audit/directory_audit.py \
+  tools/audit/syntax_audit.py \
+  tools/audit/bytes_guard.py \
+  tools/audit/comment_guard.py \
+  tools/audit/staged_lint.py
 do
-  set -- $spec
-  script="$1"; shift
-  script_path="$ROOT/$script"
-  if [ "$script" = "tools/audit/directory_audit.py" ] && [ ! -f "$script_path" ]; then
-    common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
-    script_path="$common/../$script"
-    set -- "$@" --worktree "$ROOT"
-  fi
-  out=$("$PY" -X utf8 "$script_path" "$@" 2>&1); rc=$?
+  case "$script" in
+    tools/audit/directory_audit.py)
+      set -- --root "$ROOT" --manifest tools/audit/directory-manifest.json --staged ;;
+    tools/audit/staged_lint.py) set -- ;;
+    *) set -- --staged ;;
+  esac
+  out=$("$PY" -B -X utf8 "$ROOT/$script" "$@" 2>&1); rc=$?
   if [ "$rc" -eq 0 ]; then
     echo "pre-commit ✅ $script $*"
   else

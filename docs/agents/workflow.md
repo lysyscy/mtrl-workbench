@@ -22,6 +22,8 @@ React 重写已签收，现行业务和界面约束归 requirements 与 frontend
 
 ## 目录与退出
 
+目录审计脚本由 My-Skills 的 `deploy_workflow_tools.py --module directory-governance` 管理。来源版本和脚本哈希见[部署登记](../../tools/audit/.setup-directory-governance.json)。项目维护自己的[目录清单](../../tools/audit/directory-manifest.json)。
+
 本项目沿用 `backend/app`、`backend/tests`、`backend/alembic`、`backend/app/resources` 的 Python 组件契约，React 组件沿 `apps/frontend/{src,tests}` 及组件根依赖/锁/构建契约；网页字体、模板按运行消费者保留。`.scratch/<effort>`只放活动Markdown/票；默认开发输出由`tools/audit/workspace_paths.py`自动登记到项目`.artifacts/runs`，短命计算文件用系统TEMP。现有自动生产者按原收尾约定运行，新增和迁移后的留存规则见产物生命周期；未知、在用与恢复资料继续保护。setup负责随仓固定版本部署，实际路径、显式任务和失败分支见[实际接入](../guides/artifact-lifecycle.md#本项目实际接入)。旧AgentArtifacts登记区和显式`.artifacts/active`运行沿原入口与期限；未迁移旧运行才执行旧workspace_check，不扩扫历史目录。无相关产物的简单任务不造effort/run；仍供验收的主预览按原用途保留，不能因回复结束停服。
 
 pstack 需要落盘时，按项目产物指南登记、租用和结项。[pstack 临时产物](../guides/artifact-lifecycle.md#pstack-临时产物)
@@ -42,7 +44,7 @@ backend/.venv/Scripts/python.exe -B -X utf8 C:/Users/Administrator/.skills-manag
 
 ### 文档运维与阶段收尾试点
 
-项目通过 My-Skills 的 `deploy_workflow_tools.py --module doc-ops` 管理 `tools/audit/doc_ops.py` 和 `tools/audit/doc_ops/`，固定使用提交 `9a2cb0dc16bf7924097b56cea2a78ac256c314f2`。部署来源及文件哈希见 [doc-ops 部署清单](../../tools/audit/.setup-doc-ops.json)。项目直接维护 `tools/audit/doc-ops.config.json`、`directory_audit.py` 和 `comment_guard.py`。
+项目通过 My-Skills 的 `deploy_workflow_tools.py --module doc-ops` 管理 `tools/audit/doc_ops.py` 和 `tools/audit/doc_ops/`，固定使用提交 `9a2cb0dc16bf7924097b56cea2a78ac256c314f2`。部署来源及文件哈希见 [doc-ops 部署清单](../../tools/audit/.setup-doc-ops.json)。项目直接维护 `tools/audit/doc-ops.config.json` 和 `comment_guard.py`。
 
 从[当前活动工作](../status.md)进入试点任务。试点任务的状态和验收写在 `docs/tasks/`。frontmatter 采用 YAML 顶层字段，列表用 JSON 形式（如 `["任务标识"]`）或缩进的 `-` 条目。工作树已退场时，将 `worktree` 和 `branch` 置空，`worktree_state` 记为 `retired`。
 

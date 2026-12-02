@@ -14,7 +14,7 @@ List previews and check the staged files from the checkout under test. Run the d
 ~~~powershell
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --list
 backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py check --config tools/audit/doc-ops.config.json
-backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/directory_audit.py --staged
+backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --staged
 ~~~
 
 For closeout verification, run the strict plan from the primary checkout.

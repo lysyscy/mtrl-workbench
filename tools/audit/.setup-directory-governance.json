@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "module": "directory-governance",
+  "source": "lysyscy/My-Skills:skills/setup-solo-workflow/scripts",
+  "revision": "cf2d6bc51b7596db7b03b921ad600ba4457bb5b9",
+  "files": {
+    "directory_audit.py": "da0e613590bed6ca3c9d8e6d08c68e0f7e09b7670a0768fedd03e572e8ebf9be"
+  }
+}

@@ -6,7 +6,7 @@ from pathlib import Path
 
 def load_guard(tmp_path, monkeypatch):
     path = Path(__file__).resolve().parents[2] / 'tools/audit/bytes_guard.py'
-    spec = importlib.util.spec_from_file_location('bytes_guard_fixture', path)
+    spec = importlib.util.spec_from_file_location('tools.audit.bytes_guard_fixture', path)
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     monkeypatch.setattr(guard, 'ROOT', tmp_path)

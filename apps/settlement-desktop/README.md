@@ -15,7 +15,7 @@ Windows 10／11 的 64 位电脑可双击 `收发结存.exe`。电脑须能访�
 
 ```text
 python -B -X utf8 apps/settlement-desktop/check.py
-python -B -X utf8 apps/settlement-desktop/build.py <工作目录> dist/收发结存单机版
+python -B -X utf8 apps/settlement-desktop/build.py <工作目录> D:\software\收发结存单机版
 ```
 
 构建复用工作台的 i8 登录协议、报表请求、原表解析和成品导出。构建时生成中性透视模板，仅随包分发登录加密所需的公钥和中性模板。

@@ -10,6 +10,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.audit import directory_audit as audit
 
+MANIFEST = 'tools/audit/directory-manifest.json'
+
 
 def git(root, *args):
     subprocess.run(['git', '-c', 'core.autocrlf=false', *args], cwd=root, capture_output=True, check=True)
@@ -25,12 +27,16 @@ def residue(path):
     return {**rule(path), 'owner': 'none', 'class': 'residue', 'apply_eligible': True}
 
 
-def write_manifest(root, *rows):
-    path = root / audit.MANIFEST
+def write_manifest(root, *rows, **settings):
+    path = root / MANIFEST
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'version': 1, 'directories': [
         rule('.git'), rule('tools'), rule('tools/audit'), *rows,
-    ]}), encoding='utf-8')
+    ], **settings}), encoding='utf-8')
+
+
+def run_audit(root, *modes):
+    return audit.main(['--root', str(root), '--manifest', MANIFEST, *modes])
 
 
 def file(root, name, content=b'fixture'):
@@ -48,7 +54,7 @@ def test_staged_checks_only_added_paths_against_index_manifest(tmp_path, capsys)
     git(tmp_path, 'init', '-q')
     write_manifest(tmp_path, rule('登记目录'))
     file(tmp_path, '旧目录/drop.txt')
-    git(tmp_path, 'add', '--', str(audit.MANIFEST), '旧目录/drop.txt')
+    git(tmp_path, 'add', '--', MANIFEST, '旧目录/drop.txt')
     git(tmp_path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'core.hooksPath=.git/hooks', 'commit', '-qm', 'initial')
     git(tmp_path, 'rm', '--', '旧目录/drop.txt')
@@ -57,41 +63,46 @@ def test_staged_checks_only_added_paths_against_index_manifest(tmp_path, capsys)
     file(tmp_path, '登记目录/中文 空格.txt')
     file(tmp_path, '未登记/untracked.txt')
     git(tmp_path, 'add', '--', 'root note.txt', '登记目录')
-    assert audit.main(['--staged'], root=tmp_path) == 0
+    assert run_audit(tmp_path, '--staged') == 0
 
     file(tmp_path, '未知目录/staged.txt')
     git(tmp_path, 'add', '--', '未知目录')
     write_manifest(tmp_path, rule('登记目录'), rule('未知目录'))
-    assert audit.main(['--staged'], root=tmp_path) == 1
+    assert run_audit(tmp_path, '--staged') == 1
     assert '未知目录 未登记' in capsys.readouterr().out
 
-    git(tmp_path, 'add', '--', str(audit.MANIFEST))
-    (tmp_path / audit.MANIFEST).write_text('not valid JSON', encoding='utf-8')
-    assert audit.main(['--staged'], root=tmp_path) == 0
+    git(tmp_path, 'add', '--', MANIFEST)
+    (tmp_path / MANIFEST).write_text('not valid JSON', encoding='utf-8')
+    assert run_audit(tmp_path, '--staged') == 0
 
 
-def test_shared_hook_can_check_a_worktree_before_manifest_adoption(tmp_path, capsys):
-    canonical = tmp_path / 'main'
-    write_manifest(canonical, rule('docs'))
-    legacy = tmp_path / 'legacy'
-    legacy.mkdir()
-    git(legacy, 'init', '-q')
-    file(legacy, 'docs/approved.md')
-    git(legacy, 'add', '--', 'docs')
-    args = ['--staged', '--worktree', str(legacy)]
-    assert audit.main(args, root=canonical) == 0
-    file(legacy, 'unknown/staged.txt')
-    git(legacy, 'add', '--', 'unknown')
-    assert audit.main(args, root=canonical) == 1
-    assert 'ERROR unknown ' in capsys.readouterr().out
+@pytest.mark.parametrize('mode', ['--staged', '--dry-run'])
+def test_root_files_whitelist_allows_readme_and_blocks_strays(tmp_path, capsys, mode):
+    git(tmp_path, 'init', '-q')
+    write_manifest(tmp_path, root_files=['README.md'])
+    file(tmp_path, 'README.md')
+    git(tmp_path, 'add', '--', MANIFEST, 'README.md')
+    assert run_audit(tmp_path, mode) == 0
+    assert 'OK ' in capsys.readouterr().out
+
+    file(tmp_path, 'stray.tmp')
+    git(tmp_path, 'add', '--', 'stray.tmp')
+    assert run_audit(tmp_path, mode) == 1
+    assert 'ERROR stray.tmp ' in capsys.readouterr().out
 
 
 def test_default_audit_and_dry_run_report_drift_without_writing(tmp_path, capsys):
+    git(tmp_path, 'init', '-q')
     write_manifest(
         tmp_path, rule('docs', check_children=True), rule('var'),
         rule('var/frontend'), {**rule('var/frontend/releases'), 'manager': 'owner release command'},
         rule('var/state'), rule('var/state/frontend-release'), rule('history', retention_groups=True),
         residue('retired'), residue('**/__pycache__'),
+        releases={
+            'directory': 'var/frontend/releases',
+            'registry': 'var/state/frontend-release/fixture-registry.json',
+            'key': 'published',
+        },
     )
     retired = tmp_path / 'retired'
     retired.mkdir()
@@ -100,14 +111,14 @@ def test_default_audit_and_dry_run_report_drift_without_writing(tmp_path, capsys
     expired = record(tmp_path, 'history/expired/retention.json', {'expires_on': '2000-01-01'})
     held = record(tmp_path, 'history/held/retention.json', {'expires_on': '2000-01-01', 'Hold': True})
     permanent = record(tmp_path, 'history/permanent/retention.json', {'expires_on': '2000-01-01', 'kind': 'permanent'})
-    record(tmp_path, 'var/state/frontend-release/retention.json', {'releases': {'live': 'fixture'}})
+    record(tmp_path, 'var/state/frontend-release/fixture-registry.json', {'published': {'live': 'fixture'}})
     release = file(tmp_path, 'var/frontend/releases/orphan/index.html')
     live = file(tmp_path, 'var/frontend/releases/live/index.html')
     before = {path: path.read_bytes() for path in (expired, held, permanent, release, live)}
 
-    assert audit.main([], root=tmp_path) == 1
+    assert run_audit(tmp_path) == 1
     output = capsys.readouterr().out
-    assert audit.main(['--dry-run'], root=tmp_path) == 1
+    assert run_audit(tmp_path, '--dry-run') == 1
     assert capsys.readouterr().out == output
     for rel in ('unknown', 'docs/unregistered', 'history/expired/retention.json', 'var/frontend/releases/orphan'):
         assert f'ERROR {rel} ' in output
@@ -120,6 +131,7 @@ def test_default_audit_and_dry_run_report_drift_without_writing(tmp_path, capsys
 
 @pytest.mark.parametrize('limit', ['files', 'size'])
 def test_soft_threshold_is_advisory_and_protects_from_apply(tmp_path, capsys, limit):
+    git(tmp_path, 'init', '-q')
     write_manifest(tmp_path, rule('runtime', soft_thresholds={
         'max_files': 1 if limit == 'files' else 10, 'max_mb': 0.001 if limit == 'size' else 1,
         'remediation_hint': 'Use the runtime owner',
@@ -127,8 +139,8 @@ def test_soft_threshold_is_advisory_and_protects_from_apply(tmp_path, capsys, li
     (tmp_path / 'runtime/empty').mkdir(parents=True)
     first = file(tmp_path, 'runtime/one', b'x' * 1024)
     second = file(tmp_path, 'runtime/sub/two', b'x' * 1024)
-    assert audit.main([], root=tmp_path) == 0
-    assert audit.main(['--apply'], root=tmp_path) == 0
+    assert run_audit(tmp_path) == 0
+    assert run_audit(tmp_path, '--apply') == 0
     output = capsys.readouterr().out
     assert output.count('WARN runtime ') == 2
     assert 'Use the runtime owner' in output
@@ -137,13 +149,14 @@ def test_soft_threshold_is_advisory_and_protects_from_apply(tmp_path, capsys, li
 
 def test_apply_removes_only_verified_unowned_residue(tmp_path, capsys):
     git(tmp_path, 'init', '-q')
-    protected = ('data', 'exports', 'var/backups', '.artifacts/runs', 'var/frontend/releases',
-                 'producer', 'held', 'permanent', 'retained-run')
+    hard_protected = ['data', 'exports', 'var/backups', '.artifacts/runs', 'var/frontend/releases', 'private']
+    protected = [*hard_protected, 'producer', 'held', 'permanent', 'retained-run']
     write_manifest(
         tmp_path, rule('src'), rule('var'), rule('var/frontend'), rule('.artifacts'),
         *(rule(name) if name != 'producer' else {**rule(name), 'manager': 'producer cleanup'} for name in protected),
         *(residue(f'{name}/empty') for name in protected),
         residue('retired'), residue('occupied'), residue('**/__pycache__'),
+        hard_protected=hard_protected,
     )
     for name in (*protected, 'retired'):
         (tmp_path / (name + '/empty' if name in protected else name)).mkdir(parents=True)
@@ -159,7 +172,7 @@ def test_apply_removes_only_verified_unowned_residue(tmp_path, capsys):
     unknown = tmp_path / 'unknown'
     unknown.mkdir()
 
-    assert audit.main(['--apply'], root=tmp_path) == 1
+    assert run_audit(tmp_path, '--apply') == 1
     output = capsys.readouterr().out
     assert 'REMOVED retired\n' in output
     assert 'REMOVED src/retired/__pycache__\n' in output

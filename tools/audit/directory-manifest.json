@@ -1,4 +1,30 @@
 {"version": 1,
+  "root_files": [
+    ".env",
+    ".env.example",
+    ".gitattributes",
+    ".gitignore",
+    "AGENTS.md",
+    "CODING_STANDARDS.md",
+    "CONTRIBUTING.md",
+    "DESIGN.md",
+    "GLOSSARY.md",
+    "PRODUCT.md",
+    "README.md",
+    "ruff.toml"
+  ],
+  "hard_protected": [
+    "data",
+    "exports",
+    "var/backups",
+    ".artifacts/runs",
+    "var/frontend/releases"
+  ],
+  "releases": {
+    "directory": "var/frontend/releases",
+    "registry": "var/state/frontend-release/retention.json",
+    "key": "releases"
+  },
   "directories": [
     {
       "path": ".agents",

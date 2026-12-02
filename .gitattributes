@@ -1,5 +1,7 @@
 # Preserve the exact bytes recorded by setup's deployment manifest.
 /tools/_vendor/setup_solo_workflow/* text eol=lf
+/tools/audit/.setup-directory-governance.json text eol=lf
+/tools/audit/directory_audit.py text eol=lf
 /tools/audit/.setup-doc-ops.json text eol=lf
 /tools/audit/doc_ops.py text eol=lf
 /tools/audit/doc_ops/*.py text eol=lf

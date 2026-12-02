@@ -20,7 +20,3 @@ def staged_changes(root: Path) -> dict[Path, str]:
 
 def index_bytes(root: Path, path: Path) -> bytes:
     return _git(root, 'cat-file', 'blob', ':' + path.relative_to(root).as_posix())
-
-
-def index_paths(root: Path, prefix: str) -> list[Path]:
-    return [root / os.fsdecode(name) for name in _git(root, 'ls-files', '-z', '--', prefix).split(b'\0') if name]

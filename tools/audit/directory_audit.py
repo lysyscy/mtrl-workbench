@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import date, datetime
+from fnmatch import fnmatchcase
 from importlib.util import source_from_cache
 import json
 import os
@@ -14,24 +15,7 @@ import subprocess
 import sys
 from typing import Iterator
 
-if __package__:
-    from .git_index import _git, index_bytes, index_paths
-else:
-    from git_index import _git, index_bytes, index_paths
-
-ROOT = Path(__file__).resolve().parents[2]
-if __name__ == '__main__':
-    sys.dont_write_bytecode = True
-
-
-
-MANIFEST = Path('tools/audit/directory_manifest.json')
-RELEASES = PurePosixPath('var/frontend/releases')
-RELEASE_RETENTION = Path('var/state/frontend-release/retention.json')
 CACHE_RULE = PurePosixPath('**/__pycache__')
-HARD_PROTECTED = tuple(map(PurePosixPath, (
-    'data', 'exports', 'var/backups', '.artifacts/runs', 'var/frontend/releases',
-)))
 PROTECTED_CLASSES = {'business', 'backup', 'hold', 'permanent'}
 
 
@@ -56,10 +40,62 @@ class DirectoryRule:
         return f'由 {self.owner} 核对用途和保留记录'
 
 
-def load_manifest(root: Path, *, staged: bool = False) -> dict[PurePosixPath, DirectoryRule]:
-    path = root / MANIFEST
-    raw = index_bytes(root, path) if staged else path.read_bytes()
-    manifest = json.loads(raw)
+@dataclass(frozen=True)
+class ReleaseRegistry:
+    directory: PurePosixPath
+    registry: PurePosixPath
+    key: str
+
+
+@dataclass(frozen=True)
+class Manifest:
+    rules: dict[PurePosixPath, DirectoryRule]
+    hard_protected: tuple[PurePosixPath, ...]
+    releases: ReleaseRegistry | None
+    root_files: tuple[str, ...] | None = None
+
+
+def root_file_allowed(name: str, patterns: tuple[str, ...]) -> bool:
+    folded = name.casefold()
+    return any(fnmatchcase(folded, pattern.casefold()) for pattern in patterns)
+
+
+def git(root: Path, *args: str, staged: bool = False) -> bytes:
+    env = dict(os.environ)
+    if not staged:
+        for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
+            env.pop(key, None)
+    return subprocess.run(
+        ['git', '--no-optional-locks', *args], cwd=root, env=env, check=True, capture_output=True, timeout=45,
+    ).stdout
+
+
+def index_paths(root: Path, *args: str, staged: bool = False) -> list[str]:
+    return [os.fsdecode(name) for name in git(root, *args, staged=staged).split(b'\0') if name]
+
+
+def manifest_path(name: str, *, allow_cache: bool = False) -> PurePosixPath:
+    if not isinstance(name, str):
+        raise ValueError('目录清单路径必须为字符串')
+    relative = PurePosixPath(name)
+    if (not relative.parts or relative.is_absolute() or relative.as_posix() != name
+            or any(part.endswith(('.', ' ')) for part in relative.parts)
+            or any(char in name for char in '\\:\0?[]<>|"')
+            or ('*' in name and not (allow_cache and relative == CACHE_RULE))):
+        raise ValueError(f'目录清单路径无效：{name}')
+    return relative
+
+
+def load_manifest(root: Path, path: PurePosixPath, *, staged: bool = False) -> Manifest:
+    if staged:
+        manifest = json.loads(git(root, 'cat-file', 'blob', f':{path}', staged=True))
+    else:
+        directory = plain_directory(root, path.parent)
+        if directory is None:
+            raise ValueError(f'清单目录不可用：{path.parent}')
+        manifest = read_record(directory / path.name)
+        if manifest is None:
+            raise ValueError(f'清单不存在：{path}')
     if not isinstance(manifest, dict) or manifest.get('version') != 1 or not isinstance(manifest.get('directories'), list):
         raise ValueError('目录清单版本或 directories 不符')
     rules = {}
@@ -69,12 +105,9 @@ def load_manifest(root: Path, *, staged: bool = False) -> dict[PurePosixPath, Di
         if not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip() for key in required):
             raise ValueError('目录清单缺少路径、归属、Git 策略或退出规则')
         name = row['path']
-        relative = PurePosixPath(name)
-        if (name.casefold() in spellings or not relative.parts or relative.is_absolute() or relative.as_posix() != name
-                or any(part.endswith(('.', ' ')) for part in relative.parts)
-                or any(char in name for char in '\\:\0?[]<>|')
-                or ('*' in name and relative != CACHE_RULE)):
-            raise ValueError(f'目录清单路径无效或重复：{name}')
+        relative = manifest_path(name, allow_cache=True)
+        if name.casefold() in spellings:
+            raise ValueError(f'目录清单路径重复：{name}')
         spellings.add(name.casefold())
         flags = (row.get('check_children', False), row.get('retention_groups', False), row.get('apply_eligible'))
         if any(type(value) is not bool for value in flags):
@@ -94,27 +127,65 @@ def load_manifest(root: Path, *, staged: bool = False) -> dict[PurePosixPath, Di
     for relative in rules:
         if relative != CACHE_RULE and len(relative.parts) > 1 and relative.parent not in rules:
             raise ValueError(f'目录清单缺少上级路径：{relative.parent}')
-    return rules
+    protected_paths = manifest.get('hard_protected', [])
+    if not isinstance(protected_paths, list):
+        raise ValueError('hard_protected 必须为路径数组')
+    hard_protected = tuple(PurePosixPath(manifest_path(name).as_posix().casefold()) for name in protected_paths)
+    releases = None
+    if 'releases' in manifest:
+        entry = manifest['releases']
+        if not isinstance(entry, dict) or not isinstance(entry.get('key'), str) or not entry['key'].strip():
+            raise ValueError('发布登记必须配置 directory、registry 和 key')
+        releases = ReleaseRegistry(manifest_path(entry.get('directory')), manifest_path(entry.get('registry')),
+                                   entry['key'])
+        if releases.directory not in rules:
+            raise ValueError('发布目录必须在清单中登记')
+    raw_root_files = manifest.get('root_files')
+    root_files: tuple[str, ...] | None = None
+    if raw_root_files is not None:
+        if not isinstance(raw_root_files, list):
+            raise ValueError('root_files 必须为文件名或通配符数组')
+        seen_root: set[str] = set()
+        cleaned: list[str] = []
+        for item in raw_root_files:
+            if (not isinstance(item, str) or not item.strip()
+                    or any(char in item for char in '/\\:\0[]<>|"')
+                    or item in {'.', '..'} or item.endswith(('.', ' '))):
+                raise ValueError(f'根目录白名单项无效：{item}')
+            key = item.casefold()
+            if key in seen_root:
+                raise ValueError(f'根目录白名单重复：{item}')
+            seen_root.add(key)
+            cleaned.append(item)
+        root_files = tuple(cleaned)
+    return Manifest(rules, hard_protected, releases, root_files)
 
 
-def staged_check(root: Path, *, fallback: Path | None = None) -> int:
-    raw = _git(root, 'diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR', '--no-renames', '--no-ext-diff')
-    files = [PurePosixPath(os.fsdecode(name)) for name in raw.split(b'\0') if name]
+def staged_check(root: Path, manifest: PurePosixPath) -> int:
+    files = [PurePosixPath(name) for name in index_paths(
+        root, 'diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRT', '--no-renames', '--no-ext-diff',
+        staged=True,
+    )]
     if not files:
         print('OK 暂存目录检查')
         return 0
-    # The installed hook is shared with worktrees that predate the manifest.
-    if fallback is not None and not index_paths(root, MANIFEST.as_posix()):
-        rules = load_manifest(fallback)
-    else:
-        rules = load_manifest(root, staged=True)
+    loaded = load_manifest(root, manifest, staged=True)
+    rules = loaded.rules
     unknown = sorted({path.parts[0] for path in files if len(path.parts) > 1
                       and ((rule := rules.get(PurePosixPath(path.parts[0]))) is None or rule.category == 'residue')})
     for name in unknown:
         print(f'ERROR {name} 未登记为仓库顶层目录。请选用现有目录或同时暂存目录清单。')
-    if not unknown:
+    unknown_root: list[str] = []
+    if loaded.root_files is not None:
+        unknown_root = sorted({
+            path.parts[0] for path in files
+            if len(path.parts) == 1 and not root_file_allowed(path.parts[0], loaded.root_files)
+        })
+        for name in unknown_root:
+            print(f'ERROR {name} 未登记为仓库根目录允许文件。请放入已有目录或同时暂存目录清单。')
+    if not unknown and not unknown_root:
         print('OK 暂存目录检查')
-    return int(bool(unknown))
+    return int(bool(unknown or unknown_root))
 
 
 def lstat(path: Path) -> os.stat_result | None:
@@ -214,9 +285,15 @@ def cache_sources(directory: Path) -> dict[Path, tuple[Path, os.stat_result]] | 
 
 
 class WorkspaceAudit:
-    def __init__(self, root: Path, rules: dict[PurePosixPath, DirectoryRule], *, apply: bool):
+    def __init__(self, root: Path, manifest: Manifest, *, apply: bool):
         self.root = root
-        self.rules = rules
+        self.rules = manifest.rules
+        self.protection = {path.as_posix().casefold(): rule for path, rule in self.rules.items()}
+        self.hard_protected = manifest.hard_protected
+        self.releases = manifest.releases
+        self.root_files = manifest.root_files
+        if self.releases:
+            self.hard_protected += (PurePosixPath(self.releases.directory.as_posix().casefold()),)
         self.apply = apply
         self.now = datetime.now().astimezone()
         self.errors = 0
@@ -233,6 +310,18 @@ class WorkspaceAudit:
                 guidance = rule.guidance if rule else '请选用现有目录或更新目录清单'
                 self.error(name, f'未登记的目录。{guidance}。')
 
+    def check_root_files(self) -> None:
+        if self.root_files is None:
+            return
+        for child in sorted(self.root.iterdir(), key=lambda item: item.name.casefold()):
+            if child.name == '.git':
+                continue
+            info = lstat(child)
+            if info is None or stat.S_ISDIR(info.st_mode):
+                continue
+            if not root_file_allowed(child.name, self.root_files):
+                self.error(PurePosixPath(child.name), '未登记的根目录散件。请迁入正式目录、清理或更新目录清单。')
+
     def check_retention(self, path: Path, rule: DirectoryRule) -> None:
         relative = PurePosixPath(path.relative_to(self.root).as_posix())
         try:
@@ -244,29 +333,32 @@ class WorkspaceAudit:
             if expiry:
                 self.error(relative, f'保留记录已于 {expiry} 到期。{rule.guidance}。')
 
-    def check_releases(self, path: Path, rule: DirectoryRule) -> None:
+    def check_releases(self, path: Path, rule: DirectoryRule, policy: ReleaseRegistry) -> None:
         try:
-            state = plain_directory(self.root, PurePosixPath(RELEASE_RETENTION.parent.as_posix()))
-            if state is None and os.path.lexists(self.root / RELEASE_RETENTION.parent):
+            state = plain_directory(self.root, policy.registry.parent)
+            if state is None and os.path.lexists(self.root / policy.registry.parent):
                 raise ValueError
-            record = read_record(state / RELEASE_RETENTION.name) if state else None
-            releases = {} if record is None else record.get('releases')
+            record = read_record(state / policy.registry.name) if state else None
+            releases = {} if record is None else record.get(policy.key)
             if not isinstance(releases, dict):
                 raise ValueError
         except (OSError, ValueError):
-            self.error(RELEASES, f'无法核实发布登记。{rule.guidance}。')
+            self.error(policy.directory, f'无法核实发布登记。{rule.guidance}。')
             return
-        for directory, _ in sorted(child_directories(path)):
-            if directory.name not in releases:
-                self.error(RELEASES / directory.name, f'发布目录未登记。{rule.guidance}。')
+        for directory, info in sorted(child_directories(path)):
+            if is_reparse(info) or directory.name not in releases:
+                self.error(policy.directory / directory.name, f'发布目录未登记或含链接。{rule.guidance}。')
 
     def eligible(self, relative: PurePosixPath, rule: DirectoryRule) -> bool:
-        # A child exemption cannot grant a second owner cleanup rights.
         name = PurePosixPath(relative.as_posix().casefold())
-        if not rule.apply_eligible or any(name.is_relative_to(path) for path in HARD_PROTECTED):
+        if not rule.apply_eligible or name.parts[0] == '.git' or any(
+            name.is_relative_to(path) or path.is_relative_to(name) for path in self.hard_protected
+        ):
             return False
         for ancestor in (relative, *relative.parents):
-            policy = self.rules.get(ancestor)
+            policy = self.protection.get(ancestor.as_posix().casefold())
+            if ancestor.parts and os.path.lexists(self.root / ancestor / '.git'):
+                return False
             if (policy is not None and policy.protected) or any(
                 os.path.lexists(self.root / ancestor / filename) for filename in ('retention.json', 'run.json')
             ):
@@ -282,7 +374,7 @@ class WorkspaceAudit:
                 self.error(relative, '已退役目录又有内容，需核对归属。')
             return
         if self.apply:
-            tracked = index_paths(self.root, ':(literal)' + relative.as_posix())
+            tracked = index_paths(self.root, 'ls-files', '-z', '--', ':(literal)' + relative.as_posix())
             path = plain_directory(self.root, relative)
             if (tracked or path is None or path.resolve(strict=True) != path or not self.eligible(relative, rule)
                     or (cache_sources(path) != candidates if cache else any(path.iterdir()))):
@@ -319,8 +411,8 @@ class WorkspaceAudit:
             for child, info in sorted(child_directories(path)):
                 if not is_reparse(info):
                     self.check_retention(child / 'retention.json', rule)
-        if relative == RELEASES:
-            self.check_releases(path, rule)
+        if self.releases and relative == self.releases.directory:
+            self.check_releases(path, rule, self.releases)
         if rule.soft_thresholds:
             limits = rule.soft_thresholds
             count, size = tree_bytes(path)
@@ -333,6 +425,7 @@ class WorkspaceAudit:
 
     def run(self) -> int:
         self.check_children(self.root, PurePosixPath('.'))
+        self.check_root_files()
         for relative, rule in self.rules.items():
             if relative == CACHE_RULE:
                 continue
@@ -340,7 +433,8 @@ class WorkspaceAudit:
                 path = plain_directory(self.root, relative)
                 if path is not None:
                     self.inspect(path, relative, rule)
-                elif (rule.check_children or rule.retention_groups or rule.soft_thresholds or relative == RELEASES
+                elif (rule.check_children or rule.retention_groups or rule.soft_thresholds
+                      or (self.releases and relative == self.releases.directory)
                       or rule.apply_eligible) and os.path.lexists(self.root / relative):
                     self.error(relative, f'无法检查目录，路径含链接或类型不符。{rule.guidance}。')
             except OSError as error:
@@ -360,23 +454,25 @@ class WorkspaceAudit:
         return int(bool(self.errors))
 
 
-def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--staged', action='store_true', help='只检查 Git 暂存文件的顶层目录')
     modes.add_argument('--dry-run', action='store_true', help='只读检查，与默认模式相同')
     modes.add_argument('--apply', action='store_true', help='清理清单明确允许的无主残留')
-    parser.add_argument('--worktree', type=Path, help='共享提交钩子检查尚未接入目录清单的工作树')
+    parser.add_argument('--root', type=Path, default=Path.cwd(), help='Git 工作区根目录')
+    parser.add_argument('--manifest', required=True, help='工作区内的清单相对路径')
     args = parser.parse_args(argv)
-    if args.worktree is not None and not args.staged:
-        parser.error('--worktree 仅用于 --staged')
     try:
+        root = args.root.resolve(strict=True)
+        actual = git(root, 'rev-parse', '--show-toplevel', staged=args.staged)
+        if Path(os.fsdecode(actual.rstrip(b'\r\n'))).resolve() != root:
+            raise ValueError('请指定 Git 工作区根目录')
+        path = manifest_path(args.manifest)
         if args.staged:
-            if args.worktree is not None:
-                return staged_check(args.worktree.resolve(strict=True), fallback=root)
-            return staged_check(root)
-        return WorkspaceAudit(root, load_manifest(root), apply=args.apply).run()
-    except subprocess.CalledProcessError:
+            return staged_check(root, path)
+        return WorkspaceAudit(root, load_manifest(root, path), apply=args.apply).run()
+    except subprocess.SubprocessError:
         print('ERROR 无法读取 Git 暂存区。请核对 Git 状态及索引中的目录清单。', file=sys.stderr)
         return 1
     except (OSError, ValueError) as error:
