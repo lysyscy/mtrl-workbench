@@ -255,6 +255,12 @@
       "apply_eligible": false
     },
     {
+      "path": "backend/.ruff_cache",
+      "owner": "Ruff", "class": "cache", "git_policy": "ignored",
+      "manager": "ruff clean", "retention": "按生产者策略", "exit_condition": "按 Ruff 规则重建",
+      "apply_eligible": false
+    },
+    {
       "path": "backend/.venv",
       "owner": "后端运行环境", "class": "runtime", "git_policy": "ignored",
       "manager": "uv sync --frozen", "retention": "当前服务和验证工具仍在使用时保留", "exit_condition": "确认无服务、工具或回退消费者",

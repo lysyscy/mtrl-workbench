@@ -193,7 +193,7 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
         scoped_notice = (full_app and browser_notice_check is not None and
                          request.method == 'POST' and path == '/api/m03/notices/fetch-jobs')
         from tools.dev.frontend_preview_browser_check import approved_notice_context
-        with approved_notice_context() if scoped_notice else nullcontext():
+        with approved_notice_context(browser_notice_check) if scoped_notice else nullcontext():
             return await call_next(request)
     return app
 

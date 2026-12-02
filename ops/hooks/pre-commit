@@ -8,19 +8,33 @@ if [ ! -x "$PY" ]; then
 fi
 
 # 文件名拦截不依赖Python；真实.env不提交，示例模板放行。
-for f in $(git diff --cached --name-only 2>/dev/null); do
+git diff --cached --name-only --diff-filter=d | while IFS= read -r f; do
   case "$f" in
-    .env|.env.*)
-      case "$f" in
-        *.example) ;;
-        *) echo "pre-commit ⛔ 暂存区含口令文件：$f"; exit 1;;
-      esac;;
+    \"*) continue ;; # Git 引号路径交给下方 NUL 分隔检查。
   esac
-done
+  case "${f##*/}" in
+    .env.example) ;;
+    .[eE][nN][vV]|.[eE][nN][vV].*)
+      printf 'pre-commit ⛔ 暂存区含口令文件：%s\n' "$f"
+      exit 1 ;;
+  esac
+done || exit 1
 if [ ! -x "$PY" ]; then
   echo "pre-commit ⛔ 找不到 venv Python，暂存检查未执行"
   exit 1
 fi
+
+"$PY" -B -X utf8 - <<'PYTHON' || exit 1
+import os
+import subprocess
+
+paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z", "--diff-filter=d"])
+for path in paths.split(b"\0"):
+    name = path.rsplit(b"/", 1)[-1]
+    lower = name.lower()
+    if name != b".env.example" and (lower == b".env" or lower.startswith(b".env.")):
+        raise SystemExit(f"pre-commit ⛔ 暂存区含口令文件：{os.fsdecode(path)!r}")
+PYTHON
 
 # 不依赖tail/sed/awk；保留失败末尾输出。
 NL='
@@ -44,7 +58,11 @@ for script in \
 do
   case "$script" in
     tools/audit/directory_audit.py)
-      set -- --root "$ROOT" --manifest tools/audit/directory-manifest.json --staged ;;
+      if [ -f "$ROOT/tools/audit/directory-manifest.json" ]; then
+        set -- --root "$ROOT" --manifest tools/audit/directory-manifest.json --staged
+      else
+        set -- --staged
+      fi ;;
     tools/audit/staged_lint.py) set -- ;;
     *) set -- --staged ;;
   esac

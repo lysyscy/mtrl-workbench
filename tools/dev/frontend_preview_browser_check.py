@@ -13,23 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
-
-
-_notice_request = ContextVar('preview_browser_notice_request', default=False)
-
-
-@contextmanager
-def approved_notice_context():
-    token = _notice_request.set(True)
-    try:
-        yield
-    finally:
-        _notice_request.reset(token)
-
-
-def browser_transport_allowed():
-    return _notice_request.get()
+from urllib.parse import parse_qsl, urlsplit
 
 
 @dataclass(frozen=True)
@@ -41,7 +25,7 @@ class BrowserNoticeCheck:
     @classmethod
     def parse(cls, data):
         if not isinstance(data, dict) or set(data) != {'year_month', 'origin', 'i8_user'}:
-            raise ValueError('浏览器验证范围只接受月份、站点原点和已核i8账号。')
+            raise ValueError('浏览器验证范围只接受月份、站点原点和本地绑定的i8账号。')
         month, origin, user = (data[key] for key in ('year_month', 'origin', 'i8_user'))
         if not isinstance(month, str) or not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', month):
             raise ValueError('须明确一个有效的通知书月份。')
@@ -58,12 +42,14 @@ class BrowserNoticeCheck:
         if not valid:
             raise ValueError('i8验证目标必须是无凭据、路径和查询参数的站点原点。')
         if not isinstance(user, str) or not user.strip() or user != user.strip() or any(ord(c) < 32 for c in user):
-            raise ValueError('须填写已核对的i8账号，不能包含控制字符或首尾空白。')
+            raise ValueError('须填写本地绑定的i8账号，不能包含控制字符或首尾空白。')
         return cls(month, origin.rstrip('/'), user)
 
     def receipt(self):
+        declared_user = hashlib.sha256(self.i8_user.encode('utf-8')).hexdigest()
         return {'year_month': self.year_month, 'origin': self.origin,
-                'i8_user_sha256': hashlib.sha256(self.i8_user.encode('utf-8')).hexdigest(),
+                'session_identity_verified_by': 'origin_only',
+                'declared_i8_user_sha256': declared_user, 'i8_user_sha256': declared_user,
                 'mode': 'browser', 'default_external_guard_preserved': True}
 
     async def allows(self, request, *, preview_account):
@@ -87,6 +73,22 @@ class BrowserNoticeCheck:
         return (body.get('session_mode') == 'browser' and body.get('year_month') == self.year_month
                 and body.get('expected_account') == preview_account and bool(body.get('device_id'))
                 and body.get('allow_kick', False) is False)
+
+
+_notice_scope: ContextVar[BrowserNoticeCheck | None] = ContextVar('preview_notice_scope', default=None)
+
+
+@contextmanager
+def approved_notice_context(scope: BrowserNoticeCheck):
+    token = _notice_scope.set(scope)
+    try:
+        yield
+    finally:
+        _notice_scope.reset(token)
+
+
+def browser_transport_allowed():
+    return _notice_scope.get() is not None
 
 
 def load_check(args, run: Path):
@@ -118,21 +120,56 @@ def bind_preview_account(engine, owner, check):
 
 
 def enforce_browser_transport():
-    """Process-local fail-safe: even a missed route scope cannot open an HTTP session."""
+    """Limit the disposable preview process to the fetch job's monthly list request."""
+    from app.core.config import I8_PATH_COMMON_PROJECT, I8_PATH_PAYMENT_NOTICE, I8_PATH_WAREHOUSE_LIST
     from app.core.errors import MustReportError
     from app.mod02_i8.client import I8Client
-    from app.mod02_i8.browser_session import I8BrowserSessionClient
+    from app.mod02_i8.browser_session import I8BrowserSessionClient, StrictSessionStopped
     from app.mod02_i8.browser_relay import BrowserRelayTransport
+    from app.mod02_i8.notice_source import build_list_form
+    from app.mod02_i8.origin import _origin_of
+    from app.mod02_i8.payable_source import PATH as payable_list_path
+
     strict_session = I8BrowserSessionClient._ensure_session
+    relay_request = BrowserRelayTransport.handle_request
+    lookup_names = {payable_list_path: '采购合同应付列表', urlsplit(I8_PATH_COMMON_PROJECT).path: '常用项目名单',
+                    I8_PATH_WAREHOUSE_LIST: '仓库名单'}
+
+    class ScopeDenied(MustReportError, StrictSessionStopped):
+        """Preserve the scope error through project sync's optional archive lookup."""
+
+    def require_scope(transport):
+        scope = _notice_scope.get()
+        if scope is None:
+            raise ScopeDenied('缺少 --browser-notice-check 的月份授权，已阻止 i8 请求。')
+        if not isinstance(transport, BrowserRelayTransport) or transport._origin != _origin_of(scope.origin):
+            raise ScopeDenied(f'--browser-notice-check 只授权从指定站点的浏览器读取 {scope.year_month} 的付款通知书。')
+        return scope
 
     def blocked(*args, **kwargs):
         raise MustReportError('此验证副本只授权浏览器中转，禁止HTTP登录或直连。')
 
     def browser_session(client):
-        if not browser_transport_allowed() or not isinstance(client._reused.transport, BrowserRelayTransport):
-            return blocked()
+        require_scope(client._reused.transport)
         return strict_session(client)
+
+    def scoped_request(transport, request):
+        scope = require_scope(transport)
+        if (request.method == 'POST' and request.url.raw_path == I8_PATH_PAYMENT_NOTICE.encode('ascii')
+                and _origin_of(str(request.url)) == transport._origin
+                and request.headers.get('content-type') == 'application/x-www-form-urlencoded'):
+            expected = build_list_form(scope.year_month)
+            try:
+                fields = parse_qsl(request.read().decode('ascii'), keep_blank_values=True,
+                                   strict_parsing=True, max_num_fields=len(expected))
+            except ValueError:
+                fields = []
+            if sorted(fields) == sorted(expected.items()):
+                return relay_request(transport, request)
+        operation = lookup_names.get(request.url.path, '本次查询')
+        raise ScopeDenied(f'--browser-notice-check 只授权读取 {scope.year_month} 的付款通知书列表，已阻止{operation}。')
 
     I8Client._ensure_session = blocked
     I8Client._login = blocked
     I8BrowserSessionClient._ensure_session = browser_session
+    BrowserRelayTransport.handle_request = scoped_request

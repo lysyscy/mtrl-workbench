@@ -1,6 +1,7 @@
 """Directory audit protection through the same CLI modes used in the workspace."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -48,6 +49,29 @@ def file(root, name, content=b'fixture'):
 
 def record(root, name, data):
     return file(root, name, json.dumps(data).encode('utf-8'))
+
+
+@pytest.mark.parametrize(('name', 'blocked'), [
+    ('.ENV', True), ('.Env.local', True), ('sub/.ENV.prod', True),
+    ('.env.prod.example', True), ('.ENV.EXAMPLE', True),
+    ('backend/含空格 的文件夹/.Env.local', True),
+    ('.env.example', False), ('backend/.env.example', False),
+])
+def test_pre_commit_env_names_in_isolated_index(tmp_path, name, blocked):
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, 'GIT_INDEX_FILE': str(tmp_path / 'index')}
+
+    def indexed_git(*args, check=True):
+        return subprocess.run(['git', *args], cwd=root, env=env, check=check,
+                              capture_output=True, text=True, encoding='utf-8')
+
+    indexed_git('read-tree', 'HEAD')
+    blob = indexed_git('rev-parse', 'HEAD:README.md').stdout.strip()
+    indexed_git('update-index', '--add', '--cacheinfo', f'100644,{blob},{name}')
+    hook = indexed_git('-c', 'core.quotePath=true', '-c', 'core.hooksPath=ops/hooks', 'hook', 'run', 'pre-commit', check=False)
+    output = hook.stdout + hook.stderr
+    assert hook.returncode == int(blocked), output
+    assert ('暂存区含口令文件' in output) == blocked, output
 
 
 def test_staged_checks_only_added_paths_against_index_manifest(tmp_path, capsys):
