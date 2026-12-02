@@ -56,21 +56,7 @@
       "var/state/react-writable-preview/current.json",
       "var/state/react-writable-preview/instances/*.json"
     ],
-    "worktrees": [
-      {
-        "id": "t3-3fd7b200-13d2a726b4842e50",
-        "label": "付款核对台账探索工作树",
-        "state": "in-use",
-        "branch": "前端重构",
-        "reason": "保留付款台账恢复与项目归属实验，供技术栈同题比较。",
-        "thread_bindings": [
-          {
-            "id": "thread:mcp:4aef1a63-c210-44fb-8657-32211b62b0ee:340a03a4-5e40-41e1-8983-3ec538defd46:0",
-            "state": "unsettled"
-          }
-        ]
-      }
-    ],
+    "worktrees": [],
     "handoffs": [],
     "runs": {
       "runtime": "tools/_vendor/setup_solo_workflow/artifact_lifecycle.py",
