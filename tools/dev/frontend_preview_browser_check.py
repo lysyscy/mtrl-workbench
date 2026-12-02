@@ -73,7 +73,7 @@ class BrowserNoticeCheck:
         if method == 'POST' and path in {'/api/m02/browser/disconnect', '/api/m02/browser/complete'}:
             # The original authenticated broker checks owner, device, ticket and generation.
             return True
-        if method != 'POST' or path not in {'/api/m02/browser/connect', '/api/m03/notices/fetch'}:
+        if method != 'POST' or path not in {'/api/m02/browser/connect', '/api/m03/notices/fetch-jobs'}:
             return False
         try:
             body = await request.json()

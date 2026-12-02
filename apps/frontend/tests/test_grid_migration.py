@@ -3,7 +3,8 @@ import json
 from decimal import Decimal
 from uuid import uuid4
 from playwright.sync_api import expect
-from test_preview import server, browser_page, login
+from test_preview import browser_page as browser_page
+from test_preview import server as server, login
 from live_data import get, open_page
 from test_grid_widths import resize, storage_key
 from preview_select import pick_option
@@ -42,7 +43,8 @@ def test_invoice_instances_share_native_width_and_reset(server, browser_page, ap
     if len(candidates)>8:
         assert dialog.locator('.contract-candidate').count()<len(candidates), '大候选集必须由成熟组件虚拟化'
         choice=dialog.locator('.contract-candidate input[type=radio]').first
-        label=choice.get_attribute('aria-label');choice.check()
+        label=choice.get_attribute('aria-label')
+        choice.check()
         scroller=dialog.locator('.contract-candidates')
         last=candidates[-1]
         last_label='选择'+(last['material'].strip() or '材料名称未填')+'，'+last['contract_no']
@@ -59,17 +61,17 @@ def test_detail_draft_keeps_inputs_and_complete_totals(
     page, _ = browser_page
     open_page(page, server, 'mechanical', '机械费')
     ym = page.get_by_label('月份', exact=True).input_value()
-    state = get(api, '/api/m06/workbench', ym=ym)
+    state = get(api, '/api/m06/workbench/page', ym=ym)
     shown_projects = state['settings']['shown_projects']
 
     def restore_shown_projects():
-        settings = get(api, '/api/m06/workbench', ym=ym)['settings']
+        settings = get(api, '/api/m06/workbench/page', ym=ym)['settings']
         if settings['shown_projects'] != shown_projects:
             response = api.post('/api/m06/workbench/settings', json={
                 'revision': settings['revision'], 'shown_projects': shown_projects,
             })
             response.raise_for_status()
-            assert get(api, '/api/m06/workbench', ym=ym)['settings']['shown_projects'] == shown_projects
+            assert get(api, '/api/m06/workbench/page', ym=ym)['settings']['shown_projects'] == shown_projects
 
     request.addfinalizer(restore_shown_projects)
     warehouse = state['projects'][0]['warehouse']
@@ -152,8 +154,10 @@ def test_project_native_drag_uses_complete_business_order(server, browser_page, 
     source=grid.locator(f'.ag-row[row-id="{items[2]["id"]}"] .ag-row-drag')
     archived=grid.locator(f'.ag-row[row-id="{items[3]["id"]}"]')
     a,b=source.bounding_box(),archived.bounding_box()
-    page.mouse.move(a['x']+a['width']/2,a['y']+a['height']/2);page.mouse.down()
-    page.mouse.move(b['x']+30,b['y']+b['height']/2,steps=15);page.mouse.up()
+    page.mouse.move(a['x']+a['width']/2,a['y']+a['height']/2)
+    page.mouse.down()
+    page.mouse.move(b['x']+30,b['y']+b['height']/2,steps=15)
+    page.mouse.up()
     expect(page.locator('.grid-row-drag-image')).not_to_be_visible()
     assert calls==[], '跨在建/归档分区不能发出调序写入'
     expect(page.get_by_label('项目搜索', exact=True)).to_have_value(token+'可见')
@@ -171,18 +175,25 @@ def test_project_native_drag_uses_complete_business_order(server, browser_page, 
 
 
 def test_party_classification_updates_while_select_keeps_focus(server,browser_page,api):
-    data=get(api,'/api/m11/party-kinds');party=next(item for item in data['items'] if item['kind'] in data['kinds'])
+    data=get(api,'/api/m11/party-kinds')
+    party=next(item for item in data['items'] if item['kind'] in data['kinds'])
     other=next(kind for kind in data['kinds'] if kind!=party['kind'])
-    page,_=browser_page;open_page(page,server,'contracts','集采台账')
+    page,_=browser_page
+    open_page(page,server,'contracts','集采台账')
     page.get_by_role('button',name='甲方单位分类',exact=True).click()
     grid=page.get_by_role('region',name='甲方单位分类',exact=True)
     expect(grid).to_have_attribute('data-layout-state','ready')
-    label=party['name']+'分类';row=grid.locator('.ag-row').filter(has=page.get_by_label(label,exact=True))
-    save=row.get_by_role('button',name='保存',exact=True);expect(save).to_be_disabled()
-    writes=[];page.on('request',lambda r:writes.append(r.url) if r.method=='POST' and r.url.endswith('/api/m11/party-kind') else None)
+    label=party['name']+'分类'
+    row=grid.locator('.ag-row').filter(has=page.get_by_label(label,exact=True))
+    save=row.get_by_role('button',name='保存',exact=True)
+    expect(save).to_be_disabled()
+    writes=[]
+    page.on('request',lambda r:writes.append(r.url) if r.method=='POST' and r.url.endswith('/api/m11/party-kind') else None)
     pick_option(page,label,data['kind_names'][other])
-    expect(row.get_by_title(data['kind_names'][other],exact=True)).to_be_visible();expect(save).to_be_enabled()
+    expect(row.get_by_title(data['kind_names'][other],exact=True)).to_be_visible()
+    expect(save).to_be_enabled()
     expect(page.get_by_label(label,exact=True)).to_be_focused()
     pick_option(page,label,data['kind_names'][party['kind']])
-    expect(row.get_by_title(data['kind_names'][party['kind']],exact=True)).to_be_visible();expect(save).to_be_disabled()
+    expect(row.get_by_title(data['kind_names'][party['kind']],exact=True)).to_be_visible()
+    expect(save).to_be_disabled()
     assert writes==[], '分类草稿不能自动保存'

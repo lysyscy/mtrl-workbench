@@ -29,6 +29,7 @@ from app.mod02_i8.browser_session import (
 )
 from app.mod03_notice import router as m03r
 from app.mod03_notice.schemas import WarehouseCheckRequest
+from tests.test_notice_fetch_jobs import job_api as job_api
 
 BASE = "https://i8.example.test"
 
@@ -185,67 +186,41 @@ def test_浏览器方式缺连接时入口当场停而不是回登录(monkeypatc
         m03r.warehouse_check(_wh_request(session_mode="browser", device_id="dev-1"), wh_loader=loader)
 
 
-# --------------------------------------------------------------- 4 · 通知书抓取（mod02 路由）
+@pytest.mark.parametrize("exc", [*STRICT_CASES, RuntimeError("i8 500")], ids=lambda exc: type(exc).__name__)
+def test_通知书抓取失败停止并记录真实原因(job_api, monkeypatch, exc):
+    from sqlalchemy import select
 
+    from app.core.db import session_scope
+    from app.mod02_i8.models import RunRecord
+    from app.mod03_notice import notice_executors
+    from tests.test_notice_fetch_jobs import JOB_PATH, start
 
-def test_预览失败时普通异常仍降级为手动导入():
-    from app.mod02_i8 import router as m02
-    from app.mod02_i8.schemas import FetchPreviewRequest
+    api, _, queued = job_api
+    attempts = []
 
-    def loader(year_month, allow_kick=False):  # noqa: ANN001, ARG001
-        raise RuntimeError("i8 500")
-
-    out = m02.fetch_preview(FetchPreviewRequest(year_month="2026-08", session_mode="browser", device_id="dev-1"), rows_loader=loader)
-    assert out.degraded is True and "手动" in out.message
-
-
-@pytest.mark.parametrize("exc", STRICT_CASES, ids=lambda exc: type(exc).__name__)
-def test_预览时严格停止不降级为手动导入(exc):
-    """⛔ "i8 抓不到数 ⇒ 请手动导 Excel"既不真、也会把用户支到错的动作上。"""
-    from app.mod02_i8 import router as m02
-    from app.mod02_i8.schemas import FetchPreviewRequest
-
-    def loader(year_month, allow_kick=False):  # noqa: ANN001, ARG001
+    def fetch_month(client, month):
+        attempts.append(month)
         raise exc
 
-    with pytest.raises(type(exc)):
-        m02.fetch_preview(FetchPreviewRequest(year_month="2026-08", session_mode="browser", device_id="dev-1"), rows_loader=loader)
-
-
-@pytest.mark.parametrize("exc", STRICT_CASES, ids=lambda exc: type(exc).__name__)
-def test_抓取运行时严格停止仍留失败记录并原样抛出(exc, monkeypatch):
-    """执行记录（001-07）要留，但说明必须是**真实原因**；异常本体也照旧抛给上层。"""
-    from app.mod02_i8 import router as m02
-    from app.mod02_i8.schemas import FetchRunRequest
-
-    recorded: list[dict] = []
-    monkeypatch.setattr(m02, "_persist_fetch", lambda **kwargs: recorded.append(kwargs["payload"]))
-
-    def loader(year_month, allow_kick=False):  # noqa: ANN001, ARG001
-        raise exc
-
-    with pytest.raises(type(exc)):
-        m02.fetch_run(FetchRunRequest(year_month="2026-08", session_mode="browser", device_id="dev-1"), rows_loader=loader)
-
-    assert len(recorded) == 1, recorded
-    assert recorded[0]["status"] == "failed"
-    assert recorded[0]["error_message"] == str(exc), "说明必须是真实原因"
-    assert "Excel" not in recorded[0]["error_message"], "⛔ 不能改口成'已降级为手动导入'"
-
-
-def test_抓取运行时普通异常仍降级并留失败记录(monkeypatch):
-    from app.mod02_i8 import router as m02
-    from app.mod02_i8.schemas import FetchRunRequest
-
-    recorded: list[dict] = []
-    monkeypatch.setattr(m02, "_persist_fetch", lambda **kwargs: recorded.append(kwargs["payload"]))
-
-    def loader(year_month, allow_kick=False):  # noqa: ANN001, ARG001
-        raise RuntimeError("i8 500")
-
-    out = m02.fetch_run(FetchRunRequest(year_month="2026-08", session_mode="browser", device_id="dev-1"), rows_loader=loader)
-    assert out.status == "failed" and out.degraded is True
-    assert recorded and recorded[0]["status"] == "failed"
+    monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_month", fetch_month)
+    job = start(api)
+    queued.pop()()
+    result = api.get(f"{JOB_PATH}/{job['id']}").json()
+    assert result["status"] == "failed"
+    assert result["result"]["upserted"] == 0 and result["result"]["ignored"] == []
+    assert "Excel" not in result["error_message"]
+    if isinstance(exc, StrictSessionStopped):
+        assert result["error_message"] == exc.message
+    else:
+        assert "失败" in result["error_message"]
+    with session_scope() as session:
+        records = list(session.scalars(select(RunRecord)))
+        assert len(records) == 1 and records[0].status == "failed"
+        if isinstance(exc, StrictSessionStopped):
+            assert records[0].error_message == exc.message
+        else:
+            assert "失败" in records[0].error_message
+    assert attempts == [job["year_month"]]
 
 
 # --------------------------------------------------------------- 5 · 三个日常抓取服务

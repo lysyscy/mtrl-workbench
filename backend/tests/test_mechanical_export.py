@@ -58,23 +58,26 @@ def test_company_rows_match_excel_initial_values_and_leave_unknowns_blank():
     wb.close()
 
 
-def test_preview_matches_frozen_file_and_next_export_does_not_modify_first(tmp_path):
+def test_second_export_does_not_modify_first_workbook(tmp_path):
     data = sample()
-    preview = export.preview(data)
-    assert [sheet['name'] for sheet in preview['sheets']] == ['工程公司汇总表', '零租设备月报表', '包月外租设备月报', '年度汇总']
-    assert [sheet['project_rows'] for sheet in preview['sheets']] == [[{'warehouse':'甲','row':row}] for row in [6,5,5,2]]
     path = export.export(data, tmp_path)
     before = path.read_bytes()
     changed = deepcopy(data)
     changed['effective'][0]['values']['mech_2'] = '200.00'
+    changed['annual_effective'][0]['values']['mech_2'] = '200.00'
     second = export.export(changed, tmp_path)
     assert second != path and path.read_bytes() == before
     wb = load_workbook(path, data_only=True)
-    assert Decimal(str(wb.worksheets[0]['J6'].value)) == Decimal('100.00')
-    values = [cell['value'] for row in preview['sheets'][0]['rows'] for cell in row]
-    assert '100.00' in values
-    assert not any('忽略' in str(cell.value) for sheet in wb for row in sheet for cell in row)
-    wb.close()
+    newer = load_workbook(second, data_only=True)
+    try:
+        assert wb.sheetnames == ['工程公司汇总表', '零租设备月报表', '包月外租设备月报', '年度汇总']
+        assert [sheet[cell].value for sheet, cell in zip(wb, ['B6', 'B5', 'B5', 'A2'], strict=True)] == ['甲项目'] * 4
+        assert wb.worksheets[0]['J6'].value == 100
+        assert newer.worksheets[0]['J6'].value == 200
+        assert not any('忽略' in str(cell.value) for sheet in wb for row in sheet for cell in row)
+    finally:
+        newer.close()
+        wb.close()
 
 
 def test_monthly_hidden_net_column_survives_empty_template_cells():

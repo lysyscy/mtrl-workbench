@@ -1,5 +1,5 @@
 """通知书抓取逐行忽略，使用隔离 PostgreSQL 保存点和 i8 取数替身。"""
-from contextlib import nullcontext
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +9,6 @@ from sqlalchemy import select
 
 from app.core import db
 from app.mod01_projects.models import Project
-from app.mod02_i8 import session_policy
 from app.mod02_i8.models import RunRecord
 from app.mod03_notice import notice_executors as ex, repository, router
 from app.mod03_notice.models import PaymentNotice
@@ -30,9 +29,8 @@ def case(monkeypatch, rollback_db):
                 raise state.error
             return state.rows
 
-    monkeypatch.setattr(ex, 'open_i8_client', Client)
+    state.open_client = Client
     monkeypatch.setattr(ex, 'NoticeFetcher', Fetcher)
-    monkeypatch.setattr(session_policy, 'unified_i8_session', lambda *a, **kw: nullcontext())
     with db.session_scope() as s:
         s.add_all([Project(id=1, name_full='正常项目', warehouse_name='正常仓库'),
                    Project(id=2, project_type='shell', name_full='测试小微壳'),
@@ -54,9 +52,9 @@ def row(identity, *, bad=False, **changes):
 
 
 def fetch(case):
-    response = case.client.post('/api/m03/notices/fetch', json={'year_month': '2026-10', 'session_mode': 'browser'})
-    assert response.status_code == 200, response.text
-    return response.json()
+    with closing(case.open_client()) as client:
+        return ex.run_notice_fetch('2026-10', client).model_dump(mode='json')
+
 
 
 def test_valid_rows_commit_and_ignored_rows_report_reasons(case):
@@ -181,7 +179,7 @@ def test_archive_loaders_reuse_the_notice_client_and_new_project_is_adopted(case
     from app.mod02_i8 import router as i8
 
     client_ids = []
-    open_client = ex.open_i8_client
+    open_client = case.open_client
 
     def open_notice_client(**kwargs):
         client = open_client(**kwargs)
@@ -199,7 +197,7 @@ def test_archive_loaders_reuse_the_notice_client_and_new_project_is_adopted(case
         session.add(Project(name_full='新项目', warehouse_name='新仓库'))
         return {'degraded': False}
 
-    monkeypatch.setattr(ex, 'open_i8_client', open_notice_client)
+    monkeypatch.setattr(case, 'open_client', open_notice_client)
     monkeypatch.setattr(i8, 'get_common_project_rows', lambda: read)
     monkeypatch.setattr(i8, 'get_warehouse_rows', lambda: read)
     monkeypatch.setattr(sync_service, 'sync_and_archive', archive)

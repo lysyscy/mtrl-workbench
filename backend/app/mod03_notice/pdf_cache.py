@@ -14,7 +14,7 @@
 ⇒ 新做法：渲染出的字节**只在内存里停一下**，等浏览器来取，取走/TTL 到期即清：
 
 ```
-POST /api/m03/batch (mode=pdf)  ⇒ 渲染 ＋ 回**完整报告**（哪几张没产出、为什么 —— 禁静默）
+POST /api/m03/print-batches/{batch_id}/export-pdf  ⇒ 渲染 ＋ 回**完整报告**（哪几张没产出、为什么 —— 禁静默）
                                   ＋ 把字节存进本模块 ⇒ 拿一个 token
 GET  /api/m03/pdf/{token}       ⇒ 单张 = PDF；多张 = **打包 zip** ⇒ 流给浏览器（attachment）
 ```

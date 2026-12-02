@@ -3,7 +3,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import MetaData, create_engine, select
+from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import Session
 
 from app.core.errors import MustReportError
@@ -123,13 +123,14 @@ def test_process_get_exposes_same_source_and_signature_as_workbench(session, mon
         yield session
     monkeypatch.setattr(router, 'session_scope', scope)
     state, _ = save_detail(session)
-    data = router.api_mech()
-    assert data['sources']['甲']['2026-09'] == state['sources']
+    data = router.api_mech_screen()
+    assert data['sources']['甲']['2026-09'] == {key: {'mode': source['mode']}
+        for key, source in state['sources'].items()}
     assert data['effective_signatures']['甲']['2026-09'] == state['signature']
     manual = R.load_mech(session)[0]
     assert manual['sources'] == state['sources'] and manual['effective_signature'] == state['signature']
     with pytest.raises(MustReportError, match='明细'):
-        router.api_mech_save(router.MechSaveRequest(warehouse='甲', ym='2026-09', values={'mech_2': '999'}))
+        router.api_mech_cell_save(router.MechSaveRequest(warehouse='甲', ym='2026-09', values={'mech_2': '999'}))
 
 
 def test_postgresql_action_api_sources_switch_and_independent_net(rollback_db):
@@ -143,17 +144,17 @@ def test_postgresql_action_api_sources_switch_and_independent_net(rollback_db):
     with factory() as s:
         s.add(Project(warehouse_name=warehouse))
         s.commit()
-        draft = W.action(s, 'details-save', {'warehouse': warehouse, 'ym': '2026-09', 'category': 'zero',
+        W.action(s, 'details-save', {'warehouse': warehouse, 'ym': '2026-09', 'category': 'zero',
                           'revision': 0, 'rows': [{'id': 'pg-row', 'device': '升降车', 'amount': '103.00', 'tax': '3%专'}]})
         state = W.effective(s, warehouse, '2026-09')
         s.commit()
-        fetched = router.api_mech()
+        fetched = router.api_mech_screen()
         assert fetched['sources'][warehouse]['2026-09']['mech_2']['mode'] == 'detail'
         assert fetched['sources'][warehouse]['2026-09']['mech_4']['mode'] == 'detail'
         assert fetched['effective_signatures'][warehouse]['2026-09'] == state['signature']
-        router.api_mech_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_2': '103'}))
+        router.api_mech_cell_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_2': '103'}))
         with pytest.raises(MustReportError, match='明细'):
-            router.api_mech_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_2': '999'}))
+            router.api_mech_cell_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_2': '999'}))
         with pytest.raises(MustReportError, match='已变化'):
             W.action(s, 'source-manual', {'warehouse': warehouse, 'ym': '2026-09', 'columns': ['mech_2'],
                       'effective_signature': 'stale', 'confirmed': True}, 'PG操作者')
@@ -161,9 +162,11 @@ def test_postgresql_action_api_sources_switch_and_independent_net(rollback_db):
                           'effective_signature': state['signature'], 'confirmed': True, 'operator': '伪造'}, 'PG操作者')
         assert manual['sources']['mech_2']['history'][-1]['operator'] == 'PG操作者'
         s.commit()
-        router.api_mech_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_2': '104'}))
+        router.api_mech_cell_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_2': '104'},
+            confirmed=True, effective_signature=manual['signature'],
+            detail_signature=fetched['detail_signatures'][warehouse]['2026-09']))
         with pytest.raises(MustReportError, match='明细'):
-            router.api_mech_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_4': '101'}))
+            router.api_mech_cell_save(router.MechSaveRequest(warehouse=warehouse, ym='2026-09', values={'mech_4': '101'}))
         s.expire_all()
         final = W.effective(s, warehouse, '2026-09')
         assert final['values']['mech_2'] == '104.00' and final['values']['mech_4'] == '100.00'

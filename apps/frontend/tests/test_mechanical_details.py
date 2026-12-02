@@ -1,15 +1,32 @@
 """Real-copy detail autosave, later drafts, first entry and last-row removal."""
+from datetime import date
 from decimal import Decimal
 import re
 import pytest
 from playwright.sync_api import expect
-from test_preview import server,browser_page
+from test_preview import browser_page as browser_page
+from test_preview import server as server
 from live_data import get,ledger_sample,open_page
+
+
+def workbench_page(api, ym=None):
+    return get(api, '/api/m06/workbench/page', ym=ym or date.today().strftime('%Y-%m'))
+
+
+def find_detail(api, predicate):
+    current = workbench_page(api)
+    for ym in reversed(current['months']):
+        state = current if ym == current['ym'] else workbench_page(api, ym)
+        group = next((item for item in state['details'] if predicate(item)), None)
+        if group is not None:
+            return group
+    pytest.fail('真实副本没有符合条件的已保存机械明细')
 
 
 def select_project(page, name, ym, category='zero'):
     month=page.get_by_label('月份',exact=True)
-    month.fill(ym);month.press('Enter')
+    month.fill(ym)
+    month.press('Enter')
     page.get_by_role('button',name='显示项目',exact=True).click()
     dialog=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
     dialog.get_by_role('button',name='全不选',exact=True).click()
@@ -20,54 +37,70 @@ def select_project(page, name, ym, category='zero'):
 
 
 def test_real_detail_enter_autosave_keeps_later_field_draft(server,browser_page,api,projects,disposable):
-    state=get(api,'/api/m06/workbench')
-    group=next((d for d in state['details'] if d['category']=='zero' and len(d['rows'])>=2 and d['rows'][0].get('amount') is not None),None)
-    assert group,'真实副本没有可连续编辑的零租明细'
-    project=next(p for p in projects if p['warehouse_name']==group['warehouse']);name=project['disp']
-    page,_=browser_page;open_page(page,server,'mechanical','机械费');select_project(page,name,group['ym'])
+    group = find_detail(api, lambda item: item['category'] == 'zero' and len(item['rows']) >= 2
+                        and item['rows'][0].get('amount') is not None)
+    project=next(p for p in projects if p['warehouse_name']==group['warehouse'])
+    name=project['disp']
+    page,_=browser_page
+    open_page(page,server,'mechanical','机械费')
+    select_project(page,name,group['ym'])
     amount=page.get_by_label(name+' 第1行 合价（元）',exact=True)
     memo=page.get_by_label(name+' 第2行 备注',exact=True)
     pending=[]
     page.route('**/api/m06/workbench/details-save',lambda route:pending.append(route))
     value=Decimal(str(group['rows'][0]['amount']))+Decimal('1.25')
     with page.expect_request('**/api/m06/workbench/details-save'):
-        amount.fill(str(value));amount.press('Enter')
+        amount.fill(str(value))
+        amount.press('Enter')
+    expect(page.get_by_role('button', name='表1 公司汇总', exact=True)).to_be_disabled()
+    expect(memo).to_be_editable()
     memo.fill('自动保存回归')
+    expect(memo).to_have_value('自动保存回归')
     assert len(pending)==1
-    route=pending.pop();response=route.fetch();assert response.ok;route.fulfill(response=response)
+    route=pending.pop()
+    response=route.fetch()
+    assert response.ok
+    route.fulfill(response=response)
     expect(page.get_by_role('button',name='表1 公司汇总',exact=True)).to_be_enabled()
     expect(memo).to_have_value('自动保存回归')
     with page.expect_request('**/api/m06/workbench/details-save'):
         memo.press('Enter')
     assert len(pending)==1
-    route=pending.pop();response=route.fetch();assert response.ok;route.fulfill(response=response)
+    route=pending.pop()
+    response=route.fetch()
+    assert response.ok
+    route.fulfill(response=response)
     expect(page.get_by_role('button',name='表1 公司汇总',exact=True)).to_be_enabled()
-    saved=next(d for d in get(api,'/api/m06/workbench')['details']
+    saved=next(d for d in workbench_page(api, group['ym'])['details']
                if d['warehouse']==group['warehouse'] and d['ym']==group['ym'] and d['category']=='zero')
     assert Decimal(saved['rows'][0]['amount'])==value
     assert saved['rows'][1]['memo']=='自动保存回归'
 
 
 def test_real_first_amount_counts_and_removing_last_row_clears_process_amount(server,browser_page,api,projects,disposable):
-    state=get(api,'/api/m06/workbench');ym=state['months'][-1]
+    ym = workbench_page(api)['months'][-1]
+    state = workbench_page(api, ym)
     occupied={d['warehouse'] for d in state['details'] if d['ym']==ym and d['category']=='zero' and d['rows']}
     # Pick an existing real archive; only its empty category in our disposable copy is edited.
     allowed={p['warehouse'] for p in state['projects']}
     project=next((p for p in projects if p['warehouse_name'] in allowed and p['warehouse_name'] not in occupied),None)
     assert project,'真实副本没有首次录入可用的空零租项目'
-    name=project['disp'];page,_=browser_page
-    open_page(page,server,'mechanical','机械费');select_project(page,name,ym)
+    name=project['disp']
+    page,_=browser_page
+    open_page(page,server,'mechanical','机械费')
+    select_project(page,name,ym)
     grid=page.locator('.mechanical-detail-table')
     expect(grid.get_by_role('button',name='增行',exact=True)).to_have_count(1)
     expect(grid.get_by_role('button',name='移除',exact=True)).to_have_count(0)
     grid.get_by_role('button',name='增行',exact=True).click()
     amount=page.get_by_label(name+' 第1行 合价（元）',exact=True)
     with page.expect_response('**/api/m06/workbench/details-save') as response:
-        amount.fill('77.00');amount.press('Enter')
+        amount.fill('77.00')
+        amount.press('Enter')
     assert response.value.ok
     expect(page.get_by_role('button',name='表1 公司汇总',exact=True)).to_be_enabled()
     expect(grid).not_to_contain_text('未保存')
-    state=get(api,'/api/m06/mech')['effective_values'][project['warehouse_name']][ym]
+    state=get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]
     assert state['mech_2']=='77.00' and state['mech_4'] is None
     with page.expect_response('**/api/m06/workbench/details-save') as response:
         grid.get_by_role('button',name='移除',exact=True).click()
@@ -75,18 +108,21 @@ def test_real_first_amount_counts_and_removing_last_row_clears_process_amount(se
     expect(page.get_by_role('button',name='表1 公司汇总',exact=True)).to_be_enabled()
     expect(grid.get_by_role('button',name='增行',exact=True)).to_have_count(1)
     expect(grid.get_by_role('button',name='移除',exact=True)).to_have_count(0)
-    state=get(api,'/api/m06/mech')['effective_values'][project['warehouse_name']][ym]
+    state=get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]
     assert state['mech_2'] is None and state['mech_4'] is None
 
 
 @pytest.mark.parametrize('category', ['zero', 'monthly'])
 def test_rejected_detail_has_scoped_retry_and_cancel(server,browser_page,api,projects,disposable,category):
-    state=get(api,'/api/m06/workbench')
-    group=next(d for d in state['details'] if d['category']==category and d['rows'])
+    group = find_detail(api, lambda item: item['category'] == category and item['rows'])
     name=next(p['disp'] for p in projects if p['warehouse_name']==group['warehouse'])
+    page,_=browser_page
+    open_page(page,server,'mechanical','机械费')
+    select_project(page,name,group['ym'],category)
     project,side,row,_=ledger_sample(api,projects,editable=True)
     remark='机械明细撤销保护核验'
-    if row['remark']==remark:remark+=' 2'
+    if row['remark']==remark:
+        remark+=' 2'
     seed=api.post('/api/m05/history/save',json={
         'id':row['record_id'],'project_id':project['id'],'category':side['category'],
         'entry_kind':row['row_kind'],'cutoff_ym':row['month'],'settle_amount':row['other_expense'],
@@ -95,10 +131,11 @@ def test_rejected_detail_has_scoped_retry_and_cancel(server,browser_page,api,pro
     assert seed.is_success and seed.json()['ok']
     head=get(api,'/api/history/status')['undo']
     assert head,'本次核验需要可撤销的历史记录'
-    page,_=browser_page;open_page(page,server,'mechanical','机械费');select_project(page,name,group['ym'],category)
+    with page.expect_response('**/api/history/status'):
+        page.evaluate("window.dispatchEvent(new Event('offline'));window.dispatchEvent(new Event('online'))")
     field=page.get_by_label(name+' 第1行 合价（元）',exact=True)
     original=field.input_value()
-    export=page.get_by_role('button',name='导出台账',exact=True)
+    export=page.get_by_role('button',name='导出台账…',exact=True)
     undo=page.locator('.history-tools').get_by_role('button',name='撤销',exact=True)
     expect(undo).to_be_enabled()
     expect(undo).to_have_attribute('title',head['label'])
@@ -106,7 +143,8 @@ def test_rejected_detail_has_scoped_retry_and_cancel(server,browser_page,api,pro
     expect(page.get_by_role('button',name='重试保存',exact=True)).to_have_count(0)
     expect(page.get_by_role('button',name='撤销未保存修改',exact=True)).to_have_count(0)
     with page.expect_response('**/api/m06/workbench/details-save') as rejected:
-        field.fill('-1');field.press('Enter')
+        field.fill('-1')
+        field.press('Enter')
     assert 400 <= rejected.value.status < 500
     failure=page.locator('.mechanical-feedback').filter(has=page.get_by_role('alert').filter(has_text=name))
     expect(failure).to_contain_text(group['ym'])
@@ -131,20 +169,25 @@ def test_rejected_detail_has_scoped_retry_and_cancel(server,browser_page,api,pro
 
 @pytest.mark.parametrize('outcome',['committed','unchanged','diverged'])
 def test_lost_detail_receipt_recovers_by_persisted_revision(server,browser_page,api,projects,disposable,outcome):
-    state=get(api,'/api/m06/workbench')
-    group=next(d for d in state['details'] if d['category']=='zero' and d['rows'] and d['rows'][0].get('amount') is not None)
-    project=next(p for p in projects if p['warehouse_name']==group['warehouse']);name=project['disp']
-    page,_=browser_page;open_page(page,server,'mechanical','机械费');select_project(page,name,group['ym'])
+    group = find_detail(api, lambda item: item['category'] == 'zero' and item['rows']
+                        and item['rows'][0].get('amount') is not None)
+    project=next(p for p in projects if p['warehouse_name']==group['warehouse'])
+    name=project['disp']
+    page,_=browser_page
+    open_page(page,server,'mechanical','机械费')
+    select_project(page,name,group['ym'])
     writes=[]
     def lose_receipt(route):
         writes.append(route.request.post_data_json)
         if outcome=='committed':
-            response=route.fetch();assert response.ok
+            response=route.fetch()
+            assert response.ok
         route.abort('failed')
     page.route('**/api/m06/workbench/details-save',lose_receipt)
     field=page.get_by_label(name+' 第1行 合价（元）',exact=True)
     value=Decimal(str(group['rows'][0]['amount']))+Decimal('1.25')
-    field.fill(str(value));field.press('Enter')
+    field.fill(str(value))
+    field.press('Enter')
     expect(page.get_by_role('alert').filter(has_text='保存结果待核实')).to_be_visible()
     expect(field).not_to_be_editable()
     cancel=page.get_by_role('button',name='取消这项修改',exact=True)
@@ -158,7 +201,8 @@ def test_lost_detail_receipt_recovers_by_persisted_revision(server,browser_page,
     page.get_by_role('button',name='重读明细',exact=True).click()
     resume=page.get_by_role('button',name='已核对，继续',exact=True)
     expect(resume).to_be_enabled()
-    if outcome=='diverged':expect(field).to_have_value(str(rival_value))
+    if outcome=='diverged':
+        expect(field).to_have_value(str(rival_value))
     resume.click()
     retry=page.get_by_role('button',name='重试保存',exact=True)
     assert len(writes)==1
@@ -185,98 +229,124 @@ def test_lost_detail_receipt_recovers_by_persisted_revision(server,browser_page,
     expect(field).to_be_editable()
     expected=rival_value if outcome=='diverged' else value
     expect(field).to_have_value(str(expected))
-    expect(page.get_by_role('button',name='导出台账',exact=True)).to_be_enabled()
+    expect(page.get_by_role('button',name='导出台账…',exact=True)).to_be_enabled()
     assert len(writes)==1
-    saved=next(d for d in get(api,'/api/m06/workbench')['details']
+    saved=next(d for d in workbench_page(api, group['ym'])['details']
                if d['warehouse']==group['warehouse'] and d['ym']==group['ym'] and d['category']=='zero')
     assert Decimal(saved['rows'][0]['amount'])==expected
 
 
 def internal_fields(page,server,api,projects):
-    state=get(api,'/api/m06/workbench')
+    state=workbench_page(api)
     ym=state['months'][-1]
     project=next(p for p in projects if p['warehouse_name'] in {item['warehouse'] for item in state['projects']})
-    open_page(page,server,'mechanical','机械费');select_project(page,project['disp'],ym)
+    open_page(page,server,'mechanical','机械费')
+    select_project(page,project['disp'],ym)
     page.get_by_role('button',name='表1 公司汇总',exact=True).click()
     return project,ym,page.get_by_label(' 内租（租赁公司）',exact=False),page.get_by_label(' 内租（工程公司）',exact=False)
 
 
 def test_internal_blur_and_enter_save_only_their_field_and_keep_later_draft(server,browser_page,api,projects,disposable):
-    page,_=browser_page;project,ym,rental,engineering=internal_fields(page,server,api,projects)
+    page,_=browser_page
+    project,ym,rental,engineering=internal_fields(page,server,api,projects)
     expect(page.get_by_role('button',name='取消内租修改',exact=True)).to_have_count(0)
     expect(page.get_by_role('button',name='确认内租',exact=False)).to_have_count(0)
-    pending=[];writes=[]
-    effective=next(item for item in get(api,'/api/m06/workbench',ym=ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
+    pending=[]
+    writes=[]
+    effective=next(item for item in workbench_page(api, ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
     rental_value=format(Decimal(effective['values']['mech_1'] or '0')+Decimal('1.25'),'.2f')
     engineering_value=format(Decimal(effective['values']['mech_0'] or '0')+Decimal('2.50'),'.2f')
     page.route('**/api/m06/workbench/internal-save',lambda route:pending.append(route))
     with page.expect_request('**/api/m06/workbench/internal-save'):
-        rental.fill(rental_value);engineering.click()
+        rental.fill(rental_value)
+        engineering.click()
     engineering.fill(engineering_value)
     assert len(pending)==1
-    route=pending.pop();writes.append(route.request.post_data_json)
+    route=pending.pop()
+    writes.append(route.request.post_data_json)
     assert writes[0]['values']=={'mech_1':rental_value}
-    response=route.fetch();assert response.ok;route.fulfill(response=response)
+    response=route.fetch()
+    assert response.ok
+    route.fulfill(response=response)
     expect(page.get_by_role('button',name='表2 零租明细',exact=True)).to_be_enabled()
     expect(engineering).to_have_value(engineering_value)
     with page.expect_request('**/api/m06/workbench/internal-save'):
         engineering.press('Enter')
     assert len(pending)==1
-    route=pending.pop();writes.append(route.request.post_data_json)
+    route=pending.pop()
+    writes.append(route.request.post_data_json)
     assert writes[1]['values']=={'mech_0':engineering_value}
     assert writes[1]['effective_signature']!=writes[0]['effective_signature']
-    response=route.fetch();assert response.ok;route.fulfill(response=response)
+    response=route.fetch()
+    assert response.ok
+    route.fulfill(response=response)
     expect(page.get_by_role('button',name='表2 零租明细',exact=True)).to_be_enabled()
-    saved=next(item for item in get(api,'/api/m06/workbench',ym=ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
+    saved=next(item for item in workbench_page(api, ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
     assert saved['values']['mech_1']==rental_value and saved['values']['mech_0']==engineering_value
 
 
 def test_internal_lost_receipt_locks_writes_and_rereads_without_duplicate(server,browser_page,api,projects,disposable):
-    page,_=browser_page;project,ym,rental,engineering=internal_fields(page,server,api,projects)
+    page,_=browser_page
+    project,ym,rental,engineering=internal_fields(page,server,api,projects)
     writes=[]
     def lose_receipt(route):
-        response=route.fetch();assert response.ok;writes.append(route.request.post_data_json);route.abort('failed')
+        response=route.fetch()
+        assert response.ok
+        writes.append(route.request.post_data_json)
+        route.abort('failed')
     page.route('**/api/m06/workbench/internal-save',lose_receipt)
-    rental.fill('121.25');rental.press('Enter')
+    rental.fill('121.25')
+    rental.press('Enter')
     expect(page.get_by_role('alert').filter(has_text='保存结果待核实')).to_be_visible()
-    expect(rental).not_to_be_editable();expect(engineering).not_to_be_editable()
+    expect(rental).not_to_be_editable()
+    expect(engineering).not_to_be_editable()
     page.get_by_role('button',name='重读内租',exact=True).click()
     resume=page.get_by_role('button',name='已核对，继续',exact=True)
-    expect(resume).to_be_enabled();resume.click()
-    expect(rental).to_be_editable();expect(rental).to_have_value('121.25')
-    rental.focus();rental.press('Enter')
+    expect(resume).to_be_enabled()
+    resume.click()
+    expect(rental).to_be_editable()
+    expect(rental).to_have_value('121.25')
+    rental.focus()
+    rental.press('Enter')
     assert len(writes)==1
-    saved=next(item for item in get(api,'/api/m06/workbench',ym=ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
+    saved=next(item for item in workbench_page(api, ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
     assert saved['values']['mech_1']=='121.25'
 
 
 def test_settings_mouse_close_and_navigation_keep_only_effective_drafts(server,browser_page,api,disposable):
-    page,_=browser_page;open_page(page,server,'mechanical','机械费')
+    page,_=browser_page
+    open_page(page,server,'mechanical','机械费')
     page.get_by_role('button',name='表2 零租明细',exact=True).click()
     page.get_by_role('button',name='车牌规则',exact=True).click()
     dialog=page.get_by_role('dialog',name='无需车牌设备关键词',exact=True)
-    field=dialog.get_by_label('无需车牌设备关键词',exact=True);original=field.input_value()
+    field=dialog.get_by_label('无需车牌设备关键词',exact=True)
+    original=field.input_value()
     # Whitespace and duplicate lines do not change the settings accepted by the server.
     field.fill(original+'\n\n'+original.split('\n')[0])
     dialog.get_by_role('button',name='取消',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
-    page.get_by_role('button',name='车牌规则',exact=True).click();field.fill(original+'\n夜间草稿检查')
-    page.go_back();expect(page.locator('#page-title')).to_have_text('项目档案')
+    page.get_by_role('button',name='车牌规则',exact=True).click()
+    field.fill(original+'\n夜间草稿检查')
+    page.go_back()
+    expect(page.locator('#page-title')).to_have_text('项目档案')
     expect(page.get_by_role('dialog')).to_have_count(0)
-    page.go_forward();expect(field).to_have_value(original+'\n夜间草稿检查')
+    page.go_forward()
+    expect(field).to_have_value(original+'\n夜间草稿检查')
     dialog.get_by_role('button',name='取消',exact=True).click()
     confirmation=page.get_by_role('dialog',name='放弃未保存的修改？',exact=True)
     confirmation.get_by_role('button',name='继续编辑',exact=True).click()
     expect(field).to_have_value(original+'\n夜间草稿检查')
     dialog.get_by_role('button',name='关闭弹窗',exact=True).click()
     confirmation.get_by_role('button',name='放弃并关闭',exact=True).click()
-    assert get(api,'/api/m06/workbench')['settings']['plate_keywords']==[word for word in original.split('\n') if word]
+    assert workbench_page(api)['settings']['plate_keywords']==[word for word in original.split('\n') if word]
 
     page.get_by_role('button',name='显示项目',exact=True).click()
     picker=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
     picker.get_by_role('button',name='全不选',exact=True).click()
-    boxes=picker.get_by_role('checkbox');assert boxes.count()>2
-    boxes.nth(0).check();boxes.nth(1).check()
+    boxes=picker.get_by_role('checkbox')
+    assert boxes.count()>2
+    boxes.nth(0).check()
+    boxes.nth(1).check()
     picker.get_by_role('button',name='应用项目选择',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
     page.get_by_role('button',name='显示项目',exact=True).click()
@@ -285,9 +355,11 @@ def test_settings_mouse_close_and_navigation_keep_only_effective_drafts(server,b
     picker.get_by_role('button',name='取消',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
     page.get_by_role('button',name='显示项目',exact=True).click()
-    boxes.nth(0).uncheck();picker.get_by_role('button',name='取消',exact=True).click()
+    boxes.nth(0).uncheck()
+    picker.get_by_role('button',name='取消',exact=True).click()
     confirmation.get_by_role('button',name='继续编辑',exact=True).click()
-    expect(boxes.nth(0)).not_to_be_checked();boxes.nth(0).check()
+    expect(boxes.nth(0)).not_to_be_checked()
+    boxes.nth(0).check()
     picker.get_by_role('button',name='取消',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
     page.get_by_role('button',name='显示项目',exact=True).click()
@@ -299,47 +371,62 @@ def test_settings_mouse_close_and_navigation_keep_only_effective_drafts(server,b
 
 @pytest.mark.parametrize('kind,receipt',[('plate','lost'),('plate','stale'),('projects','mismatch')])
 def test_unknown_settings_receipt_keeps_input_and_rereads_without_repeat_write(server,browser_page,api,disposable,kind,receipt):
-    page,_=browser_page;open_page(page,server,'mechanical','机械费')
+    page,_=browser_page
+    open_page(page,server,'mechanical','机械费')
     if kind=='plate':
         page.get_by_role('button',name='表2 零租明细',exact=True).click()
         page.get_by_role('button',name='车牌规则',exact=True).click()
         dialog=page.get_by_role('dialog',name='无需车牌设备关键词',exact=True)
         field=dialog.get_by_label('无需车牌设备关键词',exact=True)
-        draft=field.input_value()+'\n夜间回执检查'+receipt;field.fill(draft)
+        draft=field.input_value()+'\n夜间回执检查'+receipt
+        field.fill(draft)
         save=dialog.get_by_role('button',name='保存规则',exact=True)
     else:
         page.get_by_role('button',name='显示项目',exact=True).click()
         dialog=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
-        box=dialog.get_by_role('checkbox').first;checked=not box.is_checked();box.set_checked(checked)
+        box=dialog.get_by_role('checkbox').first
+        checked=not box.is_checked()
+        box.set_checked(checked)
         save=dialog.get_by_role('button',name='应用项目选择',exact=True)
     writes=[]
     def lose_receipt(route):
-        response=route.fetch();assert response.ok;writes.append(route.request.post_data_json)
-        if receipt=='lost':route.abort('failed')
+        response=route.fetch()
+        assert response.ok
+        writes.append(route.request.post_data_json)
+        if receipt=='lost':
+            route.abort('failed')
         else:
             result=response.json()
-            if receipt=='stale':result['revision']-=1
-            else:result['shown_projects']=[]
+            if receipt=='stale':
+                result['revision']-=1
+            else:
+                result['shown_projects']=[]
             route.fulfill(json=result)
     page.route('**/api/m06/workbench/settings',lose_receipt)
     save.click()
     expect(dialog.get_by_role('alert')).to_contain_text('保存结果待核实')
     expect(save).to_be_disabled()
-    if kind=='plate':expect(field).to_have_value(draft)
-    else:expect(box).to_be_checked(checked=checked)
+    if kind=='plate':
+        expect(field).to_have_value(draft)
+    else:
+        expect(box).to_be_checked(checked=checked)
     # Recovery remains available after leaving and returning to the retained page.
-    page.go_back();expect(page.locator('#page-title')).to_have_text('项目档案')
-    page.go_forward();expect(dialog.get_by_role('button',name='重新读取',exact=True)).to_be_visible()
+    page.go_back()
+    expect(page.locator('#page-title')).to_have_text('项目档案')
+    page.go_forward()
+    expect(dialog.get_by_role('button',name='重新读取',exact=True)).to_be_visible()
     if receipt=='mismatch':
         page.route('**/api/m06/workbench/page?*',lambda route:route.abort('failed'))
         dialog.get_by_role('button',name='重新读取',exact=True).click()
         expect(dialog.get_by_role('alert')).to_contain_text('待核实')
         expect(dialog.get_by_role('alert')).not_to_contain_text('修改已保存')
-        expect(save).to_be_disabled();assert len(writes)==1
+        expect(save).to_be_disabled()
+        assert len(writes)==1
         page.unroute('**/api/m06/workbench/page?*')
     dialog.get_by_role('button',name='重新读取',exact=True).click()
-    expect(save).to_be_enabled();assert len(writes)==1
-    actual=get(api,'/api/m06/workbench')['settings']
+    expect(save).to_be_enabled()
+    assert len(writes)==1
+    actual=workbench_page(api)['settings']
     key='plate_keywords' if kind=='plate' else 'shown_projects'
     assert actual[key]==writes[0][key]
     dialog.get_by_role('button',name='取消',exact=True).click()

@@ -17,8 +17,13 @@ def test_retired_imports_have_no_catalog_or_http_write_entry(rollback_db):
     app = create_app()
     paths = set(app.openapi()['paths'])
     assert not any(path.startswith('/api/imp/') for path in paths)
-    assert {'/api/m06/matrix', '/api/m06/export', '/api/m06/mech',
-            '/api/m06/workbench', '/api/m06/workbench/{name}'} <= paths
+    assert {'/api/m06/matrix', '/api/m06/export', '/api/m06/mech-screen', '/api/m06/mech-cell',
+            '/api/m06/workbench/page', '/api/m06/workbench/export', '/api/m06/workbench/{name}'} <= paths
+    assert paths.isdisjoint({
+        '/api/m02/fetch/plan', '/api/m02/fetch/preview', '/api/m02/fetch/run',
+        '/api/m03/notices/fetch', '/api/m03/batch', '/api/m06/mech',
+        '/api/m06/workbench', '/api/m06/workbench/preview',
+    })
     from app.core import session as SESS
     with TestClient(app) as client:
         client.cookies.set(SESS.COOKIE_NAME, SESS.make('retirement-guard'))

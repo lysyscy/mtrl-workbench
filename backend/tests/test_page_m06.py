@@ -13,7 +13,7 @@ from app.mod06_proc.models import ProcCutoff, ProcHistoryBatch, ProcHistorySnaps
 from app.mod06_proc.service import build_page_data, parse_state
 from app.mod08_inv.models import InvDetail
 from tests.m06_helpers import CUTOFF_YM, WAREHOUSE, FakeSession, dataset_sections
-from tests.test_proc_split_cutoffs import session  # noqa: F401
+from tests.test_proc_split_cutoffs import session as session
 
 
 def _sess() -> FakeSession:
@@ -24,12 +24,10 @@ def _by_month(s: FakeSession) -> dict[str, dict]:
     return {r["ym"]: r for r in build_page_data(s, parse_state({"pj": WAREHOUSE}))["rows"]}
 
 
-def test_机械手录入参解析_空按零_负数与非数字报错():
-    """⚠️ 原先这条还借旧页 html 看「核算月带回 / 现值预填」；那是页面形态，旧页删后随之删掉，
-    留下的**入参解析（空按 0 / 负数与非数字报错）与月份归一**是与页面无关的实质。"""
-
-    zeros = {f"mech_{i}": Decimal("0.00") for i in range(len(D.MECH_COLUMNS))}
-    assert mech_ui.parse_mech_values({}) == zeros, "空框按 0（0 是合法录入值）"
+def test_机械手录入参解析_空与零区分_无效值报错():
+    assert mech_ui.parse_mech_values({}) == {key: None for key in D.MECH_KEYS}
+    assert mech_ui.parse_mech_values({"mech_0": ""})["mech_0"] is None
+    assert mech_ui.parse_mech_values({"mech_0": "0"})["mech_0"] == Decimal("0.00")
     assert mech_ui.parse_mech_values({"mech_0": "12.5"})["mech_0"] == Decimal("12.50")
     with pytest.raises(ValueError):
         mech_ui.parse_mech_values({"mech_0": "-1"})
@@ -75,7 +73,7 @@ def test_接口按分界月给机械值_历史段读快照(session, monkeypatch)
     session.add(snapshot)
     repo.save_mech(session, ym='2026-05', warehouse='历史仓', values={'mech_0': '99'})
     repo.save_mech(session, ym='2026-09', warehouse='正式仓', values={'mech_0': '22'})
-    got = router.api_mech()
+    got = router.api_mech_screen()
     assert got['mech']['历史仓']['2026-05'][0] == 99.0
     assert got['mech']['正式仓']['2026-09'][0] == 22.0
     assert got['sections']['历史仓']['2026-05'] == D.SECTION_HISTORY
@@ -83,11 +81,9 @@ def test_接口按分界月给机械值_历史段读快照(session, monkeypatch)
     assert snapshot.mech_0 == Decimal('11')
 
 
-def test_屏幕读模型与完整机械接口逐值同签名_只少来源明细(session, monkeypatch):
-    """`/api/m06/mech-screen` 是屏幕读模型：值、月份、分段、两张签名、模式必须与完整接口相同，
-    只有 `sources` 少了 `basis`/`history`（导出与明细回执才读那些）。"""
+def test_屏幕读模型与机械服务逐值同签名_仅投影来源模式(session, monkeypatch):
     from contextlib import contextmanager
-    from app.mod06_proc import router
+    from app.mod06_proc import router, workbench
 
     @contextmanager
     def scope():
@@ -100,20 +96,19 @@ def test_屏幕读模型与完整机械接口逐值同签名_只少来源明细(
     repo.save_mech(session, ym='2026-05', warehouse='历史仓', values={'mech_0': '99'})
     repo.save_mech(session, ym='2026-09', warehouse='正式仓', values={'mech_0': '22'},
                    detail_sources={'mech_0': {'batch': '已确认明细'}})
-    full = router.api_mech()
     screen = router.api_mech_screen()
-    assert screen['mech'] == full['mech']
-    assert screen['count'] == full['count'] and screen['columns'] == full['columns']
-    assert screen['sections'] == full['sections']
-    assert screen['effective_signatures'] == full['effective_signatures']
-    assert screen['detail_signatures'] == full['detail_signatures']
-    assert screen['effective_values'] == full['effective_values']
-    for warehouse, months in full['sources'].items():
-        for ym, columns in months.items():
-            full_modes = {k: v['mode'] for k, v in columns.items()}
-            screen_modes = {k: v['mode'] for k, v in screen['sources'][warehouse][ym].items()}
-            assert full_modes == screen_modes
-    assert list(screen['sources']) == list(full['sources'])
-    assert full['sources']['正式仓']['2026-09']['mech_0']['basis'] == {'batch': '已确认明细'}
-    assert screen['sources']['正式仓']['2026-09']['mech_0']['mode'] == 'detail'
-    assert 'basis' not in screen['sources']['正式仓']['2026-09']['mech_0']
+    expected = {'历史仓': ('2026-05', '99.00', D.SECTION_HISTORY), '正式仓': ('2026-09', '22.00', D.SECTION_FORMAL)}
+    assert screen['count'] == 2 and screen['columns'] == list(D.MECH_COLUMNS)
+    assert set(screen['sources']) == set(expected)
+    assert screen['detail_signatures'] == workbench.detail_signatures(session)
+    for warehouse, (ym, amount, section) in expected.items():
+        full = workbench.effective(session, warehouse, ym)
+        assert screen['mech'][warehouse][ym] == [float(amount), 0, 0, 0, 0, 0]
+        assert screen['effective_values'][warehouse][ym] == full['values']
+        assert screen['effective_signatures'][warehouse][ym] == full['signature']
+        assert screen['sections'][warehouse][ym] == section
+        assert screen['sources'][warehouse][ym] == {column: {'mode': source['mode']}
+            for column, source in full['sources'].items()}
+    full = workbench.effective(session, '正式仓', '2026-09')
+    assert full['sources']['mech_0']['basis'] == {'batch': '已确认明细'}
+    assert screen['sources']['正式仓']['2026-09']['mech_0'] == {'mode': 'detail'}

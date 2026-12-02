@@ -4,9 +4,9 @@ from __future__ import annotations
 REQUIRED_ROUTES = {
     "/api/m06/matrix": "get",
     "/api/m06/export": "get",
-    "/api/m06/mech": "get",
-    "/api/m06/workbench": "get",
-    "/api/m06/workbench/preview": "get",
+    "/api/m06/mech-screen": "get",
+    "/api/m06/mech-cell": "post",
+    "/api/m06/workbench/page": "get",
     "/api/m06/workbench/export": "get",
     "/api/m06/workbench/{name}": "post",
 }

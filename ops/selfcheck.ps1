@@ -124,7 +124,7 @@ Write-Host '⑤ 现行读取与退役入口（过程资料 / 机械费 / 库存�
 try {
     $spec = (Invoke-WebRequest -Uri ($Base + '/openapi.json') -UseBasicParsing -TimeoutSec 15).Content | ConvertFrom-Json
     $paths = @($spec.paths.PSObject.Properties.Name)
-    foreach ($p in @('/api/m06/matrix', '/api/m06/export', '/api/m06/mech', '/api/m06/workbench', '/api/m06/workbench/preview', '/api/m06/workbench/export', '/api/m06/workbench/{name}')) {
+    foreach ($p in @('/api/m06/matrix', '/api/m06/export', '/api/m06/mech-screen', '/api/m06/mech-cell', '/api/m06/workbench/page', '/api/m06/workbench/export', '/api/m06/workbench/{name}')) {
         if ($paths -contains $p) { Ok ('现行出口 ' + $p + ' 在') } else { Bad ('现行出口 ' + $p + ' 不在 openapi 里') }
     }
     if (@($paths | Where-Object { $_ -like '/api/imp/*' }).Count -eq 0) { Ok '通用导入未挂载' } else { Bad '通用导入仍在 openapi 里' }

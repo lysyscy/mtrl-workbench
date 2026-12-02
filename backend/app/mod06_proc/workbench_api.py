@@ -18,12 +18,6 @@ from app.mod01_projects import service as project_service
 router = APIRouter(tags=['mechanical-workbench'])
 
 
-@router.get('/api/m06/workbench')
-def get_state(ym: str = ''):
-    with session_scope() as session:
-        return workbench.state(session, ym)
-
-
 @router.get('/api/m06/workbench/page')
 def get_page_state(ym: str = ''):
     with session_scope() as session:
@@ -48,12 +42,6 @@ def report_snapshot(ym, projects):
     order = {warehouse: i for i, warehouse in enumerate(selected)}
     data['projects'].sort(key=lambda row: order[row['warehouse']])
     return data
-
-
-@router.get('/api/m06/workbench/preview')
-def preview_report(ym: str = '', projects: str = ''):
-    data = report_snapshot(ym, projects)
-    return export_registry.get('mechanical').preview(data)
 
 
 @router.get('/api/m06/workbench/export')

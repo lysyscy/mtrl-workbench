@@ -23,12 +23,12 @@ def data():
             'i8': [{'warehouse': '甲', 'totals': {'usage': '20', 'project': '5', 'team': '15'}}]}
 
 
-def test_monthly_formulas_have_caches_and_preview_has_results(tmp_path):
+def test_monthly_formulas_have_cached_results(tmp_path):
     path = M.export(data(), tmp_path)
     formulas = openpyxl.load_workbook(path)
     values = openpyxl.load_workbook(path, data_only=True)
     summary, zero, monthly, annual = formulas.worksheets
-    assert summary['J7'].data_type == 'f'
+    assert summary['J7'].data_type == 'f' and 'SUM(J6:J6)' in summary['J7'].value
     assert values.worksheets[0]['J7'].value == 10
     assert values.worksheets[0]['E7'].value == 30
     assert {'E4:I4', 'J4:N4'} <= set(map(str, summary.merged_cells.ranges))
@@ -47,8 +47,6 @@ def test_monthly_formulas_have_caches_and_preview_has_results(tmp_path):
     assert values.worksheets[3]['I6'].value == 0
     assert annual['C2'].border.left.style and annual['C2'].border.right.style
     assert all('往年合计' != c.value for c in annual[1])
-    preview_values = [c['value'] for s in M.preview(data())['sheets'] for row in s['rows'] for c in row]
-    assert '10' in preview_values and '=SUM(J6:J6)' not in preview_values
 
 
 @pytest.mark.parametrize('n', [0, 1, 3, 9, 12])

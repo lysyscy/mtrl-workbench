@@ -1,20 +1,4 @@
-"""MOD-03 路由 —— **批量打印 / 仅导出 PDF / 打印机设置 / 抓取**（API）。
-
-⚠️ 薄层：真实依赖（i8 / Playwright / 打印机 / DB）在此组装；
-   编排逻辑全在 `service.run_batch`（纯函数，可离线单测）。
-⚠️ 依赖一律经 `Depends` 暴露 —— 测试用 `app.dependency_overrides` 注入桩，
-   使「系统内勾选 → 单选/多选端到端」（001-09）可在不连库、不启浏览器下断言。
-
-⚠️ 本文件只服务「勾选 → 输出」这条链路与设置入口；**列表查询与行级动作在 `notice_api_router.py`**。
-   ⚠️ 2026-09-19（`§19` 批 4）：MOD-03 的**服务端渲染页已全部删除** ⇒ **别把页面再写回来**
-   （新页面一律进新壳 `app/web/index.html`）。
-
-⚠️ 2026-09-19 **拆件**（`doc_audit` 的 `T5`：本件曾 **647 行 > 600 = 禁合入**）：
-   把「**可注入执行器 ＋ 单行落库**」（`get_batch_executor` / `apply_fetched_row` /
-   `get_fetch_executor` / `get_notice_lister` / `_persist_run`）搬到 `notice_executors.py`；
-   ⛔ **路由一条都没搬** —— `tools/chain_expected.txt` 的落点钉的就是本文件的 `::名字`。
-   ⛔ 那四个名字在本文件**再导出**（落点表与测试都从这里取），别删。
-"""
+"""通知书抓取、归属、打印、PDF 下载及打印机设置路由。"""
 
 from __future__ import annotations
 
@@ -29,7 +13,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.core.config import get_settings
 from app.core.db import session_scope
-from app.core.errors import AppError, MustReportError, human_reason, log_exc
+from app.core.errors import MustReportError, human_reason, log_exc
 from app.core.identity import require_expected_account
 from app.core.session import current_name
 from app.core.logging import get_logger
@@ -44,16 +28,13 @@ from app.mod01_projects.models import TYPE_SMALL
 from app.mod02_i8 import wh_cache
 from app.mod03_notice import fetch_jobs, pdf_cache, print_batch_store
 from app.mod03_notice.domain import still_unsettled
-from app.mod03_notice.models import PaymentNotice
 from app.mod03_notice.repository import latest_unresolved
 from app.mod03_notice.schemas import (
     AssignRequest,
     AssignResponse,
     BatchRequest,
-    BatchResponse,
     FetchJobOut,
     FetchRequest,
-    FetchResponse,
     PrintBatchExportOut,
     PrintBatchOut,
     PrintDispatchRequest,
@@ -63,20 +44,7 @@ from app.mod03_notice.schemas import (
     WarehouseCheckOut,
     WarehouseCheckRequest,
 )
-from app.mod03_notice.service import BatchResult
 from app.mod03_notice.settings_store import apply_printer_setting, configured_print_mode
-
-# ⚠️ **兼容再导出**（2026-09-19 拆件）：四个名字的**实体在 `notice_executors.py`**，
-#    但落点表（`tools/chain_expected.txt`）与测试都从**本模块**取
-#    （`test_acc_pay_print.py` / `test_acc_pay_pdf.py` / `test_unresolved_freshness.py`）
-#    ⇒ ⛔ **别删这几行**。（`inspect.getsource()` 取的是函数**自己的源文件** ⇒ 再导出不影响那条断言。）
-from app.mod03_notice.notice_executors import (
-    apply_fetched_row,
-    get_batch_executor,
-    get_fetch_executor,
-    get_notice_lister as get_notice_lister,
-    load_printable_notices,
-)
 
 logger = get_logger()
 
@@ -84,30 +52,6 @@ router = APIRouter(prefix="/api/m03", tags=["mod03"])
 
 
 # --------------------------------------------------------------- 路由
-
-
-@router.post("/notices/fetch", response_model=FetchResponse)
-def fetch_notices(
-    req: FetchRequest,
-    executor: Callable[[str, bool], FetchResponse | tuple[int, int, list[dict]]] = Depends(get_fetch_executor),
-) -> FetchResponse:
-    """按核算年月抓取，客户端由本次操作的会话策略决定。"""
-    from app.core.identity import require_expected_account
-    from app.core.session import current_name
-    from app.mod02_i8.fetch_task import build_fetch_params
-    from app.mod02_i8.session_policy import unified_i8_session
-
-    require_expected_account(req.expected_account)
-    build_fetch_params(req.year_month)
-    with unified_i8_session(
-        req, owner=current_name(), operation="m03.notices.fetch",
-        scope={"year_month": req.year_month},
-    ):
-        result = executor(req.year_month, False)
-    if isinstance(result, FetchResponse):
-        return result
-    fetched, upserted, ignored = result
-    return FetchResponse(year_month=req.year_month, fetched=fetched, upserted=upserted, ignored=ignored)
 
 
 @router.post("/notices/fetch-jobs", response_model=FetchJobOut, status_code=202)
@@ -227,7 +171,7 @@ def assign_ownership(req: AssignRequest) -> AssignResponse:
 
 
 def _wh_loader_dep() -> Callable[..., list[dict]]:
-    """仓库名单取数（`API-05`）—— ⚠️ **局部导入** `mod02_i8.router`（与 `get_fetch_executor` 同款，
+    """仓库名单取数（`API-05`）—— ⚠️ **局部导入** `mod02_i8.router`（
     避开模块级循环依赖）；测试用 `app.dependency_overrides[_wh_loader_dep]` 注入桩（**不连 i8**）。"""
     from app.mod02_i8.router import get_warehouse_rows  # noqa: PLC0415
 
@@ -312,25 +256,6 @@ def warehouse_check(
             "日后 i8 真建了这个仓库，系统会**再建一行**（重复）。**要建请显式确认**。"
         ),
     )
-
-
-@router.post("/batch", response_model=BatchResponse)
-def batch(
-    req: BatchRequest,
-    executor: Callable[[list[PaymentNotice], str], BatchResult] = Depends(get_batch_executor),
-):
-    """Synchronous compatibility entry point for printing or exporting PDFs."""
-    require_expected_account(req.expected_account)
-    try:
-        notices, filtered = load_printable_notices(print_batch_store.confirmed_ids(req))
-        ids = tuple(notice.id for notice in notices)
-        with print_batch_store.batch_i8_session(req, current_name(), ids):
-            result = executor(notices, req.mode)
-    except AppError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise MustReportError(human_reason("批量执行失败", exc)) from exc
-    return print_batch_store.batch_response(result, filtered)
 
 
 @router.post("/print-batches/prepare", response_model=PrintBatchOut, status_code=202)
@@ -435,4 +360,4 @@ def set_printer_setting(req: PrinterSettingRequest) -> PrinterSettingResponse:
 #    MOD-03 对外的可调用面 = 本 router（`/api/m03/*` 抓取 / 打印 / PDF / 设置）
 #    ＋ `notice_api_router`（`/api/m03/*` 列表与行级动作）。⛔ 别再往这里挂页面。
 
-__all__ = ["router", "apply_fetched_row"]
+__all__ = ["router"]

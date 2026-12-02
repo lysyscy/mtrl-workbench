@@ -11,21 +11,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 from app.mod01_projects.domain import OwnershipDecision, needs_archive
 
-# ⚠️ 2026-09-19（`T5` 拆件）：下面三条**行序断言**钉的是「判定 → 建档 → 重判」那一段 ——
-#    它的**实体**已从 `router.py` 搬到 `notice_executors.py`（`router.py` 只再导出执行器）
-#    ⇒ **观测面跟着搬**（⛔ 判据一字未改：顺序仍必须是对的），并把"再导出还在"另立一条守卫。
 EXEC_SRC = (
     Path(__file__).resolve().parents[1] / "app" / "mod03_notice" / "notice_executors.py"
 ).read_text(encoding="utf-8")
-#: `router.py` 本体 —— 只用于钉「拆件后**再导出**仍在」（`tools/chain_expected.txt` 的落点指它）。
-ROUTER_SRC = (
-    Path(__file__).resolve().parents[1] / "app" / "mod03_notice" / "router.py"
-).read_text(encoding="utf-8")
-
-
 # --------------------------------------------------------------- 纯函数（判定「要不要建档」）
 
 
@@ -67,16 +57,3 @@ def test_降级时不拿空档案重判():
     i_arch = _idx("archive_out = sync_and_archive(")
     seg = EXEC_SRC[i_arch:i_arch + 1000]
     assert 'if not archive_out.get("degraded"):' in seg, "降级时没做保护"
-
-
-def test_拆件后router仍再导出四个执行器():
-    """⛔ 2026-09-19 拆件（`T5`：「`router.py` 647 行 > 600 ⇒ 禁合入」）留下的**专属守卫**。
-
-    四个执行器的**实体**已搬进 `notice_executors.py`，但：
-    · `tools/chain_expected.txt` 的落点写的是 `router.py::名字`（`C3` 查"落点名在不在该文件里"）；
-    · `tests/test_acc_pay_print.py` / `test_acc_pay_pdf.py` 从 `router.py` import 它们；
-    ⇒ `router.py` 里那段**兼容再导出**是**接口的一部分**，⛔ 删了就让落点变幽灵、测试断掉。
-    """
-    for name in ("apply_fetched_row", "get_batch_executor",
-                 "get_fetch_executor", "get_notice_lister"):
-        assert f"    {name},\n" in ROUTER_SRC, f"`router.py` 不再再导出 `{name}`（落点表会变幽灵）"

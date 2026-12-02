@@ -300,13 +300,6 @@ def delete_notice(session: Session, notice: PaymentNotice) -> int:
     return 1
 
 
-def list_notices(session: Session, *, bill_type: str | None = None, limit: int = 200) -> list[PaymentNotice]:
-    stmt = select(PaymentNotice)
-    if bill_type:
-        stmt = stmt.where(PaymentNotice.bill_type == bill_type)
-    return list(session.execute(stmt.limit(limit)).scalars().all())
-
-
 NOTICE_LIST_LIMIT = 5000
 
 

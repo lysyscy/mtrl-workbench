@@ -16,6 +16,7 @@ import json
 
 import httpx
 import pytest
+from tests.test_notice_print_batches import setup_batch as setup_batch
 
 from app.core.config import get_settings
 from app.core.errors import MustReportError, NotConfiguredError
@@ -349,56 +350,27 @@ def test_出纸失败须显式报出原因(monkeypatch):
 # ------------------------------------------------------------------ 001-09
 
 
-def test_系统内勾选_单选多选端到端(monkeypatch):
-    """判据：待打印单据来自系统内勾选（不依赖外部文件或手输清单）；单选与多选均能端到端跑通。"""
-    from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
+def test_系统内勾选_单选多选端到端(setup_batch):
+    from tests.test_notice_print_batches import PATH, body, pump, wait_batch
 
-    from app.main import create_app
-    from app.mod03_notice import notice_executors
-    from app.mod03_notice.router import get_batch_executor, get_notice_lister
-
-    notices = [
-        make_notice(1, "FKTZS2025120001", "material"),
-        make_notice(2, "FKTZS2025120002", "mechanical"),
-        make_notice(3, "FKTZS2025120003", "material"),
-    ]
-    by_id = {notice.id: notice for notice in notices}
-    monkeypatch.setattr(notice_executors, "load_batch_notices", lambda ids: [by_id[notice_id] for notice_id in ids])
-
-    def _executor(selected, mode: str):
-        return _run(
-            selected,
-            mode,
-            {"material": _simple_design(), "mechanical": _simple_design()},
-            render=RenderSpy(),
-            dispatch=(DispatchSpy() if mode == MODE_PRINT else None),
-        )
-
-    app = create_app()
-    app.dependency_overrides[get_batch_executor] = lambda: _executor
-    app.dependency_overrides[get_notice_lister] = lambda: (
-        lambda bill_type=None, limit=200: notices
-    )
-    from app.core import app_settings
-    from app.core.session import COOKIE_NAME, make
-    from app.mod02_i8 import browser_broker
-
-    owner, device, origin = "fixture-print-owner", "fixture-print-device", "https://i8.example.test"
-    broker = browser_broker.BrowserBroker()
-    broker.connect(owner, device, origin)
-    monkeypatch.setattr(browser_broker, "_BROKER", broker)
-    monkeypatch.setattr(app_settings, "_CACHE", {"i8_base_url": origin})
-    client = TestClient(app)
-    client.cookies.set(COOKIE_NAME, make(owner))
-
-    # 勾选来源 = 系统内 id 列表（非文件 / 手输清单）
-    single = client.post("/api/m03/batch", json={"ids": [1], "mode": "print", "session_mode": "browser", "device_id": device})
-    assert single.status_code == 200, single.text
-    assert single.json()["total"] == 1 and single.json()["success"] == 1
-
-    multi = client.post("/api/m03/batch", json={"ids": [1, 2, 3], "mode": "print", "session_mode": "browser", "device_id": device})
-    assert multi.status_code == 200, multi.text
-    assert multi.json()["total"] == 3 and multi.json()["success"] == 3
+    env = setup_batch
+    relay = pump(env.broker)
+    try:
+        for notices in (env.notices[:1], env.notices):
+            ids = [notice.id for notice in notices]
+            prepare = env.api.post(f"{PATH}/prepare", json=body(ids=ids))
+            assert prepare.status_code == 202, prepare.text
+            assert prepare.json()["ids"] == ids
+            batch_id = prepare.json()["batch_id"]
+            ready = wait_batch(env.api, batch_id)
+            assert ready["status"] == "ready" and ready["prepared_count"] == len(ids)
+            assert env.api.post(f"{PATH}/{batch_id}/dispatch").status_code == 202
+            done = wait_batch(env.api, batch_id)
+            assert done["result"]["total"] == done["result"]["success"] == len(ids)
+            assert [item["notice_id"] for item in done["result"]["items"]] == ids
+        assert len(env.sent) == 4
+    finally:
+        relay.done()
 
 
 # ------------------------------------------------------------------ 001-10

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import session_scope
 from app.core.errors import AppError, DataConflictError, MustReportError, human_reason
+from app.core.history import copy_background_context
 from app.core.session import set_current_name
 from app.mod02_i8.browser_relay import MODE_HTTP, open_i8_client, resolve_mode
 from app.mod02_i8.client import I8Client
@@ -120,7 +121,7 @@ def start_job(account: str, request: FetchRequest) -> FetchJobOut:
             session.flush()
             initial = _snapshot(job)
         try:
-            Thread(target=_run, args=(initial.id, account, month, client),
+            Thread(target=copy_background_context().run, args=(_run, initial.id, account, month, client),
                    daemon=True, name=f"notice-fetch-{initial.id}").start()
         except RuntimeError as exc:
             with session_scope() as session:

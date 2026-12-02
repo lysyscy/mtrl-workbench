@@ -32,10 +32,12 @@ def projection(table):
 
 
 def fingerprint(connection, statement):
-    digest = hashlib.sha256(); count = 0
+    digest = hashlib.sha256()
+    count = 0
     for row in connection.execute(statement).mappings():
         digest.update(json.dumps(dict(row), sort_keys=True, ensure_ascii=False, default=str).encode('utf-8'))
-        digest.update(b'\n'); count += 1
+        digest.update(b'\n')
+        count += 1
     return count, digest.hexdigest()
 
 
@@ -51,7 +53,9 @@ def copy_snapshot(source, target, source_schema, target_schema):
     tables = set(si.get_table_names(schema=source_schema))
     if tables != set(ti.get_table_names(schema=target_schema)):
         raise RuntimeError('Source and preview table sets differ')
-    revision = lambda c, schema: c.exec_driver_sql(f'SELECT version_num FROM {identifier(schema)}.alembic_version').scalars().all()
+    def revision(c, schema):
+        return c.exec_driver_sql(f'SELECT version_num FROM {identifier(schema)}.alembic_version').scalars().all()
+
     if revision(source, source_schema) != revision(target, target_schema):
         raise RuntimeError('Source and preview migrations differ')
     ordered = si.get_sorted_table_and_fkc_names(schema=source_schema)
@@ -64,9 +68,9 @@ def copy_snapshot(source, target, source_schema, target_schema):
         for method in ['get_unique_constraints', 'get_check_constraints']:
             if getattr(si, method)(name, schema=source_schema) != getattr(ti, method)(name, schema=target_schema):
                 raise RuntimeError('Unique or check constraints differ')
-        def foreign_keys(inspector, schema):
-            return [{**fk, 'referred_schema': 'self' if fk['referred_schema'] in {None, schema} else fk['referred_schema']} for fk in inspector.get_foreign_keys(name, schema=schema)]
-        if foreign_keys(si, source_schema) != foreign_keys(ti, target_schema):
+        def foreign_keys(inspector, schema, table):
+            return [{**fk, 'referred_schema': 'self' if fk['referred_schema'] in {None, schema} else fk['referred_schema']} for fk in inspector.get_foreign_keys(table, schema=schema)]
+        if foreign_keys(si, source_schema, name) != foreign_keys(ti, target_schema, name):
             raise RuntimeError('Foreign keys differ')
     for name in retained:
         for fk in si.get_foreign_keys(name, schema=source_schema):
@@ -86,7 +90,8 @@ def copy_snapshot(source, target, source_schema, target_schema):
         rows = source.execute(statement).mappings()
         self_fks = [fk for fk in si.get_foreign_keys(name, schema=source_schema) if fk['referred_table'] == name]
         if self_fks:
-            pending = [dict(row) for row in rows]; inserted = set()
+            pending = [dict(row) for row in rows]
+            inserted = set()
             while pending:
                 keys = {tuple(row[col] for col in fk['referred_columns']) for row in pending for fk in self_fks}
                 ready = [row for row in pending if all(any(row[col] is None for col in fk['constrained_columns']) or tuple(row[col] for col in fk['constrained_columns']) not in keys or tuple(row[col] for col in fk['constrained_columns']) in inserted for fk in self_fks)]
@@ -94,8 +99,10 @@ def copy_snapshot(source, target, source_schema, target_schema):
                     raise RuntimeError('Self-referential records cannot be safely ordered')
                 target.execute(tt.insert(), ready)
                 for row in ready:
-                    for fk in self_fks: inserted.add(tuple(row[col] for col in fk['referred_columns']))
-                ready_ids = {id(row) for row in ready}; pending = [row for row in pending if id(row) not in ready_ids]
+                    for fk in self_fks:
+                        inserted.add(tuple(row[col] for col in fk['referred_columns']))
+                ready_ids = {id(row) for row in ready}
+                pending = [row for row in pending if id(row) not in ready_ids]
         else:
             while batch := rows.fetchmany(500):
                 target.execute(tt.insert(), [dict(row) for row in batch])
@@ -148,7 +155,8 @@ def clone_from_source(source_url, target_url, target_schema):
         detail = str(error) if type(error) is RuntimeError else type(error).__name__
         raise RuntimeError(f'隔离复制未完成：{detail}；源库未写入') from None
     finally:
-        source_engine.dispose(); target_engine.dispose()
+        source_engine.dispose()
+        target_engine.dispose()
 
 
 def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, preview_account=''):
@@ -164,7 +172,9 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
             # Full local business routes; live browser checks require a separately approved scope.
             external = path in {'/api/m11/fetch', '/api/m11/auto-link-preview', '/api/m11/auto-link',
                 '/api/m07/fetch', '/api/m08/fetch', '/api/m06/workbench/i8-fetch',
-                '/api/m03/notices/fetch', '/api/m03/notices/warehouse-check', '/api/m03/batch'}
+                '/api/m03/notices/warehouse-check'}
+            external = external or path == '/api/m03/notices/fetch-jobs' or (
+                request.method not in {'GET', 'HEAD'} and path.startswith('/api/m03/print-batches/'))
             external = external or path.startswith('/api/m02/') and not (
                 request.method in {'GET','HEAD'} and path in {'/api/m02/config','/api/m02/fetch/records','/api/m02/browser/state'})
             allowed = not external
@@ -172,14 +182,16 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
                 if external:
                     allowed = await browser_notice_check.allows(request, preview_account=preview_account)
                 elif request.method not in {'GET', 'HEAD'}:
-                    allowed = request.method == 'POST' and path in {'/m15/login', '/api/m15/logout'}
+                    allowed = request.method == 'POST' and (
+                        path in {'/m15/login', '/api/m15/logout'} or
+                        re.fullmatch(r'/api/m03/notices/fetch-jobs/[0-9]+/ack', path) is not None)
         else:
             allowed = request.method in {'GET', 'HEAD'} and (path in reads or path.startswith(('/preview/', '/static/')))
             allowed = allowed or request.method == 'POST' and path in writes
         if not allowed:
             return JSONResponse(status_code=403, content={'ok': False, 'message': '此副本未授权外部动作。' if full_app else '隔离预览仅开放台账本地操作。'})
         scoped_notice = (full_app and browser_notice_check is not None and
-                         request.method == 'POST' and path == '/api/m03/notices/fetch')
+                         request.method == 'POST' and path == '/api/m03/notices/fetch-jobs')
         from tools.dev.frontend_preview_browser_check import approved_notice_context
         with approved_notice_context() if scoped_notice else nullcontext():
             return await call_next(request)

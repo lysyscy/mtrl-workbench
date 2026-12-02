@@ -1,23 +1,27 @@
 """Mechanical routes on guarded PostgreSQL savepoints; no production/i8 reads."""
 from contextlib import contextmanager
 from copy import deepcopy
+from io import BytesIO
 import json
 from types import SimpleNamespace
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import select
 
-from app.core import db
+from app.core import app_settings, db
+from app.core.session import set_current_name
 from app.core.errors import AppError, MustReportError
 from app.mod01_projects.models import Project
 from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord, MechanicalWorkbenchPreview
 from app.mod06_proc import workbench, workbench_api as API, workbench_i8
+from app.mod02_i8 import browser_broker
 from app.mod02_i8.models import RunRecord
-from tests.test_mechanical_workbench import session
+from tests.test_mechanical_workbench import session as session
 
 
 @pytest.fixture
@@ -46,36 +50,41 @@ def api(session, monkeypatch, tmp_path):
 
     monkeypatch.setattr(API, 'session_scope', session_scope)
     monkeypatch.setattr(API, 'current_operator', lambda: 'isolated-test')
-    from app.report_export import service as exports
+    from app.report_export import mechanical_export, service as exports
     monkeypatch.setattr(exports, 'EXPORT_ROOT', tmp_path)
 
-    captured = {'previews': [], 'exports': []}
-
-    def preview(snapshot):
-        assert tracker['active'] == 0
-        captured['previews'].append(deepcopy(snapshot))
-        return {'ok': True, 'snapshot': snapshot}
+    captured = []
 
     def export(snapshot, output):
         assert tracker['active'] == 0
-        captured['exports'].append(deepcopy(snapshot))
-        output.mkdir(parents=True, exist_ok=True)
-        path = output / f'isolated-{len(captured["exports"])}.xlsx'
-        # The exporter is a sink here: route/snapshot isolation is under test,
-        # while workbook formatting belongs to mechanical export tests.
-        path.write_text(json.dumps(snapshot, ensure_ascii=False), encoding='utf-8')
-        return path
+        captured.append(deepcopy(snapshot))
+        return mechanical_export.export(snapshot, output)
 
-    monkeypatch.setitem(API.export_registry._REG, 'mechanical', SimpleNamespace(preview=preview, export=export))
+    monkeypatch.setitem(API.export_registry._REG, 'mechanical', SimpleNamespace(export=export))
     app = FastAPI()
+    broker = browser_broker.BrowserBroker()
+    origin = 'https://i8.example.test'
+    broker.connect('isolated-test', 'test', origin)
+    monkeypatch.setattr(browser_broker, '_BROKER', broker)
+    monkeypatch.setattr(app_settings, 'effective', lambda key, default: origin if key == 'i8_base_url' else default)
+
+    @app.middleware('http')
+    async def bind_identity(request: Request, call_next):
+        set_current_name('isolated-test')
+        return await call_next(request)
 
     @app.exception_handler(AppError)
-    async def app_error(request, error):
+    async def app_error(request: Request, error: AppError):
         return JSONResponse(status_code=error.http_status, content={'ok': False, **error.to_payload()})
 
     app.include_router(API.router)
     with TestClient(app) as client:
         yield SimpleNamespace(client=client, factory=factory, tracker=tracker, captured=captured)
+
+
+def full_state(api, ym=''):
+    with api.factory() as session:
+        return workbench.state(session, ym)
 
 
 def draft(**changes):
@@ -85,7 +94,7 @@ def draft(**changes):
 
 
 def test_get_post_public_contract_and_persisted_detail_totals(api):
-    response = api.client.get('/api/m06/workbench', params={'ym': '2026-09'})
+    response = api.client.get('/api/m06/workbench/page', params={'ym': '2026-09'})
     assert response.status_code == 200
     initial = response.json()
     assert {p['warehouse'] for p in initial['projects']} == {'甲', '乙'}
@@ -95,7 +104,7 @@ def test_get_post_public_contract_and_persisted_detail_totals(api):
     saved = api.client.post('/api/m06/workbench/details-save', json=draft())
     assert saved.status_code == 200
     assert saved.json()['totals'] == {'gross': '103.00', 'net': '100.00'}
-    state = api.client.get('/api/m06/workbench', params={'ym': '2026-09'}).json()
+    state = full_state(api, '2026-09')
     assert state['details'][0]['rows'][0]['date'] == '1日至3日'
     assert next(r for r in state['effective'] if r['warehouse'] == '甲')['values']['mech_2'] == '103.00'
     with api.factory() as session:
@@ -108,7 +117,7 @@ def test_page_route_is_current_month_while_full_state_keeps_saved_contract(api):
     page = api.client.get('/api/m06/workbench/page', params={'ym': '2026-09'})
     assert page.status_code == 200
     page = page.json()
-    full = api.client.get('/api/m06/workbench', params={'ym': '2026-09'}).json()
+    full = full_state(api, '2026-09')
     assert page['months'] == full['months'] == ['2026-08', '2026-09']
     assert len(page['details']) == 1 and len(full['details']) == 2
     assert page['details'][0]['rows'] == next(row for row in full['details'] if row['ym'] == '2026-09')['rows']
@@ -144,38 +153,44 @@ def test_route_failure_rolls_back_already_flushed_changes(api, monkeypatch):
     with api.factory() as session:
         assert list(session.scalars(select(MechanicalWorkbenchRecord))) == []
         assert list(session.scalars(select(ProcMechManual))) == []
-    assert api.client.get('/api/m06/workbench').json()['details'] == []
+    assert full_state(api)['details'] == []
 
 
-def test_preview_export_read_only_saved_state_and_freeze_each_result(api):
+def test_export_reads_saved_state_and_freezes_each_workbook(api):
     assert api.client.post('/api/m06/workbench/details-save', json=draft()).status_code == 200
     # An incoming GET query cannot insert a browser's unsaved draft into output.
     params = {'ym': '2026-09', 'projects': json.dumps(['甲']),
               'rows': json.dumps([{'id': 'unsaved', 'amount': '9999.00'}])}
-    preview = api.client.get('/api/m06/workbench/preview', params=params)
-    assert preview.status_code == 200
-    snapshot = preview.json()['snapshot']
-    assert snapshot['details'][0]['rows'][0]['amount'] == '103.00'
-    assert snapshot['effective'][0]['values']['mech_2'] == '103.00'
     first = api.client.get('/api/m06/workbench/export', params=params)
     assert first.status_code == 200
-    assert json.loads(first.content)['details'][0]['rows'][0]['amount'] == '103.00'
+    assert workbook_amounts(first) == (103, 103, 100)
     changed = draft(revision=1)
     changed['rows'][0]['amount'] = '206.00'
     assert api.client.post('/api/m06/workbench/details-save', json=changed).status_code == 200
     second = api.client.get('/api/m06/workbench/export', params=params)
-    assert json.loads(second.content)['details'][0]['rows'][0]['amount'] == '206.00'
-    assert json.loads(first.content)['details'][0]['rows'][0]['amount'] == '103.00'
-    assert api.captured['exports'][0]['details'][0]['rows'][0]['amount'] == '103.00'
+    assert workbook_amounts(second) == (206, 206, 200)
+    assert workbook_amounts(first) == (103, 103, 100)
+    assert api.captured[0]['details'][0]['rows'][0]['amount'] == '103.00'
+    assert api.captured[0]['effective'][0]['values']['mech_2'] == '103.00'
 
 
-@pytest.mark.parametrize('route', ['preview', 'export'])
-def test_export_unknown_project_is_rejected_before_exporter(api, route):
-    response = api.client.get('/api/m06/workbench/' + route,
+def workbook_amounts(response):
+    assert response.status_code == 200, response.text
+    with BytesIO(response.content) as source:
+        workbook = load_workbook(source, data_only=True)
+        try:
+            company, zero = workbook.worksheets[:2]
+            return company['J6'].value, zero['G6'].value, zero['I6'].value
+        finally:
+            workbook.close()
+
+
+def test_export_unknown_project_is_rejected_before_exporter(api):
+    response = api.client.get('/api/m06/workbench/export',
                               params={'ym': '2026-09', 'projects': json.dumps(['甲', '不存在'])})
     assert response.status_code == 400
     assert '映射' in response.json()['message']
-    assert not api.captured['previews'] and not api.captured['exports']
+    assert not api.captured
 
 
 def test_i8_network_fetch_happens_outside_database_session(api, monkeypatch):
@@ -218,7 +233,7 @@ def test_i8_network_fetch_happens_outside_database_session(api, monkeypatch):
         assert record.detail['counts'] == body['counts']
     assert calls == ['create', 'fetch', 'close']
     assert api.tracker['active'] == 0
-    state = api.client.get('/api/m06/workbench').json()
+    state = full_state(api)
     assert len(state['discoveries']) == 1
     assert state['i8'] == []  # Fetch is a preview until an explicit confirmation.
 
@@ -322,9 +337,9 @@ def test_complete_empty_fetch_requires_evidence_before_zeroing_old_project(api, 
     assert reduced['projects'][0]['reduction'] is True
     request = {'preview_id': reduced['preview_id'], 'warehouses': ['甲']}
     assert api.client.post('/api/m06/workbench/i8-confirm', json=request).status_code == 400
-    state = api.client.get('/api/m06/workbench').json()
+    state = full_state(api)
     assert state['i8'][0]['totals']['usage'] == '100.00'
     assert api.client.post('/api/m06/workbench/i8-confirm', json={**request,
         'allow_reduction': True, 'reduction_reason': '已核实查询权限与范围，全部作废'}).status_code == 200
-    state = api.client.get('/api/m06/workbench').json()
+    state = full_state(api)
     assert state['i8'][0]['totals']['usage'] == '0.00'

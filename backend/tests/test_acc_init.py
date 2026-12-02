@@ -2,26 +2,21 @@
 
 from __future__ import annotations
 
-import pathlib
-import re
 
 from decimal import Decimal
 
 import pytest
 
-import app
 from app.core.errors import MustReportError
-from app.core.nav import NAV
 from app.main import create_app
 from app.mod02_i8 import report_export
 from app.mod05_flow.domain import (
     CATEGORY_JC, CATEGORY_MATERIAL, CATEGORY_MECH,
-    OpeningView, build_ledger, debt_by_category, total_debt,
+    OpeningView, build_ledger, debt_by_category,
 )
 from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc.repository import load_mech, save_mech
-from tests.m03_action_helpers import FakeWriteSession, _notice
-from tests.m06_helpers import WAREHOUSE, FakeSession, xlsx_bytes
+from tests.m06_helpers import WAREHOUSE, FakeSession
 
 
 def _paths() -> set[str]:
@@ -71,7 +66,7 @@ def test_期初与i8期间流水不重叠且台账自截止月起排行():
 
 
 def test_过程资料机械手录入口保留():
-    assert '/api/m06/mech' in _paths()
+    assert {'/api/m06/mech-screen', '/api/m06/mech-cell'} <= set(_paths())
     st = FakeSession({ProcMechManual: []})
     save_mech(st, ym='2025-12', warehouse=WAREHOUSE, values={'mech_0': Decimal('100.00')})
     assert [r['mech_0'] for r in load_mech(st)] == [Decimal('100.00')]

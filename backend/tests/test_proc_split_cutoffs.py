@@ -5,7 +5,6 @@ from app.mod06_proc import domain as D
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
-from app.core.db import Base
 from app.mod01_projects.models import Project
 from app.mod06_proc import repository as R
 from app.mod06_proc.models import (ProcMechManual, ProcHistoryBatch, ProcHistorySnapshot,
@@ -22,22 +21,23 @@ def test_single_cell_api_preserves_other_amounts_and_origins(session, monkeypatc
         yield session
 
     monkeypatch.setattr(router, "session_scope", scope)
+    session.add(Project(warehouse_name="A"))
     row = R.save_mech(session, ym="2025-01", warehouse="A",
                       values={"mech_0": 1200, "mech_1": 765})
     row.source_batches = {"mech_1": "import-1"}
-    router.api_mech_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
+    router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
                                                values={"mech_0": "15000"}))
     assert row.mech_0 == Decimal("15000")
     assert row.mech_1 == Decimal("765")
     assert row.source_batches["mech_1"] == "import-1"
     for invalid in ("-1", "abc"):
         with pytest.raises(MustReportError):
-            router.api_mech_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
+            router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
                                                        values={"mech_0": invalid}))
         assert row.mech_0 == Decimal("15000")
-    router.api_mech_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
+    router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
                                                values={"mech_0": ""}))
-    assert row.mech_0 == 0 and row.mech_1 == Decimal("765")
+    assert row.mech_0 is None and row.mech_1 == Decimal("765")
 
 
 @pytest.fixture

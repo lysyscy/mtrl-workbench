@@ -1,18 +1,4 @@
-"""MOD-03 的**可注入执行器 ＋ 单行落库**（自 `router.py` 拆出 · 2026-09-19）。
-
-**为什么拆**：`router.py` 涨到 **647 行 > 600** —— `tools/doc_audit.py` 的 `T5` 写着「**禁合入**」。
-病根 = **两件事挤在一个文件里**：①「勾选 → 输出」这条链路的三件**可注入依赖**
-（抓取执行器 / 批量执行器 / 勾选取数器）＋ 单行落库 `apply_fetched_row`；② 10 条路由本体。
-⇒ **本件 = 第①类**（重活），`router.py` 只留**路由与薄组装**。
-⚠️ **路由不搬** —— `tools/chain_expected.txt` 的落点钉的就是 `router.py::名字`；搬路由会连带改落点表、
-   退化解。
-
-⚠️ 依赖一律经 `Depends` 暴露 —— 测试用 `app.dependency_overrides` 注入桩，
-   使「系统内勾选 → 单选/多选端到端」（001-09）可在**不连库、不启浏览器**下断言。
-⚠️ `router.py` **再导出**本件四个名字（`apply_fetched_row` / `get_batch_executor` /
-   `get_fetch_executor` / `get_notice_lister`）—— 落点表与测试都从那里取
-   （⚠️ `inspect.getsource()` 取的是**函数自己的源文件** ⇒ 再导出不影响那条断言），⛔ 别把它们从 `router.py` 删掉。
-"""
+"""通知书抓取落库与打印批次共用的单据、版式和执行记录。"""
 
 from __future__ import annotations
 
@@ -27,7 +13,6 @@ from sqlalchemy.orm import Session
 from app.core.db import session_scope
 from app.core.errors import AppError, MustReportError, human_reason
 from app.core.logging import get_logger
-from app.core.session import current_name
 from app.mod01_projects.domain import (
     OwnershipDecision,
     needs_archive,
@@ -49,22 +34,15 @@ from app.mod03_notice.repository import (
     fetch_detail,
     finish_run_record,
     lock_fetched_notices,
-    # ⚠️⚠️ 2026-09-20 补：`_exec` 里用了它，但**拆件时漏了 import** ⇒
-    #    `NameError: name 'get_notices_by_ids' is not defined` ⇒ 每次点「批量打印 / 只导出 PDF」
-    #    都炸（表现为 HTTP 500；加兜底后才在界面上看到真因）。**这条链路从 09-19 拆件起就是坏的。**
-    #    ⚠️ 测试抓不到它：测试全用 `dependency_overrides` 注入**假执行器** ⇒ 真实现**从不被调用**
-    #    ⇒ 已补一条「拆件漏 import」守卫（`tests/test_wiring_guards.py::test_模块里没有未定义的名字`）。
     get_notices_by_ids,
-    list_notices,
     list_stat_traces,
     notice_as_dict,
     upsert_notice,
 )
 from app.mod03_notice.rules_repository import effective_rules
 from app.mod03_notice.schemas import FetchJobStage, FetchResponse, FilteredNoticeOut
-from app.mod03_notice.service import MODE_PRINT, BatchResult, run_batch
+from app.mod03_notice.service import MODE_PRINT, BatchResult
 from app.mod03_notice.print.design import DesignFetcher
-from app.mod03_notice.print.dispatch import lock_a4_channel
 from app.mod03_notice.print.render import PdfRenderer
 from app.mod03_notice.print.signatures import SignatureStore
 
@@ -139,21 +117,6 @@ def batch_resources(owner: str):
         }
 
 
-def get_batch_executor() -> Callable[[list[PaymentNotice], str], BatchResult]:
-    """Synchronous compatibility entry point. The route owns the unified session."""
-    def execute(notices: list[PaymentNotice], mode: str) -> BatchResult:
-        started = datetime.now()
-        with batch_resources(current_name()) as resources:
-            result = run_batch(
-                notices, mode=mode, **resources,
-                lock_channel=lock_a4_channel if mode == MODE_PRINT else None,
-            )
-        persist_batch_run(result, started)
-        return result
-
-    return execute
-
-
 def persist_batch_run(result: BatchResult, started: datetime) -> None:
     _persist_run(
         run_type="print" if result.mode == MODE_PRINT else "export_pdf",
@@ -203,15 +166,6 @@ def apply_fetched_row(session, row: dict, *, existing: PaymentNotice | None,
         existing, created=False, changed=plan.changed,
         newly_approved=not was_approved and existing.approve_status == APPROVE_STATUS_DONE,
     )
-
-
-def get_fetch_executor() -> Callable[[str, bool], FetchResponse]:
-    """Synchronous compatibility entry point. The route owns the unified session."""
-    def execute(year_month: str, _legacy_allow_kick: bool) -> FetchResponse:
-        with closing(open_i8_client(owner=current_name())) as client:
-            return run_notice_fetch(year_month, client)
-
-    return execute
 
 
 def _fetch_and_save(year_month: str, client: I8Client, progress: FetchProgress | None) -> SavedNoticeBatch:
@@ -421,21 +375,6 @@ def _match_saved_notices(
         if progress is not None:
             progress(session, "completed", completed)
     return completed
-
-
-def get_notice_lister() -> Callable[..., list[PaymentNotice]]:
-    """⚠️ 仍在用（`tests/test_acc_pay_print.py` 直接拿它做"系统内勾选"端到端）⇒ **别随路由一起删** ✓。
-
-    2026-09-19 实测教训：删路由时我按 **URL 文本**搜了一遍"没人引用"就动手 ✗，漏了**按符号**被 import 的这条
-    ⇒ 被 `test_acc_pay_print.py` 当场抓住。⇒ **删任何公开符号前，两种搜法都要用：URL/字符串 ＋ 符号名。（本仓的
-    `grep` 只覆盖文本 ⇒ 符号引用得另搜一次。）**
-    """
-
-    def _list(bill_type: str | None = None, limit: int = 200) -> list[PaymentNotice]:
-        with session_scope() as session:
-            return list(list_notices(session, bill_type=bill_type, limit=limit))
-
-    return _list
 
 
 def _persist_run(*, run_type: str, target: str, result: BatchResult,

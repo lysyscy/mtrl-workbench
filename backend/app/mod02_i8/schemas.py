@@ -1,55 +1,10 @@
-"""`MOD-02` API 出入参（抓取任务页）。"""
+"""`MOD-02` API 出入参（会话、同步与执行记录）。"""
 
 from __future__ import annotations
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
-
-
-class FetchPlanOut(BaseModel):
-    """抓取弹窗的入参换算与能力声明（001-01 / 001-02）。"""
-
-    year_month: str
-    start_date: str
-    end_date: str
-    echo: str
-    capabilities: list[str] = Field(default_factory=list)
-    manual_only: bool = True
-    confirm_closes_dialog: bool = True
-
-
-class FetchPreviewRequest(BaseModel):
-    year_month: str
-    session_mode: str = Field("", description="http＝工作台直连；browser＝浏览器已有会话")
-    #: 浏览器方式必传：本页面的连接标识（不是账号、不是凭据）。
-    device_id: str = Field("", description="浏览模式必传：本页面的连接标识")
-    kick_token: str = ""
-
-
-class FetchPreviewOut(BaseModel):
-    year_month: str
-    echo: str
-    total: int = 0
-    valid: int = 0
-    excluded: int = 0
-    degraded: bool = False
-    message: str = ""
-
-
-class FetchRunRequest(BaseModel):
-    year_month: str
-    session_mode: str = Field("", description="http＝工作台直连；browser＝浏览器已有会话")
-    device_id: str = Field("", description="浏览模式必传：本页面的连接标识")
-    kick_token: str = ""
-
-
-class FetchRunOut(BaseModel):
-    year_month: str
-    fetched: int = 0
-    status: str = "success"
-    degraded: bool = False
-    message: str = ""
 
 
 class SyncSessionRequest(BaseModel):

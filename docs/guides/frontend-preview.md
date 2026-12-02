@@ -30,9 +30,11 @@
 
 在原统一构建、登记和租约流程中增加`--browser-notice-check <run>/work/<scope.json>`，仅允许`--copy-source --disposable`新副本，拒绝已有/保留用途副本。它仅在本进程使用批准站点，并给生成的preview账号绑定指定i8用户名和空密码，不改来源配置或来源账号。原有认证/账号预期校验、严格站点/组织核对和连接票据校验继续执行。
 
-该模式只开放相应浏览器连接控制路由及指定月份的`POST /api/m03/notices/fetch`；必须为browser方式、生成的preview账号、非空device_id且不允许强踢。除登录/登出及上述明确入口，其它非GET/HEAD动作均拒绝，包括无关本地写入、抓取、同步、批量打印/PDF；普通预览的本地写入策略不变。HTTP方式继续拒绝；进程内另禁止普通I8Client开启会话，严格客户端也只准BrowserRelayTransport。业务落库沿原通知书流程，目标仍是登记的可丢弃schema。退出清理其自建schema；owner只记范围及i8账号散列。默认预览的`GET /api/m02/browser/state`只读本地连接状态，不发i8请求。
+验证模式开放浏览器连接控制路由。提交 `POST /api/m03/notices/fetch-jobs` 时，必须使用指定月份、浏览器方式、生成的预览账号和非空 `device_id`，且禁止强踢。任务发起后由账号读取进度和确认完成。登录、登出、上述连接与任务操作之外的写入均拒绝。普通副本禁止发起通知书抓取和打印批次操作。
 
-范围边界通过`backend/tests/test_frontend_preview_browser_check.py`核默认阻断、错月份/账号/方式拒绝、原请求体继续交业务路由及直连运输阻断；这不代表真实Edge或i8业务验收通过。实际启用前仍须有当次明确批准，不得通过修改owner的`i8_enabled`绕过本范围。
+获准请求的浏览器中转权限随上下文进入抓取线程。普通 `I8Client` 无法开启会话，严格客户端必须使用 `BrowserRelayTransport`。业务落库限定在登记的可丢弃 schema，退出时清理该 schema。Owner 回执记录验证范围及 i8 账号散列。`GET /api/m02/browser/state` 只读本地连接状态。
+
+范围边界通过`backend/tests/test_frontend_preview_browser_check.py`核默认阻断、错月份/账号/方式拒绝、原请求体交给业务路由、实际工作线程的运输阻断及跨请求隔离；这不代表真实Edge或i8业务验收通过。实际启用前仍须有当次明确批准，不得通过修改owner的`i8_enabled`绕过本范围。
 
 ## 离线构建
 

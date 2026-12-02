@@ -22,8 +22,6 @@ PY = BACKEND / ".venv" / "Scripts" / "python.exe"
 REPO = "backend/app/mod03_notice/repository.py"
 DOM = "backend/app/mod03_notice/domain.py"
 RT = "backend/app/mod03_notice/router.py"
-# ⚠️ 2026-09-19（`T5` 拆件）：`get_fetch_executor` 的**实体**已搬到 `notice_executors.py`
-#    （`router.py` 只再导出它）⇒ **动它执行器体内的变异要指新件**，⛔ 别再指 `router.py`（那会报"锚点未命中"＝未验证）。
 EXEC = "backend/app/mod03_notice/notice_executors.py"
 T = "tests/test_unresolved_freshness.py"
 

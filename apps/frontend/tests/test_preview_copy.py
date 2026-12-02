@@ -10,7 +10,8 @@ from tools.dev.frontend_preview_copy import copy_snapshot, clone_from_source, re
 def test_copy_snapshot_preserves_business_and_sequences_without_credentials():
     source_path=Path(os.environ['MTRL_PREVIEW_SOURCE_ENV'])
     with isolated_database(source_path) as src_env, isolated_database(source_path) as dst_env:
-        src_schema=src_env['PGOPTIONS'].split('search_path=',1)[1];dst_schema=dst_env['PGOPTIONS'].split('search_path=',1)[1]
+        src_schema=src_env['PGOPTIONS'].split('search_path=',1)[1]
+        dst_schema=dst_env['PGOPTIONS'].split('search_path=',1)[1]
         se=create_engine(src_env['DATABASE_URL'],connect_args={'options':src_env['PGOPTIONS']},isolation_level='REPEATABLE READ',hide_parameters=True)
         de=create_engine(dst_env['DATABASE_URL'],connect_args={'options':dst_env['PGOPTIONS']},hide_parameters=True)
         try:
@@ -31,7 +32,8 @@ def test_copy_snapshot_preserves_business_and_sequences_without_credentials():
                 created=target.execute(UserAccount.__table__.insert().values(account='copy-test-local',name='合成新增身份',password='').returning(UserAccount.id)).scalar_one()
                 assert created>before
         finally:
-            se.dispose();de.dispose()
+            se.dispose()
+            de.dispose()
 
 
 def test_copy_rejects_same_database_before_connecting():
@@ -42,11 +44,16 @@ def test_copy_rejects_same_database_before_connecting():
 def test_copy_preview_blocks_external_and_unrelated_writes():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    app=FastAPI();calls=[]
+    app=FastAPI()
+    calls=[]
     @app.api_route('/api/m02/fetch',methods=['GET','POST'])
-    def external():calls.append('external');return {'ok':True}
+    def external():
+        calls.append('external')
+        return {'ok':True}
     @app.post('/api/m05/history/save')
-    def save():calls.append('local');return {'ok':True}
+    def save():
+        calls.append('local')
+        return {'ok':True}
     restrict_copy_preview(app)
     with TestClient(app) as client:
         for method,path in [('POST','/api/m02/fetch'),('GET','/api/m02/fetch'),('POST','/api/m03/print'),('PUT','/api/m14/config'),('GET','/api/m03/notices/1/pdf')]:
@@ -59,8 +66,9 @@ def test_copy_preview_blocks_external_and_unrelated_writes():
 def test_old_revision_copy_then_target_upgrade_preserves_rows():
     """DB-only contract; neither synthetic schema is ever served to a browser."""
     from tools.dev.frontend_preview import migrate
-    from tools.dev.frontend_preview_copy import schema_fingerprints
-    import subprocess, sys
+    from tools.dev.frontend_preview_copy import schema_columns, schema_fingerprints
+    import subprocess
+    import sys
     source_path=Path(os.environ['MTRL_PREVIEW_SOURCE_ENV'])
     with isolated_database(source_path) as src_env, isolated_database(source_path) as dst_env:
         for env in [src_env,dst_env]:
@@ -75,9 +83,11 @@ def test_old_revision_copy_then_target_upgrade_preserves_rows():
                 source.exec_driver_sql('SET TRANSACTION READ ONLY')
                 receipt=copy_snapshot(source,target,ss,ds)
                 assert receipt['tables']['project']['rows']==3
-            before=schema_fingerprints(dst_env['DATABASE_URL'],ds)
-            migrate(dst_env,'head')
-            assert schema_fingerprints(dst_env['DATABASE_URL'],ds,tables=before.keys())==before
+            columns = schema_columns(dst_env['DATABASE_URL'], ds)
+            before = schema_fingerprints(dst_env['DATABASE_URL'], ds, columns=columns)
+            migrate(dst_env, 'head')
+            assert schema_fingerprints(dst_env['DATABASE_URL'], ds, tables=before, columns=columns) == before
+            assert 'jc_auto_link_blocked' in schema_columns(dst_env['DATABASE_URL'], ds)['payment_notice']
             with se.connect() as source:
                 assert source.exec_driver_sql('SELECT version_num FROM alembic_version').scalar_one()=='c432261023'
             with se.connect() as source, source.begin(), de.begin() as target:
@@ -85,22 +95,29 @@ def test_old_revision_copy_then_target_upgrade_preserves_rows():
                 with pytest.raises(RuntimeError,match='table sets differ'):
                     copy_snapshot(source,target,ss,ds)
         finally:
-            se.dispose();de.dispose()
+            se.dispose()
+            de.dispose()
 
 
 def test_full_app_copy_keeps_local_routes_and_blocks_all_existing_external_actions():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    app=FastAPI();calls=[]
+    app=FastAPI()
+    calls=[]
     paths=['/api/m11/fetch','/api/m11/auto-link-preview','/api/m11/auto-link',
-           '/api/m07/fetch','/api/m08/fetch','/api/m06/workbench/i8-fetch','/api/m03/notices/fetch',
-           '/api/m03/notices/warehouse-check','/api/m03/batch','/api/m02/fetch/run']
+           '/api/m07/fetch','/api/m08/fetch','/api/m06/workbench/i8-fetch','/api/m03/notices/fetch-jobs',
+           '/api/m03/notices/warehouse-check','/api/m03/print-batches/prepare',
+           '/api/m03/print-batches/fixture/dispatch','/api/m03/print-batches/fixture/export-pdf',
+           '/api/m02/sync/warehouses']
     for path in paths:
         app.add_api_route(path,lambda:calls.append('external'),methods=['POST'])
     @app.post('/api/m11/export')
-    def local_export():calls.append('local');return {'ok':True}
+    def local_export():
+        calls.append('local')
+        return {'ok':True}
     restrict_copy_preview(app,full_app=True)
     with TestClient(app) as client:
-        for path in paths:assert client.post(path).status_code==403
+        for path in paths:
+            assert client.post(path).status_code==403
         assert calls==[]
         assert client.post('/api/m11/export').status_code==200 and calls==['local']

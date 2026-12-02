@@ -24,8 +24,8 @@
 | 界面动作 | 工作台入口与业务条件 |
 |---|---|
 | 项目档案同步仓库及常用项目 | `POST /api/m02/sync/{warehouses,common-projects}`，会话字段可用 query 或 JSON body，保留 query 的 `expected_account` |
-| 通知书按月取数及新小微仓库查询 | 通知书页用 `POST /api/m03/notices/fetch-jobs`，同步 `POST /api/m03/notices/fetch` 仍可用。仓库查询用 `POST /api/m03/notices/warehouse-check`，i8 接入层沿用 `POST /api/m02/fetch/{preview,run}` |
-| 通知书批量打印及只导出 PDF | `POST /api/m03/print-batches/prepare`、`POST /api/m03/batch`，用同一会话读取版式、单头、明细、流程和签名图 |
+| 通知书按月取数及新小微仓库查询 | 通知书页用 `POST /api/m03/notices/fetch-jobs`。仓库查询用 `POST /api/m03/notices/warehouse-check` |
+| 通知书批量打印及只导出 PDF | 用 `POST /api/m03/print-batches/prepare` 在同一会话读取版式、单头、明细、流程和签名图。准备完成后按批次调用 `dispatch` 投递或 `export-pdf` 导出 |
 | 批量关联集采合同 | `POST /api/m11/auto-link-preview` 仅在金额匹配需要时读取一次采购应付。`POST /api/m11/auto-link` 只复核并写入本地关联 |
 | 机械费抓取及单项目更新 i8 | `POST /api/m06/workbench/i8-fetch`，取回预览后须选择采用 |
 | 收发结存、库存及采购合同抓取 | `POST /api/m07/fetch`、`POST /api/m08/fetch`、`POST /api/m11/fetch`，保留业务范围确认 |

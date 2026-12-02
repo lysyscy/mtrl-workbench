@@ -14,7 +14,9 @@ from app.core.session import set_current_name
 from app.main import _install_error_handlers
 from app.mod01_projects.models import Project
 from app.mod02_i8 import browser_broker, cookie_store, login, payable_source, router as m02, session_policy
-from app.mod03_notice import router as m03
+from app.mod02_i8.notice_source import NoticeFetcher
+from app.mod03_notice import fetch_jobs, router as m03
+from tests.test_notice_fetch_jobs import JOB_PATH
 from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc import workbench_api as m06, workbench_i8
 from app.mod07_setl import api as m07, fetch_service as settlement
@@ -27,8 +29,7 @@ MONTH = "2026-10"
 ENDPOINTS = [
     ("/api/m02/sync/warehouses", {}),
     ("/api/m02/sync/common-projects", {}),
-    ("/api/m02/fetch/preview", {"year_month": MONTH}),
-    ("/api/m02/fetch/run", {"year_month": MONTH}),
+    (JOB_PATH, {"year_month": MONTH}),
     ("/api/m03/notices/warehouse-check", {"warehouse_name": "隔离仓库"}),
     ("/api/m06/workbench/i8-fetch", {"request_id": "isolated-workbench-fetch"}),
     ("/api/m07/fetch", {"month": MONTH, "confirm": True}),
@@ -92,7 +93,18 @@ def case(monkeypatch, rollback_db, tmp_path):
 
     monkeypatch.setattr(m02.WarehouseSource, "fetch", lambda self: read(self._client, [], "warehouse"))
     monkeypatch.setattr(m02.CommonProjectSource, "fetch", lambda self: read(self._client, [], "projects"))
-    monkeypatch.setattr(m02.NoticeFetcher, "fetch_month", lambda self, month: read(self._client, [], month))
+    monkeypatch.setattr(NoticeFetcher, "validate_session", lambda self, month: read(self._client, None, month))
+    monkeypatch.setattr(NoticeFetcher, "fetch_month", lambda self, month: read(self._client, [], month))
+    state.work = []
+
+    class DeferredThread:
+        def __init__(self, *, target, args, **kwargs):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            state.work.append(self.run)
+
+    monkeypatch.setattr(fetch_jobs, "Thread", DeferredThread)
     monkeypatch.setattr(workbench_i8, "fetch_lists", lambda client: read(
         client, {kind: {"total": 0, "rows": []} for kind in workbench_i8.SOURCES}, "mechanical"))
     monkeypatch.setattr(settlement.report_export, "require_ready", lambda spec: None)
@@ -158,11 +170,14 @@ def test_online_conflict_requires_valid_single_use_confirmation(case, route):
     assert case.reads == []
 
     confirmed = case.client.post(path, json={**request, "kick_token": token})
-    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.status_code == (202 if path == JOB_PATH else 200), confirmed.text
     expected = [login.LOGIN_PATH, login.LOGIN_PATH, login.KICK_PATH, login.LOGIN_PATH]
     assert case.requests == expected
     assert case.reads
 
+    if path == JOB_PATH:
+        case.work.pop()()
+        assert case.client.get(f"{JOB_PATH}/{confirmed.json()['id']}").json()["status"] == "completed"
     replay = case.client.post(path, json={**request, "kick_token": token})
     assert replay.status_code == 400, replay.text
     assert case.requests == expected

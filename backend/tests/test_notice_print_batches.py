@@ -272,11 +272,10 @@ def test_print_stops_mid_batch_then_only_dispatches_reconfirmed_scope(setup_batc
         relay.done()
 
 
-@pytest.mark.parametrize("path", ["/batch", "/print-batches/prepare"])
 @pytest.mark.parametrize("mode", ["print", "pdf"])
-def test_explicit_mode_and_http_conflict_token_are_scoped(setup_batch, path, mode):
+def test_explicit_mode_and_http_conflict_token_are_scoped(setup_batch, mode):
     env = setup_batch
-    url = f"/api/m03{path}"
+    url = f"{PATH}/prepare"
     omitted = body(mode=mode)
     del omitted["session_mode"]
     for request in (omitted, body(mode=mode, session_mode="auto")):
@@ -287,48 +286,35 @@ def test_explicit_mode_and_http_conflict_token_are_scoped(setup_batch, path, mod
     ticket = conflict.json()["detail"]["kick_token"]
     assert env.logins == [False]
     changed = env.api.post(url, json=body((1, 3), mode=mode, session_mode="http", kick_token=ticket))
-    assert changed.status_code in (202, 400)
-    if changed.status_code == 202:
-        assert "确认已失效" in wait_batch(env.api, changed.json()["batch_id"])["reason"]
+    assert changed.status_code == 202
+    assert "确认已失效" in wait_batch(env.api, changed.json()["batch_id"])["reason"]
     assert env.logins == [False]
     confirmed = env.api.post(url, json=body(mode=mode, session_mode="http", kick_token=ticket))
-    if confirmed.status_code == 202:
-        assert wait_batch(env.api, confirmed.json()["batch_id"])["status"] == "failed"
-    else:
-        assert confirmed.status_code == 502
-        assert confirmed.json()["code"] == "i8_auth_failed"
-        assert "i8 登录未成功" in confirmed.json()["message"]
-    assert env.logins == [False, True]
+    assert confirmed.status_code == 202
+    failed = wait_batch(env.api, confirmed.json()["batch_id"])
+    assert failed["status"] == "failed" and "i8 登录未成功" in failed["reason"]
     replay = env.api.post(url, json=body(mode=mode, session_mode="http", kick_token=ticket))
-    if replay.status_code == 202:
-        assert "确认已失效" in wait_batch(env.api, replay.json()["batch_id"])["reason"]
-    else:
-        assert replay.status_code == 400
+    assert replay.status_code == 202
+    assert "确认已失效" in wait_batch(env.api, replay.json()["batch_id"])["reason"]
     assert env.logins == [False, True] and not env.sent
 
 
-@pytest.mark.parametrize(("path", "image_type"), [
-    ("/batch", None),
-    ("/print-batches/prepare", "application/octet-stream"),
-    ("/print-batches/prepare", "binary/octet-stream"),
-])
-def test_pdf_download_retry_never_dispatches(setup_batch, path, image_type):
+@pytest.mark.parametrize("image_type", [None, "application/octet-stream", "binary/octet-stream"])
+def test_pdf_download_retry_never_dispatches(setup_batch, image_type):
     env = setup_batch
     relay = pump(env.broker, image_type=image_type)
     try:
-        response = env.api.post(f"/api/m03{path}", json=body(ids=(1,), mode="pdf"))
-        assert response.status_code in (200, 202), response.text
-        result = response.json()
-        if "batch_id" in result:
-            batch_id = result["batch_id"]
-            finished = wait_batch(env.api, batch_id)
-            assert finished["dispatched_count"] == 0
-            assert env.api.post(f"{PATH}/{batch_id}/dispatch").status_code == 409
-            other = TestClient(create_app())
-            other.cookies.clear()
-            other.cookies.set(COOKIE_NAME, make("other-notice-user"))
-            assert other.get(f"{PATH}/{batch_id}").status_code == 404
-            result = finished["result"]
+        response = env.api.post(f"{PATH}/prepare", json=body(ids=(1,), mode="pdf"))
+        assert response.status_code == 202, response.text
+        batch_id = response.json()["batch_id"]
+        finished = wait_batch(env.api, batch_id)
+        assert finished["dispatched_count"] == 0
+        assert env.api.post(f"{PATH}/{batch_id}/dispatch").status_code == 409
+        other = TestClient(create_app())
+        other.cookies.clear()
+        other.cookies.set(COOKIE_NAME, make("other-notice-user"))
+        assert other.get(f"{PATH}/{batch_id}").status_code == 404
+        result = finished["result"]
         assert result["success"] == 1
         download = result["items"][0]["download_url"]
         first = env.api.get(download)
@@ -521,8 +507,7 @@ def test_refresh_reads_original_progress_and_three_delivery_states(setup_batch, 
         relay.done()
 
 
-@pytest.mark.parametrize("path", ["/batch", "/print-batches/prepare"])
-def test_pdf_auth_failure_stops_before_trying_a_second_bill_type(setup_batch, monkeypatch, path):
+def test_pdf_auth_failure_stops_before_trying_a_second_bill_type(setup_batch, monkeypatch):
     env = setup_batch
     env.notices[1].bill_type = "mechanical"
     values = {"i8_base_url": BASE, "i8_print_id_material": "design-material",
@@ -534,17 +519,13 @@ def test_pdf_auth_failure_stops_before_trying_a_second_bill_type(setup_batch, mo
         return SimpleNamespace(ok=False, conflict=False, detail="upstream-only-auth-fixture")
     monkeypatch.setattr(i8_client, "http_login", reject)
 
-    response = env.api.post("/api/m03" + path, json=body((1, 2), mode="pdf", session_mode="http"))
-    if path == "/batch":
-        assert response.status_code == 502
-        assert response.json()["code"] == "i8_auth_failed"
-    else:
-        assert response.status_code == 202
-        failed = wait_batch(env.api, response.json()["batch_id"])
-        assert failed["session_stopped"] is True
-        assert failed["items"][1]["status"] == "skipped"
-    assert "i8 登录未成功" in response.text
-    assert "upstream-only-auth-fixture" not in response.text
+    response = env.api.post(f"{PATH}/prepare", json=body((1, 2), mode="pdf", session_mode="http"))
+    assert response.status_code == 202
+    failed = wait_batch(env.api, response.json()["batch_id"])
+    assert failed["session_stopped"] is True
+    assert failed["items"][1]["status"] == "skipped"
+    assert "i8 登录未成功" in failed["reason"]
+    assert "upstream-only-auth-fixture" not in json.dumps(failed)
     assert calls == [False] and not env.rendered and not env.sent
 
 
@@ -693,14 +674,13 @@ def mixed_selection(setup_batch):
     return setup_batch
 
 
-@pytest.mark.parametrize("path", ["/batch", "/print-batches/prepare"])
 @pytest.mark.parametrize("mode", ["print", "pdf"])
-def test_batch_processes_only_standard_i8_notices_in_selection_order(mixed_selection, path, mode):
+def test_batch_processes_only_standard_i8_notices_in_selection_order(mixed_selection, mode):
     env = mixed_selection
     relay = pump(env.broker)
     try:
-        response = env.api.post(f"/api/m03{path}", json=body((3, 4, 2, 5, 1, 3), mode=mode))
-        assert response.status_code == (202 if path.endswith("/prepare") else 200), response.text
+        response = env.api.post(f"{PATH}/prepare", json=body((3, 4, 2, 5, 1, 3), mode=mode))
+        assert response.status_code == 202, response.text
         batch = response.json()
         assert batch["total"] == 2
         filtered = batch["filtered_items"]
@@ -712,37 +692,33 @@ def test_batch_processes_only_standard_i8_notices_in_selection_order(mixed_selec
         assert "手工付款通知书" in filtered[0]["reason"]
         assert "单号非标准" in filtered[1]["reason"]
         assert "单号非标准" in filtered[2]["reason"]
-        if "batch_id" in batch:
-            assert batch["ids"] == [3, 1]
-            finished = wait_batch(env.api, batch["batch_id"])
-            assert finished["filtered_items"] == filtered
-            if mode == "print":
-                assert finished["status"] == "ready"
-                with print_batch_store._index_lock:
-                    print_batch_store._batches.clear()
-                recovered = env.api.get(f"{PATH}/{batch['batch_id']}").json()
-                assert recovered["ids"] == [3, 1]
-                assert recovered["filtered_items"] == filtered
-                assert recovered["status"] == "failed"
-            else:
-                assert finished["result"]["success"] == 2
-                assert finished["result"]["filtered_items"] == filtered
+        assert batch["ids"] == [3, 1]
+        finished = wait_batch(env.api, batch["batch_id"])
+        assert finished["filtered_items"] == filtered
+        if mode == "print":
+            assert finished["status"] == "ready"
+            with print_batch_store._index_lock:
+                print_batch_store._batches.clear()
+            recovered = env.api.get(f"{PATH}/{batch['batch_id']}").json()
+            assert recovered["ids"] == [3, 1]
+            assert recovered["filtered_items"] == filtered
+            assert recovered["status"] == "failed"
         else:
-            assert batch["success"] == 2
-            assert [item["notice_id"] for item in batch["items"]] == [3, 1]
+            result = finished["result"]
+            assert result["success"] == 2 and result["filtered_items"] == filtered
+            assert [item["notice_id"] for item in result["items"]] == [3, 1]
         assert [path for _, path in relay.requests if path.startswith("/sig/")] == ["/sig/ph-3.png", "/sig/ph-1.png"]
     finally:
         relay.done()
 
 
-@pytest.mark.parametrize("path", ["/batch", "/print-batches/prepare"])
 @pytest.mark.parametrize("session_mode", ["browser", "http"])
-def test_all_filtered_batches_report_reasons_before_entering_i8(mixed_selection, monkeypatch, path, session_mode):
+def test_all_filtered_batches_report_reasons_before_entering_i8(mixed_selection, monkeypatch, session_mode):
     def unexpected_session(*args):
         pytest.fail("a fully filtered batch entered the i8 session")
 
     monkeypatch.setattr(print_batch_store, "batch_i8_session", unexpected_session)
-    response = mixed_selection.api.post(f"/api/m03{path}", json=body((2, 4, 5), session_mode=session_mode))
+    response = mixed_selection.api.post(f"{PATH}/prepare", json=body((2, 4, 5), session_mode=session_mode))
     assert response.status_code == 400, response.text
     error = response.json()
     assert error["code"] == "must_report"

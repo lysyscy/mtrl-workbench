@@ -24,8 +24,6 @@ from app.mod03_notice import rules_repository as RR
 ROOT = Path(__file__).resolve().parents[2]
 REPO = ROOT / "backend" / "app" / "mod03_notice" / "rules_repository.py"
 ROUTER = ROOT / "backend" / "app" / "mod03_notice" / "router.py"
-# ⚠️ 2026-09-19（`T5` 拆件）：**抓取管线的实体**（`get_fetch_executor` / `apply_fetched_row`）已搬到
-#    `notice_executors.py`（`router.py` 只再导出）⇒ 读源码的断言**改指新件**（⛔ 判据一字未改）。
 EXEC = ROOT / "backend" / "app" / "mod03_notice" / "notice_executors.py"
 RULES_API = ROOT / "backend" / "app" / "mod14_config" / "rules_api.py"
 

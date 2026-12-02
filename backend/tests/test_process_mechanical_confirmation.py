@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from app.core.errors import MustReportError
 from app.mod06_proc import workbench as W, repository as R
-from tests.test_mechanical_source_protection import session, save_detail
+from tests.test_mechanical_source_protection import session as session, save_detail
 
 
 def details(s, category='monthly', ym='2026-09'):
@@ -56,16 +56,15 @@ def test_postgresql_cell_clear_preserves_legacy_empty_as_zero(rollback_db, zero)
     from app.mod01_projects.models import Project
     wh = '清空入口-' + uuid4().hex
     with db.get_session_factory()() as s:
-        s.add(Project(warehouse_name=wh)); s.commit()
+        s.add(Project(warehouse_name=wh))
+        s.commit()
         req = router.MechSaveRequest(warehouse=wh, ym='2026-09', values={'mech_2': ''})
-        router.api_mech_save(req)
-        assert router.api_mech()['effective_values'][wh]['2026-09']['mech_2'] == '0.00'
         router.api_mech_cell_save(req)
-        assert router.api_mech()['effective_values'][wh]['2026-09']['mech_2'] is None
+        assert router.api_mech_screen()['effective_values'][wh]['2026-09']['mech_2'] is None
         router.api_mech_cell_save(router.MechSaveRequest(warehouse=wh, ym='2026-09', values={'mech_2': zero}))
-        assert router.api_mech()['effective_values'][wh]['2026-09']['mech_2'] == '0.00'
+        assert router.api_mech_screen()['effective_values'][wh]['2026-09']['mech_2'] == '0.00'
         router.api_mech_cell_save(router.MechSaveRequest(warehouse=wh, ym='2026-09', values={'mech_2': None}))
-        assert router.api_mech()['effective_values'][wh]['2026-09']['mech_2'] is None
+        assert router.api_mech_screen()['effective_values'][wh]['2026-09']['mech_2'] is None
 
 
 @pytest.mark.parametrize('column',[f'mech_{i}' for i in range(6)])
@@ -93,7 +92,8 @@ def test_confirmed_save_changes_one_cell_atomically_and_keeps_details_and_basis(
     assert final['sources']['mech_2']['basis']['rows'][0]['amount']=='103.00'
     assert final['sources']['mech_2']['history'][-1]['operator']=='实际操作者'
     assert W.read(session,W.key('details','甲','2026-09','zero'))==original
-    with pytest.raises(MustReportError,match='明细'):save(session,value='78.00')
+    with pytest.raises(MustReportError,match='明细'):
+        save(session,value='78.00')
     # Repeating an unchanged amount makes no write or new confirmation.
     stamp=R.mech_row(session,'甲','2026-09').updated_at
     save(session)
@@ -112,21 +112,29 @@ def test_stale_confirmation_never_switches_source_or_writes_amount(session,stale
 
 
 
-def test_postgresql_process_cell_api_keeps_legacy_contract_and_requires_new_confirmation(rollback_db):
+def test_postgresql_process_cell_api_requires_confirmation_and_preserves_other_cells(rollback_db):
     from uuid import uuid4
     from app.core import db
     from app.mod06_proc import router
     from app.mod01_projects.models import Project
     wh='确认入口-'+uuid4().hex
     with db.get_session_factory()() as s:
-        s.add(Project(warehouse_name=wh));s.commit()
+        s.add(Project(warehouse_name=wh))
+        s.commit()
         W.save_details(s,{'warehouse':wh,'ym':'2026-09','category':'monthly','revision':0,
-            'rows':[{'id':'row','device':'升降车','amount':'103','tax':'3%专'}]});s.commit()
+            'rows':[{'id':'row','device':'升降车','amount':'103','tax':'3%专'}]})
+        s.commit()
         req=router.MechSaveRequest(warehouse=wh,ym='2026-09',values={'mech_0':'77'})
-        with pytest.raises(MustReportError,match='明细'):router.api_mech_cell_save(req)
+        with pytest.raises(MustReportError,match='明细'):
+            router.api_mech_cell_save(req)
         assert R.mech_row(s,wh,'2026-09').mech_0 is None
-        router.api_mech_save(req)
-        fetched=router.api_mech()
+        screen = router.api_mech_screen()
+        router.api_mech_cell_save(req.model_copy(update={
+            'confirmed': True,
+            'effective_signature': screen['effective_signatures'][wh]['2026-09'],
+            'detail_signature': screen['detail_signatures'][wh]['2026-09'],
+        }))
+        fetched=router.api_mech_screen()
         assert fetched['effective_values'][wh]['2026-09']['mech_0']=='77.00'
         with pytest.raises(MustReportError,match='明细'):
             router.api_mech_cell_save(router.MechSaveRequest(warehouse=wh,ym='2026-09',values={'mech_2':'88'}))
@@ -148,9 +156,11 @@ def test_skill_recording_holds_same_month_lock_as_process_amount_save(rollback_d
     from app.mod01_projects.models import Project
     wh='明细串行-'+uuid4().hex
     with db.get_session_factory()() as s:
-        s.add(Project(warehouse_name=wh));s.commit()
+        s.add(Project(warehouse_name=wh))
+        s.commit()
         W.record_details(s,{'request_id':wh,'batches':[{'warehouse':wh,'ym':'2026-09','category':'monthly','revision':0,
             'source':{'file':'测试原报'},'rows':[{'id':'row','device':'升降车','amount':'103','tax':'3%专'}]}]})
         with Session(rollback_db.engine) as other:
             other.execute(text("SET LOCAL lock_timeout='150ms'"))
-            with pytest.raises(OperationalError):R.lock_mech_month(other,wh,'2026-09')
+            with pytest.raises(OperationalError):
+                R.lock_mech_month(other,wh,'2026-09')

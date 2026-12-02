@@ -91,49 +91,6 @@ def api_proc_matrix():
     return Response(payload, media_type="application/json")
 
 
-# ⚠️ 2026-09-18（`§19` 批 2）：**PRG 版机械手录已删**（`POST /m06/mech` ＋ `mech_save`）——
-#    壳走的是 JSON 版 `POST /api/m06/mech`（与它**同一份判定** `mech_ui.parse_mech_values`
-#    ＋ `repo.save_mech` ✓，见本文件下方）。⛔ 别把"机械手录"整条当成没实现。
-# ---------------------------------------------------------------- ① 机械手录（§5.2.5 ③）
-
-
-# ============================================================ JSON API（前端壳：原型直接接数据）
-
-
-@router.get("/api/m06/mech")
-def api_mech() -> dict:
-    """机械 6 列的**有效值**（按分界月切来源）→ 按「仓库名 → 核算月 → [6 列]」聚合。
-
-    ⭐ **出参形状刻意与原型 `MACH6` 一致** ⇒ 壳里那十几处引用（过程资料 17 列的机械 6 列 /
-    活动大表 / 机械结算 / 台账项目候选）**一行不用改**，只换数据来源。
-
-    ⭐⭐ 2026-09-26（`TAIL-107` · 用户裁定）：**历史段（≤ 截止核算月）的机械费来自「过程资料导入」
-      的定稿快照**，正式段才是手录 ⇒ 本端点按 `domain.column_source` 取数（**同一出口**，
-      ⛔ 不在这里另判段）。⚠️ 改前它只回手录值（"全段手录"），而历史段的手录值**页面根本不读**
-      ⇒ 那种"录了却不显示"的错配正是本届口径要堵的。
-    ⚠️ 机械费是**旁路载体**（正式段 `proc_mech_manual` / 历史段 快照）：重抓 i8 都动不到它（§5.2.5 ③）。
-    ⭐ 本表是 **`m05` 机械欠款的结算源** —— 接上它，`m05` 的「机械欠款」才会从 0 变成真数。
-
-    ⚠️ 额外的 `sections`（旧键一个不动，只**多**一个）＝ `{仓库名: {核算月: "history"|"formal"}}`：
-       壳侧据此把"历史段不许手录"**在界面上**也说清（守则 §5.5）。
-    """
-    with session_scope() as s:
-        rows = repo.load_mech(s)                      # 手录（正式段）
-        snaps = repo.load_history(s)                  # 快照（历史段的材料 ＋ 机械）
-        cutoffs = repo.load_cutoffs(s)                # 每个项目的分界月
-        from app.mod06_proc import workbench
-        details = workbench.detail_signatures(s)
-        existing = {(row['warehouse'], row['ym']) for row in rows}
-        for wh, months in details.items():
-            for ym in months:
-                if (wh, ym) not in existing:
-                    state = workbench.effective(s, wh, ym)
-                    rows.append({'warehouse': wh, 'ym': ym, **state['values'],
-                                 'sources': state['sources'], 'effective_signature': state['signature']})
-
-    return _mech_payload(rows, snaps, cutoffs, details)
-
-
 @router.get("/api/m06/mech-screen")
 def api_mech_screen() -> dict:
     """屏幕保完整金额、月份与来源敏感签名，仅投影来源模式。"""
@@ -250,17 +207,12 @@ def api_material_save(req: MaterialSaveRequest) -> dict:
     return {'ok': True, 'warehouse': warehouse, 'ym': ym, 'column': req.column}
 
 
-@router.post("/api/m06/mech")
-def api_mech_save(req: MechSaveRequest) -> dict:
-    return _save_mech(req, confirm_details=False)
-
-
 @router.post('/api/m06/mech-cell')
 def api_mech_cell_save(req: MechSaveRequest) -> dict:
-    return _save_mech(req, confirm_details=True)
+    return _save_mech(req)
 
 
-def _save_mech(req: MechSaveRequest, *, confirm_details: bool) -> dict:
+def _save_mech(req: MechSaveRequest) -> dict:
     """保存实际提交的机械列；任意月份可改，校验失败不写入。"""
     warehouse = str(req.warehouse or "").strip()
     if not warehouse:
@@ -269,20 +221,17 @@ def _save_mech(req: MechSaveRequest, *, confirm_details: bool) -> dict:
     if not ym:
         raise MustReportError(f"核算月认不出：{req.ym or '（空）'} —— 请写 2026-08 这种形态。")
     try:
-        values = {k: v for k, v in mech_ui.parse_mech_values(req.values, empty_as_none=confirm_details).items()
+        values = {k: v for k, v in mech_ui.parse_mech_values(req.values).items()
                   if k in req.values}
     except ValueError as exc:
         raise MustReportError(f"未保存：{exc}") from exc
 
     with session_scope() as s:
         parsed = {k: None if v is None else Decimal(v) for k, v in values.items()}
-        if confirm_details:
-            from app.mod06_proc import workbench
-            workbench.save_process_mech(s, ym=ym, warehouse=warehouse, values=parsed,
-                confirmed=req.confirmed, effective_signature=req.effective_signature,
-                detail_signature=req.detail_signature, operator=current_operator())
-        else:
-            repo.save_mech(s, ym=ym, warehouse=warehouse, values=parsed, project_id=None)
+        from app.mod06_proc import workbench
+        workbench.save_process_mech(s, ym=ym, warehouse=warehouse, values=parsed,
+            confirmed=req.confirmed, effective_signature=req.effective_signature,
+            detail_signature=req.detail_signature, operator=current_operator())
     return {
         "ok": True, "ym": ym, "warehouse": warehouse,
         "columns": list(D.MECH_COLUMNS),

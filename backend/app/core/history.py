@@ -1,5 +1,5 @@
 """按账号保存可逆事务；业务模型和允许恢复的字段由装配层登记。"""
-from contextvars import ContextVar
+from contextvars import Context, ContextVar, copy_context
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -93,6 +93,13 @@ def begin_request(actor, method, path):
 
 def end_request(token):
     _request.reset(token)
+
+
+def copy_background_context() -> Context:
+    """Carry request-scoped policies into a worker without its mutable history tracker."""
+    context = copy_context()
+    context.run(_request.set, None)
+    return context
 
 
 def _encode(row):

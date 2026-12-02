@@ -19,6 +19,7 @@ from app.mod02_i8 import browser_broker, cookie_store, login, session_policy
 from app.mod02_i8.notice_source import NoticeDetailFetcher
 from app.mod03_notice import fetch_jobs
 from app.mod03_notice.router import router
+from tests.test_notice_fetch_jobs import JOB_PATH
 
 BASE = "https://i8.example.test"
 DEVICE = "notice-test-device"
@@ -87,13 +88,28 @@ def case(monkeypatch, rollback_db):
         set_current_name(request.headers.get("x-test-owner", OWNER))
         return await call_next(request)
 
+    work = []
+
+    class DeferredThread:
+        def __init__(self, *, target, args, **kwargs):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            work.append(self.run)
+
+    monkeypatch.setattr(fetch_jobs, "Thread", DeferredThread)
     with TestClient(app) as client:
         def post(payload=None, *, owner=OWNER):
-            return client.post("/api/m03/notices/fetch", json=PAYLOAD if payload is None else payload,
+            return client.post(JOB_PATH, json=PAYLOAD if payload is None else payload,
                                headers={"x-test-owner": owner})
-        state.post = post
-        state.post_job = lambda payload=PAYLOAD: client.post("/api/m03/notices/fetch-jobs", json=payload)
-        state.active_job = lambda: client.get("/api/m03/notices/fetch-jobs/active").json()
+
+        def finish(reply, *, owner=OWNER):
+            assert reply.status_code == 202, reply.text
+            work.pop(0)()
+            return client.get(f"{JOB_PATH}/{reply.json()['id']}", headers={"x-test-owner": owner}).json()
+
+        state.post, state.finish, state.work = post, finish, work
+        state.active_job = lambda: client.get(f"{JOB_PATH}/active").json()
         state.cancel = lambda token, owner=OWNER: client.post(
             "/api/m02/session/kick-cancel", json={"kick_token": token}, headers={"x-test-owner": owner},
         )
@@ -175,15 +191,16 @@ def browser_request(case, *, status=200):
     with ThreadPoolExecutor(max_workers=1) as executor:
         ticket = executor.submit(relay)
         reply = case.post({**PAYLOAD, "session_mode": "browser", "device_id": DEVICE, "allow_kick": True})
-        return reply, ticket.result()
+        result = case.finish(reply)
+        return result, ticket.result()
 
 
 def test_notice_fetch_uses_the_connected_browser_and_writes_receipt(case):
     case.store.connect(OWNER, DEVICE, BASE)
-    reply, pending = browser_request(case)
-    assert reply.status_code == 200, reply.text
-    assert reply.json()["upserted"] == 1
-    assert reply.json()["receipt"]["scope"] == "2026-10"
+    job, pending = browser_request(case)
+    assert job["status"] == "completed"
+    assert job["result"]["upserted"] == 1
+    assert job["result"]["receipt"]["scope"] == "2026-10"
     assert pending.url == BASE + I8_PATH_PAYMENT_NOTICE
     form = parse_qs(pending.body.decode())
     assert "2026-10-01" in form["queryfilter"][0] and "2026-10-31" in form["queryfilter"][0]
@@ -207,14 +224,18 @@ def test_browser_session_failures_never_reach_direct_login(case, failure):
         case.store.connect(OWNER, DEVICE, "https://other.example.test")
     if failure == "expired":
         case.store.connect(OWNER, DEVICE, BASE)
-        reply, _ = browser_request(case, status=401)
+        job, _ = browser_request(case, status=401)
+        assert job["status"] == "failed"
+        assert "会话" in job["error_message"] and "Excel" not in job["error_message"]
+        assert not job["result"]["notices_saved"]
+        assert case.requests == case.cache_reads == []
+        return
     else:
         reply = case.post({**PAYLOAD, "session_mode": "browser", "device_id": DEVICE, "allow_kick": True})
     expected = {
         "disconnected": (400, "i8_browser_relay_unavailable"),
         "wrong_device": (400, "i8_browser_relay_unavailable"),
         "wrong_origin": (409, "i8_strict_target_mismatch"),
-        "expired": (502, "i8_strict_session_ended"),
     }
     assert (reply.status_code, reply.json()["code"]) == expected[failure]
     assert case.requests == case.cache_reads == []
@@ -222,44 +243,32 @@ def test_browser_session_failures_never_reach_direct_login(case, failure):
 
 def test_http_reuses_the_bound_account_cookie(case):
     case.cached = "i8-test=cached"
-    reply = case.post()
-    assert reply.status_code == 200, reply.text
-    assert paths(case) == [I8_PATH_PAYMENT_NOTICE]
+    assert case.finish(case.post())["status"] == "completed"
+    assert paths(case) == [I8_PATH_PAYMENT_NOTICE] * 2
     assert case.cache_reads == [case.user]
-    assert case.requests[0].headers["cookie"] == case.cached
+    assert all(request.headers["cookie"] == case.cached for request in case.requests)
 
 
 def test_http_can_log_in_without_a_confirmation_when_there_is_no_conflict(case):
     case.online = False
-    assert case.post().status_code == 200
-    assert paths(case) == [login.LOGIN_PATH, login.LOGIN_PATH, I8_PATH_PAYMENT_NOTICE]
+    assert case.finish(case.post())["status"] == "completed"
+    assert paths(case) == [login.LOGIN_PATH, login.LOGIN_PATH, I8_PATH_PAYMENT_NOTICE, I8_PATH_PAYMENT_NOTICE]
 
 
 @pytest.mark.parametrize("cached_cookie", ["", "i8-test=cached"])
-def test_job_reports_direct_conflict_before_accepting_and_reuses_validated_client(case, monkeypatch, cached_cookie):
+def test_job_reports_direct_conflict_before_accepting_and_reuses_validated_client(case, cached_cookie):
     case.cached = cached_cookie
     case.expires = bool(cached_cookie)
-    work = []
-
-    class DeferredThread:
-        def __init__(self, *, target, args, **kwargs):
-            self.run = lambda: target(*args)
-
-        def start(self):
-            work.append(self.run)
-
-    monkeypatch.setattr(fetch_jobs, "Thread", DeferredThread)
-    token = conflict_token(case.post_job())
-    assert case.active_job() is None and not work
+    token = conflict_token(case.post())
+    assert case.active_job() is None and not case.work
     assert login.KICK_PATH not in paths(case)
     case.expires = False
     case.cached = ""
-    reply = case.post_job({**PAYLOAD, "kick_token": token})
+    reply = case.post({**PAYLOAD, "kick_token": token})
     assert reply.status_code == 202 and reply.json()["stage"] == "fetching_notices"
     notices = [request for request in case.requests if request.url.path == I8_PATH_PAYMENT_NOTICE]
     assert parse_qs(notices[-1].content.decode())["limit"] == ["1"]
-    work.pop()()
-    assert case.active_job()["result"]["saved"] == 1
+    assert case.finish(reply)["result"]["saved"] == 1
     assert paths(case).count(login.KICK_PATH) == 1
     assert parse_qs(case.requests[-1].content.decode())["limit"] == ["5000"]
     assert case.requests[-1].headers["cookie"] == "i8-test=new"
@@ -270,8 +279,12 @@ def test_only_one_concurrent_confirmation_can_kick(case):
     assert paths(case) == [login.LOGIN_PATH]
     with ThreadPoolExecutor(max_workers=2) as executor:
         replies = list(executor.map(case.post, [{**PAYLOAD, "kick_token": token}] * 2))
-    assert sorted(reply.status_code for reply in replies) == [200, 400]
-    assert paths(case) == [login.LOGIN_PATH, login.LOGIN_PATH, login.KICK_PATH, login.LOGIN_PATH, I8_PATH_PAYMENT_NOTICE]
+    assert [reply.status_code for reply in replies] == [202, 202]
+    assert replies[0].json()["id"] == replies[1].json()["id"]
+    assert len(case.work) == 1 and case.finish(replies[0])["status"] == "completed"
+    assert case.post({**PAYLOAD, "kick_token": token}).status_code == 400
+    assert paths(case) == [login.LOGIN_PATH, login.LOGIN_PATH, login.KICK_PATH, login.LOGIN_PATH,
+                           I8_PATH_PAYMENT_NOTICE, I8_PATH_PAYMENT_NOTICE]
 
 
 @pytest.mark.parametrize("change", ["scope", "owner", "origin", "user", "expired", "invalid", "mode"])
@@ -324,7 +337,7 @@ def test_kick_cancel_is_authenticated_owner_scoped_and_single_use(case):
     token = conflict_token(case.post(conflict))
     assert case.cancel(token, owner="").status_code == 401
     assert case.cancel(token, owner="different-account").status_code == 200
-    assert case.post({**conflict, "kick_token": token}).status_code == 200
+    assert case.finish(case.post({**conflict, "kick_token": token}))["status"] == "completed"
     assert paths(case).count(login.KICK_PATH) == 1
     assert case.cancel(token).status_code == 200
     assert case.post({**conflict, "kick_token": token}).status_code == 400

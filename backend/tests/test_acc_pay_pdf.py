@@ -7,14 +7,13 @@
 
 from __future__ import annotations
 
-import shutil
-from contextlib import nullcontext
 from pathlib import Path
 
 from app.core.errors import MustReportError
 from app.mod03_notice import pdf_cache as cache
 from app.mod03_notice.print.template import PrintTemplate
-from app.mod03_notice.service import MODE_PDF, MODE_PRINT, run_batch
+from app.mod03_notice.service import MODE_PDF, run_batch
+from tests.test_notice_print_batches import PATH, body, pump, setup_batch as setup_batch, wait_batch
 from tests.m03_helpers import (
     DispatchSpy,
     FakeDesignFetcher,
@@ -48,39 +47,33 @@ def _run(notices, mode, *, render=None, dispatch=None, batch_dir=None, fail_on=N
     )
 
 
-def _batch_executor(notices, mode):
-    return _run(notices, mode, render=RenderSpy(), dispatch=DispatchSpy() if mode == MODE_PRINT else None)
-
-
-def _stub_batch_inputs(monkeypatch, notices):
-    from app.mod03_notice import notice_executors, print_batch_store
-
-    by_id = {notice.id: notice for notice in notices}
-    monkeypatch.setattr(notice_executors, "load_batch_notices", lambda ids: [by_id[notice_id] for notice_id in ids])
-    monkeypatch.setattr(print_batch_store, "batch_i8_session", lambda *_: nullcontext())
-
-
 # ------------------------------------------------------------------ 001-01
 
 
-def test_与批量打印共用同一次勾选(monkeypatch):
-    from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
+def test_与批量打印共用同一次勾选(setup_batch):
+    import io
+    import zipfile
 
-    from app.main import create_app
-    from app.mod03_notice.router import get_batch_executor
-
-    notices = [make_notice(1, "FKTZS2025120001", "material"), make_notice(2, "FKTZS2025120002", "mechanical")]
-    _stub_batch_inputs(monkeypatch, notices)
-    app = create_app()
-    app.dependency_overrides[get_batch_executor] = lambda: _batch_executor
-    client = TestClient(app)
-
-    selection = [1, 2]  # 同一次勾选
-    printed = client.post("/api/m03/batch", json={"ids": selection, "mode": "print", "session_mode": "browser"})
-    exported = client.post("/api/m03/batch", json={"ids": selection, "mode": "pdf", "session_mode": "browser"})
-    assert printed.status_code == 200 and exported.status_code == 200
-    # 两条入口吃同一份勾选（无需重新选一遍）
-    assert printed.json()["total"] == exported.json()["total"] == 2
+    env = setup_batch
+    relay = pump(env.broker)
+    try:
+        ids = [row.id for row in env.notices[:2]]
+        prepare = env.api.post(f"{PATH}/prepare", json=body(ids=ids))
+        assert prepare.status_code == 202, prepare.text
+        batch_id = prepare.json()["batch_id"]
+        ready = wait_batch(env.api, batch_id)
+        assert ready["ids"] == ids and ready["prepared_count"] == 2
+        export = env.api.post(f"{PATH}/{batch_id}/export-pdf")
+        assert export.status_code == 200 and not env.sent
+        download = env.api.get(export.json()["download_url"])
+        with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+            assert archive.namelist() == [f"{notice.bill_no}.pdf" for notice in env.notices[:2]]
+        assert env.api.post(f"{PATH}/{batch_id}/dispatch").status_code == 202
+        done = wait_batch(env.api, batch_id)
+        assert [item["notice_id"] for item in done["result"]["items"]] == ids
+        assert done["result"]["total"] == done["result"]["success"] == 2
+    finally:
+        relay.done()
 
 
 # ------------------------------------------------------------------ 001-02
@@ -134,39 +127,22 @@ def test_产物不在本机留文件_直接交浏览器下载():
 # ------------------------------------------------------------------ 001-04
 
 
-def test_产物提供访问入口(monkeypatch):
-    from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
-
-    from app.main import create_app
-    from app.mod03_notice.router import get_batch_executor
-
-    notices = [make_notice(1, "FKTZS2025120001", "material")]
-    _stub_batch_inputs(monkeypatch, notices)
-    created: list[str] = []
-
-    def _executor(selected, mode: str):
-        result = _run(selected, mode, render=RenderSpy())
-        if result.batch_dir:
-            created.append(result.batch_dir)
-        return result
-
-    app = create_app()
-    app.dependency_overrides[get_batch_executor] = lambda: _executor
-    client = TestClient(app)
-
+def test_产物提供访问入口(setup_batch):
+    env = setup_batch
+    relay = pump(env.broker)
     try:
-        res = client.post("/api/m03/batch", json={"ids": [1], "mode": "pdf", "session_mode": "browser"})
-        assert res.status_code == 200, res.text
-        body = res.json()
-        url = body["items"][0]["download_url"]
-        assert url  # 界面可拿到下载入口
-        dl = client.get(url)
-        assert dl.status_code == 200
-        assert dl.headers["content-type"].startswith("application/pdf")
-        assert dl.content.startswith(b"%PDF")
+        prepare = env.api.post(f"{PATH}/prepare", json=body(ids=(1,), mode="pdf"))
+        assert prepare.status_code == 202, prepare.text
+        result = wait_batch(env.api, prepare.json()["batch_id"])["result"]
+        url = result["items"][0]["download_url"]
+        assert url
+        downloaded = env.api.get(url)
+        assert downloaded.status_code == 200
+        assert downloaded.headers["content-type"].startswith("application/pdf")
+        assert downloaded.content.startswith(b"%PDF")
+        assert env.sent == []
     finally:
-        for d in created:
-            shutil.rmtree(d, ignore_errors=True)
+        relay.done()
 
 
 # ------------------------------------------------------------------ 001-05

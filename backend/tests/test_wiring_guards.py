@@ -36,7 +36,7 @@ def test_外部数据源只能是i8这个守卫真的被调用():
 def _codes(root) -> list:
     """函数 ＋ 它内部**所有嵌套函数/推导式**的 code 对象。
 
-    ⚠️ 必须递归：`notice_executors._exec` 就住在 `get_batch_executor` **内部**（藏在 `co_consts` 里）
+    ⚠️ 必须递归：嵌套函数的代码对象保存在 `co_consts` 里
        —— 只扫外层等于**正好漏掉出事的那个**。
     """
     stack, out = [root.__code__], []
@@ -90,7 +90,7 @@ def test_全仓没有一个未定义的名字_拆件漏import():
     | 位置 | 症状 |
     |---|---|
     | `notice_executors._exec` 用 `get_notices_by_ids` 没 import | 每次点「批量打印 / 只导出 PDF」都炸 |
-    | `notice_executors.get_fetch_executor` 用 `MustReportError` 没 import | 抓付款通知书时炸（**把一句能指路的中文换成一句 `NameError`**） |
+    | `notice_executors.run_notice_fetch` 用 `MustReportError` 没 import | 抓付款通知书时炸（**把一句能指路的中文换成一句 `NameError`**） |
     | `mod11_jc.fetch_service.default_since` 用 `logger` 没定义 | 合同日期不合法时炸（**本意是"保守回落全量 + 留个印子"**） |
 
     ⚠️⚠️ **为什么测试全绿也没拦住**：这些链路的测试**一律用 `dependency_overrides` 注入假执行器**
@@ -108,7 +108,7 @@ def test_全仓没有一个未定义的名字_拆件漏import():
     for mn in mods:
         try:
             mod = importlib.import_module(mn)
-        except Exception:                       # noqa: BLE001
+        except Exception:  # noqa: BLE001, S112
             # ⚠️ import 不进来的模块**跳过**：它的问题会在别处以别的形态暴露；
             #    在这里把"import 失败"当成"未定义名"会把两件事混成一件。
             continue

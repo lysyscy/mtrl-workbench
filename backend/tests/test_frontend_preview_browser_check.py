@@ -20,9 +20,8 @@ PAYLOAD = {'year_month': '2026-11', 'session_mode': 'browser', 'device_id': 'fix
 def client_for(scope=None):
     app = FastAPI()
 
-    @app.post('/api/m03/notices/fetch')
+    @app.post('/api/m03/notices/fetch-jobs')
     def notice(body: dict):
-        # The real business endpoint is synchronous: prove context propagation to its worker too.
         return {'body': body, 'browser_transport_allowed': browser_transport_allowed()}
 
     @app.api_route('/{path:path}', methods=['GET', 'POST'])
@@ -37,7 +36,8 @@ def client_for(scope=None):
 def test_default_preview_keeps_all_external_actions_blocked():
     with client_for() as client:
         assert client.get('/api/m02/browser/state?device_id=fixture').status_code == 200
-        for path in ('/api/m03/notices/fetch', '/api/m03/batch', '/api/m11/fetch', '/api/m02/browser/connect',
+        assert client.get('/api/m03/print-batches/active').status_code == 200
+        for path in ('/api/m03/notices/fetch-jobs', '/api/m03/print-batches/prepare', '/api/m11/fetch', '/api/m02/browser/connect',
                      '/api/m02/browser/complete', '/api/m02/sync/warehouses'):
             assert client.post(path, json=PAYLOAD).status_code == 403
         assert client.get('/api/m02/browser/pending?device_id=fixture').status_code == 403
@@ -46,19 +46,21 @@ def test_default_preview_keeps_all_external_actions_blocked():
 
 def test_scoped_notice_keeps_the_original_body_for_the_business_route():
     with client_for(SCOPE) as client:
-        response = client.post('/api/m03/notices/fetch', json=PAYLOAD)
+        response = client.post('/api/m03/notices/fetch-jobs', json=PAYLOAD)
         assert response.status_code == 200
         assert response.json()['body'] == PAYLOAD
         assert response.json()['browser_transport_allowed'] is True
         assert client.get('/api/m01/projects').json()['browser_transport_allowed'] is False
         for change in ({'year_month': '2026-10'}, {'session_mode': 'http'}, {'expected_account': 'someone-else'},
                        {'device_id': ''}, {'allow_kick': True}):
-            assert client.post('/api/m03/notices/fetch', json={**PAYLOAD, **change}).status_code == 403
-        assert client.post('/api/m03/notices/fetch', content='invalid-json').status_code == 403
-        for path in ('/api/m03/batch', '/api/m11/fetch', '/api/m07/fetch', '/api/m08/fetch',
+            assert client.post('/api/m03/notices/fetch-jobs', json={**PAYLOAD, **change}).status_code == 403
+        assert client.post('/api/m03/notices/fetch-jobs', content='invalid-json').status_code == 403
+        for path in ('/api/m03/print-batches/prepare', '/api/m11/fetch', '/api/m07/fetch', '/api/m08/fetch',
                      '/api/m06/workbench/i8-fetch', '/api/m03/notices/warehouse-check', '/api/m02/sync/warehouses',
                      '/api/m13/invoice-batches/1/run', '/api/m05/history/save'):
             assert client.post(path, json=PAYLOAD).status_code == 403
+        ack = client.post('/api/m03/notices/fetch-jobs/1/ack', json={})
+        assert ack.status_code == 200 and ack.json()['browser_transport_allowed'] is False
         assert client.post('/m15/login', json={}).status_code == 200
 
 
@@ -106,3 +108,102 @@ def test_transport_guard_blocks_http_and_cookie_only_clients(monkeypatch):
     with approved_notice_context():
         assert client._ensure_session() is sentinel
     assert browser_transport_allowed() is False
+
+
+def test_real_fetch_job_enforces_transport_after_request_and_keeps_other_requests_unscoped(
+    rollback_db, monkeypatch,
+):
+    from contextlib import nullcontext
+    from threading import Event, get_ident
+
+    from sqlalchemy import func, select
+
+    from app.core import history
+    from app.core.db import session_scope
+    from app.core.errors import MustReportError
+    from app.mod02_i8.browser_relay import BrowserRelayTransport
+    from app.mod02_i8.browser_session import I8BrowserSessionClient, ReusedBrowserSession
+    from app.mod02_i8.client import I8Client
+    from app.mod03_notice import fetch_jobs, notice_executors
+    from tests.test_notice_fetch_jobs import app_for_jobs
+
+    release, finished = Event(), Event()
+    request_threads, worker_threads = [], []
+    monkeypatch.setattr(I8Client, '_ensure_session', I8Client._ensure_session)
+    monkeypatch.setattr(I8Client, '_login', I8Client._login)
+    session = object()
+    monkeypatch.setattr(I8BrowserSessionClient, '_ensure_session', lambda self: session)
+    enforce_browser_transport()
+
+    owner, device = PAYLOAD['expected_account'], PAYLOAD['device_id']
+    transport = BrowserRelayTransport(owner=owner, device=device, origin=SCOPE.origin)
+    browser = I8BrowserSessionClient(ReusedBrowserSession(base_url=SCOPE.origin, transport=transport))
+    cookie_only = I8BrowserSessionClient(ReusedBrowserSession(base_url=SCOPE.origin, cookie_header='fixture'))
+
+    def open_client(**kwargs):
+        assert kwargs['owner'] == owner
+        request_threads.append(get_ident())
+        return browser
+
+    def fetch_month(fetcher, month):
+        assert month == SCOPE.year_month
+        assert release.wait(5)
+        worker_threads.append(get_ident())
+        assert fetcher._client is browser
+        assert browser._ensure_session() is session
+        with pytest.raises(MustReportError):
+            cookie_only._ensure_session()
+        with pytest.raises(MustReportError):
+            I8Client()._ensure_session()
+        return []
+
+    monkeypatch.setattr(browser, 'close', finished.set)
+    monkeypatch.setattr(fetch_jobs, 'unified_i8_session', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(fetch_jobs, 'open_i8_client', open_client)
+    monkeypatch.setattr(notice_executors.NoticeFetcher, 'fetch_month', fetch_month)
+    app = app_for_jobs()
+
+    @app.middleware('http')
+    async def track_history(request, call_next):
+        token, _ = history.begin_request(owner, request.method, request.url.path)
+        try:
+            return await call_next(request)
+        finally:
+            history.end_request(token)
+
+    def latest_history_id():
+        entry = history.OperationHistory
+        with session_scope() as db:
+            return db.scalar(select(func.max(entry.id)).where(entry.actor == history.actor_key(owner)))
+
+    @app.get('/api/m01/projects')
+    def unrelated_read():
+        with pytest.raises(MustReportError):
+            browser._ensure_session()
+        return {'scoped': browser_transport_allowed()}
+
+    restrict_copy_preview(app, full_app=True, browser_notice_check=SCOPE, preview_account=owner)
+    with TestClient(app, headers={'x-test-owner': owner}) as client:
+        path = '/api/m03/notices/fetch-jobs'
+        assert client.post(path, json=PAYLOAD, headers={'x-test-owner': 'another-account'}).status_code == 409
+        assert client.post(path, json={**PAYLOAD, 'year_month': '2026-10'}).status_code == 403
+        assert client.post(path, json={**PAYLOAD, 'session_mode': 'http'}).status_code == 403
+        assert not request_threads
+        accepted = client.post(path, json=PAYLOAD)
+        try:
+            assert accepted.status_code == 202, accepted.text
+            assert client.get('/api/m01/projects').json() == {'scoped': False}
+            admission_history_id = latest_history_id()
+            assert admission_history_id is not None
+        finally:
+            release.set()
+            assert finished.wait(5)
+        job_path = f"{path}/{accepted.json()['id']}"
+        result = client.get(job_path).json()
+        assert result['status'] == 'completed', result
+        assert result['result']['fetched'] == 0
+        assert latest_history_id() == admission_history_id
+        assert len(request_threads) == len(worker_threads) == 1
+        assert request_threads[0] != worker_threads[0]
+        assert client.post(f'{job_path}/ack').json()['acknowledged_at']
+        assert client.get('/api/m01/projects').json() == {'scoped': False}

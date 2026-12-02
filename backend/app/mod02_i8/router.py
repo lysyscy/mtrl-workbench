@@ -1,4 +1,4 @@
-"""`MOD-02` 路由（抓取任务页：入参换算 / 命中回显 / 手动触发 / 同步 / 执行记录）。
+"""`MOD-02` 路由（会话、同步与执行记录）。
 
 ⚠️ 薄层：判定与形态全在 `fetch_task.py`（纯函数），HTTP 与落库在此组装。
 ⚠️ 依赖经 `Depends` 暴露 ⇒ 测试可注入桩（不连 i8、不连库）。
@@ -28,17 +28,8 @@ from app.mod02_i8.browser_session import (
 )
 from app.mod02_i8.client import I8Client, I8OnlineConflictError
 from app.mod02_i8.fetch_receipt import fetch_receipt
-from app.mod02_i8.fetch_task import (
-    CONFIRM_CLOSES_DIALOG,
-    MANUAL_ONLY,
-    build_dialog,
-    build_fetch_params,
-    degrade_to_excel,
-    echo_params,
-    fetch_record_payload,
-)
+from app.mod02_i8.fetch_task import fetch_record_payload
 from app.mod02_i8.models import RunRecord
-from app.mod02_i8.notice_source import NoticeFetcher
 from app.mod02_i8.repository import create_run_record, finish_run_record, run_record_out
 from app.mod02_i8.schemas import (
     BrowserCompleteOut,
@@ -46,11 +37,6 @@ from app.mod02_i8.schemas import (
     BrowserConnectRequest,
     BrowserPendingOut,
     BrowserStateOut,
-    FetchPlanOut,
-    FetchPreviewOut,
-    FetchPreviewRequest,
-    FetchRunOut,
-    FetchRunRequest,
     KickCancelRequest,
     RunRecordOut,
     SyncOut,
@@ -79,19 +65,6 @@ def _own_client() -> I8Client:
     from app.core.session import current_name
 
     return open_i8_client(owner=current_name())
-
-
-def get_notice_rows() -> Callable[[str, bool], list[dict]]:
-    """付款通知书取数（API-01）。测试可覆盖。"""
-
-    def _fetch(year_month: str, _allow_kick: bool) -> list[dict]:
-        client = _own_client()
-        try:
-            return NoticeFetcher(client).fetch_month(year_month)
-        finally:
-            client.close()
-
-    return _fetch
 
 
 def get_warehouse_rows() -> Callable[..., list[dict]]:
@@ -315,93 +288,6 @@ def browser_complete(req: BrowserCompleteRequest) -> BrowserCompleteOut:
     return BrowserCompleteOut(accepted=True)
 
 
-@router.get("/fetch/plan", response_model=FetchPlanOut)
-def fetch_plan(year_month: str = Query(..., description="核算年月，形如 2026-08")) -> FetchPlanOut:
-    """核算年月 → 单据日期起止（闭区间）＋ 回显；**只允许「月」**（001-01 / 001-02）。"""
-    from app.core.period import period_capabilities
-
-    params = build_fetch_params(year_month)
-    return FetchPlanOut(
-        year_month=params["year_month"],
-        start_date=params["start_date"],
-        end_date=params["end_date"],
-        echo=echo_params(params),
-        capabilities=list(period_capabilities("fetch")),
-        manual_only=MANUAL_ONLY,
-        confirm_closes_dialog=CONFIRM_CLOSES_DIALOG,
-    )
-
-
-@router.post("/fetch/preview", response_model=FetchPreviewOut)
-def fetch_preview(
-    req: FetchPreviewRequest,
-    rows_loader: Callable[[str, bool], list[dict]] = Depends(get_notice_rows),
-) -> FetchPreviewOut:
-    """抓取前核对：该月**命中条数**（有效 / 剔除分列）+ 换算回显（001-03 / 001-04）。
-
-    ⚠️ 接口不可用 ⇒ **降级**并显式说明（001-06），不得静默。
-    """
-    params = build_fetch_params(req.year_month)
-    echo = echo_params(params)
-    # ⚠️ 取数方式在**整个取数过程**内有效：同一请求里的登录/重登判断与后续 i8 调用走同一通道。
-    with unified_i8_session(req, owner=current_name(), operation="m02.fetch.preview",
-                            scope={"year_month": req.year_month}):
-        try:
-            rows = rows_loader(req.year_month, False)
-        except (StrictSessionStopped, I8OnlineConflictError):
-            # ⛔（`TAIL-476`）浏览器方式下的停止**不降级成"可以去手动导 Excel"**：
-            #    用户点的是"用浏览器里那个会话"，真实原因是连接不在/站点不符/会话失效，
-            #    而"i8 抓不到数 ⇒ 请手动导 Excel"既不真、也让人以为该去导表。
-            #    ⇒ 原样抛出，由 `AppError` 处理器给出 400/409/502 与固定文案。
-            raise
-        except Exception as exc:  # noqa: BLE001
-            info = degrade_to_excel(exc)
-            return FetchPreviewOut(
-                year_month=req.year_month, echo=echo, degraded=True, message=info["message"]
-            )
-    dialog = build_dialog(req.year_month, rows)
-    return FetchPreviewOut(
-        year_month=req.year_month,
-        echo=echo,
-        total=dialog.preview.total,
-        valid=dialog.preview.valid,
-        excluded=dialog.preview.excluded,
-    )
-
-
-@router.post("/fetch/run", response_model=FetchRunOut)
-def fetch_run(
-    req: FetchRunRequest,
-    rows_loader: Callable[[str, bool], list[dict]] = Depends(get_notice_rows),
-) -> FetchRunOut:
-    """**手动触发**抓取（001-05）；每次抓取**留一条执行记录**（001-07）。
-
-    ⚠️ 失败**不自动重试登录**（D9）；接口不可用 ⇒ **降级为手动 Excel 导入并显式说明**（001-06）。
-    """
-    target = f"付款通知书 {req.year_month}"
-    t0 = datetime.now()          # ⚠️ 见 `create_run_record`：动作**开始前**取时刻，否则耗时恒 0
-    with unified_i8_session(req, owner=current_name(), operation="m02.fetch.run",
-                            scope={"year_month": req.year_month}):
-        try:
-            rows = rows_loader(req.year_month, False)
-        except I8OnlineConflictError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            _persist_fetch(
-                payload=fetch_record_payload(object_desc=target, success=0, fail=0, error_message=str(exc)),
-                started=t0,
-            )
-            if isinstance(exc, StrictSessionStopped):
-                raise
-            info = degrade_to_excel(exc)
-            return FetchRunOut(
-                year_month=req.year_month, status="failed", degraded=True, message=info["message"]
-            )
-    _persist_fetch(payload=fetch_record_payload(object_desc=target, success=len(rows), fail=0),
-                   started=t0)
-    return FetchRunOut(year_month=req.year_month, fetched=len(rows), status="success")
-
-
 def _sync_session_payload(
     payload: SyncSessionRequest | None,
     session_mode: str | None,
@@ -488,7 +374,7 @@ def sync_common_projects(
 
     require_expected_account(expected_account)
 
-    t0 = datetime.now()          # ⚠️ 同 `fetch_run`：耗时的起点（本次同步要拉两个名单，通常是最慢的一条）
+    t0 = datetime.now()
     session_payload = _sync_session_payload(payload, session_mode, device_id, kick_token)
     with unified_i8_session(session_payload, owner=current_name(), operation="m02.sync.common-projects",
                             scope={}):

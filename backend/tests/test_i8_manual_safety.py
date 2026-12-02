@@ -37,14 +37,22 @@ def test_read_routes_do_not_use_external_loaders(rollback_db, monkeypatch):
     monkeypatch.setattr(app_settings, '_CACHE', {})
     app = FastAPI()
     app.include_router(router.router)
-    for dep in (router.get_notice_rows, router.get_common_project_rows, router.get_warehouse_rows):
+    for dep in (router.get_common_project_rows, router.get_warehouse_rows):
         app.dependency_overrides[dep] = forbidden
     with TestClient(app) as client:
         value = client.get('/api/m02/config').json()
         assert value['ready'] and value['account'] == 'preview-admin'
         assert 'synthetic-password' not in str(value)
-        assert client.get('/api/m02/fetch/plan?year_month=2026-02').json()['end_date'] == '2026-02-28'
         assert isinstance(client.get('/api/m02/fetch/records').json(), list)
+
+
+@pytest.mark.parametrize(('month', 'last_day'), [('2026-02', '28'), ('2028-02', '29'), ('2026-12', '31')])
+def test_fetch_month_is_a_closed_calendar_range(month, last_day):
+    from app.mod02_i8.fetch_task import build_fetch_params
+
+    assert build_fetch_params(month) == {
+        'year_month': month, 'start_date': f'{month}-01', 'end_date': f'{month}-{last_day}',
+    }
 
 
 def test_timing_and_operator_belong_to_real_action(rollback_db):
@@ -67,22 +75,25 @@ def test_timing_and_operator_belong_to_real_action(rollback_db):
 
 
 def test_stale_account_is_rejected_before_any_execution(monkeypatch):
-    from app.mod03_notice.router import fetch_notices
+    from app.mod03_notice import fetch_jobs
+    from app.mod03_notice.router import start_notice_fetch_job
     from app.mod03_notice.schemas import FetchRequest
     monkeypatch.setattr(session, 'current_name', lambda: 'new-account')
+    monkeypatch.setattr('app.mod03_notice.router.current_name', lambda: 'new-account')
     def forbidden(*args, **kwargs):
         raise AssertionError('stale account reached external loader')
+    monkeypatch.setattr(fetch_jobs, 'open_i8_client', forbidden)
     with pytest.raises(DataConflictError):
         require_expected_account('old-account')
     with pytest.raises(DataConflictError):
-        fetch_notices(FetchRequest(year_month='2026-01', expected_account='old-account'), executor=forbidden)
+        start_notice_fetch_job(FetchRequest(year_month='2026-01', expected_account='old-account'))
     with pytest.raises(DataConflictError):
         router.sync_warehouses(session_mode="browser", device_id="test", rows_loader=forbidden, expected_account='old-account')
     with pytest.raises(DataConflictError):
         router.sync_common_projects(session_mode="browser", device_id="test", rows_loader=forbidden, wh_loader=forbidden, expected_account='old-account')
     require_expected_account(None)
     with pytest.raises(MustReportError):
-        fetch_notices(FetchRequest(year_month='2026'), executor=forbidden)
+        start_notice_fetch_job(FetchRequest(year_month='2026'))
 
 
 def test_generic_client_default_stays_closed_and_explicit_opt_in_kicks(monkeypatch):
