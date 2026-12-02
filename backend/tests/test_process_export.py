@@ -122,7 +122,6 @@ def _export_root(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "load_inv_rows", lambda s: inv_rows())
     monkeypatch.setattr(R, "load_mech", lambda s, **kw: manual_rows())
     monkeypatch.setattr(R, "load_history", lambda s=None: [])
-    monkeypatch.setattr(R, "load_cutoff", lambda s, warehouse="": "")
     monkeypatch.setattr(R, "load_cutoffs", lambda s: {})
     monkeypatch.setattr(M6, "displays_by_key", lambda s: {WH: DISP})
 

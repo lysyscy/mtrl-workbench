@@ -103,14 +103,6 @@ INV_GRID_NUM_FIELDS: frozenset[str] = frozenset(
 )
 
 
-def grid_index(name: str) -> int:
-    """网格列名 → 下标（0 起算）。未登记 ⇒ **报错不猜**（§7.1「清单里没有的模板列 ⇒ 报错不猜」同款）。"""
-    try:
-        return INV_GRID_COLUMNS.index(name)
-    except ValueError as exc:  # pragma: no cover - 兜底
-        raise KeyError(f"i8 导出网格里没有这一列：{name}") from exc
-
-
 # ============================================================ 列元数据 / 取值
 
 
@@ -401,7 +393,7 @@ __all__ = [
     "DIRECTIONS", "DIRECTION_ALL", "DIRECTION_IN", "DIRECTION_OUT", "INV_TABLE_COLUMNS",
     "PAGE_ONLY_KEYS", "SUM_KEYS", "NO_SUM_KEYS", "ADJ_KEY", "KEY_FIELD_MAP",
     "FORBIDDEN_FIELDS", "FORBIDDEN_ACTIONS", "INV_GRID_COLUMNS", "INV_GRID_NUM_FIELDS",
-    "grid_index", "column_meta", "filterable_keys", "is_adjusted", "raw_value", "cell_text",
+    "column_meta", "filterable_keys", "is_adjusted", "raw_value", "cell_text",
     "col_pass", "coarse_rows", "filter_rows", "distinct_values", "active_column_count",
     "sum_cells", "adjustment_problem", "make_adjustment", "with_adjustment",
     "fetch_dialog_default", "EXPORT_PLAIN", "EXPORT_PIVOT", "PIVOT_SHEETS", "export_kinds",

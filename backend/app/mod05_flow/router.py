@@ -454,13 +454,4 @@ def act_remark(
     return {"ok": True, "message": tip}
 
 
-# --------------------------------------------------------------- 内部
-
-
-def _first_project_id() -> int | None:
-    with session_scope() as s:
-        opts = svc.project_options(s)
-    return int(opts[0]["id"]) if opts else None
-
-
 __all__ = ["router"]

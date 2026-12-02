@@ -1,16 +1,7 @@
-"""`backend/pyproject.toml` = 直接依赖的唯一主人，`uv.lock` 锁定解析版本。
+"""核对后端运行依赖声明。
 
-⭐ **为什么要有本件**：`M8 ①` 那天走**入口 3（集采台账）**撞到 —— 用户手里三份台账**全是老 `.xls`**，
-而 `app/import_kit/readers.py` 按**魔术字节**认 `.xls` 并 `import xlrd`（代码一直在）⇒ 可
-项目直接依赖里漏登记 `xlrd` ⇒ 换机落地后 venv 里没有它 ⇒ 一导就
-「解析失败 —— 请重试；一直不行请联系维护人」（`ModuleNotFoundError` 落进通用兜底，
-⛔ 连代码里备好的「另存为 .xlsx 再导」那句下一步都走不到）。
-
-⇒ 缺件这件事**本机测不出来**（开发机 venv 什么都有）⇒ **只有机器能挡**，这就是本件的意义。
-
-⚠️ **能证伪**：从 `pyproject.toml` 运行依赖删掉任一项，本件必红（自证 = `tools/mut/_mut_deps.py`）。
-⚠️ **口径**（别扩大）：本件只判「`app/` 里 import 的第三方模块，其发行包在清单里」这一条 ——
-  ⛔ 不判该装什么版本（由 `uv.lock` 锁定）· ⛔ 不判有没有多装（多装无罪）。
+backend/pyproject.toml 声明直接依赖，uv.lock 锁定解析版本。
+本文件检查 backend/app 的第三方导入，并单独检查机械费技能读取旧 .xls 所需的 xlrd。
 """
 
 from __future__ import annotations
@@ -42,8 +33,7 @@ def _declared() -> set[str]:
 def _imported() -> dict[str, list[str]]:
     """`app/` 里 import 到的**第三方**模块 → 引用它的文件（相对仓根）。
 
-    ⚠️ 用 `ast.walk` ⇒ **函数内的 import 也算数**（⛔ 别只扫模块顶层：`xlrd` / `openpyxl`
-    都是在函数里 import 的，只扫顶层等于这条判据自己漏掉今天这条真缺陷）。
+    函数内的 import 也纳入检查。
     """
     stdlib = set(sys.stdlib_module_names)
     out: dict[str, list[str]] = {}
@@ -87,14 +77,6 @@ def test_代码里用到的第三方库都在依赖清单里():
 
 
 def test_老xls台账的读表件在依赖清单里():
-    """**今天这条真缺陷的直接钉子**：`xlrd` 必须在运行依赖里（老 `.xls` 台账靠它读）。
-
-    ⚠️ 与上面那条**不是重复**：那条挡「任何漏登记」，这条把**今天撞到的那一个**点名 ——
-    漏了它时上面那条会红但**看不出是谁**；本条让报错直指「老 `.xls` 读不了」。
-    """
+    """机械费技能用后端虚拟环境读取旧 .xls 报表。"""
     assert "xlrd" in _declared(), (
-        "⛔ pyproject.toml 运行依赖里没有 `xlrd` ⇒ **老 `.xls`（用户手里的集采台账就是这种）一律读不了**。\n"
-        "  ⇒ `import_kit/workbook.py::open_workbook` 是按魔术字节认 `.xls` 后 `import xlrd` 的；\n"
-        "  ⇒ 缺它时报的是通用兜底「解析失败 —— 请重试」，⛔ 不告诉人「老格式读不了」。\n"
-        "  ⇒ 修法：把 `xlrd` 加进 `backend/pyproject.toml`（⚠️ `xlrd` 2.x **只读 .xls**，"
-        "新格式仍归 `openpyxl` ⇒ ⛔ 别删 `openpyxl`）。")
+        "旧 .xls 机械费报表需要 xlrd，请在 backend/pyproject.toml 声明该依赖。")

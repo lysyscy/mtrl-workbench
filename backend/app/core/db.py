@@ -87,12 +87,3 @@ def session_scope() -> Iterator[Session]:
         if tracker is not None:
             tracker.close()
         session.close()
-
-
-def dispose_engine() -> None:
-    """释放连接池（测试 / 停机）。"""
-    global _engine, _session_factory
-    if _engine is not None:
-        _engine.dispose()
-    _engine = None
-    _session_factory = None

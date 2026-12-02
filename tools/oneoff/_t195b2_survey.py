@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "backend" / "app"
 TESTS = ROOT / "backend" / "tests"
 RE = "app.report_export"
-BIZ_PREFIXES = ("app.mod", "app.home", "app.import_kit")
+BIZ_PREFIXES = ("app.mod", "app.home")
 
 
 def _imports(path: Path) -> list[tuple[int, str, tuple[str, ...]]]:

@@ -1,16 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-收发结存 / 库存单据 列定义与共享解析工具（表头收敛，S7-1）。
-
-此前列定义散落在 importer.py（SFJC_HEADER/KCDJ_COLS）与 sfjc_process.py（HEADER_COLS
-等），信息化加一列要改两处、漏改即错位。统一收口到这里，所有导入/处理/测试共用。
-
-同时提供两个共享解析工具，消除四处重复的 num()/money() 本地函数：
-- to_number(v)          千分位逗号 / null / 空 容错的数字解析
-- read_sfjc_grid(path)  收发结存原始导出 → list[list]（拆合并填充、去空行，未做数字转换/剔合计）
-"""
-import openpyxl
-
+"""收发结存和库存单据的列定义。"""
 # ================= 收发结存（报表1，17 列，1-based 1..17） =================
 SFJC_HEADER = ['仓库', '资源分类', '资源编码', '资源名称', '规格型号', '计量单位', '物料性质',
                '期初数量', '期初金额', '收数量', '收单价', '收金额',
@@ -35,38 +24,3 @@ KCDJ_COLS = {
 KCDJ_NUM_FIELDS = {'数量', '不含税单价', '含税单价', '金额', '价税合计'}
 # inv_detail 已独立成列的字段之外，raw_json 只保留以下"非结构化"字段（S7-4 瘦身依据）
 KCDJ_RAW_FIELDS = ['核算年', '核算月', '安全费用', 'wbs编号', 'cbs编号']
-
-
-def to_number(v):
-    """通用数字解析：去千分位逗号、容错 null/空/None。失败或空返回 None。
-    统一替代 importer 内四处 num()/money() 本地定义，行为完全一致。"""
-    try:
-        s = str(v).replace(',', '').strip()
-        return float(s) if s and s.lower() != 'null' else None
-    except (ValueError, TypeError):
-        return None
-
-
-def read_sfjc_grid(path):
-    """读取收发结存原始导出为 list[list]（17 列，1-based 1..17）。
-
-    - 拆合并单元格（合并区取左上角值填充）
-    - 第 3 行起为数据，跳过整行全空
-    - 不做数字转换、不剔除"合计"行（由调用方按仓库名决定），保持最小公约数
-    importer 与 sfjc_process 共用，避免同一份 xlsx 两套解析逻辑。
-    """
-    wb = openpyxl.load_workbook(path, data_only=True)
-    ws = wb['报表1']
-    fill = {}
-    for mr in ws.merged_cells.ranges:
-        v = ws.cell(row=mr.min_row, column=mr.min_col).value
-        for r in range(mr.min_row, mr.max_row + 1):
-            for c in range(mr.min_col, mr.max_col + 1):
-                fill[(r, c)] = v
-    rows = []
-    for r in range(3, ws.max_row + 1):
-        row = [fill.get((r, c), ws.cell(row=r, column=c).value) for c in range(1, 18)]
-        if any(x is not None and str(x).strip() != '' for x in row):
-            rows.append(row)
-    wb.close()
-    return rows

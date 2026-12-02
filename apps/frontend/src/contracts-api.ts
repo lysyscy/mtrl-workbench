@@ -42,7 +42,6 @@ const listSchema = v.object({
 });
 export type ContractBase = v.InferOutput<typeof contractSchema>;
 export type ContractRow = ContractBase & v.InferOutput<typeof rowFields>;
-export type ContractInvoice = v.InferOutput<typeof invoiceSchema>;
 export type ContractDetail = ContractBase & v.InferOutput<typeof detailFields>;
 export type ContractList = Omit<v.InferOutput<typeof listSchema>, 'rows'> & { rows: ContractRow[] };
 function contractRow(value: unknown): ContractBase {

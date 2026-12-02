@@ -65,11 +65,6 @@ class NoticeAmounts:
         return self.approved - self.paid
 
 
-def outstanding(approved, paid) -> Decimal:
-    """未付金额（口径落点，供独立复算）。"""
-    return to_money(approved) - to_money(paid)
-
-
 # ---------------------------------------------------------------- 项目列匹配（§4.3.3）
 
 
@@ -288,7 +283,7 @@ COLUMN_ORDER: tuple[str, ...] = (
 __all__ = [
     "R_MATCHED", "R_AMOUNT_MISMATCH", "R_DOC_NOT_FOUND", "R_NO_DOC", "R_DUPLICATE", "R_OVER_UNPAID",
     "ALL_RESULTS", "BUCKET_MATCHED", "BUCKET_UNMATCHED", "BUCKET_ALL", "FILTER_BUCKETS", "bucket",
-    "NoticeAmounts", "outstanding", "ProjectBrief", "MatchResult", "match_project", "norm_name",
+    "NoticeAmounts", "ProjectBrief", "MatchResult", "match_project", "norm_name",
     "PROJECT_COLUMN_HEADER", "duplicate_keys", "audit_row", "audit_rows",
       "COLUMN_ORDER",
 

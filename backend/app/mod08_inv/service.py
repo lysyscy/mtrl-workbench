@@ -81,27 +81,6 @@ def parse_state(params: dict | None = None) -> dict:
     }
 
 
-def state_to_query(state: dict) -> str:
-    """筛选状态 → 查询串（PRG 回跳 / 导出链接共用，避免各处手拼）。"""
-    from urllib.parse import urlencode
-
-    items: list[tuple[str, str]] = [("period", state.get("period") or "")]
-    items += [("pj", p) for p in (state.get("projects") or ())]
-    items.append(("dir", state.get("direction") or D.DIRECTION_ALL))
-    if state.get("only_adjusted"):
-        items.append(("only_adj", "1"))
-    for key, f in (state.get("col_filters") or {}).items():
-        if f.get("q"):
-            items.append((f"f_{key}", str(f["q"])))
-        if f.get("min") not in (None, ""):
-            items.append((f"f_{key}_min", str(f["min"])))
-        if f.get("max") not in (None, ""):
-            items.append((f"f_{key}_max", str(f["max"])))
-        for v in f.get("v") or ():
-            items.append((f"f_{key}_v", str(v)))
-    return urlencode(items)
-
-
 def build_page_data(s: Session, state: dict | None = None) -> dict:
     """页面所需的一切（行 / 合计 / 值清单 / 抓取弹窗默认月 / 两种导出）。"""
     st = dict(state or parse_state())
@@ -141,7 +120,7 @@ def build_page_data(s: Session, state: dict | None = None) -> dict:
 
 
 __all__ = ["project_references", "DEFAULT_TABLE", "load_rows", "load_original_details", "load_original_inbound", "load_process_rows",
-           "parse_state", "state_to_query", "build_page_data"]
+           "parse_state", "build_page_data"]
 
 
 def project_references(session, project_id, warehouse, *, lock=False):

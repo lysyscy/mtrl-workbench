@@ -501,7 +501,7 @@ _EXPORT_SMOKE: tuple[tuple[str, str, str], ...] = (
     ("app.mod06_proc.service", "load_inv_rows", "app.mod06_proc.repository"),
     ("app.mod06_proc.service", "load_mech", "app.mod06_proc.repository"),
     ("app.mod06_proc.service", "load_history", "app.mod06_proc.repository"),
-    ("app.mod06_proc.service", "load_cutoff", "app.mod06_proc.repository"),
+    ("app.mod06_proc.service", "load_cutoffs", "app.mod06_proc.repository"),
     # ⭐ `TAIL-218` 批 2：`mod01_projects` 新开的 5 个包间出口（11 处调用点改走它们）。
     ("app.mod01_projects.service", "all_projects", "app.mod01_projects.repository"),
     ("app.mod01_projects.service", "warehouse_index", "app.mod01_projects.repository"),

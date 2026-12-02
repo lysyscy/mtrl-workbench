@@ -116,7 +116,6 @@ const equipmentTransfer = schema.object({
   created_at: text,
   created_by: text,
 });
-export type EquipmentTransfer = schema.InferOutput<typeof equipmentTransfer>;
 
 const equipmentScrap = schema.object({
   id,
@@ -134,7 +133,6 @@ const equipmentScrap = schema.object({
   created_at: text,
   created_by: text,
 });
-export type EquipmentScrap = schema.InferOutput<typeof equipmentScrap>;
 
 const rentalLine = schema.object({
   id,

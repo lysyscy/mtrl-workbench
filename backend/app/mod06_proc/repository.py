@@ -272,14 +272,6 @@ def load_batches(s: Session) -> list[ProcHistoryBatch]:
     return list(s.execute(select(ProcHistoryBatch)).scalars())
 
 
-def load_cutoff(s: Session, *, warehouse: str) -> str:
-    """该项目的**截止核算月**（未设定 ⇒ 空串 = 一律正式段）。"""
-    for r in s.execute(select(ProcCutoff)).scalars():
-        if r.warehouse_name == warehouse:
-            return r.cutoff_ym or ""
-    return ""
-
-
 def load_cutoffs(s: Session) -> dict[str, str]:
     """按项目读取既有材料截止月，供过程资料查询与导出分段。"""
     out: dict[str, str] = {}
@@ -291,4 +283,4 @@ def load_cutoffs(s: Session) -> dict[str, str]:
 
 
 __all__ = ["load_inv_rows", "load_mech", "load_mech_screen", "save_mech",
-           "load_history", "load_batches", "load_cutoff", "load_cutoffs", "MATERIAL_KEYS"]
+           "load_history", "load_batches", "load_cutoffs", "MATERIAL_KEYS"]

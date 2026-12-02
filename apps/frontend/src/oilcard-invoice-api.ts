@@ -89,7 +89,6 @@ export async function saveOilInvoiceRemark(row: OilInvoice, remark: string, sign
 }
 
 export type OilAllocationFields = Pick<OilInvoiceAllocation, 'project_id' | 'account_id' | 'amount'>;
-export interface OilInvoiceCorrection { invoice_no: string; invoice_date: string; amount: string; card_no: string | null; allocations: OilAllocationFields[]; note: string; review_original_id: number | null; related_invoice_id?: number }
 function checkParts(saved: OilInvoice, parts: OilAllocationFields[]) {
   return saved.allocations.length === parts.length && parts.every(p => saved.allocations.some(a => a.project_id === p.project_id && a.account_id === p.account_id && cents(a.amount) === cents(p.amount)));
 }

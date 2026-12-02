@@ -296,10 +296,7 @@ def _except_map(tree) -> dict:
 def test_用户可见串里不许拼异常正文():
     """⭐ `TAIL-220`（2026-10-02）：**原始异常正文**不许拼进用户可见文案（守则 §3.1 / §3.7）。
 
-    **为什么补**：架构走查**候选③** + `TAIL-188` 清点这条线撞出来的 —— 上面那条判据（`TAIL-212`）的靶是
-    `type(exc).__name__`（**类名**），而**正文**（`{exc}`）一路没人管。实测（2026-10-02）真该改的有 5 处：
-    `import_kit/readers.py` 四处（`xlrd` / `openpyxl` 的库异常）＋ `report_export/setl_export.py`
-    （XML 解析异常，**而且那条 `problems` 会跟着报错上屏**）。
+    这条覆盖原`异常正文（`{exc}`）。收发结存导出曾通过 `problems` 把 XML 解析异常显示给用户。
     ⚠️ 另有一处是**量法误报**、判据必须放行的：`mod06_proc/router.py` 的 `except ValueError`
     —— `mech_ui.parse_mech_values` 抛的是**我们自己写的人话**（`「辅材」不是数字：'abc'`）。
 

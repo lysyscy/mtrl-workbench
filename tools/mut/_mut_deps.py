@@ -1,9 +1,7 @@
 #!/usr/bin/env python
 """反向灵敏度：运行依赖不许漏登记（守 backend/tests/test_deps_declared.py）。
 
-守什么（2026-10-05 立 · 出处 = `M8 ①` 落地第一天）：`app/import_kit/readers.py` 按魔术字节认老
-`.xls` 并 `import xlrd`，而项目运行依赖**从来没登记过它** ⇒ 换机落地后 venv 里没有
-⇒ 用户的集采台账（三份全是 `.xls`）一导就「解析失败 —— 请重试」，而**开发机 venv 什么都有 ⇒ 本机测不出来**。
+机械费技能通过后端虚拟环境读取旧 .xls 报表，依赖 xlrd。
 
 跑法（仓根）：backend/.venv/Scripts/python.exe -X utf8 tools/mut/_mut_deps.py
 ⚠️ 逐字节复原 + MD5（本仓规矩）。⚠️ 两头都打：① 删 `xlrd` 行 ② 删 `openpyxl` 行
@@ -64,10 +62,10 @@ def main() -> int:
         return 1
 
     try:
-        print("变异①：删掉项目运行依赖里的 `xlrd` ⇒ 两条判据都必须红…")
+        print("变异①：删掉项目运行依赖里的 `xlrd` ⇒ 旧 .xls 依赖判据必须红…")
         PROJECT.write_bytes(drop_line(orig, b'"xlrd"'))
         rc1, out1 = run_test()
-        if rc1 == 0 or T1 not in out1 or T2 not in out1:
+        if rc1 == 0 or T2 not in out1:
             fail.append(f"① 删了 xlrd 但没红（rc={rc1}）—— 判据没牙")
         PROJECT.write_bytes(orig)
         if orig != PROJECT.read_bytes():

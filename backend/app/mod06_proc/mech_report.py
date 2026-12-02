@@ -139,12 +139,3 @@ def read_months(data, selected):
     finally:
         wb.close()
         formulas.close()
-
-
-def available_months(data):
-    """历史操作脚本取年度汇总实际月份；累计列不作为月份。"""
-    wb = load_workbook(BytesIO(data), data_only=True)
-    try:
-        return sorted(set(_month_columns(wb["年度汇总"]).values()))
-    finally:
-        wb.close()

@@ -171,11 +171,6 @@ def check_text(row: dict) -> str:
     return BALANCE_OK if is_zero(diff) else f"差 {diff:,.2f}"
 
 
-def check_level(row: dict) -> str:
-    """校验列的状态档（`ok` / `dg`）—— 供视图上色，判据仍是 `is_balanced`。"""
-    return "ok" if is_balanced(row) else "dg"
-
-
 # ============================================================ 合计 / 计数 / 产出物
 
 def sum_row(rows) -> dict:
@@ -270,7 +265,7 @@ __all__ = [
     "column_meta", "column_keys", "boundary_violations",
     "default_month", "rows_of", "aggregate_by_warehouse", "warehouse_rows",
     "row_total", "warehouse_count",
-    "balance", "is_balanced", "check_text", "check_level",
+    "balance", "is_balanced", "check_text",
     "sum_row", "counts", "file_count", "period_label", "total_workbook_name", "zip_name", "zip_manifest",
     "fetch_dialog_default", "empty_text",
     # 焊材 / 气体提取（§5.3.3）的出口**不在这里** ⇒ 见 `app/mod07_setl/extract.py`

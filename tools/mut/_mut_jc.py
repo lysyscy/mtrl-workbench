@@ -198,7 +198,6 @@ MUTS += [
      "    for level in range(MAX_LEVEL, 0, -1):",
      "test_先长后短"),                                            # 一个文件里的多个用例按 -k 一起跑
     # ---- M5-8 Excel 解析层（2026-09-19 追加）
-    # 合并机械实现已收口；保留调用点靶。隔离执行证据见_mut_excel_reading.py。
     ("幂等键**恒不相等**（重传同一个文件 ⇒ 合同翻倍）",
      "    return (\n        str(row.get(\"contract_date\") or \"\").strip(),",
      "    return (\n        str(id(row)),  # 故意的：每次都不一样",

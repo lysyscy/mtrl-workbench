@@ -51,14 +51,6 @@ def plan_audit_contexts(conn, *, lock=False):
             for r in rows}
 
 
-def _project_key(s: Session, project_id: int) -> tuple[str, str]:
-    """`project_id` → `(仓库名, 展示名)`（§2.7.4：**键 = 仓库名**，展示名只用于显示）。"""
-    p = next((p for p in PS.all_projects(s) if p.id == int(project_id)), None) if project_id else None
-    if p is None:
-        return "", ""
-    return str(p.warehouse_name or ""), str(getattr(p, "display_name", "") or p.warehouse_name or "")
-
-
 def list_contracts(
     s: Session,
     *,

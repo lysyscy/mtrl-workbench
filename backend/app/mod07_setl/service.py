@@ -30,13 +30,6 @@ def parse_state(params: dict | None = None) -> dict:
     return {"period": period or D.default_month(), "explicit": bool(period)}
 
 
-def state_to_query(state: dict) -> str:
-    """筛选状态 → 查询串（PRG 回跳 / 弹窗默认月共用）。"""
-    from urllib.parse import urlencode
-
-    return urlencode([("period", state.get("period") or "")])
-
-
 def build_page_data(s: Session, state: dict | None = None) -> dict:
     """页面所需的一切：按月取数**＋ 按仓汇总** → 表体 / 合计 / 空态文字 / 三项计数 / 产出物清单。"""
     st = dict(state or parse_state())
@@ -205,7 +198,7 @@ def save_balance_cell(s: Session, *, kind: str, warehouse: str, raw) -> dict:
             "value": parsed["value"]}
 
 
-__all__ = ["project_references", "parse_state", "state_to_query", "build_page_data",
+__all__ = ["project_references", "parse_state", "build_page_data",
            "parse_extract_state", "build_extract_data",
            "export_report_ym", "build_extract_export", "save_balance_cell"]
 

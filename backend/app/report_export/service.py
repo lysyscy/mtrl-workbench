@@ -20,7 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import PROJECT_ROOT
@@ -46,16 +46,6 @@ def setl_rows(session: Session, period: str) -> list[SetlDetail]:
         .order_by(SetlDetail.warehouse_name, SetlDetail.resource_code, SetlDetail.id)
     )
     return list(session.execute(stmt).scalars().all())
-
-
-def setl_count(session: Session, period: str) -> int:
-    """该月明细行数（**只回数、不取行**，供壳侧"能不能导出"的预判用）。"""
-    return int(
-        session.execute(
-            select(func.count()).select_from(SetlDetail).where(SetlDetail.ym == period)
-        ).scalar()
-        or 0
-    )
 
 
 def _require_ym(period: str) -> str:
@@ -251,5 +241,5 @@ def export_big_data(data: dict, *, isolated: bool = False) -> Path:
     return Path(big_export.build_xlsx(data, out_dir, name=big_export.file_name(ym)))
 
 
-__all__ = ["EXPORT_ROOT", "period_label", "setl_rows", "setl_count", "export_settlement",
+__all__ = ["EXPORT_ROOT", "period_label", "setl_rows", "export_settlement",
            "export_inventory", "export_extract", "export_ledger", "export_proc", "export_big", "export_big_data"]

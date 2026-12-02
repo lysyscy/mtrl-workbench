@@ -303,12 +303,6 @@
       "apply_eligible": false
     },
     {
-      "path": "backend/app/import_kit",
-      "owner": "后端维护者", "class": "source", "git_policy": "tracked",
-      "manager": "none", "retention": "随在用实现保留", "exit_condition": "退役且无消费者后由负责人移除",
-      "apply_eligible": false
-    },
-    {
       "path": "backend/app/mod01_projects",
       "owner": "后端维护者", "class": "source", "git_policy": "tracked",
       "manager": "none", "retention": "随在用实现保留", "exit_condition": "退役且无消费者后由负责人移除",

@@ -140,9 +140,6 @@ class I8CustomFormEquipmentAdapter:
             "ng_record_ver",
         )} | {"current_project": row.get("phid_pc_EXName")}
 
-    def list_equipment(self):
-        return [self._snapshot(row) for row in self._list_rows("sbzx")]
-
     def _equipment_row(self, code):
         matches = [row for row in self._list_rows("sbzx") if row["u_device_code"] == code]
         if len(matches) > 1:

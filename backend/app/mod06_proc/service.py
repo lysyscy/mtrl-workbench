@@ -41,13 +41,6 @@ def load_history(session, **kw):
     return R.load_history(session, **kw)
 
 
-def load_cutoff(session, **kw):
-    """⭐ 包间出口：某项目的截止核算月（§5.2.5）。"""
-    from app.mod06_proc import repository as R
-
-    return R.load_cutoff(session, **kw)
-
-
 def load_cutoffs(session):
     """包间与页面共用：一次读取全部项目的材料截止月，保留repository可替换性。"""
     from app.mod06_proc import repository as R

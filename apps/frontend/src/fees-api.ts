@@ -6,7 +6,6 @@ export interface FeeData {
   ym: string; project: string; project_display: string; auto: FeeRow; oil: FeeRow | null; manuals: FeeRow[]; total: string; count: number; can_edit: boolean;
   projects: { key: string; display: string; archived: boolean; placeholder: boolean }[];
 }
-export type FeeField = 'item' | 'amount';
 const moneyText = (value: unknown): value is string => typeof value === 'string' && /^-?\d+(?:\.\d{1,2})?$/.test(value);
 function row(value: unknown, manual: boolean): FeeRow {
   if (!record(value) || value.kind !== (manual ? 'manual' : 'auto') ||

@@ -8,8 +8,6 @@
 - ⚠️ **月份过滤必须用日期闭区间**，不得用 `substr`（否则复合索引失效 —— 工程坑 1.2-6）；
   `substr` **只允许用于归月展示**（SELECT / GROUP BY）
 - ⚠️ 抓取与导入**只允许「单月」**（业务上就是"一次一个月"）
-
-⚠️ 本模块**不含**任何"默认年月"以外的业务判断；值一律以 §9.2 为准。
 """
 
 from __future__ import annotations
@@ -71,19 +69,6 @@ def shift_ym(ym: str, months: int) -> str:
     year, month = parse_ym(ym)
     total = year * 12 + (month - 1) + months
     return f"{total // 12:04d}-{total % 12 + 1:02d}"
-
-
-# ------------------------------------------------------------------ 默认年月
-
-
-def default_ym_payment() -> str:
-    """付款域默认年月 = **北京时间当月**（§9.2；仅默认值，用户可改）。"""
-    return ym_of(today_cn())
-
-
-def default_ym_report() -> str:
-    """材料报表类默认年月 = **北京时间上月**（§9.2；月度报表做的是上一个月的账）。"""
-    return shift_ym(ym_of(today_cn()), -1)
 
 
 # ---------------------------------------------------------------- ISO 互转

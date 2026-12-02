@@ -271,13 +271,6 @@ def output_rate(output_cum, contract) -> Decimal | None:
     return (to_money(output_cum) / den).quantize(Decimal("0.0001"))
 
 
-def rate_text(value) -> str:
-    """比率显示（照原型 `PCT`）：1 位小数 + `%`；`None` ⇒ 空串（调用点给「—」）。"""
-    if value is None:
-        return ""
-    return f"{(Decimal(str(value)) * 100):.1f}%"
-
-
 # ============================================================ 项目集合与顺序（§5.7.3）
 
 def candidates(projects, *, include_archived: bool = False) -> list[dict]:
@@ -456,7 +449,7 @@ __all__ = [
     "MAIN_MATERIAL_NOTE", "MAIN_MATERIAL_UNAVAILABLE", "PRINT_CHANNEL", "FORBIDDEN_TEXTS",
     "MSG_BAD_YM", "MSG_BAD_MONEY", "MSG_SAVED", "MSG_CLEARED", "MSG_NO_PROJECT", "MSG_NO_COLUMN",
     "default_month", "parse_month", "parse_manual", "manual_cell", "label_of",
-    "total_of", "use_rate", "output_rate", "rate_text",
+    "total_of", "use_rate", "output_rate",
     "candidates", "normalize_selection", "resolve_order", "move_in_list",
     "assemble_rows", "cell_value", "totals_row", "carry_count", "empty_text",
     "boundary_violations",

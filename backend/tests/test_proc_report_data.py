@@ -106,12 +106,6 @@ def sources(monkeypatch, tmp_path):
     monkeypatch.setattr(M6, "load_cutoffs", loader("material_cutoffs", cutoffs))
     monkeypatch.setattr(M6, "load_batches", loader("batches", []))
     monkeypatch.setattr(M6, "displays_by_key", loader("displays", displays))
-
-    def cutoff(session, *, warehouse):
-        calls["single_cutoff"] += 1
-        return cutoffs.get(warehouse, "")
-
-    monkeypatch.setattr(R, "load_cutoff", cutoff)
     monkeypatch.setattr(EX, "EXPORT_ROOT", tmp_path / "exports")
     return SimpleNamespace(calls=calls, displays=displays, cutoffs=cutoffs)
 
@@ -180,7 +174,6 @@ def test_zip_contents_names_and_sources_loaded_once(sources):
     assert {key: sources.calls[key] for key in
             ("inventory", "mechanical", "history", "material_cutoffs", "displays")} == {
                 "inventory": 1, "mechanical": 1, "history": 1, "material_cutoffs": 1, "displays": 1}
-    assert sources.calls["single_cutoff"] == 0
     # 机械截止只管导入；报表不再读它来遮挡已存金额。
     assert sources.calls["mechanical_cutoffs"] == 0
 

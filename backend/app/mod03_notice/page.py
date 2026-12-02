@@ -75,11 +75,6 @@ PAY_DOMAIN_PAGES: tuple[dict, ...] = (
 )
 
 
-def pay_domain_nav() -> tuple[dict, ...]:
-    """付款域导航条目（`m03` / `m05`）。"""
-    return PAY_DOMAIN_PAGES
-
-
 def nav_violations() -> list[str]:
     """导航与 §4.1.2 范围定义的**偏差清单**（空 = 合规）。
 
@@ -307,7 +302,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 #    这里只留再导出与付款域范围口径。
 __all__ = [
     "SCOPE_INCLUDED", "SCOPE_EXCLUDED", "EXCLUDED_KEYWORDS", "PAY_DOMAIN_IDS", "PAY_DOMAIN_PAGES",
-    "pay_domain_nav", "nav_violations",
+    "nav_violations",
     "THEME_CSS", "BASE_CSS", "STICKY_BOTTOM_CSS", "VSEP_CSS",
     # ⚠️ 下面这批**住在新件 `list_page.py`**（`TAIL-06` 拆件），本文件只是**再导出**：
     "SEG_TIP", "SEG_KPIS", "SEG_FILTER", "SEG_DATA", "SEG_EMPTY", "LIST_PAGE_SEGMENTS",

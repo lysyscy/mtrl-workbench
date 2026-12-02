@@ -88,7 +88,7 @@ DUP_FAMILIES: tuple[DupFamily, ...] = (
         fam="时间·年月",
         owner="`core/timing.py`",
         pattern=r"^def (parse_ym|ym_of|shift_ym|month_range_closed|ym_to_closed_range"
-                r"|default_ym_payment|default_ym_report|norm_pay_date|normalize_ym)\s*\(",
+                r"|norm_pay_date|normalize_ym)\s*\(",
         owner_files=("backend/app/core/timing.py",),
         copies=(
             ("backend/app/mod06_proc/domain.py", "normalize_ym"),

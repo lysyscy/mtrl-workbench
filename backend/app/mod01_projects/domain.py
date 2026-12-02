@@ -82,11 +82,6 @@ def classify_name(
     return TYPE_NORMAL
 
 
-def derive_type_from_warehouse(warehouse_owner_full_name: str, *, shell_full_names: set[str]) -> str:
-    """推导判据：仓库的「所属项目全名」= 某壳全名 ⇒ 该仓库是**具体小微**；否则是**普通项目**。"""
-    return TYPE_SMALL if norm_full_name(warehouse_owner_full_name) in shell_full_names else TYPE_NORMAL
-
-
 # ============================================================ §2.5.1 归属（链路 C）
 
 
@@ -358,19 +353,6 @@ def status_label(status: str) -> str:
     return STATUS_LABELS.get(str(status or ""), str(status or ""))
 
 
-def order_key(index: int):
-    """排序键：**归档后置 > 小微壳置底 > ord > 原序**（§2.7.3 · 2026-09-21 用户裁定「小微壳默认置底」）。
-
-    ⭐ 小微壳（`type='shell'`）本身没有仓库、没有付款单据（§2.2），是**归集用的容器**；
-      项目越多它越碍日常翻找 ⇒ 默认沉底（**归档仍在它之下** —— 归档的显眼度最低）。
-      ⛔ 只影响**默认展示顺序**，`ord`（人工排序值）不动 ⇒ 用户手动上移/下移的口径不受影响。
-    """
-    def _k(p: Project):
-        return (p.status == STATUS_ARCHIVED,
-                getattr(p, "project_type", "") == TYPE_SHELL, p.ord or 0, index)
-    return _k
-
-
 def ordered(projects: list[Project]) -> list[Project]:
     """按「归档后置 > 小微壳置底 > ord > 原序」返回（全站同一顺序，001-02/001-05）。"""
     indexed = list(enumerate(projects))
@@ -497,7 +479,7 @@ def resolve_display(name_full: str, projects: list[Project]) -> str:
 
 __all__ = [
     "PLACEHOLDER_PREFIX", "TYPE_NORMAL", "TYPE_SHELL", "TYPE_SMALL",
-    "strip_trailing_code", "norm_full_name", "classify_name", "derive_type_from_warehouse",
+    "strip_trailing_code", "norm_full_name", "classify_name",
     "OwnershipDecision", "resolve_ownership", "hit_keyword", "first_hit_keyword",
     "validate_keyword_in_doc", "append_keyword_dedup",
     "StatusChange", "apply_status_change", "can_create_small",
