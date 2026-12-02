@@ -1,5 +1,6 @@
 """大表用油截止累计、同笔沿用、旧入口和跨账号历史及真实Excel。"""
 from dataclasses import replace
+from io import BytesIO
 from decimal import Decimal
 from uuid import uuid4
 
@@ -98,9 +99,11 @@ def test_confirmed_formula_carry_zero_clear_and_actual_big_excel(scene, tmp_path
     assert row(client, project, '2026-11')['big']['amount'] == '16130.00'
     from app.report_export import service as exports
     monkeypatch.setattr(exports, 'EXPORT_ROOT', tmp_path)
-    with session_scope() as session:
-        path = exports.export_big(session, '2026-11')
-    workbook = openpyxl.load_workbook(path, data_only=True)
+    selection = client.post('/api/m07/big/selection', json={'month': '2026-11', 'selected': ['__oilcard_a__']})
+    assert selection.json()['selected'] == ['__oilcard_a__']
+    download = client.post('/api/m07/big/export', params={'period': '2026-11'})
+    assert download.status_code == 200, download.text
+    workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=True)
     try:
         assert workbook['Sheet1']['S5'].value == 16130
         assert workbook['Sheet1']['S6'].value == 16130

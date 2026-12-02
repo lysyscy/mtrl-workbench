@@ -15,8 +15,7 @@
 ④ ⭐⭐ **四处公式「以数值覆盖」**：数据行 `L/N/O` ＋ 合计行 14 个 `=SUM(...)` ⇒ 全表**残留公式 = 0**；
    尾块以下不留残留 / 行壳；一行都没有 / 模板标题形态不认识 ⇒ **拒做**。
 
-⚠️ 取数口打桩（`big_service.build_big_data`）—— 行装配那一段在 `big_domain` 里**真跑**
-   （`assemble_rows` / `totals_row` 都是纯函数）⇒ 断言的期望值**手写**、⛔ 不从实现里取。
+使用域内行装配生成报表输入，逐格核对手写期望。
 """
 
 from __future__ import annotations
@@ -75,16 +74,11 @@ def payload(*, rows: int = 2) -> dict:
 
 @pytest.fixture(autouse=True)
 def _seams(tmp_path, monkeypatch):
-    """落盘根指到 `tmp_path` ＋ 打桩唯一取数口 `big_service.build_big_data`。"""
-    from app.mod07_setl import big_service as BS
-
     monkeypatch.setattr(EX, "EXPORT_ROOT", tmp_path / "exports")
-    monkeypatch.setattr(BS, "build_big_data", lambda s, state=None: payload())
-    monkeypatch.setattr(BS, "parse_state", lambda p=None: {"month": YM})
 
 
-def export() -> object:
-    return EX.export_big(None, YM)
+def export():
+    return EX.export_big_data(payload())
 
 
 def read(path) -> list[list]:
@@ -102,7 +96,7 @@ def dec(v) -> Decimal:
 
 
 def same(got: list, want: list) -> str:
-    for i, (g, w) in enumerate(zip(got, want)):
+    for i, (g, w) in enumerate(zip(got, want, strict=True)):
         if w is None:
             if g not in (None, ""):
                 return f"第 {i + 1} 列（{BX.COL_OF_KEY[B.BIG_COLUMNS[i]['key']]}）该**留空**，实得 {g!r}"
@@ -233,15 +227,8 @@ def test_全表残留公式为零且尾块以下不留残留():
 
 
 def test_拒做一行都没有():
-    from app.mod07_setl import big_service as BS
-
-    BS.build_big_data = lambda s, state=None: {"month": YM, "rows": [], "totals": {}}
-    try:
-        with pytest.raises(MustReportError) as e:
-            export()
-        assert "一行都没有" in str(e.value)
-    finally:
-        pass
+    with pytest.raises(MustReportError, match="一行都没有"):
+        EX.export_big_data(payload(rows=0))
 
 
 def test_拒做模板标题形态不认识():

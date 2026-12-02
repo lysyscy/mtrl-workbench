@@ -1,9 +1,4 @@
-"""`ACC-PAY-PDF-001`（只导出 PDF）7 个判据点的验收断言。
-
-ℹ️ **2026-09-15 断言载体迁移**：`run_batch` 渲染改走**模板驱动**（新增 `detail_fetcher` /
-   `signature_store` 两个必需依赖）；本条用例里只有 `001-07` 与渲染内容有关，其余都是编排 / 产物层面
-   —— **判据语义未改**，仅补上新增依赖并改用模板输入。
-"""
+"""`ACC-PAY-PDF-001`（只导出 PDF）7 个判据点的验收断言。"""
 
 from __future__ import annotations
 
@@ -12,16 +7,13 @@ from pathlib import Path
 from app.core.errors import MustReportError
 from app.mod03_notice import pdf_cache as cache
 from app.mod03_notice.print.template import PrintTemplate
-from app.mod03_notice.service import MODE_PDF, run_batch
 from tests.test_notice_print_batches import PATH, body, pump, setup_batch as setup_batch, wait_batch
 from tests.m03_helpers import (
-    DispatchSpy,
-    FakeDesignFetcher,
     FakeDetailFetcher,
-    FakeSignatureStore,
     RenderSpy,
     field_cell,
     make_notice,
+    prepare_pdfs,
     template,
     text_cell,
 )
@@ -32,19 +24,9 @@ def _simple_design() -> PrintTemplate:
     return template([text_cell(0, 0, "I8-NATIVE"), field_cell(1, 0, "项目名称")], cols=1, rows=2)
 
 
-def _run(notices, mode, *, render=None, dispatch=None, batch_dir=None, fail_on=None, detail=None):
-    return run_batch(
-        notices,
-        mode=mode,
-        design_fetcher=FakeDesignFetcher(
-            {"material": _simple_design(), "mechanical": _simple_design()}, fail_on=fail_on
-        ),
-        detail_fetcher=detail or FakeDetailFetcher(),
-        signature_store=FakeSignatureStore(),
-        render_pdf=render or RenderSpy(),
-        dispatch_pdf=dispatch,
-        batch_dir=batch_dir,
-    )
+def _run(notices, **kwargs):
+    designs = {"material": _simple_design(), "mechanical": _simple_design()}
+    return prepare_pdfs(notices, designs, **kwargs)
 
 
 # ------------------------------------------------------------------ 001-01
@@ -79,18 +61,16 @@ def test_与批量打印共用同一次勾选(setup_batch):
 # ------------------------------------------------------------------ 001-02
 
 
-def test_只渲染落盘不触发投递(tmp_path):
-    dispatch = DispatchSpy()
-    notices = [make_notice(1, "PN-1", "material"), make_notice(2, "PN-2", "material")]
-    result = _run(
-        notices,
-        MODE_PDF,
-        render=RenderSpy(),
-        dispatch=dispatch,  # 即便传入投递器，PDF 模式也绝不调用
-        batch_dir=tmp_path,
-    )
-    assert dispatch.calls == []
-    assert len(result.success) == 2
+def test_仅导出PDF不触发投递(setup_batch):
+    env = setup_batch
+    relay = pump(env.broker)
+    try:
+        start = env.api.post(f"{PATH}/prepare", json=body(ids=(1, 2), mode="pdf"))
+        assert start.status_code == 202, start.text
+        result = wait_batch(env.api, start.json()["batch_id"])["result"]
+        assert result["success"] == 2 and env.sent == []
+    finally:
+        relay.done()
 
 
 # ------------------------------------------------------------------ 001-03
@@ -107,9 +87,8 @@ def test_产物不在本机留文件_直接交浏览器下载():
       由 `GET /api/m03/pdf/{token}` **流给浏览器**（单张 = PDF / 多张 = 打包 zip）。
     """
     cache.clear()
-    result = _run([make_notice(1, "PN-1", "material")], MODE_PDF, render=RenderSpy())
+    result = _run([make_notice(1, "PN-1", "material")], render=RenderSpy())
 
-    # ① **本机没有多出任何东西** —— 没传 `batch_dir` ⇒ `batch_dir` 空（就是"没落盘"的机器判据）
     assert result.batch_dir == "", "导出口径已变：**不再落盘**（见本用例 claim）"
 
     # ② 收的是**字节**（不是路径）—— 从根上就没有"文件留在本机"这回事
@@ -148,14 +127,14 @@ def test_产物提供访问入口(setup_batch):
 # ------------------------------------------------------------------ 001-05
 
 
-def test_取不到版式或渲染失败须显式报错(tmp_path):
+def test_取不到版式或渲染失败须显式报错():
     # 渲染失败 ⇒ 该单记"未出 + 原因"，不产空白件、不静默跳过
     render = RenderSpy(fail=MustReportError("PDF 渲染失败：测试注入"))
     notices = [make_notice(1, "PN-1", "material"), make_notice(2, "PN-2", "material")]
-    result = _run(notices, MODE_PDF, render=render, batch_dir=tmp_path)
+    result = _run(notices, render=render)
     assert len(result.failed) == 2
     assert all("渲染失败" in o.reason for o in result.failed)
-    assert list(tmp_path.iterdir()) == []  # 未产出任何空白件
+    assert result.files == []
 
 
 # ------------------------------------------------------------------ 001-06
@@ -164,7 +143,7 @@ def test_取不到版式或渲染失败须显式报错(tmp_path):
 def test_批内未产出须列明未出单号():
     fail = {"mechanical": MustReportError("取不到单据类型「mechanical」对应的版式")}
     notices = [make_notice(1, "PN-1", "material"), make_notice(2, "PN-2", "mechanical")]
-    result = _run(notices, MODE_PDF, render=RenderSpy(), fail_on=fail)
+    result = _run(notices, render=RenderSpy(), fail_on=fail)
     assert result.unprinted_bill_nos == ["PN-2"]
 
 
@@ -174,13 +153,11 @@ def test_批内未产出须列明未出单号():
 def test_零值金额格留空():
     tpl = template([field_cell(0, 0, "本次结算金额"), field_cell(0, 1, "计划总额")], cols=2, rows=1)
     render = RenderSpy()
-    result = run_batch(
+    result = prepare_pdfs(
         [make_notice(1, "PN-1", "material")],
-        mode=MODE_PDF,
-        design_fetcher=FakeDesignFetcher({"material": tpl}),
-        detail_fetcher=FakeDetailFetcher(info={"ApplyAmt": 88.0, "ApproveAmt": 0}),
-        signature_store=FakeSignatureStore(),
-        render_pdf=render,
+        {"material": tpl},
+        detail=FakeDetailFetcher(info={"ApplyAmt": 88.0, "ApproveAmt": 0}),
+        render=render,
     )
     assert result.success[0].ok
     assert "0.00" not in render.htmls[0]      # 经 PDF 出口的产出同样零值留空

@@ -208,13 +208,14 @@ def test_historical_allocations_originals_and_linkage_export_totals(scene, tmp_p
         assert (october['big']['amount'], october['big']['recharge_amount'], october['big']['extra_amount']) == ('13000.00', '10740.00', '430.00')
         assert (november['fee_amount'], november['big']['amount']) == ('4900.00', '17900.00')
         ledger_path = exports.export_ledger(session, ['__oilcard_a__'], ym='2026-10')
-        big_path = exports.export_big(session, '2026-10')
+    big_download = client.post('/api/m07/big/export', params={'period': '2026-10'})
+    assert big_download.status_code == 200, big_download.text
 
     fees = load_workbook(ledger_path, data_only=True)['特殊费用月报表']
     fee_row = next(row for row in fees.iter_rows() if row[0].value == '工程用油（油卡联动）')
     october_col = next(cell.column for cell in fees[2] if cell.value == '2026-10')
     assert fee_row[october_col - 1].value == 12000
-    big = load_workbook(big_path, data_only=True).active
+    big = load_workbook(BytesIO(big_download.content), data_only=True).active
     assert next(row for row in big.values if '甲' in row)[18] == 13000
     response = client.get('/api/m13/export')
     assert response.status_code == 200, response.text

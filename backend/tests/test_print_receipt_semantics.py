@@ -1,7 +1,5 @@
 """Preserve the difference between acceptance, rejection and missing IPP evidence."""
 
-from types import SimpleNamespace
-
 import httpx
 import pytest
 
@@ -66,12 +64,12 @@ def test_a4_validation_requires_success_without_substitution(monkeypatch):
         ipp.validate_a4(URI)
 
 
-def test_receipt_serialization_keeps_all_attempt_reasons(monkeypatch):
+def test_receipt_serialization_keeps_all_attempt_reasons():
     attempts = (
         DispatchAttempt("failed", "first rejection", channel="first"),
         DispatchAttempt("unknown", "second response interrupted", channel="second"),
     )
-    result = _run(monkeypatch, lambda pdf: DispatchOutcome(attempts))
+    result = _receipt(lambda pdf: DispatchOutcome(attempts))
     response = batch_response(result)
     assert response.unknown == 1 and response.failed == response.success == 0
     assert response.unprinted_bill_nos == []
@@ -82,25 +80,14 @@ def test_receipt_serialization_keeps_all_attempt_reasons(monkeypatch):
     ]
 
 
-def _run(monkeypatch, dispatch):
-    """跑一次 `run_batch`（渲染/版式全打桩 ⇒ **不连库、不连 i8、不连打印机**）。"""
-    monkeypatch.setattr(S, "render_notice_html", lambda *a, **k: "<html/>")
-    notice = SimpleNamespace(id=7, ph_id="ph-7", bill_no="FKTZS-1", bill_type="t")
-    return S.run_batch(
-        [notice],
-        mode=S.MODE_PRINT,
-        # ⚠️ 两个取数件要的是**带 `.fetch` 的对象**（生产上分别是 `DesignFetcher` / `NoticeDetailFetcher`）
-        design_fetcher=SimpleNamespace(fetch=lambda bt: SimpleNamespace(tpl=None)),
-        detail_fetcher=SimpleNamespace(fetch=lambda *a, **k: None),
-        signature_store=None,
-        render_pdf=lambda html: b"%PDF-1.4 x",      # ⚠️ `render_pdf` 是**入参**（不是模块属性）⇒ 直接给桩
-        dispatch_pdf=dispatch,
-    )
+def _receipt(dispatch):
+    prepared = S.PreparedPdf(7, "FKTZS-1", "FKTZS-1.pdf", PDF)
+    return S.BatchResult(S.MODE_PRINT, outcomes=[S.dispatch_prepared(prepared, dispatch)])
 
 
-def test_投递说明进回执且不算失败(monkeypatch):
+def test_投递说明进回执且不算失败():
     """⭐ 投递实现返回一句 ⇒ `ok=True, unverified=True, reason=那句`（**新第三态**）。"""
-    r = _run(monkeypatch, lambda pdf: "已投递（未核实）")
+    r = _receipt(lambda pdf: "已投递（未核实）")
     o = r.outcomes[0]
     assert o.ok is True, "『说不清』⛔ 不是失败"
     assert o.unverified is True and o.reason == "已投递（未核实）"
@@ -109,15 +96,15 @@ def test_投递说明进回执且不算失败(monkeypatch):
     assert response.items[0].unverified is True, "API不能丢掉未核实标记，避免误导重复投递"
 
 
-def test_已核实与真失败两态不受影响(monkeypatch):
+def test_已核实与真失败两态不受影响():
     """空串 = 已核实（`unverified=False`）；抛异常 = 失败（`ok=False`，⛔ 且不是 unverified）。"""
-    o = _run(monkeypatch, lambda pdf: "").outcomes[0]
+    o = _receipt(lambda pdf: "").outcomes[0]
     assert o.ok is True and o.unverified is False and o.reason == ""
 
     def _boom(pdf):
         raise MustReportError("出纸失败：打印机返回 IPP 状态码 0x0400")
 
-    o2 = _run(monkeypatch, _boom).outcomes[0]
+    o2 = _receipt(_boom).outcomes[0]
     assert o2.ok is False and o2.unverified is False, "失败就是失败，⛔ 别混进『未核实』"
     assert "出纸失败" in o2.reason
 

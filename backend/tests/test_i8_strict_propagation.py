@@ -188,7 +188,7 @@ def test_浏览器方式缺连接时入口当场停而不是回登录(monkeypatc
 
 @pytest.mark.parametrize("exc", [*STRICT_CASES, RuntimeError("i8 500")], ids=lambda exc: type(exc).__name__)
 def test_通知书抓取失败停止并记录真实原因(job_api, monkeypatch, exc):
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     from app.core.db import session_scope
     from app.mod02_i8.models import RunRecord
@@ -203,6 +203,8 @@ def test_通知书抓取失败停止并记录真实原因(job_api, monkeypatch, 
         raise exc
 
     monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_month", fetch_month)
+    with session_scope() as session:
+        previous_id = session.scalar(select(func.max(RunRecord.id))) or 0
     job = start(api)
     queued.pop()()
     result = api.get(f"{JOB_PATH}/{job['id']}").json()
@@ -214,7 +216,7 @@ def test_通知书抓取失败停止并记录真实原因(job_api, monkeypatch, 
     else:
         assert "失败" in result["error_message"]
     with session_scope() as session:
-        records = list(session.scalars(select(RunRecord)))
+        records = list(session.scalars(select(RunRecord).where(RunRecord.id > previous_id)))
         assert len(records) == 1 and records[0].status == "failed"
         if isinstance(exc, StrictSessionStopped):
             assert records[0].error_message == exc.message

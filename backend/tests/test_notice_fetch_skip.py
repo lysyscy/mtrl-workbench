@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core import db
 from app.mod01_projects.models import Project
@@ -32,10 +32,17 @@ def case(monkeypatch, rollback_db):
     state.open_client = Client
     monkeypatch.setattr(ex, 'NoticeFetcher', Fetcher)
     with db.session_scope() as s:
-        s.add_all([Project(id=1, name_full='正常项目', warehouse_name='正常仓库'),
-                   Project(id=2, project_type='shell', name_full='测试小微壳'),
-                   Project(id=3, project_type='small', name_full='测试小微壳',
-                           warehouse_name='甲仓库', parent_shell_id=2, match_keywords=['甲'])])
+        last_notice = s.scalar(select(func.max(PaymentNotice.id))) or 0
+        last_run = s.scalar(select(func.max(RunRecord.id))) or 0
+        state.notices = select(PaymentNotice).where(PaymentNotice.id > last_notice).order_by(PaymentNotice.id)
+        state.runs = select(RunRecord).where(RunRecord.id > last_run)
+        normal = Project(name_full='正常项目', warehouse_name='正常仓库')
+        shell = Project(project_type='shell', name_full='测试小微壳')
+        s.add_all([normal, shell])
+        s.flush()
+        state.project_id, state.shell_id = normal.id, shell.id
+        s.add(Project(project_type='small', name_full='测试小微壳', warehouse_name='甲仓库',
+                      parent_shell_id=shell.id, match_keywords=['甲']))
     app = FastAPI()
     app.include_router(router.router)
     from app.mod02_i8.router import router as i8_router
@@ -66,10 +73,10 @@ def test_valid_rows_commit_and_ignored_rows_report_reasons(case):
     assert (item['bill_no'], item['project_name'], item['doc_name']) == ('BAD', '测试小微壳', '未知项目材料款')
     assert '未命中' in item['reason']
     with db.session_scope() as s:
-        notices = list(s.scalars(select(PaymentNotice).order_by(PaymentNotice.id)))
+        notices = list(s.scalars(case.notices))
         assert [(n.ph_id, n.excluded) for n in notices] == [('GOOD', False), ('EXCLUDED', True)]
-        assert notices[0].ownership_id == 1 and notices[1].ownership_id is None
-        run = s.scalar(select(RunRecord))
+        assert notices[0].ownership_id == case.project_id and notices[1].ownership_id is None
+        run = s.scalars(case.runs).one()
         assert (run.status, run.success_count, run.fail_count, run.total_count) == ('partial', 2, 1, 3)
         assert run.detail['unresolved'][0]['bill_no'] == 'BAD'
         assert repository.latest_unresolved(s)[0]['bill_no'] == 'BAD'
@@ -105,7 +112,7 @@ def test_other_ownership_failures_only_skip_the_affected_row(case, monkeypatch, 
     else:
         with db.session_scope() as s:
             s.add(Project(project_type='small', name_full='测试小微壳', warehouse_name='另一甲仓',
-                          parent_shell_id=2, match_keywords=['甲']))
+                          parent_shell_id=case.shell_id, match_keywords=['甲']))
         bad['fields'] = {'BillName': '甲项目材料款'}
     case.rows = [row('GOOD'), bad]
     result = fetch(case)
@@ -126,9 +133,9 @@ def test_next_fetch_rechecks_corrected_or_replaced_source_without_duplicates(cas
     assert fetch(case)['ignored'] == []
     assert fetch(case)['upserted'] == 0
     with db.session_scope() as s:
-        notices = list(s.scalars(select(PaymentNotice).order_by(PaymentNotice.id)))
+        notices = list(s.scalars(case.notices))
         assert [n.ph_id for n in notices] == ['GOOD', 'NEW' if replacement else 'BAD']
-        assert (notices[1].ownership_id, notices[1].amount_approved, notices[1].payee) == (1, 250, '更正收款单位')
+        assert (notices[1].ownership_id, notices[1].amount_approved, notices[1].payee) == (case.project_id, 250, '更正收款单位')
         assert repository.latest_unresolved(s) == []
 
 
@@ -140,8 +147,8 @@ def test_all_ignored_then_source_deleted_or_empty_month(case, bad_rows):
     case.rows = []
     assert fetch(case)['ignored'] == []
     with db.session_scope() as s:
-        assert list(s.scalars(select(PaymentNotice))) == []
-        latest = s.scalar(select(RunRecord).order_by(RunRecord.id.desc()).limit(1))
+        assert list(s.scalars(case.notices)) == []
+        latest = s.scalar(case.runs.order_by(RunRecord.id.desc()).limit(1))
         assert latest.status == "success" and latest.detail["notice_fetch"] is True
         assert repository.latest_unresolved(s) == []
 
@@ -159,8 +166,8 @@ def test_write_error_rolls_back_valid_rows_instead_of_ignoring(case, monkeypatch
     with pytest.raises(RuntimeError, match='isolated write failure'):
         fetch(case)
     with db.session_scope() as s:
-        assert list(s.scalars(select(PaymentNotice))) == []
-        assert list(s.scalars(select(RunRecord))) == []
+        assert list(s.scalars(case.notices)) == []
+        assert list(s.scalars(case.runs)) == []
 
 
 def test_fetch_error_is_not_turned_into_ignored_rows(case):
@@ -169,7 +176,7 @@ def test_fetch_error_is_not_turned_into_ignored_rows(case):
         fetch(case)
     assert case.client_closed
     with db.session_scope() as s:
-        run = s.scalar(select(RunRecord))
+        run = s.scalars(case.runs).one()
         assert run.status == 'failed' and run.detail['notice_fetch'] is True
         assert repository.latest_unresolved(s) == []
 

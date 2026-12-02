@@ -6,12 +6,9 @@
 - **取不到版式 / 渲染失败 ⇒ 该单据显式报错、不静默产出空白件**（001-03 / PDF-001-05）。
 - **出纸失败 ⇒ 显式报出原因**（001-08）。
 - **批内任一单据未产出 ⇒ 结束时列明未出单号**（001-07 / PDF-001-06）。
-- 「仅导出 PDF」与「批量打印」**共用同一次勾选**，只渲染落盘、**不投递**（PDF-001-01/02）。
+- 「仅导出 PDF」与「批量打印」**共用同一次勾选**，渲染后提供下载、**不投递**（PDF-001-01/02）。
 
-⚠️ 分层（可离线单测）：
-- `run_batch()` 是**纯函数** —— 版式取数器 / 渲染器 / 投递器**全部依赖注入**，
-  故 22 条判据里的绝大多数可**不连库、不启浏览器、不碰打印机**地断言。
-- 落库（运行记录）与真实依赖的组装在 `router.py`（薄层）。
+批次准备与打印投递分两步执行，单据渲染和回执由下列共享函数处理。
 ⭐ 本件**兼作 `MOD-03` 的包间出口**（`TAIL-195` 批 2a）：**跨包调用只许经本件**（见文末那段）。
 """
 
@@ -21,7 +18,6 @@ from app.mod03_notice import repository as _repo
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable, Protocol
 
 from app.core.errors import MustReportError
@@ -30,7 +26,7 @@ from app.mod02_i8.browser_session import StrictSessionStopped
 from app.mod02_i8.client import I8OnlineConflictError
 from app.mod02_i8.login import I8AuthFailedError
 from app.mod03_notice.models import PaymentNotice
-from app.mod03_notice.print.dispatch import DispatchOutcome, DispatchPlan
+from app.mod03_notice.print.dispatch import DispatchOutcome
 from app.mod03_notice.print.fields import build_detail_rows, build_values
 from app.mod03_notice.print.signatures import bind_signatures, check_signature_coverage
 from app.mod03_notice.print.template import render_html
@@ -39,7 +35,6 @@ logger = get_logger()
 
 MODE_PRINT = "print"
 MODE_PDF = "pdf"
-_MODES = (MODE_PRINT, MODE_PDF)
 
 _UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 
@@ -101,7 +96,6 @@ class BatchResult:
     mode: str
     outcomes: list[ItemOutcome] = field(default_factory=list)
     batch_dir: str = ""
-    """⚠️ 只有**显式传了 `batch_dir`**（工具/自检）才有值 —— 生产路径**不再落盘**（见 `files`）。"""
     files: list[tuple[str, bytes]] = field(default_factory=list)
     """⭐⭐ **本批产物的字节**（`(文件名, 字节)`，按单据顺序）—— **不落盘**：
 
@@ -226,56 +220,6 @@ def complete_preparation(
     return result
 
 
-def run_batch(
-    notices: list[PaymentNotice],
-    *,
-    mode: str,
-    design_fetcher: DesignLike,
-    detail_fetcher: DetailLike,
-    signature_store: SignatureStoreLike,
-    render_pdf: Callable[[str], bytes],
-    dispatch_pdf: Callable[[bytes], object] | None = None,
-    batch_dir: Path | None = None,
-    lock_channel: Callable[[], DispatchPlan] | None = None,
-) -> BatchResult:
-    """Synchronous adapter for the existing endpoint and offline tools."""
-    if mode not in _MODES:
-        raise ValueError(f"未知模式：{mode}（应为 {' / '.join(_MODES)}）")
-    if mode == MODE_PRINT and dispatch_pdf is None and lock_channel is None:
-        raise MustReportError("打印模式缺少投递实现（内部错误）")
-
-    outcomes: dict[int, ItemOutcome] = {}
-    prepared: list[PreparedPdf] = []
-
-    def on_item(outcome: ItemOutcome, pdf: PreparedPdf | None) -> None:
-        outcomes[outcome.notice_id] = outcome
-        if pdf is not None:
-            prepared.append(pdf)
-
-    prepare_batch(
-        notices, mode=mode, design_fetcher=design_fetcher, detail_fetcher=detail_fetcher,
-        signature_store=signature_store, render_pdf=render_pdf, on_start=lambda *_: None,
-        on_item=on_item,
-    )
-    if mode == MODE_PRINT and prepared and len(prepared) == len(notices):
-        sender = lock_channel().send if lock_channel else dispatch_pdf
-        assert sender is not None
-        return BatchResult(mode=mode, outcomes=[dispatch_prepared(pdf, sender) for pdf in prepared])
-
-    result = complete_preparation(
-        mode, tuple(notice.id for notice in notices), outcomes, prepared,
-        bill_nos={notice.id: (notice.bill_no or "").strip() or str(notice.id) for notice in notices},
-    )
-    if mode == MODE_PDF and batch_dir is not None:
-        base = Path(batch_dir)
-        base.mkdir(parents=True, exist_ok=True)
-        result.batch_dir = str(base.resolve())
-        for outcome, pdf in zip(result.success, prepared, strict=True):
-            outcome.pdf_path = str(_write_pdf(base, pdf.filename, pdf.content))
-        result.files.clear()
-    return result
-
-
 # --------------------------------------------------------------------- internals
 
 
@@ -287,7 +231,7 @@ def render_notice_html(
 ) -> str:
     """单张单据 → 打印 HTML（**模板驱动渲染**）—— ⚠️ **全工程唯一的渲染入口**。
 
-    生产（`run_batch`）与工具（`tools/render_preview.py`）**都调这里**，
+    批次准备与打印预览工具**都调这里**，
     使"预览看到的"与"实际打印的"是同一条路径（不各写一份组装，避免副本漂移）。
     `notice` 只需具备 `.ph_id` 与 `.fields`（鸭子类型，便于工具传轻量对象）。
 
@@ -335,8 +279,6 @@ def _safe_name(bill_no: str) -> str:
 
 def _unique_name(bill_no: str, used: set[str]) -> str:
     """单号 → 批内**不重名**的文件名（如同一单号被重复勾选 ⇒ `X.pdf` / `X_2.pdf`）。
-
-    ⚠️ 从 `_write_pdf` 里拆出来：现在**不落盘**那条路也要用它（zip 里同样不能重名）。
     """
     stem = _safe_name(bill_no)
     name = f"{stem}.pdf"
@@ -346,13 +288,6 @@ def _unique_name(bill_no: str, used: set[str]) -> str:
         seq += 1
     used.add(name)
     return name
-
-
-def _write_pdf(base: Path, name: str, pdf: bytes) -> Path:
-    """落盘（⚠️ **只有显式给了目录才走这里** —— 工具/自检；生产路径不落盘）。"""
-    path = base / name
-    path.write_bytes(pdf)
-    return path.resolve()
 
 
 def _reason(exc: BaseException) -> str:
@@ -384,7 +319,6 @@ __all__ = ["project_references",
     "DesignLike", "DetailLike", "SignatureStoreLike",
     "ItemOutcome", "BatchResult",
     "render_notice_html",      # ★ 全工程唯一的渲染入口（生产与预览工具共用）
-    "run_batch",
     "list_stat_traces",        # ⭐ 包间出口（`TAIL-195` 批 2a）
     "restore_stat_paid_auto",
     "get_notice", "get_notices_by_ids", "all_notice_rows", "debt_notice_rows", "stat_paid_of_many",

@@ -212,20 +212,6 @@ def export_proc(session: Session, projects, tab, ym: str = "") -> Path:
         made, out_dir, D.export_manifest(keys, tab=tab_no, ym=report_ym)["zip_name"]))
 
 
-def export_big(session: Session, month: str = "") -> Path:
-    """导出**活动大表成品**（`TAIL-04` 路径① **片 4b**）—— **一份**（全项目在一张表里：⛔ 不是每项目一份、⛔ 无 zip）。
-
-    - ⭐ **行装配 = `mod07_setl.big_service.build_big_data`**（**与页面同一份** ⇒ 两处同序同值，§5.7.3）——
-      本层只做「取数 → 转交 → 报路径」。
-    - 月份：给了就用、**不给 = 本表默认年月**（材料报表类 = 北京时间上月，§9.2）。
-    - ⚠️ **一行都没有 ⇒ 拒做**（⛔ 不产出一张只剩表头与合计的空表 —— 那会被读成「本月真的没有在建项目」）。
-    """
-    from app.mod07_setl import big_service as BS
-    state = BS.parse_state({"period": month} if str(month or "").strip() else {})
-    data = BS.build_big_data(session, state)
-    return export_big_data(data)
-
-
 def export_big_data(data: dict, *, isolated: bool = False) -> Path:
     """已装配的报表生成文件；调用者可在事务关闭后渲染。"""
     from app.report_export import big_export
@@ -242,4 +228,4 @@ def export_big_data(data: dict, *, isolated: bool = False) -> Path:
 
 
 __all__ = ["EXPORT_ROOT", "period_label", "setl_rows", "export_settlement",
-           "export_inventory", "export_extract", "export_ledger", "export_proc", "export_big", "export_big_data"]
+           "export_inventory", "export_extract", "export_ledger", "export_proc", "export_big_data"]

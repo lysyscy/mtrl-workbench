@@ -12,8 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 TARGETS = ('tests/test_tail300_sources.py',)
 TEST = TARGETS[0]
 CASES = (
-    ('app/mod08_inv/service.py', '原单混入调整', '    return R.list_details(session, **kw)',
-     '    from types import SimpleNamespace\n    return [SimpleNamespace(ym=r["ym"], warehouse_name=r["warehouse"], direction=r["direction"], cbs_name=r["cbs_name"], amount=r.get("adj_amount", r["amount"])) for r in R.load_rows(session, **kw)]',
+    ('app/mod09_fee/repository.py', '费用原单混入调整',
+     '"cbs": r.cbs_name, "amount": r.amount}',
+     '"cbs": r.cbs_name, "amount": next(row.get("adj_amount", row["amount"]) for row in '
+     'inventory.load_rows(s, ym=r.ym) if row["id"] == r.id)}',
      'test_fee_original_excludes_adjustment'),
     ('app/mod05_flow/repository.py', '最近日期混入撤销',
      'PaymentFlow.notice_id.in_(notice_ids), PaymentFlow.status == FLOW_EFFECTIVE',
@@ -59,7 +61,8 @@ def main():
         assert rc == 0, out
         print('基线4条真实判据绿')
         for path, name, old, new, test in CASES:
-            p = base/path; raw = p.read_bytes()
+            p = base/path
+            raw = p.read_bytes()
             text = raw.decode().replace('\r\n', '\n')
             assert text.count(old) == 1, (name, text.count(old))
             try:

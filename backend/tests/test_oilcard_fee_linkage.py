@@ -7,7 +7,7 @@ import pytest
 
 from app.core.db import session_scope
 from app.core.errors import DataConflictError, MustReportError
-from app.mod09_fee import service as fees
+from app.mod09_fee import oil_linkage, service as fees
 from app.mod09_fee.models import FeeItem, FeeManualItem, FeeOilBinding
 from app.mod09_fee.oil_linkage import OIL_NAME
 from app.mod13_oilcard import linkage
@@ -42,7 +42,7 @@ def test_rejected_conversion_keeps_callers_transaction_and_leaves_no_partial_bin
         item_id, _ = legacy_item(session, project, amount='100')
         session.add(FeeManualItem(fee_item_id=item_id, project_id=project, item_name='工程用油', ym='2026-11', amount=Decimal('200')))
         session.flush()
-        reviewed = fees.review_oil_linkage(session, project_id=project)
+        reviewed = oil_linkage.review(session, project_id=project)
         converted = [{'ym': '2026-10', 'amount': '10', 'remark': ''},
             {'ym': '2026-11', 'amount': 'invalid', 'remark': ''}]
         with pytest.raises(MustReportError):
@@ -50,7 +50,7 @@ def test_rejected_conversion_keeps_callers_transaction_and_leaves_no_partial_bin
                 reviewed_items=reviewed, converted_customs=converted, source_note='核对失败反例')
         assert not fees.oil_linkage_status(session, project_id=project)['enabled']
         assert session.query(OilFeeCustom).filter_by(project_id=project).count() == 0
-        assert fees.review_oil_linkage(session, project_id=project) == reviewed
+        assert oil_linkage.review(session, project_id=project) == reviewed
         converted[1]['amount'] = '20'
         assert linkage.enable_fee(session, project_id=project, fee_item_id=item_id,
             reviewed_items=reviewed, converted_customs=converted, source_note='有效核对')['enabled']
@@ -160,7 +160,7 @@ def test_pending_legacy_not_guessed_and_binding_preserves_original_blocks_fee_it
         project_key='__oilcard_a__', item_id=item_id, action='amount', ym='2026-10', value='12000'), actor='__legacy_other_actor__')
     assert recorded == 'recorded'
     with session_scope() as session:
-        reviewed = fees.review_oil_linkage(session, project_id=project)
+        reviewed = oil_linkage.review(session, project_id=project)
         assert fees.build_year_data(session, year='2026', project='__oilcard_a__')['months'][9] == Decimal('12200')
         export = fees.build_export_data(session, end_ym='2026-10', project='__oilcard_a__')
         assert sum(item['months'][-1] or 0 for item in export['rows']) == Decimal('12200')
@@ -209,7 +209,7 @@ def test_binding_invalidates_other_accounts_old_parent_and_redo_credentials(scen
         assert recorded == 'recorded'
         replay('undo', actor=actor)
     with session_scope() as session:
-        reviewed = fees.review_oil_linkage(session, project_id=project)
+        reviewed = oil_linkage.review(session, project_id=project)
         linkage.enable_fee(session, project_id=project, fee_item_id=item_id, reviewed_items=reviewed,
             converted_customs=[{'ym': '2026-10', 'amount': '80', 'remark': '已核自定义额'}], source_note='另一账号明确接续')
     with pytest.raises(MustReportError, match='后续操作'):

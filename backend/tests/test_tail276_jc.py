@@ -9,6 +9,7 @@ from sqlalchemy import event
 
 from app.core.db import session_scope
 from app.mod01_projects import repository as projects
+from app.mod01_projects.domain import build_candidates
 from app.mod01_projects import router as project_api
 from app.mod01_projects.schemas import CreateProjectRequest, ProjectExportIn
 from app.mod03_notice.models import PaymentNotice
@@ -29,7 +30,7 @@ def test_history_summary_and_dynamic_stat_payment(monkeypatch):
         p = projects.get_project(s, created.id)
         assert p.warehouse_name.startswith('未建仓-')
         assert any(x.key == p.warehouse_name and x.display == p.disp
-                   for x in project_api.candidates(include_archived=True))
+                   for x in build_candidates(projects.all_projects(s)))
         exported = project_api.export_projects(ProjectExportIn(ids=[p.id]))
         project_book = load_workbook(BytesIO(base64.b64decode(exported['content_b64'])), data_only=True)
         assert exported['rows'] == 1 and p.name_full in str(list(project_book.active.values))

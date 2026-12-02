@@ -427,18 +427,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-assignment",
-        "startColumn": 24,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 22,
-        "endColumn": 48,
-        "lineCount": 1
-      },
-      {
         "rule": "invalid-argument-type",
         "startColumn": 16,
         "endColumn": 19,
@@ -447,27 +435,9 @@
     ],
     "app/mod05_flow/router.py": [
       {
-        "rule": "invalid-explicit-return",
-        "startColumn": 11,
-        "endColumn": 98,
-        "lineCount": 1
-      },
-      {
         "rule": "not-subscriptable",
         "startColumn": 82,
         "endColumn": 98,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 11,
-        "endColumn": 99,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 11,
-        "endColumn": 95,
         "lineCount": 1
       }
     ],
@@ -675,14 +645,6 @@
         "lineCount": 1
       }
     ],
-    "app/mod09_fee/repository.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 17,
-        "endColumn": 23,
-        "lineCount": 1
-      }
-    ],
     "app/mod09_fee/service.py": [
       {
         "rule": "invalid-explicit-return",
@@ -694,24 +656,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 47,
         "endColumn": 54,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 71,
-        "endColumn": 76,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 17,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 59,
-        "endColumn": 69,
         "lineCount": 1
       },
       {

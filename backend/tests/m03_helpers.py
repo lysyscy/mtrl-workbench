@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from app.core.errors import MustReportError
 from app.mod03_notice.models import PaymentNotice
+from app.mod03_notice.service import MODE_PDF, complete_preparation, prepare_batch
 from app.mod03_notice.print.design import PaymentNoticeDesign
 from app.mod03_notice.print.template import PrintTemplate
 
@@ -197,3 +198,19 @@ class DispatchSpy:
         self.calls.append(pdf)
         if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
             raise self.exc
+
+
+def prepare_pdfs(notices, designs, *, fail_on=None, detail=None, store=None, render=None):
+    outcomes = {}
+    prepared = []
+
+    def collect(outcome, pdf):
+        outcomes[outcome.notice_id] = outcome
+        if pdf is not None:
+            prepared.append(pdf)
+
+    prepare_batch(notices, mode=MODE_PDF, design_fetcher=FakeDesignFetcher(designs, fail_on=fail_on),
+                  detail_fetcher=detail or FakeDetailFetcher(), signature_store=store or FakeSignatureStore(),
+                  render_pdf=render or RenderSpy(), on_start=lambda *_: None, on_item=collect)
+    bills = {notice.id: notice.bill_no for notice in notices}
+    return complete_preparation(MODE_PDF, tuple(bills), outcomes, prepared, bill_nos=bills)

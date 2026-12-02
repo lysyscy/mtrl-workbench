@@ -22,12 +22,18 @@ def test_fee_original_excludes_adjustment(rollback_db):
         row = InvDetail(ym='2026-08', warehouse_name='__300原单__',
                         direction='出库', cbs_name='CBS-安文费', amount=100)
         other = InvDetail(ym='2026-09', warehouse_name='__300原单__', amount=200)
-        s.add_all([row, other]); s.flush()
+        next_year = InvDetail(ym='2027-01', warehouse_name='__300原单__', amount=300)
+        s.add_all([row, other, next_year])
+        s.flush()
         s.add(InvAdjustment(row_id=row.id, before_amount=100, amount=900,
-                            remark='300隔离调整')); s.flush()
-        original = [r for r in fees.inv_rows(s, ym='2026-08') if r['warehouse']=='__300原单__']
-        assert original == [{'ym':'2026-08', 'warehouse':'__300原单__',
-                             'direction':'出库', 'cbs':'CBS-安文费', 'amount':Decimal('100')}]
+                            remark='300隔离调整'))
+        s.flush()
+        _, original = fees.year_facts(s, year='2026', project_id=None, warehouse='__300原单__')
+        assert [r['ym'] for r in original] == ['2026-08', '2026-09']
+        month = inventory.load_original_details(s, ym='2026-08', warehouse='__300原单__')
+        assert [(r.id, r.amount) for r in month] == [(row.id, Decimal('100'))]
+        assert original[0] == {'ym':'2026-08', 'warehouse':'__300原单__',
+                             'direction':'出库', 'cbs':'CBS-安文费', 'amount':Decimal('100')}
         adjusted = next(r for r in inventory.load_rows(s, ym='2026-08') if r['id']==row.id)
         assert adjusted['adj_amount'] == Decimal('900')
 
@@ -41,7 +47,8 @@ def test_jc_batch_facts_and_query_count(rollback_db):
             n = PaymentNotice(ph_id=f'__300_{i}__', bill_no=f'__300_{i}__',
                               category='jc', ownership_id=project.id,
                               amount_approved=1000, stat_paid=Decimal(i*100))
-            s.add(n); s.flush()
+            s.add(n)
+            s.flush()
             assert contracts.act_link_notice(s, notice_id=n.id, contract_id=c.id)['ok']
             s.add_all([PaymentFlow(flow_no=f'__300_e{i}__', notice_id=n.id, amount=10,
                                    status='effective', pay_date='2026-08-01'),
@@ -57,8 +64,12 @@ def test_jc_batch_facts_and_query_count(rollback_db):
         engine=s.get_bind()
         event.listen(engine, 'before_cursor_execute', count)
         try:
-            one=jc.payments_of_many(s, [made[0][0].id]); small=len(calls); calls.clear()
-            many=jc.payments_of_many(s, [c.id for c,n in made]); large=len(calls); calls.clear()
+            one=jc.payments_of_many(s, [made[0][0].id])
+            small=len(calls)
+            calls.clear()
+            many=jc.payments_of_many(s, [c.id for c,n in made])
+            large=len(calls)
+            calls.clear()
             assert jc.payments_of_many(s, []) == {} and not calls
         finally:
             event.remove(engine, 'before_cursor_execute', count)
@@ -75,7 +86,8 @@ def test_notice_full_input_and_lock_parameters(monkeypatch):
     class Session:
         def __init__(self): self.calls=[]
         def get(self, model, ident, **kw):
-            self.calls.append((model,ident,kw)); return SimpleNamespace(id=ident)
+            self.calls.append((model,ident,kw))
+            return SimpleNamespace(id=ident)
         def execute(self, stmt):
             assert stmt._limit_clause is None
             assert str(stmt).endswith('ORDER BY payment_notice.id ASC')
@@ -97,7 +109,8 @@ def test_jc_stat_reads_database_fact_not_cached_notice(rollback_db):
         c=jc.insert_contract(s, project_id=p.id, material_name='300统计事实')
         n=PaymentNotice(ph_id='__300_cache__', category='jc', ownership_id=p.id,
                         amount_approved=1000, stat_paid=10)
-        s.add(n); s.flush()
+        s.add(n)
+        s.flush()
         assert contracts.act_link_notice(s, notice_id=n.id, contract_id=c.id)['ok']
         # 保留本会话旧对象，模拟事实已变而identity map仍旧；原标量join必须读到新事实。
         s.execute(update(PaymentNotice).where(PaymentNotice.id==n.id).values(stat_paid=75)

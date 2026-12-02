@@ -1,7 +1,7 @@
 """`ACC-PAY-PRINT-001`（付款通知书批量打印）10 个判据点的验收断言。
 
 判据全文见 `PRD/验收/验收基线.json`（只读快照）。
-⚠️ 全部离线：不连库 / 不启浏览器 / 不碰打印机（依赖注入桩）。
+用 TestClient 调用批次接口，单据取数、渲染和打印投递使用替身。
 
 ℹ️ **2026-09-15 断言载体迁移**（模板驱动链路）：`001-04/05/06/10` 原来打在旧的
    「HTML 占位符替换 + `<span class="sign-slot">`」实现上 —— 那套假设已被**真机证伪**
@@ -12,11 +12,13 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
-from tests.test_notice_print_batches import setup_batch as setup_batch
+from tests.test_notice_print_batches import PATH, body, pump, setup_batch as setup_batch, wait_batch
 
 from app.core.config import get_settings
 from app.core.errors import MustReportError, NotConfiguredError
@@ -25,7 +27,7 @@ from app.mod03_notice.print import ipp
 from app.mod03_notice.print.design import DesignFetcher
 from app.mod03_notice.print.signatures import check_signature_coverage
 from app.mod03_notice.print.template import PrintTemplate
-from app.mod03_notice.service import MODE_PDF, MODE_PRINT, run_batch
+from app.mod03_notice import print_batch_store
 from tests.m03_helpers import (
     DispatchSpy,
     FakeDesignFetcher,
@@ -34,6 +36,7 @@ from tests.m03_helpers import (
     RenderSpy,
     field_cell,
     make_notice,
+    prepare_pdfs,
     sign_cell,
     template,
     text_cell,
@@ -66,46 +69,19 @@ def _design_payload() -> dict:
     }
 
 
-def _run(
-    notices,
-    mode,
-    designs,
-    *,
-    detail=None,
-    store=None,
-    render=None,
-    dispatch=None,
-    batch_dir=None,
-    fail_on=None,
-):
-    """跑一批（默认注入了空详情 / 空签名桩，省去每个用例重复拼装）。"""
-    return run_batch(
-        notices,
-        mode=mode,
-        design_fetcher=FakeDesignFetcher(designs, fail_on=fail_on),
-        detail_fetcher=detail or FakeDetailFetcher(),
-        signature_store=store or FakeSignatureStore(),
-        render_pdf=render or RenderSpy(),
-        dispatch_pdf=dispatch,
-        batch_dir=batch_dir,
-    )
-
-
 # ------------------------------------------------------------------ 001-01
 
 
-def test_产出版式取自i8不自存不自绘(tmp_path):
+def test_产出版式取自i8不自存不自绘():
     """判据：产出版式取自 i8 原生版式；系统内不自存、不自绘版式。"""
     render = RenderSpy()
     data = FakeDetailFetcher(info={"PhidPc_EXName": "某工程项目"})
 
-    _run(
+    prepare_pdfs(
         [make_notice(1, "PN-001", "material")],
-        MODE_PDF,
         {"material": _simple_design("I8-DESIGN-MARKER")},
         detail=data,
         render=render,
-        batch_dir=tmp_path,
     )
 
     # 产出内容 = i8 版式（含其静态文本/几何）＋ 注入数据（不是本地自绘的模板）
@@ -169,7 +145,7 @@ def test_单据按类型走对应版式(monkeypatch):
 # ------------------------------------------------------------------ 001-03
 
 
-def test_取不到版式须显式报错不产空白件(tmp_path):
+def test_取不到版式须显式报错不产空白件():
     """判据：取不到对应版式时须显式报错，不得静默产出空白件。"""
     # ① 取版式层：空模板 ⇒ MustReportError
     class _EmptyClient:
@@ -193,19 +169,17 @@ def test_取不到版式须显式报错不产空白件(tmp_path):
         make_notice(1, "PN-A", "material"),
         make_notice(2, "PN-B", "mechanical"),
     ]
-    result = _run(
+    result = prepare_pdfs(
         notices,
-        MODE_PDF,
         {"material": _simple_design()},
         fail_on=fail,
         render=render,
-        batch_dir=tmp_path,
     )
     failed = result.failed
     assert [o.bill_no for o in failed] == ["PN-B"]
     assert "版式" in failed[0].reason
     # 未产出者没有落文件（未静默产空白件）
-    assert not (tmp_path / "PN-B.pdf").exists()
+    assert [name for name, _ in result.files] == ["PN-A.pdf"]
 
 
 # ------------------------------------------------------------------ 001-04 / 001-05 / 001-06
@@ -223,30 +197,27 @@ def _sign_design() -> PrintTemplate:
 SIG_URI = "data:image/png;base64,PM"
 
 
-def test_签名按审批节点名绑定槽位(tmp_path):
+def test_签名按审批节点名绑定槽位():
     """判据：签名按审批节点名绑定到版式槽位。"""
     render = RenderSpy()
-    result = _run(
+    result = prepare_pdfs(
         [make_notice(1, "PN-1")],
-        MODE_PDF,
         {"material": _sign_design()},
         detail=FakeDetailFetcher(flow=[{"task_des": "项目经理", "signature": "/sig/pm.png"}]),
         store=FakeSignatureStore({"/sig/pm.png": SIG_URI}),
         render=render,
-        batch_dir=tmp_path,
     )
     assert result.success, [o.reason for o in result.failed]
     # 签名落在"项目经理"这个槽位里（按节点名绑定）——渲染成该格的图片
     assert f'<img class="sig" src="{SIG_URI}">' in render.htmls[0]
 
 
-def test_流程未走到节点则槽位留空且不报错(tmp_path):
+def test_流程未走到节点则槽位留空且不报错():
     """判据：版式有槽位、流程未走到该节点，则槽位留空 —— 正确行为，不得报错、不得补占位图。"""
     render = RenderSpy()
     # "财务审核"槽位存在，但流程**未走到**（不在流程数据里）⇒ 留空、不报错
-    result = _run(
+    result = prepare_pdfs(
         [make_notice(1, "PN-1")],
-        MODE_PDF,
         {"material": _sign_design()},
         detail=FakeDetailFetcher(
             flow=[
@@ -256,7 +227,6 @@ def test_流程未走到节点则槽位留空且不报错(tmp_path):
         ),
         store=FakeSignatureStore({"/sig/pm.png": SIG_URI}),
         render=render,
-        batch_dir=tmp_path,
     )
     assert result.success, [o.reason for o in result.failed]   # 未走到 ⇒ 不得报错
     # 两个槽位**都确实在版式里**（"财务审核"不是被静默丢掉）
@@ -268,7 +238,7 @@ def test_流程未走到节点则槽位留空且不报错(tmp_path):
     assert SIG_URI in html
 
 
-def test_流程有数据却零命中须显式报警(tmp_path):
+def test_流程有数据却零命中须显式报警():
     """判据：槽位存在且流程有数据、却一个签名都未命中，必须显式报警（禁止静默产出无签名件）。"""
     tpl = _sign_design()
     flow = [{"task_des": "项目经理", "signature": "/sig/pm.png"}]
@@ -280,63 +250,57 @@ def test_流程有数据却零命中须显式报警(tmp_path):
 
     # ② 编排层：该单记"未出 + 原因"，且**一个文件都不落**（禁止静默产出无签名件）
     render = RenderSpy()
-    result = _run(
+    result = prepare_pdfs(
         [make_notice(1, "PN-1")],
-        MODE_PDF,
         {"material": tpl},
         detail=FakeDetailFetcher(flow=flow),
         store=FakeSignatureStore({}),          # 取图一律失败 ⇒ 命中 0
         render=render,
-        batch_dir=tmp_path,
     )
     assert [o.bill_no for o in result.failed] == ["PN-1"]
     assert "签名" in result.failed[0].reason
     assert render.htmls == []                  # 还没进渲染就被拦下
-    assert not (tmp_path / "PN-1.pdf").exists()
+    assert result.files == []
 
 
 # ------------------------------------------------------------------ 001-07
 
 
-def test_批内未产出须列明未出单号():
-    """判据：批量中任一单据未产出，结束时须显式列明未出单号；禁止静默漏单。"""
-    fail = {"material": MustReportError("取不到单据类型「material」对应的版式")}
-    notices = [
-        make_notice(1, "PN-OK1", "mechanical"),
-        make_notice(2, "PN-BAD", "material"),
-        make_notice(3, "PN-OK2", "mechanical"),
-    ]
-    dispatch = DispatchSpy()
-    result = _run(
-        notices,
-        MODE_PRINT,
-        {"mechanical": _simple_design()},
-        fail_on=fail,
-        render=RenderSpy(),
-        dispatch=dispatch,
-    )
-    assert result.unprinted_bill_nos == ["PN-OK1", "PN-BAD", "PN-OK2"]
-    assert "取不到单据类型" in result.failed[1].reason
-    assert not result.success and not dispatch.calls
+def test_批内未产出须列明未出单号(setup_batch, monkeypatch):
+    env = setup_batch
+    env.notices[1].bill_type = "mechanical"
+    fail = {"mechanical": MustReportError("取不到单据类型「mechanical」对应的版式")}
+    resources = dict(design_fetcher=FakeDesignFetcher({"material": _simple_design()}, fail_on=fail),
+                     detail_fetcher=FakeDetailFetcher(), signature_store=FakeSignatureStore(), render_pdf=RenderSpy())
+    monkeypatch.setattr(print_batch_store, "batch_resources", lambda owner: nullcontext(resources))
+    start = env.api.post(f"{PATH}/prepare", json=body())
+    assert start.status_code == 202, start.text
+    result = wait_batch(env.api, start.json()["batch_id"])["result"]
+    assert result["unprinted_bill_nos"] == [notice.bill_no for notice in env.notices]
+    assert "取不到单据类型" in result["items"][1]["reason"]
+    assert result["success"] == 0 and env.sent == []
 
 
 # ------------------------------------------------------------------ 001-08
 
 
-def test_出纸失败须显式报出原因(monkeypatch):
-    """判据：出纸环节失败须显式报出原因；禁止把整批静默丢弃。"""
-    # ① 编排层：第 2 张出纸失败 ⇒ 记为未出、带原因
+def test_出纸失败须显式报出原因(setup_batch, monkeypatch):
+    """判据：出纸环节失败须显式报出原因。"""
+    env = setup_batch
     dispatch = DispatchSpy(fail_on_call=2)
-    notices = [make_notice(1, "PN-1", "material"), make_notice(2, "PN-2", "material")]
-    result = _run(
-        notices,
-        MODE_PRINT,
-        {"material": _simple_design()},
-        render=RenderSpy(),
-        dispatch=dispatch,
-    )
-    assert [o.bill_no for o in result.failed] == ["PN-2"]
-    assert "出纸" in result.failed[0].reason
+    monkeypatch.setattr(print_batch_store, "lock_a4_channel", lambda: SimpleNamespace(send=dispatch))
+    relay = pump(env.broker)
+    try:
+        start = env.api.post(f"{PATH}/prepare", json=body(ids=(1, 2)))
+        assert start.status_code == 202, start.text
+        batch_id = start.json()["batch_id"]
+        assert wait_batch(env.api, batch_id)["status"] == "ready"
+        assert env.api.post(f"{PATH}/{batch_id}/dispatch").status_code == 202
+        result = wait_batch(env.api, batch_id)["result"]
+        assert result["unprinted_bill_nos"] == [env.notices[1].bill_no]
+        assert "出纸" in result["items"][1]["reason"]
+    finally:
+        relay.done()
 
     # ② 投递层：发送前连不上打印机，回执记录明确失败及地址。
     def _boom(*a, **kw):
@@ -351,8 +315,6 @@ def test_出纸失败须显式报出原因(monkeypatch):
 
 
 def test_系统内勾选_单选多选端到端(setup_batch):
-    from tests.test_notice_print_batches import PATH, body, pump, wait_batch
-
     env = setup_batch
     relay = pump(env.broker)
     try:
@@ -376,17 +338,15 @@ def test_系统内勾选_单选多选端到端(setup_batch):
 # ------------------------------------------------------------------ 001-10
 
 
-def test_零值金额格留空(tmp_path):
+def test_零值金额格留空():
     """判据：零值金额格留空（不出现 0.00 占位）。"""
     tpl = template([field_cell(0, 0, "本次结算金额"), field_cell(0, 1, "计划总额")], cols=2, rows=1)
     render = RenderSpy()
-    result = _run(
+    result = prepare_pdfs(
         [make_notice(1, "PN-1")],
-        MODE_PDF,
         {"material": tpl},
         detail=FakeDetailFetcher(info={"ApplyAmt": 1234.5, "ApproveAmt": 0}),
         render=render,
-        batch_dir=tmp_path,
     )
     assert result.success, [o.reason for o in result.failed]
     html = render.htmls[0]
@@ -410,7 +370,7 @@ def _unrecognised_sign_design() -> PrintTemplate:
     return template([sign_cell(0, 0, "项目经理"), bad], cols=2, rows=2)
 
 
-def test_认不出签名格取人条件须显式报警(tmp_path):
+def test_认不出签名格取人条件须显式报警():
     """判据：版式里有签名格带了「取人条件」、却解析不出该贴谁的签名时，必须显式报警并停单；不得静默留白。"""
     tpl = _unrecognised_sign_design()
     flow = [{"task_des": "项目经理", "signature": "/sig/pm.png"}]
@@ -423,31 +383,27 @@ def test_认不出签名格取人条件须显式报警(tmp_path):
 
     # ② 编排层：该单记"未出 + 原因"，且**一个文件都不落**
     render = RenderSpy()
-    result = _run(
+    result = prepare_pdfs(
         [make_notice(1, "PN-1")],
-        MODE_PDF,
         {"material": tpl},
         detail=FakeDetailFetcher(flow=flow),
         store=FakeSignatureStore({"/sig/pm.png": SIG_URI}),
         render=render,
-        batch_dir=tmp_path,
     )
     assert [o.bill_no for o in result.failed] == ["PN-1"]
     assert "签名" in result.failed[0].reason
     assert render.htmls == []
-    assert not (tmp_path / "PN-1.pdf").exists()
+    assert result.files == []
 
     # ③ 反向灵敏度：把那一格换成**正确写法** ⇒ 同一批必须能出（证明拦的是"认不出"，不是"有签名格"）
     ok = template([sign_cell(0, 0, "项目经理"), sign_cell(1, 0, "核算部部长")], cols=2, rows=2)
     render2 = RenderSpy()
-    result2 = _run(
+    result2 = prepare_pdfs(
         [make_notice(2, "PN-2")],
-        MODE_PDF,
         {"material": ok},
         detail=FakeDetailFetcher(flow=flow),
         store=FakeSignatureStore({"/sig/pm.png": SIG_URI}),
         render=render2,
-        batch_dir=tmp_path,
     )
     assert result2.success, [o.reason for o in result2.failed]
     assert len(render2.htmls) == 1
