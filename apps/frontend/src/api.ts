@@ -40,8 +40,11 @@ async function requestResponse(path: string, init: RequestInit = {}): Promise<Re
   }
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
   let response: Response;
-  try { response = await fetch(path, { ...init, signal, credentials: 'same-origin', headers: { Accept: 'application/json', ...init.headers } }); }
-  catch (error) {
+  try {
+    const headers = new Headers(init.headers);
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+    response = await fetch(path, { ...init, signal, credentials: 'same-origin', headers });
+  } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiError('连接失败，请检查网络后重试。');
   }

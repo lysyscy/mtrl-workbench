@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
+import { parseAst } from 'vite';
 
 const src = new URL('../../src/', import.meta.url);
 const read = file => readFileSync(new URL(file, src), 'utf8');
@@ -35,24 +36,29 @@ function assertPageShell(source, label) {
 
   const mode = root.match(/\bdata-page-layout=\{(\w+)\}/)[1];
   assert.ok(root.includes(`page-shell--\${${mode}}`), `${label} must use the same mode in class and attribute`);
-  assert.match(source, new RegExp(`\\bconst ${mode} = [^;]+\\? '(?:flow|fill|split)' : '(?:flow|fill|split)';`), label);
+  const layoutMode = "['\"](?:flow|fill|split)['\"]";
+  assert.match(source, new RegExp(`\\bconst\\s+${mode}\\s*=\\s*[^;]+\\?\\s*${layoutMode}\\s*:\\s*${layoutMode}\\s*;`), label);
 }
 
 test('registered pages and the catch-all explicitly declare their page layout', () => {
   const main = read('main.tsx');
-  const registry = main.match(/^const pages:.*= \[\r?\n([\s\S]*?)^\];/m)?.[1];
-  assert.ok(registry, 'Could not locate the page registry');
-  const entries = [...registry.matchAll(/^\s*\{ path: '([^']+)'.*component: (.*) \},$/gm)];
-  assert.equal(entries.length, [...registry.matchAll(/\bpath:/g)].length);
+  const program = parseAst(main, { lang: 'tsx' });
+  const registry = program.body.flatMap(node => node.declarations ?? []).find(node => node.id.name === 'pages');
+  assert.equal(registry?.init.type, 'ArrayExpression', 'Could not locate the page registry');
+  const entries = registry.init.elements;
   assert.ok(entries.length > 0);
 
   const entryWrappers = {
     HomeEntry: ['home', 'HomePage'],
     NoticeEntry: ['notices', 'NoticesPage'],
   };
-  for (const [, route, component] of entries) {
-    const lazy = component.match(/import\('\.\/([^']+)'\).*default: module\.(\w+)/);
-    const target = lazy ? lazy.slice(1) : entryWrappers[component];
+  for (const entry of entries) {
+    const route = entry.properties.find(prop => prop.key?.name === 'path')?.value.value;
+    const component = entry.properties.find(prop => prop.key?.name === 'component')?.value;
+    assert.ok(route && component, 'Each registered page needs a path and component');
+    const expression = main.slice(component.start, component.end);
+    const lazy = expression.match(/import\(\s*['"]\.\/([^'"]+)['"]\s*,?\s*\)[\s\S]*?\bdefault:\s*module\.(\w+)/);
+    const target = lazy ? lazy.slice(1) : entryWrappers[component.name];
     assert.ok(target, `Could not resolve the registered component for ${route}`);
     const [module, name] = target;
     const source = read(`${module}.tsx`);
@@ -62,7 +68,7 @@ test('registered pages and the catch-all explicitly declare their page layout', 
     assertPageShell(definition, `${route} (${name})`);
   }
 
-  const fallback = main.match(/<Route path="\*"[\s\S]*?\/\s*>/)?.[0];
+  const fallback = main.match(/<Route\s+path="\*"[\s\S]*?\/\s*>/)?.[0];
   assert.ok(fallback?.includes('className="page-view"'), 'The catch-all must use page-view spacing');
   assertPageShell(fallback, 'catch-all route');
 });

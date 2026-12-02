@@ -79,6 +79,15 @@ afterEach(() => {
   delete globalThis.sessionStorage;
 });
 
+test('query parameters preserve scalar values and reject structured values', () => {
+  const choice = { mode: SESSION_MODE_HTTP, connected: false };
+  const params = sessionParams(choice, { count: 0, enabled: false }, { empty: '', missing: null, absent: undefined });
+  assert.deepEqual(Object.fromEntries(params), { session_mode: 'http', count: '0', enabled: 'false', empty: '' });
+  for (const value of [{}, ['x']]) {
+    assert.throws(() => sessionParams(choice, {}, { field: value }), ApiError);
+  }
+});
+
 const jsonResponse = (payload, status = 200) => ({
   status,
   ok: status >= 200 && status < 300,

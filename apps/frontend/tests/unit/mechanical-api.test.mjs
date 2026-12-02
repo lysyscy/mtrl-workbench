@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
+import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 
 const submittedDetail = {
   warehouse: '甲', ym: '2026-10', category: 'zero', revision: 4, version: 1, error: '保存已中断',
@@ -11,6 +11,21 @@ const persistedDetail = {
   rows: [{ metadata: { line: 7, file: '原报' }, memo: '原输入', qty: '2', rate: null, amount: '1.2345', id: 'row-1', plateRequired: true, net: '1.10' }],
   issues: [], totals: { gross: '1.23', net: '1.10' },
 };
+
+test('detail problem filtering keeps malformed equipment names and plates visible', () => {
+  const row = { id: 'row-1', amount: '1', tax: '普票', device: '挖机', plate: '甲123' };
+  function problems(fields, category = 'zero', ym = '2026-06') {
+    const [input] = readDetail({ ...persistedDetail, rows: [{ ...row, ...fields }] }).rows;
+    return detailProblems(input, category, ym, ['炮锤']);
+  }
+  assert.deepEqual(problems({ device: {}, plate: {} }), ['设备名称', '车牌']);
+  assert.deepEqual(problems({ device: ['炮锤'], plate: null }), ['设备名称', '车牌']);
+  assert.deepEqual(problems({ plate: ['甲123'] }), ['车牌']);
+  assert.deepEqual(problems({ device: '挖机炮锤', plate: null }), []);
+  assert.deepEqual(problems({ plate: null }, 'monthly', '2026-05'), []);
+  assert.deepEqual(problems({ plate: ' 无牌 ' }), ['车牌']);
+  assert.deepEqual(problems({ plate: 123 }), []);
+});
 
 test('detail readback retires committed input despite decimal normalization and computed fields', () => {
   assert.equal(reconcileDetailDraft(submittedDetail, submittedDetail, persistedDetail), undefined);

@@ -301,7 +301,9 @@ export function sessionPayload(choice: SessionChoice, http: Record<string, unkno
 export function sessionParams(choice: SessionChoice, http: Record<string, unknown> = {}, base: Record<string, unknown> = {}): URLSearchParams {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(sessionPayload(choice, http, base))) {
-    if (value !== undefined && value !== null) params.set(key, String(value));
+    if (value == null) continue;
+    if (typeof value === 'object' || typeof value === 'function') throw new ApiError('查询参数格式不正确。');
+    params.set(key, String(value));
   }
   return params;
 }

@@ -27,10 +27,10 @@ test('R05: single-line mode stays on the approved pages and their shared grids',
     if (allowed.has(file) || /^mechanical(?:-[\w-]+)?\.tsx$/.test(file)) continue;
     let source = read(file);
     if (file.endsWith('.css')) source = source.replace(/\/\*[\s\S]*?\*\//g, '');
-    if (file === 'styles.css') source = source.replace(/^@import '\.\/grid-single-line\.css';\s*$/m, '');
+    if (file === 'styles.css') source = source.replace(/^\s*@import\s+['"]\.\/grid-single-line\.css['"]\s*;\s*$/m, '');
 
     if (file === 'equipment-distribution.tsx') {
-      assert.match(source, /<BusinessGrid\s+key=\{category\}\s+table=\{'equipment-' \+ category\}[^<]*\s+singleLine\s+className="equipment-grid-slot"/);
+      assert.match(source, /<BusinessGrid\s+key=\{category\}\s+table=\{\s*['"]equipment-['"]\s*\+\s*category\s*\}[^<]*\s+singleLine\s+className="equipment-grid-slot"/);
       assert.deepEqual([...source.matchAll(usage)].map(match => match[0]), ['singleLine'], file);
       continue;
     }
@@ -68,10 +68,10 @@ test('R08: discard confirmation puts the initial focus on continuing to edit', (
   const close = read('dialog-close.tsx');
   const discard = close.split('export function DiscardConfirmation(')[1]?.split('export function DialogContents(')[0];
   assert.ok(discard);
-  assert.match(discard, />放弃未保存的修改？<\/DialogHeading>/);
-  assert.match(discard, /<p>本次输入和选择尚未保存。<\/p>/);
+  assert.match(discard, />\s*放弃未保存的修改？\s*<\/DialogHeading>/);
+  assert.match(discard, /<p>\s*本次输入和选择尚未保存。\s*<\/p>/);
   const buttons = [...discard.matchAll(/<Button\b([^>]+)>([^<]+)<\/Button>/g)];
-  assert.deepEqual(buttons.map(button => button[2]), ['继续编辑', '放弃并关闭']);
+  assert.deepEqual(buttons.map(button => button[2].trim()), ['继续编辑', '放弃并关闭']);
   assert.match(buttons[0][1], /\bautoFocus\b/);
   assert.match(buttons[0][1], /onClick=\{closing\.resume\}/);
   assert.doesNotMatch(buttons[1][1], /\bautoFocus\b/);
@@ -89,7 +89,8 @@ test('R13: contracts do not show 最近抓取结果', () => {
 test('R14: process history stops at November 2025 and mechanical confirmation shows both amounts', () => {
   const process = read('process.tsx');
   assert.match(process, /<Input\b[^>]*\btype="month"[^>]*\bmax="2025-11"/);
-  assert.match(process, /<p>原金额 \{[^}]+\} → 新金额 \{[^}]+\}<\/p>/);
+  const text = process.replace(/\{\s*['"] ['"]\s*\}/g, ' ');
+  assert.match(text, /<p>\s*原金额\s*\{\s*source\.draft\.expected\b[^}]+\}\s*→\s*新金额\s*\{\s*source\.draft\.value\b[^}]+\}\s*<\/p>/);
 });
 
 test('R15: inventory renders every column and buffers at least 20 rows', () => {

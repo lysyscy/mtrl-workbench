@@ -40,14 +40,15 @@ test('style contract: deferred and mounted contract payment methods share contro
   for (const [suffix, required] of [
     ['', ['height:var(--control-sm)', 'min-height:var(--control-sm)', 'padding-inline:calc(4px * var(--fscale))',
       'line-height:1.5', 'align-items:center', 'box-sizing:border-box']],
-    [' .enum-tag', ['margin:0', 'padding:0 .25em', 'line-height:1.4']],
+    [' .enum-tag', ['margin:0', 'padding:0 0.25em', 'line-height:1.4']],
   ]) {
     const shared = sheet.find(([, names]) => {
-      const selectors = names.split(',').map(name => name.trim());
+      const selectors = names.split(',').map(name => name.trim().replace(/\s+/g, ' '));
       return controls.every(control => selectors.includes(control + suffix));
     });
     assert.ok(shared, `Missing shared payment method rule for ${suffix.trim() || 'control'}`);
-    const declarations = shared[2].trim().split(/\s*;\s*/).map(value => value.replace(/\s*:\s*/, ':'));
+    const declarations = shared[2].trim().split(/\s*;\s*/).map(value =>
+      value.replace(/\s*:\s*/, ':').replace(/\s+/g, ' ').replace(/(?<=[: ])\.(?=\d)/g, '0.'));
     for (const declaration of required) assert.ok(declarations.includes(declaration), declaration);
   }
 });

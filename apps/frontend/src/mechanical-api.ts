@@ -244,12 +244,19 @@ export function detailNet(row: DetailRow): string | null {
   const rate = decimal(match![1])!; const base = 100n * 10n ** BigInt(rate.places);
   return textMoney(round(amount.value * 100n * base, (base + rate.value) * 10n ** BigInt(amount.places)));
 }
+function detailText(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+}
+
 export function detailProblems(row: DetailRow, category: Category, month: string, keywords: string[]): string[] {
   const problems: string[] = [];
-  if (!String(row.device ?? '').trim()) problems.push('设备名称');
+  const device = detailText(row.device);
+  const plate = detailText(row.plate);
+  if (!device) problems.push('设备名称');
   if (!decimal(row.amount)) problems.push('合价');
   if (detailNet(row) === null) problems.push('票种／税率');
-  if (!(category === 'monthly' && month < '2026-06') && !keywords.some(word => String(row.device ?? '').includes(word)) && (!String(row.plate ?? '').trim() || /^(无|无牌|场内|炮捶|加班.*|有加班)$/.test(String(row.plate).trim()))) problems.push('车牌');
+  const plateRequired = !(category === 'monthly' && month < '2026-06') && !keywords.some(word => device.includes(word));
+  if (plateRequired && (!plate || /^(无|无牌|场内|炮捶|加班.*|有加班)$/.test(plate))) problems.push('车牌');
   return problems;
 }
 
