@@ -531,12 +531,7 @@ def sync_common_projects(
 
 @router.get("/fetch/records", response_model=list[RunRecordOut])
 def fetch_records(limit: int = Query(20, ge=1, le=200)) -> list[RunRecordOut]:
-    """最近执行记录（`m02` 的回显卡与任务日志卡）。
-
-    ⚠️ **本端点是"窗口"（≤200 条），⛔ 不是"全表"** ⇒ ⛔ **看板的三个待办别用它算**
-       —— `run_record` 是流水表（实测 ≈10 条/天 ⇒ 一个月 ≈300 条），窗口里**会漏掉**
-       「本月有没有成功抓取」这类**跨全表**的问题。看板走 `/api/home/run-counts`（SQL 全表）。
-    """
+    """最近执行记录，最多 200 条。"""
     with session_scope() as s:
         rows = list(
             s.execute(select(RunRecord).order_by(RunRecord.id.desc()).limit(limit)).scalars().all()

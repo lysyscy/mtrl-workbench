@@ -13,7 +13,7 @@ from app.mod09_fee.oil_linkage import OIL_NAME
 from app.mod13_oilcard.ledger import stage_opening
 from app.mod13_oilcard import linkage
 from app.mod13_oilcard.models import OilFeeCustom
-from tests.test_oilcard_archives import scene, create  # noqa: F401
+from tests.test_oilcard_archives import create, scene as scene
 from tests.test_oilcard_ledger import entry
 
 
@@ -73,7 +73,8 @@ def test_monthly_result_adjustments_transfers_invoice_exclusion_and_export(scene
         # 开票仅参与核对，绝不冲减报表充值。
         from app.mod13_oilcard.models import OilInvoice, OilInvoiceAllocation
         invoice = OilInvoice(invoice_no='461-isolated', status='registered', amount=Decimal('3000'))
-        session.add(invoice); session.flush()
+        session.add(invoice)
+        session.flush()
         session.add(OilInvoiceAllocation(invoice_id=invoice.id, account_id=first['id'], project_id=project, amount=Decimal('3000')))
     assert row(client, project)['recharge_amount'] == '10200.00'
     enable(client, project)
@@ -94,7 +95,7 @@ def test_monthly_result_adjustments_transfers_invoice_exclusion_and_export(scene
         oil = next(item for item in data['rows'] if item['item'] == OIL_NAME)
         assert oil['prior'] == Decimal('70') and oil['months'][9] == Decimal('10220')
         assert not oil['manual'] and not oil.get('item_id')
-        assert fees.build_page_data(session, {'ym': '2026-10', 'project': '__oilcard_a__'})['total'] == Decimal('10220')
+        assert fees.build_year_data(session, year='2026', project='__oilcard_a__')['months'][9] == Decimal('10220')
         export = fees.build_export_data(session, end_ym='2026-10', project='__oilcard_a__')
         exported = next(item for item in export['rows'] if item['item'] == OIL_NAME)
         assert exported['months'][-1] == Decimal('10220') and exported['total'] == Decimal('10290')
@@ -140,13 +141,15 @@ def test_custom_and_independent_remark_permissions_conflict_undo_redo(scene):
 
 def legacy_item(session, project, name='工程用油', ym='2026-10', amount='12000'):
     item = FeeItem(project_id=project, name=name)
-    session.add(item); session.flush()
+    session.add(item)
+    session.flush()
     monthly = FeeManualItem(fee_item_id=item.id, project_id=project, item_name=name, ym=ym, amount=Decimal(amount))
-    session.add(monthly); session.flush()
+    session.add(monthly)
+    session.flush()
     return item.id, monthly.id
 
 
-def test_pending_legacy_not_guessed_and_binding_preserves_original_blocks_all_old_writes(scene):
+def test_pending_legacy_not_guessed_and_binding_preserves_original_blocks_fee_item_writes(scene):
     client, (project, _) = scene
     account = create(client, 'accounts', project_id=project, name='旧用油核对')
     entry(client, account, '10000', date_text='2026-10-10')
@@ -178,13 +181,10 @@ def test_pending_legacy_not_guessed_and_binding_preserves_original_blocks_all_ol
         assert session.query(FeeOilBinding).filter_by(project_id=project).one().fee_item_id == item_id
     with pytest.raises(MustReportError, match='后续操作'):
         replay('undo', actor='__legacy_other_actor__')
-    base = {'project': '__oilcard_a__', 'ym': '2026-10', 'index': 0, 'value': '999'}
-    for endpoint in ('amount', 'name', 'delete'):
-        assert client.post('/api/m09/fee/' + endpoint, json=base).json()['ok'] is False
+    base = {'project': '__oilcard_a__', 'ym': '2026-10', 'value': '999'}
     for action in ('amount', 'rename', 'delete'):
         assert client.post('/api/m09/fee/item/' + action, json={**base, 'item_id': item_id}).json()['ok'] is False
-    assert not client.post('/api/m09/fee/add', json={**base, 'name': '工程用油', 'raw': '3', 'ym': '2026-11'}).json()['ok']
-    assert not client.post('/api/m09/fee/batch', json={'project': '__oilcard_a__', 'items': ['工程用油'], 'months': [{'ym': '2026-10', 'values': {'工程用油': '999'}}]}).json()['ok']
+    assert not client.post('/api/m09/fee/item/create', json={**base, 'name': '工程用油'}).json()['ok']
     assert client.post('/api/m09/fee/item/amount', json={**base, 'item_id': freight, 'value': '300'}).json()['ok']
     with session_scope() as session:
         assert session.get(FeeManualItem, monthly_id).amount == Decimal('12000')
@@ -196,11 +196,14 @@ def test_binding_invalidates_other_accounts_old_parent_and_redo_credentials(scen
     from tests.test_operation_history import perform, replay
     client, (project, _) = scene
     actor = '__legacy_parent_actor__'
-    result, recorded = perform('/api/m09/fee/add', lambda session: fees.act_add(session,
-        project_key='__oilcard_a__', ym='2026-10', name='经核对的旧项目项', raw='80'), actor=actor)
+    result, recorded = perform('/api/m09/fee/item/create', lambda session: fees.create_item(session,
+        project_key='__oilcard_a__', name='经核对的旧项目项'), actor=actor)
     assert recorded == 'recorded'
+    item_id = result['row_id']
     with session_scope() as session:
-        item_id = session.get(FeeManualItem, result['row_id']).fee_item_id
+        first = fees.item_action(session, project_key='__oilcard_a__', item_id=item_id,
+                                 action='amount', ym='2026-10', value='80')
+        monthly_id = first['row_id']
     if prior_action == 'amount_redo':
         _, recorded = perform('/api/m09/fee/item/amount', lambda session: fees.item_action(session,
             project_key='__oilcard_a__', item_id=item_id, action='amount', ym='2026-10', value='90'), actor=actor)
@@ -213,6 +216,6 @@ def test_binding_invalidates_other_accounts_old_parent_and_redo_credentials(scen
     with pytest.raises(MustReportError, match='后续操作'):
         replay('redo' if prior_action == 'amount_redo' else 'undo', actor=actor)
     with session_scope() as session:
-        assert session.get(FeeManualItem, result['row_id']).amount == Decimal('80')
+        assert session.get(FeeManualItem, monthly_id).amount == Decimal('80')
         assert session.get(FeeItem, item_id) is not None
     assert row(client, project)['fee_amount'] == '80.00'

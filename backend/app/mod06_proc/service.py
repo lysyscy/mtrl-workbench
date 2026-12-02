@@ -208,22 +208,7 @@ def _export_data(state: dict, *, projects: list[str], warehouse: str,
     }
 
 
-def mech_match_rules(session):
-    """规则配置的机械项目名规则读取出口。"""
-    from app.mod06_proc import mech_matching
-
-    return mech_matching.list_rules(session)
-
-
-def save_mech_match_rule(session, **kwargs):
-    """保存规则配置页提交的机械项目名规则。"""
-    from app.mod06_proc import mech_matching
-
-    return mech_matching.save_rule(session, **kwargs)
-
-
-__all__ = ["project_references", "parse_state", "build_page_data", "build_matrices", "projects_of", "displays_by_key",
-           "mech_match_rules", "save_mech_match_rule"]
+__all__ = ["project_references", "parse_state", "build_page_data", "build_matrices", "projects_of", "displays_by_key"]
 
 
 def project_references(session, project_id, warehouse, *, lock=False):

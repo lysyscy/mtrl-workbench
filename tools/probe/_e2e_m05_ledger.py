@@ -2,19 +2,19 @@
 """台账成品（`TAIL-04` 片 2＋3）—— **真机端到端**（连服务 · 连真 Excel）。
 
 跑什么（**只读**：本脚本不写库）：
-  ① 现读现取一个**真项目**（候选键 = 仓库名，来自 `/api/m09/fee` 的候选 —— 它就是档案里的键）；
+  ① 现读现取一个**真项目**（候选键 = 仓库名，来自 `/api/m01/projects` 的档案 —— 它就是档案里的键）；
   ② `GET /api/m05/ledger/export` 取**一本工作簿** ⇒ 逐 sheet 核对：
      · 三个 sheet 齐（`辅材` / `机械` / `特殊费用月报表`）；
      · 标题 = **展示名 ＋ 模板后缀**（⛔ 不许留着模板里"别的项目名"）；
      · 台账尾块 = 「合计：」＋ 三列金额 = **各数据行之和**（独立复算）；
-     · 特殊费用月报表 = **3 列**（压成一列），表头 = `<M>月份`；
+     · 特殊费用月报表按实际起止月展开，末列为合计；
      · **零残留**（模板示例项目名一格不得留）。
   ③ 选 **2 个项目** ⇒ 必须打成一个 **zip**，内含两本工作簿；
   ④ ⭐ **用真 Excel 打开**（COM）读**显示文本** —— 只有真 Excel 才能暴露"要修复"，
      也才能看出「月份」列有没有被**按日期显示**（`清单 §四-4` 那条裁定的一半就在这儿）。
 
 ⚠️ 「几个月才有一个有数据」是常态：脚本按 `ym` 候选依次试，**全部失败 ⇒ 如实报出后端的理由**（不算脚本失败）。
-用法： backend/.venv/Scripts/python.exe tools/_e2e_m05_ledger.py
+用法： backend/.venv/Scripts/python.exe tools/probe/_e2e_m05_ledger.py
 """
 from __future__ import annotations
 
@@ -117,11 +117,12 @@ def excel_probe(path: Path, sheets: list[str]) -> dict:
 
 
 def main() -> int:  # noqa: C901
-    cands = (get_json("/api/m09/fee") or {}).get("projects") or []
+    cands = [p for p in get_json("/api/m01/projects?status=all")
+             if p["project_type"] != "shell" and p["warehouse_name"]]
     if len(cands) < 2:
         raise SystemExit("档案里的项目不足 2 个 ⇒ 真机验证做不了（先建档）")
-    key_a, disp_a = cands[0]["key"], cands[0]["display"]
-    key_b = cands[1]["key"]
+    key_a, disp_a = cands[0]["warehouse_name"], cands[0]["disp"] or cands[0]["warehouse_name"]
+    key_b = cands[1]["warehouse_name"]
     print(f"样本（现读现取）：项目 {disp_a}（{key_a}）· 备选 {key_b}\n")
 
     # ② 一本工作簿（按 ym 候选试，直到某个月**导得出且台账有数据行** —— 否则月份列没有样本可查）
@@ -137,22 +138,32 @@ def main() -> int:  # noqa: C901
         chosen, content, fn = ym, got, got_fn
         ck("导出回的是 xlsx", "spreadsheetml" in ct, True)
         break
-    if chosen == "" and isinstance(content, dict):
+    if content is None:
         print("\n⚠️ 试过的报告月都没数据 —— 后端如实给了理由（脚本不算失败）；"
               "先抓一期通知书 / 库存单据再来。")
         return 0
     print(f"报告月 = {chosen or '默认'} · 文件名 = {fn}\n")
 
-    # 结构：三个 sheet 齐 ＋ 标题替换 ＋ 单月列
     wb = openpyxl.load_workbook(io.BytesIO(content))
     try:
         names = wb.sheetnames
     finally:
         wb.close()
     ck("三个 sheet 齐（一本工作簿）", names, SHEETS)
-    for sheet, suffix in zip(SHEETS, ["辅材欠款", "机械费欠款", "费用汇总表"]):
+    for sheet, suffix in zip(SHEETS, ["辅材欠款", "机械费欠款", "费用汇总表"], strict=True):
         ck(f"[{sheet}] 标题 = 展示名＋后缀", str(rows_of(content, sheet)[0][0]), f"{disp_a}{suffix}")
-    ck("特殊费用月报表压成一列（3 列）", len(rows_of(content, "特殊费用月报表")[0]), 3)
+    fee_rows = rows_of(content, "特殊费用月报表")
+    months = fee_rows[1][1:-1]
+    ck("费用表末列为合计", fee_rows[1][-1], "合计")
+    if months:
+        ck("费用月份连续展开", [int(ym[:4]) * 12 + int(ym[-2:]) for ym in months],
+           list(range(int(months[0][:4]) * 12 + int(months[0][-2:]),
+                      int(months[-1][:4]) * 12 + int(months[-1][-2:]) + 1)))
+        if chosen:
+            ck("费用月份止于报告月", months[-1], chosen)
+    for row in fee_rows[2:]:
+        if row[0]:
+            ck(f"费用项 {row[0]} 合计", dec(row[-1]), sum((dec(value) for value in row[1:-1]), Decimal("0")))
 
     # 台账尾块 = 各数据行之和（独立复算：直接对成品的**数据区**求和）
     for sheet in ("辅材", "机械"):

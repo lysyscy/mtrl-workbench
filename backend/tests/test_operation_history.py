@@ -16,7 +16,8 @@ from app.mod09_fee.models import FeeItem, FeeManualItem
 
 def make_fee(s, *, project_id, item_name, **values):
     item = FeeItem(project_id=project_id, name=item_name)
-    s.add(item); s.flush()
+    s.add(item)
+    s.flush()
     return FeeManualItem(project_id=project_id, fee_item_id=item.id, item_name=item_name, **values)
 
 
@@ -97,7 +98,7 @@ def test_conflict_rejects_whole_batch_and_does_not_move_stack(data):
 def test_parent_project_change_blocks_leaf_restore(data):
     def change(s):
         s.get(FeeManualItem, data['fee']).amount = Decimal('10.12')
-    perform('/api/m09/fee/amount', change)
+    perform('/api/m09/fee/item/amount', change)
     with session_scope() as s:
         s.get(Project, data['project']).disp = '后续项目修改'
     with pytest.raises(MustReportError, match='所属项目'):
@@ -114,9 +115,9 @@ def test_same_row_multiple_steps_redo_branch_and_stale_double_click(data):
     def amount():
         with session_scope() as s:
             return s.get(FeeManualItem, data['fee']).amount
-    perform('/api/m09/fee/amount', set_amount('2.34'))
+    perform('/api/m09/fee/item/amount', set_amount('2.34'))
     first = status()['undo']['id']
-    perform('/api/m09/fee/amount', set_amount('3.45'))
+    perform('/api/m09/fee/item/amount', set_amount('3.45'))
     second = status()['undo']['id']
     with pytest.raises(MustReportError, match='历史已变化'):
         replay('undo', expected=first)
@@ -131,7 +132,7 @@ def test_same_row_multiple_steps_redo_branch_and_stale_double_click(data):
     replay('redo')
     assert amount() == Decimal('3.45')
     replay('undo')
-    perform('/api/m09/fee/amount', set_amount('9.87'))
+    perform('/api/m09/fee/item/amount', set_amount('9.87'))
     assert status()['redo'] is None and amount() == Decimal('9.87')
 
 
@@ -171,21 +172,28 @@ def test_unsupported_and_failed_or_unchanged_transactions(data):
 
 
 def test_leaf_create_delete_roundtrip(data):
-    made = {}
-    def create(s):
-        row = make_fee(s, project_id=data['project'], ym='2026-10', item_name='新费用', amount=Decimal('10.01'))
-        s.add(row)
-        s.flush()
-        made['id'] = row.id
-    perform('/api/m09/fee/add', create)
+    from app.mod09_fee import service
+
+    with session_scope() as s:
+        item_id = s.get(FeeManualItem, data['fee']).fee_item_id
+    ym = '2026-11'
+
+    def save(value):
+        return perform('/api/m09/fee/item/amount', lambda s: service.item_action(
+            s, project_key='__undo__', item_id=item_id, action='amount', ym=ym, value=value))
+
+    result, recorded = save('10.01')
+    assert result['kind'] == 'ok' and recorded == 'recorded'
+    row_id = result['row_id']
     replay('undo')
     with session_scope() as s:
-        assert s.get(FeeManualItem, made['id']) is None
+        assert s.get(FeeManualItem, row_id) is None
     replay('redo')
-    perform('/api/m09/fee/delete', lambda s: s.delete(s.get(FeeManualItem, made['id'])))
+    result, recorded = save('')
+    assert result['kind'] == 'ok' and recorded == 'recorded'
     replay('undo')
     with session_scope() as s:
-        assert s.get(FeeManualItem, made['id']).amount == Decimal('10.01')
+        assert s.get(FeeManualItem, row_id).amount == Decimal('10.01')
 
 
 def test_disallowed_field_in_supported_route_is_entirely_unsupported(data):
@@ -289,7 +297,7 @@ def test_committed_versions_aba_and_concurrent_same_actor_are_safe(monkeypatch):
             start.wait(timeout=5)
             def change(s):
                 s.get(FeeManualItem, fee_id).amount = Decimal(value)
-            return perform('/api/m09/fee/amount', change, actor)
+            return perform('/api/m09/fee/item/amount', change, actor)
         with ThreadPoolExecutor(max_workers=2) as pool:
             a, b = pool.submit(concurrent, '2.34'), pool.submit(concurrent, '3.45')
             assert a.result(timeout=10)[1] == b.result(timeout=10)[1] == 'recorded'
@@ -307,7 +315,7 @@ def test_committed_versions_aba_and_concurrent_same_actor_are_safe(monkeypatch):
         def rename(s):
             s.get(Project, project_id).disp = '同账号后续项目名'
         perform(f'/api/m01/projects/{project_id}', rename, actor, method='PUT')
-        perform('/api/m09/fee/amount', lambda s: setattr(s.get(FeeManualItem, fee_id), 'amount', Decimal('9.99')), actor)
+        perform('/api/m09/fee/item/amount', lambda s: setattr(s.get(FeeManualItem, fee_id), 'amount', Decimal('9.99')), actor)
         replay('undo', actor)
         replay('undo', actor)
         replay('redo', actor)
@@ -363,7 +371,7 @@ def test_declared_safe_actions_use_real_http_handlers_and_restore_values(data, m
             'remark': ('POST', '/m05/ledger/remark', {'category': 'material', 'project_id': data['project'],
                         'ym': '2026-01', 'remark': '新备注'},
                        LedgerRemark, note.id, 'remark', '原备注', '新备注'),
-            'fee': ('POST', '/api/m09/fee/amount', {'ym': '2026-10', 'project': '__undo__', 'index': 0, 'value': '12.34'},
+            'fee': ('POST', '/api/m09/fee/item/amount', {'ym': '2026-10', 'project': '__undo__', 'item_id': s.get(FeeManualItem, data['fee']).fee_item_id, 'value': '12.34'},
                     FeeManualItem, data['fee'], 'amount', Decimal(1), Decimal('12.34')),
             'big': ('POST', '/api/m07/big/cell', {'month': '2026-10', 'warehouse': '__undo__', 'key': 'mech_est', 'raw': '12.34'},
                     AnalysisBigManual, big.id, 'mech_est', Decimal(1), Decimal('12.34')),
@@ -403,7 +411,7 @@ def test_declared_safe_actions_use_real_http_handlers_and_restore_values(data, m
         assert result.status_code == 200 and value() == after, result.text
 
 
-@pytest.mark.parametrize('action', ['selection', 'move', 'cell', 'export'])
+@pytest.mark.parametrize('action', ['selection', 'cell', 'export'])
 def test_monthly_big_actions_restore_snapshot_and_keep_legacy_baseline(data, monkeypatch, tmp_path, action):
     from fastapi.testclient import TestClient
     from app.main import create_app
@@ -428,7 +436,6 @@ def test_monthly_big_actions_restore_snapshot_and_keep_legacy_baseline(data, mon
     assert original['selection'] == {'fixed': False, 'source': 'legacy'}
     actions = {
         'selection': ('/api/m07/big/selection', {'month': month, 'selected': ['__monthly_other__', '__undo__']}),
-        'move': ('/api/m07/big/move', {'month': month, 'warehouse': '__undo__', 'direction': 'down'}),
         'cell': ('/api/m07/big/cell', {'month': month, 'warehouse': '__undo__', 'key': 'mech_est', 'raw': '0'}),
         'export': (f'/api/m07/big/export?period={month}', None),
     }
@@ -442,7 +449,7 @@ def test_monthly_big_actions_restore_snapshot_and_keep_legacy_baseline(data, mon
         fixed, current_baseline = state()
         assert fixed['selection'] == {'fixed': True, 'source': month}
         assert current_baseline == baseline
-        expected = ['__monthly_other__', '__undo__'] if action in ('move', 'selection') else original['selected']
+        expected = ['__monthly_other__', '__undo__'] if action == 'selection' else original['selected']
         assert fixed['selected'] == expected
         if action == 'export':
             assert response.content.startswith(b'PK')
@@ -469,7 +476,7 @@ def test_monthly_big_actions_restore_snapshot_and_keep_legacy_baseline(data, mon
             assert state()[0]['selected'] == ['__undo__']
 
 
-def test_big_get_export_is_read_only_failed_post_rolls_back_and_month_list_blocks_project_delete(data, monkeypatch, tmp_path):
+def test_big_failed_export_rolls_back_and_month_list_blocks_project_delete(data, monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from app.main import create_app
     from app.core import session as SESS
@@ -481,10 +488,6 @@ def test_big_get_export_is_read_only_failed_post_rolls_back_and_month_list_block
     monkeypatch.setattr(SESS, 'secret', lambda: b'test-monthly-big-only')
     monkeypatch.setattr(exports, 'EXPORT_ROOT', tmp_path)
     with TestClient(create_app()) as client:
-        response = client.get(f'/api/m07/big/export?period={month}')
-        assert response.status_code == 200 and response.content.startswith(b'PK')
-        with session_scope() as s:
-            assert not BS.selection_data(s, month)['selection']['fixed']
         client.cookies.set(SESS.COOKIE_NAME, SESS.make('__undo_a__'))
         with monkeypatch.context() as failing:
             def broken(*args, **kwargs):
@@ -578,7 +581,9 @@ def committed_data(monkeypatch):
     try:
         with factory.begin() as s:
             project = Project(project_type='normal', name_full=actor, warehouse_name=actor, disp='原名')
-            s.add(project); s.flush(); project_id = project.id
+            s.add(project)
+            s.flush()
+            project_id = project.id
             rows = [make_fee(s, project_id=project_id, ym='2026-10', item_name=actor+str(i), amount=v)
                     for i,v in enumerate((1,10,100))]
             notice = PaymentNotice(ph_id=actor, bill_no=actor, category='material',
@@ -587,8 +592,10 @@ def committed_data(monkeypatch):
             other = PaymentNotice(ph_id=actor+'second', bill_no=actor+'second', category='material',
                 ownership_id=project_id, amount_approved=100, planned_pay_method='',
                 stat_paid=0, stat_settle=100, excluded=False, fields={})
-            s.add_all([*rows,notice,other]);s.flush()
-            fees = [r.id for r in rows];notice_id=notice.id
+            s.add_all([*rows,notice,other])
+            s.flush()
+            fees = [r.id for r in rows]
+            notice_id=notice.id
             notice_ids=[notice.id,other.id]
         yield dict(actor=actor, factory=factory, engine=engine, project=project_id, fees=fees,
                    notice=notice_id, notices=notice_ids)
@@ -596,55 +603,78 @@ def committed_data(monkeypatch):
         with engine.begin() as c:
             c.execute(delete(history.OperationHistory).where(history.OperationHistory.actor.in_(
                 [history.actor_key(actor),history.actor_key(actor+'other')])))
-            if fees: c.execute(delete(FeeManualItem).where(FeeManualItem.id.in_(fees)))
-            if notice_ids: c.execute(delete(PaymentNotice).where(PaymentNotice.id.in_(notice_ids)))
-            if project_id is not None: c.execute(delete(Project).where(Project.id==project_id))
+            if fees:
+                c.execute(delete(FeeManualItem).where(FeeManualItem.id.in_(fees)))
+            if notice_ids:
+                c.execute(delete(PaymentNotice).where(PaymentNotice.id.in_(notice_ids)))
+            if project_id is not None:
+                c.execute(delete(Project).where(Project.id==project_id))
         engine.dispose()
 
 
 def test_interleaved_commits_and_parent_guards_roundtrip(committed_data):
-    d=committed_data;actor=d['actor'];a,b,c=d['fees']
+    d=committed_data
+    actor=d['actor']
+    a,b,c=d['fees']
     def change(row,value):
-        return perform('/api/m09/fee/amount',lambda s:setattr(s.get(FeeManualItem,row),'amount',value),actor)
+        return perform('/api/m09/fee/item/amount',lambda s:setattr(s.get(FeeManualItem,row),'amount',value),actor)
     def amounts():
         with d['factory']() as s:
             return [s.get(FeeManualItem,i).amount for i in (a,b,c)]
-    change(a,2);first=status(actor)['undo']['id']
-    change(b,11);middle=status(actor)['undo']['id']
-    change(a,3);last=status(actor)['undo']['id']
+    change(a,2)
+    first=status(actor)['undo']['id']
+    change(b,11)
+    middle=status(actor)['undo']['id']
+    change(a,3)
+    last=status(actor)['undo']['id']
     for ident,want in [(last,[2,11,100]),(middle,[2,10,100]),(first,[1,10,100])]:
-        replay('undo',actor,ident);assert amounts()==want
+        replay('undo',actor,ident)
+        assert amounts()==want
     for ident,want in [(first,[2,10,100]),(middle,[2,11,100]),(last,[3,11,100])]:
-        replay('redo',actor,ident);assert amounts()==want
-    rename=lambda name:perform(f"/api/m01/projects/{d['project']}",
-        lambda s:setattr(s.get(Project,d['project']),'disp',name),actor,method='PUT')
-    rename('中间名');change(a,4);change(b,12);change(c,101);rename('最终名')
-    for _ in range(8): replay('undo',actor)
+        replay('redo',actor,ident)
+        assert amounts()==want
+    def rename(name):
+        return perform(f"/api/m01/projects/{d['project']}",
+                       lambda s: setattr(s.get(Project, d['project']), 'disp', name), actor, method='PUT')
+    rename('中间名')
+    change(a,4)
+    change(b,12)
+    change(c,101)
+    rename('最终名')
+    for _ in range(8):
+        replay('undo',actor)
     assert amounts()==[1,10,100] and status(actor)['undo'] is None
-    with d['factory']() as s: assert s.get(Project,d['project']).disp=='原名'
-    for _ in range(8): replay('redo',actor)
+    with d['factory']() as s:
+        assert s.get(Project,d['project']).disp=='原名'
+    for _ in range(8):
+        replay('redo',actor)
     assert amounts()==[4,12,101] and status(actor)['redo'] is None
-    with d['factory']() as s: assert s.get(Project,d['project']).disp=='最终名'
+    with d['factory']() as s:
+        assert s.get(Project,d['project']).disp=='最终名'
 
 
 @pytest.mark.parametrize('parent', [False,True])
 def test_external_aba_before_later_tracked_write_is_not_trusted(committed_data,parent):
-    d=committed_data;actor=d['actor'];a,b,_=d['fees']
+    d=committed_data
+    actor=d['actor']
+    a,b,_=d['fees']
     def tracked(value):
         if parent:
             perform(f"/api/m01/projects/{d['project']}",
                 lambda s:setattr(s.get(Project,d['project']),'disp',str(value)),actor,method='PUT')
         else:
-            perform('/api/m09/fee/amount',lambda s:setattr(s.get(FeeManualItem,a),'amount',value),actor)
+            perform('/api/m09/fee/item/amount',lambda s:setattr(s.get(FeeManualItem,a),'amount',value),actor)
     tracked(2)
     if parent:
         # 两个子项均依赖同一父版本，不能跨过外部ABA续接。
         for row in (a,b):
-            perform('/api/m09/fee/amount',lambda s,row=row:setattr(s.get(FeeManualItem,row),'amount',20),actor)
+            perform('/api/m09/fee/item/amount',lambda s,row=row:setattr(s.get(FeeManualItem,row),'amount',20),actor)
     for value in (99,2):
         with d['factory'].begin() as s:
-            if parent:s.get(Project,d['project']).disp=str(value)
-            else:s.get(FeeManualItem,a).amount=value
+            if parent:
+                s.get(Project,d['project']).disp=str(value)
+            else:
+                s.get(FeeManualItem,a).amount=value
     tracked(3)
     replay('undo',actor)
     before=status(actor)
@@ -666,52 +696,68 @@ def test_plan_methods_and_barrier_commit_atomically(committed_data,monkeypatch,c
     from tests.test_plan_audit_api import preview
     from hashlib import sha256
     import json
-    d=committed_data;actor=d['actor'];a=d['fees'][0]
-    perform('/api/m09/fee/amount',lambda s:setattr(s.get(FeeManualItem,a),'amount',2),actor)
+    d=committed_data
+    actor=d['actor']
+    a=d['fees'][0]
+    perform('/api/m09/fee/item/amount',lambda s:setattr(s.get(FeeManualItem,a),'amount',2),actor)
     replay('undo',actor)
     before=status(actor)
-    p=preview();p['changes'][0].update(id=d['notice'],bill_no=actor,ownership_id=d['project'],paid='0')
+    p=preview()
+    p['changes'][0].update(id=d['notice'],bill_no=actor,ownership_id=d['project'],paid='0')
     p['changes'].append({**p['changes'][0],'id':d['notices'][1],'bill_no':actor+'second','source_row':5})
-    if case=='old':p['changes'][1]['old']='现汇'
+    if case=='old':
+        p['changes'][1]['old']='现汇'
     p['snapshot']['database_fingerprint']=('c'*64 if case=='fingerprint' else api.DATA.database_fingerprint(d['engine']))
     fail_barrier=case=='barrier'
     failed=case!='success'
-    raw=json.dumps(p);body={'preview_json':raw,'approved_sha256':sha256(raw.encode()).hexdigest()}
-    if case=='hash':body['approved_sha256']='0'*64
+    raw=json.dumps(p)
+    body={'preview_json':raw,'approved_sha256':sha256(raw.encode()).hexdigest()}
+    if case=='hash':
+        body['approved_sha256']='0'*64
     monkeypatch.setattr(SESS,'secret',lambda:b'isolated-history-atomic')
     monkeypatch.setattr(api,'active_account',lambda *args:object())
     monkeypatch.setattr(history_api,'active_account',lambda *args:object())
     def reject(conn,cursor,statement,parameters,context,many):
         if 'INSERT INTO operation_history' in statement:
             raise RuntimeError('barrier storage failure')
-    if fail_barrier:event.listen(d['engine'],'before_cursor_execute',reject)
+    if fail_barrier:
+        event.listen(d['engine'],'before_cursor_execute',reject)
     try:
         with TestClient(create_app(),raise_server_exceptions=False) as client:
             client.cookies.set(SESS.COOKIE_NAME,SESS.make(actor))
             result=client.post('/api/m03/plan-audit/methods',json=body)
             assert result.status_code==(500 if fail_barrier else 409 if failed else 200),result.text
-            if not failed:assert result.headers['X-Operation-History']=='unsupported'
+            if not failed:
+                assert result.headers['X-Operation-History']=='unsupported'
     finally:
-        if fail_barrier:event.remove(d['engine'],'before_cursor_execute',reject)
+        if fail_barrier:
+            event.remove(d['engine'],'before_cursor_execute',reject)
     with d['factory']() as s:
         assert [s.get(PaymentNotice,i).planned_pay_method for i in d['notices']]==(['',''] if failed else ['承兑','承兑'])
         rows=list(s.scalars(select(history.OperationHistory).where(
             history.OperationHistory.actor==history.actor_key(actor))))
         assert [r.state for r in rows]==(['undone'] if failed else ['barrier'])
-    if failed:assert status(actor)==before
-    else:assert status(actor)=={'undo':None,'redo':None,'notice':'上一步暂不支持撤销／重做'}
+    if failed:
+        assert status(actor)==before
+    else:
+        assert status(actor)=={'undo':None,'redo':None,'notice':'上一步暂不支持撤销／重做'}
 
 
 def test_legacy_history_without_target_version_keeps_conservative_boundary(committed_data):
-    d=committed_data;actor=d['actor'];row=d['fees'][0]
+    d=committed_data
+    actor=d['actor']
+    row=d['fees'][0]
     for value in (2,3):
-        perform('/api/m09/fee/amount',lambda s,value=value:setattr(s.get(FeeManualItem,row),'amount',value),actor)
+        perform('/api/m09/fee/item/amount',lambda s,value=value:setattr(s.get(FeeManualItem,row),'amount',value),actor)
     latest=status(actor)['undo']['id']
     with d['factory'].begin() as s:
         item=s.get(history.OperationHistory,latest)
         item.changes=[{k:v for k,v in c.items() if k!='target_version'} for c in item.changes]
     replay('undo',actor)
-    with d['factory']() as s:assert s.get(FeeManualItem,row).amount==2
-    with pytest.raises(MustReportError,match='后续操作'):replay('undo',actor)
+    with d['factory']() as s:
+        assert s.get(FeeManualItem,row).amount==2
+    with pytest.raises(MustReportError,match='后续操作'):
+        replay('undo',actor)
     replay('redo',actor)
-    with d['factory']() as s:assert s.get(FeeManualItem,row).amount==3
+    with d['factory']() as s:
+        assert s.get(FeeManualItem,row).amount==3

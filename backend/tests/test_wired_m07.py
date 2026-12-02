@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 
@@ -36,9 +35,10 @@ def test_后端结余端点读写都在():
 
 def test_后端关键端点都在():
     for path, verb in (
-        ("/api/m07/settlement", "get"), ("/api/m07/extract", "get"), ("/api/m07/big", "get"),
+        ("/api/m07/settlement", "get"), ("/api/m07/extract-screen", "get"), ("/api/m07/big", "get"),
         ("/api/m07/big/cell", "post"), ("/api/m07/big/selection", "post"),
-        ("/api/m07/extract/balance", "post"),
+        ("/api/m07/extract/balance", "post"), ("/api/m07/extract/export", "get"),
+        ("/api/m07/big/export", "post"),
         ("/api/m07/fetch", "post"),
     ):
         assert f'@router.{verb}("{path}")' in API, f"后端缺端点 {verb.upper()} {path}"

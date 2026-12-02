@@ -16,7 +16,6 @@ from app.mod14_config.settings_api import router as settings_api_router
 
 from app.mod14_config.rules_api import router as rules_router
 from app.mod14_config.jc_ignore_api import router as jc_ignore_router
-from app.mod14_config.mech_rules_api import router as mech_rules_router
 
 router = APIRouter(tags=["mod14"])
 router.include_router(settings_api_router)
@@ -32,7 +31,6 @@ router.include_router(rules_router)
 router.include_router(jc_ignore_router)      # ⭐ `TAIL-96` 集采剔除名单（与上面同构）
 
 
-router.include_router(mech_rules_router)
 
 
 __all__ = ["router"]

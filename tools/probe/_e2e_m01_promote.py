@@ -1,6 +1,6 @@
 """真机验证 · `TAIL-30`-③ **人工指认**（链路 B：命中 ≥2 条非壳行 ⇒ 人指定挂哪一行）。
 
-用法：先起服务（改了后端要**重启**），再 `python tools/_e2e_m01_promote.py`。
+用法：先起服务（改了后端要**重启**），再 `python tools/probe/_e2e_m01_promote.py`。
 
 **演练怎么做**（计划 §17.6）：真机造一份**同名冗余行**（这就是"疑似名字没带「小微」的壳"的现实样子）
 ＋ 一条**材料侧抓取记录**（带一条待人工条目）⇒ 走三条端点 ⇒ **作业后复原（净零）**。
@@ -73,7 +73,7 @@ def setup() -> None:
             success_count=1, fail_count=0,
             detail=record_detail([{"kind": KIND_MULTI, "warehouse_name": WH_REAL,
                                    "owner_full_name": FULL,
-                                   "reason": f"同一全名命中 3 条非壳档案 —— 演示样本"}]),
+                                   "reason": "同一全名命中 3 条非壳档案 —— 演示样本"}]),
         )
         made_recs.append(run.id)
         print(f"  （造好：档案行 {made_pids} · 运行记录 {run.id}「setl 2026-09」）")
@@ -104,17 +104,15 @@ def main() -> int:
         ck(len(it.get("candidates") or []) == 3, "条目带上**现在的**候选行（3 条同名行）",
            str([x.get("id") for x in it.get("candidates") or []]))
 
-        # ---------------- ② 候选端点：只含该全名 · 标出占位行 · 含归档行
-        cand = c.get(f"/api/m01/promote-candidates?full={FULL}").json()
-        ids = [x["id"] for x in cand["rows"]]
+        candidates = it["candidates"]
+        ids = [x["id"] for x in candidates]
         ck(set(ids) == set(made_pids[:3]) and len(ids) == 3, "候选 = **该全名下的**那几行（不多不少）",
            str(ids))
-        ck([x["is_placeholder"] for x in cand["rows"]] == [True, True, False],
+        ck([x["is_placeholder"] for x in candidates] == [True, True, False],
            "占位行被标出来（前两条占位、第三条已有真实仓库名）",
-           str([(x["id"], x["is_placeholder"]) for x in cand["rows"]]))
-        ck(all(x["type_label"] == "普通项目" for x in cand["rows"]), "带类型（中文标签）")
-        other = c.get(f"/api/m01/promote-candidates?full={FULL_OTHER}").json()
-        ck([x["id"] for x in other["rows"]] == [made_pids[3]], "别的全名查不到这几行（精确相等）")
+           str([(x["id"], x["is_placeholder"]) for x in candidates]))
+        ck(all(x["type_label"] == "普通项目" for x in candidates), "带类型（中文标签）")
+        ck(made_pids[3] not in ids, "别的全名不进入候选（精确相等）")
 
         # ---------------- ③ 写入口：非占位行**明确拒**（§2.3.1 仓库名不可人工修改）
         st, j = post(c, "/api/m01/promote", {"project_id": made_pids[2],

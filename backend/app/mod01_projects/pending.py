@@ -107,16 +107,6 @@ def candidate_row(p: Project) -> dict:
     }
 
 
-def candidates(session: Session, full) -> list[dict]:
-    """**该全名下的档案行**（含归档行 · §17.2）—— 人工指认要先看见"有哪些行、都是什么"。
-
-    ⚠️ 这是**读**（可按全名查）；**写**一律按 `id` 定位（铁律 5/6：禁止用名字反查）。
-    排序走全站同一套（`domain.ordered`：归档后置 > `ord` > 原序）。
-    """
-    rows = hits_of_full(rows_by_full(all_projects(session)), full)
-    return [candidate_row(p) for p in ordered(rows)]
-
-
 def live_items(session: Session) -> list[dict]:
     """待指认清单：最近一次材料侧抓取的那几条，**逐条按当前档案现算**。
 
@@ -128,7 +118,7 @@ def live_items(session: Session) -> list[dict]:
     ② 它的全名**仍然**命中 ≥2 条非壳行（`classify_hits` ⇒ `KIND_MULTI`）—— 有人建了行 / 改了名 /
        删到只剩 1 条，这个情形就没了（只剩 1 条占位行时，系统下次抓取会**自动扶正**，不用人）。
 
-    - 仍成立 ⇒ 带上**现在的**候选行（`candidates`），界面不用再问一次；
+    - 仍成立 ⇒ 带上**现在的**候选行，界面不用再问一次；
     - ⚠️ 全名在各条目之间**可能重复**（两条陌生仓库指向同一个全名）⇒ 不去重：一条一条处理。
     """
     by_full = rows_by_full(all_projects(session))
@@ -173,4 +163,4 @@ def live_pending(session: Session) -> dict:
 
 __all__ = ["RECORD_KEY", "MATERIAL_TARGETS", "LOOKBACK", "TYPE_LABEL",
            "record_detail", "is_material_target", "latest_pending",
-           "candidate_row", "candidates", "live_items", "live_pending"]
+           "candidate_row", "live_items", "live_pending"]

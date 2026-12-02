@@ -68,7 +68,6 @@ DUP_FAMILIES: tuple[DupFamily, ...] = (
         pattern=r"^def (_money|money_text|fmt_num|norm_num|_money_or_none)\s*\(",
         copies=(
             ("backend/app/mod08_inv/router.py", "_money"),
-            ("backend/app/mod09_fee/domain.py", "money_text"),
             # fl/jc 的闲置副本已删除，实际导出沿用 naive_export.money。
             ("backend/app/report_export/setl_export.py", "fmt_num"),
             ("backend/app/report_export/xl_common.py", "fmt_num"),

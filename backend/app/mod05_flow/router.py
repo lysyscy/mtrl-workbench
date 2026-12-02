@@ -13,7 +13,6 @@ from typing import Callable
 
 from fastapi import APIRouter, Depends, Form, Query
 # ⚠️ 2026-09-21：`HTMLResponse` 已无人用（本模块的服务端渲染页全清）⇒ 从 import 里去掉。
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.core.db import session_scope
@@ -235,12 +234,6 @@ def api_stats(
     return load(granularity=granularity, year=year or None, quarter=quarter or None, bucket=bucket)
 
 
-class OpeningPaymentIn(BaseModel):
-    project_id: int
-    category: str
-    payment: str
-
-
 class HistorySaveIn(BaseModel):
     id: int | None = Field(None, gt=0)
     project_id: int = Field(gt=0)
@@ -268,11 +261,6 @@ def api_history_save(body: HistorySaveIn) -> dict:
 def api_history_delete(body: HistoryDeleteIn) -> dict:
     with session_scope() as s:
         return history.delete(s, body.id, body.token)
-
-
-@router.post("/api/m05/ledger/opening-payment")
-def api_opening_payment(body: OpeningPaymentIn) -> dict:
-    return JSONResponse(status_code=410, content={"ok": False, "message": "页面已更新，请刷新后在台账中直接修改付款"})
 
 
 @router.get("/api/m05/flows/{flow_id}/revoke-info")
@@ -320,22 +308,6 @@ def api_revoke(
         else:
             result["jc_effect"] = None
         return result
-
-
-# --------------------------------------------------------------- 页面（PRG）
-
-
-# ⚠️ 2026-09-19（`TAIL-27` · `§19` **批 3**）：本模块的**四个服务端渲染页已整体删除**（授权 `D18`）——
-#    `GET /m05`（付款流水）· `GET /m05/debt`（欠款）· `GET /m05/ledger`（逐月台账）· `GET /m05/stats`
-#    （付款统计）＋ PRG `POST /m05/revoke`（壳走 `POST /api/m05/flows/{id}/revoke` ✓）＋ **`view.py`（451 行）**。
-#    ⇒ 这四页的读一律走 **JSON API**（`/api/m05/flows` · `/debt` · `/ledger` · `/stats`，壳在用 ✓）；
-#    ⛔ 别再往本文件加页面路由（`D18` 的口径：新页面 = 新壳 + API）。
-# ⚠️ 保留三个壳正在调用的表单写入口；回 JSON 回执，不再跳转旧页面。
-#    （`POST /m05/opening` · `/m05/opening/delete` · `/m05/ledger/remark`）**新壳正在用**（另有真机 `_e2e_m05_wired.py`）。
-# 历史付款导入已退出系统，源码与说明在docs/archive/retired-imports-20261015。
-
-
-
 
 
 @router.get("/api/m05/ledger/export")
@@ -405,30 +377,6 @@ def api_export_total_debt(
 
 
 
-
-
-# --------------------------------------------------------------- 表单写动作（JSON 回执）
-
-
-@router.post("/m05/opening")
-def act_opening(
-    category: str = Form(...), project_id: int = Form(...), cutoff_ym: str = Form(""),
-    settle_amount: str = Form(""), paid_amount: str = Form(""), remark: str = Form(""),
-    end_ym: str = Form(""),
-) -> dict:
-    """录入 / 覆盖期初占位行；直接回执给壳，避免写入后跳转已退役页面。
-
-    ⚠️ **参数一律 `Form`**（同上：期初表单的输入全在 body）。
-    """
-    return JSONResponse(status_code=410, content={"ok": False, "message": "页面已更新，请刷新后在辅材台账中新增历史行"})
-
-
-@router.post("/m05/opening/delete")
-def act_opening_delete(
-    opening_id: int = Form(...), project_id: int = Form(0), end_ym: str = Form("")
-) -> dict:
-    """删除期初占位行并回执；参数仍用 Form。"""
-    return JSONResponse(status_code=410, content={"ok": False, "message": "页面已更新，请刷新后删除对应历史行"})
 
 
 @router.post("/m05/ledger/remark")

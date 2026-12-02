@@ -242,6 +242,29 @@ def test_equipment_dialogs_close_without_writes(server, browser_page, api):
     assert not writes
 
 
+def test_multi_unit_equipment_preview_uses_post_without_saving(server, browser_page):
+    page, _ = browser_page
+    open_page(page, server, 'equipment', '设备台账')
+    page.get_by_role('button', name='新增设备', exact=True).click()
+    dialog = page.get_by_role('dialog', name='新增设备', exact=True)
+    name = '核验编号' + uuid4().hex[:8]
+    dialog.get_by_label('数量', exact=True).fill('2')
+
+    def preview_response(response):
+        request = response.request
+        return (request_path(request) == '/api/m16/equipment/preview' and request.method == 'POST'
+                and request.post_data_json['quantity'] == '2')
+
+    with page.expect_response(preview_response) as received:
+        dialog.get_by_label('名称', exact=True).fill(name)
+    response = received.value
+    assert response.ok
+    codes = response.json()['codes']
+    assert len(set(codes)) == len(codes) == 2
+    assert all(code.startswith(name + '-') for code in codes)
+    expect(dialog.locator('.equipment-preview')).to_contain_text('、'.join(codes))
+
+
 def read_rental_note(api, month, line_id):
     return next(line['distribution_note'] for group in rental_data(api, month)['projects']
                 for line in group['lines'] if line['id'] == line_id)

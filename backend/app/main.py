@@ -300,9 +300,6 @@ def create_app() -> FastAPI:
     from app.history_api import install as install_history
     install_history(app)
 
-    # ⭐ 看板 = 默认落地页（**不占模块号** · 原型导读）—— ⚠️ 2026-09-21 起**看板在壳里**
-    #    （`§19` 批 5 收口：旧服务端渲染页 `home/view.py` 已删）⇒ 本路由现在只剩
-    #    `GET /`（**302 → `/app`**，⛔ 不是 301：301 会被浏览器长期缓存）＋ 记账端点 `/api/home/run-counts`。
     app.include_router(home_router)
     app.include_router(mod01_router)
     app.include_router(mod02_router)

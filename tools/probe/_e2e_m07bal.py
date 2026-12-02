@@ -2,7 +2,7 @@
 """`MOD-07` 提取成品「结余」列 —— **真机端到端**（连服务 + 连库）。
 
 跑什么（**写 → 导出 → 读成品 → 清空 → 再导 → 复原**）：
-  ① 读 `/api/m07/extract` 找**真实有数据的月 / 仓库**（不写死样本，库里换数据也不用改脚本）；
+  ① 读 `/api/m07/extract-screen` 找**真实有数据的月 / 仓库**（不写死样本，库里换数据也不用改脚本）；
   ② `POST /api/m07/extract/balance` 录一个结余 ⇒ 回执 `ok=True`；
   ③ 非法输入（`abc` / 负数）⇒ **被拒且原值不变**；
   ④ 导出成品 → 用 `openpyxl` 读回该格 = 刚录的数（**成品里真的带上了**）；
@@ -63,14 +63,17 @@ def get_bytes(path: str) -> tuple[bytes, str]:
 
 def pick_sample() -> tuple[str, str]:
     """**真实有数据的**（月, 焊材仓库）—— 不写死样本。"""
-    ex = get_json("/api/m07/extract")
-    by_kind = (ex.get("amounts") or {}).get("焊材") or {}
-    if not by_kind:
-        raise SystemExit("库里没有任何焊材提取数据 ⇒ 无法真机验证（先抓一期收发结存）")
-    months = sorted({ym for m in by_kind.values() for ym in m})
-    ym = months[-1]
-    wh = sorted(by_kind)[0]
-    return ym, wh
+    path = "/api/m07/extract-screen"
+    grid = get_json(path)["annual"]["焊材"]
+    for year in range(int(grid["year"]), 2024, -1):
+        if int(grid["year"]) != year:
+            grid = get_json(f"{path}?year={year}")["annual"]["焊材"]
+        samples = [(month, row["warehouse"]) for row in grid["rows"]
+                   for month, value in zip(grid["months"], row["cells"], strict=True)
+                   if value is not None and Decimal(value) != 0]
+        if samples:
+            return max(samples)
+    raise SystemExit("没有可核验的焊材提取月份和仓库")
 
 
 def sheet_rows(content: bytes, sheet: str) -> list[list]:
@@ -154,7 +157,7 @@ def main() -> int:
         ck("目标键写入", balance_value("焊材", wh), Decimal("1234.56"))
 
         # ② 读端点带上它
-        ex = get_json("/api/m07/extract")
+        ex = get_json("/api/m07/extract-screen")
         ck("读端点带上该值", (ex.get("balances") or {}).get("焊材", {}).get(wh), "1234.56")
 
         # ③ 非法输入被拒、原值不变
@@ -162,7 +165,7 @@ def main() -> int:
             rb = post_json("/api/m07/extract/balance", {"kind": "焊材", "warehouse": wh, "raw": bad})
             ck(f"非法输入 {bad!r} 被拒", rb.get("ok"), False)
             ck(f"非法输入 {bad!r} 带中文原因", bool(rb.get("message")), True)
-        ex = get_json("/api/m07/extract")
+        ex = get_json("/api/m07/extract-screen")
         ck("非法输入后原值不变", (ex.get("balances") or {}).get("焊材", {}).get(wh), "1234.56")
 
         # ④ 导出 → 成品里真的带上了

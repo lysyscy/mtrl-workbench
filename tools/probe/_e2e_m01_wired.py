@@ -70,19 +70,24 @@ def main() -> int:
     check(rows[kids[0]]["parent_shell_id"] == sid, "小微的父壳 id 正确",
           f"{rows[kids[0]]['parent_shell_id']} vs {sid}")
 
+    def trails(label):
+        return [row for row in c.get("/api/m01/trails?limit=200").json() if row["project"] == label]
+
+    child_label = f"{TAG}自检显示名"
+    shell_label = rows[sid]["disp"] or rows[sid]["name_full"]
     print("② 改展示名（可改 · 不留痕）")
-    r = c.put(f"/api/m01/projects/{kids[0]}", json={"disp": "自检显示名"})
-    check(r.status_code == 200 and r.json()["disp"] == "自检显示名", "展示名落库")
-    logs = c.get(f"/api/m01/projects/{kids[0]}/logs").json()
+    r = c.put(f"/api/m01/projects/{kids[0]}", json={"disp": child_label})
+    check(r.status_code == 200 and r.json()["disp"] == child_label, "展示名落库")
+    logs = trails(child_label)
     check(not logs, "改展示名**不留痕**（§9.3）", f"logs={len(logs)}")
 
     print("③ 改全名（可改 · 留痕 · 改动人 = 唯一出口）")
     r = c.put(f"/api/m01/projects/{kids[0]}", json={"name_full": f"{TAG}改后的全名"})
     check(r.status_code == 200 and r.json()["name_full"] == f"{TAG}改后的全名", "全名落库")
-    logs = c.get(f"/api/m01/projects/{kids[0]}/logs").json()
+    logs = trails(child_label)
     check(len(logs) == 1 and logs[0]["field"] == "name_full", "写了一条全名留痕")
-    check(logs and logs[0]["changed_by"] == "科室用户",
-          "改动人 = `current_operator()` 占位（不填真人名）", logs[0]["changed_by"] if logs else "")
+    check(logs and logs[0]["by"] == "科室用户",
+          "改动人 = `current_operator()` 占位（不填真人名）", logs[0]["by"] if logs else "")
 
     print("④ 改关键词（数组 ⇄ 竖线串）")
     r = c.put(f"/api/m01/projects/{kids[0]}", json={"match_keywords": ["甲词", "丙词", "甲词"]})
@@ -103,7 +108,7 @@ def main() -> int:
     check("自检仓" in msg, "拒绝原因里**点名**了尚未归档的小微", msg[:90])
     still = {p["id"]: p for p in c.get("/api/m01/projects?status=all").json()}
     check(still[sid]["status"] == "active", "壳状态**原值保留**（没被改）")
-    check(not c.get(f"/api/m01/projects/{sid}/logs").json(), "被拒时**不写留痕**")
+    check(not trails(shell_label), "被拒时**不写留痕**")
 
     print("⑦ 归档壳下最后一个在建小微 ⇒ 壳自动跟着归档")
     c.put(f"/api/m01/projects/{kids[1]}/status", json={"status": "archived"})
@@ -112,7 +117,7 @@ def main() -> int:
     now = {p["id"]: p for p in c.get("/api/m01/projects?status=all").json()}
     check(now[kids[0]]["status"] == "archived", "小微已归档")
     check(now[sid]["status"] == "archived", "⭐ 壳**自动跟着归档**（不变式：壳归档 ⇔ 小微全归档）")
-    slog = c.get(f"/api/m01/projects/{sid}/logs").json()
+    slog = trails(shell_label)
     check(any(x["field"] == "status" for x in slog), "壳自己也有状态留痕")
 
     print("⑧ 最近留痕（/api/m01/trails，新 → 旧）")

@@ -227,20 +227,5 @@ def save_selection(s: Session, selected, *, month: str) -> dict:
     return {"ok": True, "selected": keys, "message": f"已保存选题：{len(keys)} 个项目"}
 
 
-def move_project(s: Session, *, month: str, warehouse: str, direction: str) -> dict:
-    """逐项**上移 / 下移**一格 ⇒ 立即落库（§5.7.3）。
-
-    未固定月按当前继承结果移动并固定本月，不回写来源月或旧基线。
-    """
-    require_month(month)
-    cur = selection_data(s, month)["selected"]
-    if warehouse not in cur or direction not in ("up", "down"):
-        return {"ok": False, "message": "项目或移动方向无效；本次未保存"}
-    new = B.move_in_list(cur, warehouse, direction)
-    R.save_order(s, month, new)
-    moved = "已在首位，未移动" if new == cur else "已移动"
-    return {"ok": True, "selected": new, "message": moved}
-
-
 __all__ = ["parse_state", "state_query", "require_month", "selection_data", "materialize_selection", "build_big_data", "save_manual_cell",
-           "save_selection", "move_project", "set_main_material_port", "MAIN_MATERIAL_PORT"]
+           "save_selection", "set_main_material_port", "MAIN_MATERIAL_PORT"]

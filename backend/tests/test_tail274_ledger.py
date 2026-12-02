@@ -1,13 +1,12 @@
 """逐条历史行、未填日期付款与导出同源；退役累计调整不再写入。"""
 from decimal import Decimal
-import json
 
 from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod05_flow import service, repository
 from app.mod05_flow.models import OpeningBalance
 from app.report_export import ledger_export
-from tests.test_proc_split_cutoffs import session
+from tests.test_proc_split_cutoffs import session as session
 
 
 def test_history_manual_auto_and_export_are_independent(session, tmp_path, monkeypatch):
@@ -26,11 +25,8 @@ def test_history_manual_auto_and_export_are_independent(session, tmp_path, monke
         repository.create_flow(session, notice_id=notice.id, project_id=p.id,
                                amount=2000, pay_date='2026-10-10')
 
-        def side():
-            return next(s for s in service.build_ledger(session, project_id=p.id,
-                        end_ym='2025-12')['sides'] if s['category'] == cat)
-
-        data = side()
+        data = next(s for s in service.build_ledger(session, project_id=p.id,
+                    end_ym='2025-12')['sides'] if s['category'] == cat)
         assert [r['row_kind'] for r in data['rows'][:3]] == ['undated', 'manual', 'month']
         assert [r['payment'] for r in data['rows'][:3]] == ['2000.00', '4000.00', '0.00']
         assert [r['other_expense'] for r in data['rows'][:3]] == ['0.00', '10000.00', '0.00']
@@ -112,7 +108,7 @@ def test_zero_automatic_payment_still_has_history_segment(session):
     assert spec['tail'][0][1]['D'] == Decimal('700')
 
 
-def test_retired_total_payment_route_preserves_individual_history_and_source(session, monkeypatch):
+def test_history_save_updates_only_the_selected_history_row(session, monkeypatch):
     from contextlib import contextmanager
     from app.mod05_flow import router
     p = Project(project_type='normal', name_full='__tail274_edit__',
@@ -123,16 +119,24 @@ def test_retired_total_payment_route_preserves_individual_history_and_source(ses
                       category='material', ownership_id=p.id, doc_date='',
                       stat_paid=2000, stat_settle=0, excluded=False, fields={})
     session.add(n)
-    repository.upsert_opening(session, category='material', project_id=p.id,
-                              cutoff_ym='2025-11', settle_amount=9000, paid_amount=1000, remark='保留')
+    first = OpeningBalance(category='material', project_id=p.id, cutoff_ym='2025-11',
+                           settle_amount=9000, paid_amount=1000, remark='保留')
+    second = OpeningBalance(category='material', project_id=p.id, cutoff_ym='2025-11',
+                            settle_amount=4000, paid_amount=500, remark='另一条')
+    session.add_all([first, second])
     session.flush()
     @contextmanager
     def scope():
         yield session
     monkeypatch.setattr(router, 'session_scope', scope)
-    result = router.api_opening_payment(router.OpeningPaymentIn(
-        category='material', project_id=p.id, payment='6000'))
-    assert result.status_code == 410 and json.loads(result.body)['ok'] is False
-    opening = repository.list_openings(session, project_id=p.id, category='material')[0]
-    assert opening.settle_amount == Decimal('9000') and opening.paid_amount == Decimal('1000')
+    side = next(s for s in service.build_ledger(session, project_id=p.id)['sides']
+                if s['category'] == 'material')
+    row = next(r for r in side['rows'] if r['record_id'] == first.id)
+    result = router.api_history_save(router.HistorySaveIn(
+        id=first.id, category='material', project_id=p.id, cutoff_ym='2025-11',
+        settle_amount='9000', paid_amount='6000', remark='保留', token=row['token']))
+    assert result['ok'] and result['id'] == first.id
+    opening, untouched = repository.list_openings(session, project_id=p.id, category='material')
+    assert opening.settle_amount == Decimal('9000') and opening.paid_amount == Decimal('6000')
+    assert (untouched.settle_amount, untouched.paid_amount, untouched.remark) == (Decimal('4000'), Decimal('500'), '另一条')
     assert opening.remark == '保留' and n.stat_paid == Decimal('2000')

@@ -203,16 +203,6 @@ __all__ = ["project_references", "parse_state", "build_page_data",
            "export_report_ym", "build_extract_export", "save_balance_cell"]
 
 
-def extract_year_totals(amounts: dict, balances: dict) -> dict:
-    """大表页面读取各年同源合计；项目状态筛选不影响会议选题。"""
-    years = {ym[:4] for ym in X.extract_months(amounts)}
-    return {year:{kind:{row['warehouse']:str(row['total'])
-        for row in X.extract_template_grid(amounts, kind,
-            warehouses=set(amounts.get(kind, {})) | set(balances.get(kind, {})),
-            year=year, balances=balances)['rows']} for kind in X.KINDS}
-        for year in years}
-
-
 def project_references(session, project_id, warehouse, *, lock=False):
     """项目安全删除的只读关联明细；包括停用、撤销及恢复记录。"""
     from app.core.references import project_references as read

@@ -286,7 +286,6 @@ export const equipmentApi = {
   createLocation: (values: LocationValues) => write(location, '/locations', 'POST', values),
   updateLocation: (id: number, values: Partial<LocationValues>) => write(location, '/locations/' + id, 'PATCH', values),
   preview: (v: Preview) => write(preview, '/equipment/preview', 'POST', v),
-  previewGet: (v: Preview) => get(preview, '/equipment/preview', v),
   create: (v: Create) =>
     write(
       schema.object({

@@ -18,7 +18,6 @@ def configure():
         'excluded', 'exclude_source', 'category', 'jc_supplier',
     }))
     project = Rule(Project, frozenset({'disp', 'ord'}))
-    opening = Rule(OpeningBalance, frozenset({'settle_amount', 'paid_amount', 'remark'}), True)
     historical = Rule(OpeningBalance, frozenset({'cutoff_ym', 'settle_amount', 'paid_amount', 'remark',
                         'entry_kind'}), True)
     remark = Rule(LedgerRemark, frozenset({'remark'}), True)
@@ -58,16 +57,12 @@ def configure():
         ('POST', '/api/m03/actions/jc-supplier', '修改集采实际供应商', [notice]),
         ('PUT', r'/api/m01/projects/\d+', '修改项目展示资料', [project]),
         ('PUT', r'/api/m01/projects/\d+/ord', '调整项目顺序', [project]),
-        ('POST', '/api/m05/ledger/opening-payment', '修改期初付款', [opening]),
-        ('POST', '/m05/opening', '保存手动期初', [opening]),
-        ('POST', '/m05/opening/delete', '删除手动期初', [opening]),
         ('POST', '/api/m05/history/save', '保存历史数据', [historical]),
         ('POST', '/api/m05/history/delete', '删除历史数据', [historical]),
         ('POST', '/m05/ledger/remark', '修改欠款台账备注', [remark]),
-        ('POST', r'/api/m09/fee/(add|name|amount|delete|batch)', '编辑特殊费用', [fee, fee_item]),
         ('POST', r'/api/m09/fee/item/(create|rename|amount|delete)', '编辑特殊费用', [fee, fee_item]),
         ('POST', '/api/m07/big/cell', '编辑月度会大表', [big, big_projects]),
-        ('POST', r'/api/m07/big/(selection|move)', '调整大表本月项目与顺序', [big_projects]),
+        ('POST', '/api/m07/big/selection', '调整大表本月项目与顺序', [big_projects]),
         ('POST', '/api/m07/big/export', '导出并固定大表本月项目', [big_projects]),
         ('POST', '/api/m07/extract/balance', '修改焊材气体历史金额', [balance]),
         ('POST', '/api/m06/material', '编辑过程资料历史材料', [material]),

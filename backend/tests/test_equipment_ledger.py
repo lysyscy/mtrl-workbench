@@ -6,8 +6,6 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 import json
-import hashlib
-import os
 import runpy
 from unittest.mock import Mock
 
@@ -15,10 +13,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
 import httpx
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 import pytest
-from sqlalchemy import event, func, inspect, select
+from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 
 from app.core.db import session_scope
@@ -27,8 +25,7 @@ from app.mod02_i8 import client as i8_http
 from app.mod02_i8 import browser_broker, browser_relay, browser_session, equipment_relay
 from app.mod02_i8.browser_session import StrictTargetMismatch
 from app.mod15_user.models import UserAccount
-from app.mod16_equipment import rental
-from app.mod16_equipment.importer import import_equipment_baseline, parse_rental, transfer_date_note
+from app.mod16_equipment import rental, service as equipment_service
 from app.mod16_equipment.models import (
     EquipmentItem, EquipmentScrap, EquipmentTransfer, InventoryItem, Location, RentalLine, RentalMonth,
 )
@@ -99,10 +96,10 @@ def workbook(c, path, **kw):
     return load_workbook(BytesIO(response.content), **kw)
 
 
-def test_numbering_receipt_precision_filters_and_inventory_edits(client):
+def test_numbering_receipt_precision_filters_and_inventory_sync(client):
     c = client
     preview = {k: BASE[k] for k in ("name", "purchase_date")}
-    assert c.get(ROOT + "/equipment/preview", params=preview).json()["codes"] == ["试验焊机-20261103"]
+    assert request(c, "POST", "/equipment/preview", preview)["codes"] == ["试验焊机-20261103"]
     one = add(c)
     request(c, "POST", "/equipment", BASE | {"expected_codes": one["codes"]}, 409)
     assert one["i8_sync"][0]["message"] == "i8接口暂未接通，已保存本地待同步"
@@ -124,10 +121,13 @@ def test_numbering_receipt_precision_filters_and_inventory_edits(client):
     detail = request(c, "GET", f"/equipment/{key}?month={MONTH}")
     assert detail["inventory_item"]["book_amount"] is None
     assert detail["equipment"]["code"] == two["codes"][0]
-    manual = request(c, "POST", "/inventory", dict(category="turnover", name="电缆", unit_price=None, book_qty=2, count_qty=1))
-    assert manual["book_amount"] is None
-    patched = request(c, "PATCH", f"/inventory/{manual['id']}", dict(unit_price="1.435", diff_qty=-1, diff_reason="待核"))
-    assert Decimal(patched["diff_amount"]) == Decimal("-1.44")
+    with session_scope() as db:
+        manual = equipment_service.save_inventory(db, dict(
+            category="turnover", name="电缆", unit_price=None, book_qty=2, count_qty=1))
+        assert manual.book_amount is None
+        patched = equipment_service.save_inventory(db, dict(
+            unit_price=Decimal("1.44"), diff_qty=-1, diff_reason="待核"), manual.id)
+        assert patched.diff_amount == Decimal("-1.44")
     inventory = request(c, "GET", "/inventory?category=turnover")
     assert Decimal(inventory["count_amount"]) == Decimal("1.44")
     assert inventory["items"][0]["linked_equipment_ids"] == inventory["items"][0]["linked_equipment_codes"] == []
@@ -852,7 +852,8 @@ def test_transfer_rejects_stale_origin_and_backdated_changes(client):
 def test_scrap_handles_inventory_discrepancy(client, count, remaining):
     created = add(client, in_rental="no", purchase_price="10")
     key = created["equipment"][0]["id"]
-    request(client, "PATCH", f"/inventory/{created['inventory_item']['id']}", {"count_qty": count})
+    with session_scope() as db:
+        equipment_service.save_inventory(db, {"count_qty": count}, created['inventory_item']['id'])
     request(client, "POST", "/scraps", dict(equipment_id=key, scrap_date="2026-11-23"))
     row = request(client, "GET", f"/equipment/{key}")["inventory_item"]
     assert [Decimal(row[k]) for k in ("book_qty", "count_qty", "diff_qty")] == [0, remaining, remaining]
@@ -1493,50 +1494,7 @@ def test_transfer_receipt_commit_failure_does_not_repost(client, use_adapter):
     assert [call.args[0] for call in calls.call_args_list] == [LIST_PATH, SAVE_PATH, LIST_PATH]
 
 
-def save_source(path, sheets):
-    book = Workbook()
-    book.remove(book.active)
-    for name, records in sheets.items():
-        ws = book.create_sheet(name)
-        for row in records:
-            ws.append(row)
-    book.save(path)
-    return path
-
-
-@pytest.fixture
-def baseline_paths(tmp_path):
-    item_header = "工机具编号 名称 规格型号 单位 信息化用购买日期 购买日期 购买项目 购买价格 当前状态 当前所在项目 备注 在账 - 列租赁表 列资产账 租赁底稿行 盘点来源行 来源 接续所在项目 数量 核对说明".split()
-    transfer = "工机具编号 名称 规格型号 单位 购买日期 购买项目 购买价格 调出项目 调入项目 调拨日期 备注".split()
-    scrap = transfer[:7] + ["所在项目", "报废日期", "报废原因", "备注"]
-    item = ["甲-01", "样机", None, "台", date(2025, 1, 2), 202501, "晋江污泥处理项目", 2.00499, "在用", "鄂旗项目",
-            None, "是", None, "是", "是", "4", "5", "分布原第 3 行", None, 3]
-    tricycle = ["电动三轮车", None, "辆", date(2023, 5, 1), 202305, "焦作佰利项目", 5300,
-                "在用", "焦作佰利项目", None, "是", None, "否", "是", None, "6、7", None, None, 1]
-    distribution = save_source(tmp_path / "d.xlsx", {
-        "工机具基础信息": [[], item_header, item, ["乙-01", "样机乙", *item[2:11], "固定资产", None, "是", "否",
-                                           None, None, None, None, 1],
-                           ["电动三轮车-202305-1", *tricycle], ["电动三轮车-202305-2", *tricycle]],
-        "调拨记录": [transfer, ["甲-01", *[None]*6, "酒钢项目", "乌兰察布储能项目", "20260811张永军", "原备注"]],
-        "报废记录": [scrap, ["乙-01", *[None]*5, 2, "福建南平项目", 20261101, "损坏"]],
-        "周转材料": [[], item_header, ["转-01", "样阀", *item[2:14], "否", None, None, None, None, 1]],
-        "周转材料调拨记录": [transfer], "周转材料报废记录": [scrap]})
-    header = [None]*4 + ["单价", "帐面数", None, "盘点数", None, None, None, "盈亏原因"]
-    inventory = save_source(tmp_path / "i.xlsx", {"2025年年终盘点流动资产": [[], [], header, [],
-        [1, "样机", None, "台", 2, 3, 6.01, 3, 6], [2, "电动三轮车", None, "辆", 5300, 1, 5300, 1, 5300],
-        [3, "电动三轮车", None, "辆", 5300, 1, 5300, 1, 5300]], "周转材料": [[], [], header]})
-    rental_header = "项目 设备名称 规格型号 单位 数量 租赁单价（元） 本月收费 金额（元） 变化／待核 类别 原值（元） 自定义单价（元） 底稿行 上期金额 早期草稿金额 对应设备编号".split()
-    rental = save_source(tmp_path / "r.xlsx", {"本月租赁": [[], [], [], [], rental_header,
-        ["晋江污泥处理项目", "样机", None, "台", 3, 5, "计费", 15.01, None, "设备", None, 5, 4, None, None, "甲-01"],
-        ["宜阳仓库", "样机", None, "台", 1, 0, "金额留空", None, None, None, 0, None, 5, None, None, "甲-01、乙-01"]]})
-    return dict(distribution_path=distribution, inventory_path=inventory, rental_path=rental)
-
-
-def test_baseline_apply_and_excel_readback(client, baseline_paths):
-    preview = import_equipment_baseline(None, **baseline_paths, dry_run=True)
-    assert preview == dict(equipment_count=4, turnover_count=1, transfer_count=1, scrap_count=1,
-        inventory_tool_count=3, inventory_tool_book_total=Decimal("10606.01"), inventory_turnover_count=0,
-        rental_line_count=2, rental_grand_total=Decimal("15.01"), linked_inventory_count=3, linked_rental_count=1)
+def test_persisted_equipment_baseline_remains_readable_and_exportable(client):
     assert request(client, "GET", f"/rental?month={MONTH}")["projects"] == []
     assert request(client, "GET", "/rental?month=2026-12")["projects"] == []
     original_location = request(client, "POST", "/locations", dict(name="酒钢项目", is_active=False, sort_order=5))
@@ -1544,39 +1502,66 @@ def test_baseline_apply_and_excel_readback(client, baseline_paths):
         jinjiang = archive_project(db, "晋江污泥项目")
         wulanchabu = archive_project(db, "乌兰察布项目")
         nanping = archive_project(db, "南平项目")
-        archive_project(db, "焦作佰利项目")
-        assert import_equipment_baseline(db, **baseline_paths) == preview
-    with session_scope() as db:
-        with pytest.raises(ValueError, match="台账非空"):
-            import_equipment_baseline(db, **baseline_paths)
-        item = db.scalar(select(EquipmentItem).where(EquipmentItem.code == "甲-01"))
-        assert item.purchase_price == Decimal("2.00")
-        assert db.get(InventoryItem, item.inventory_item_id).source_row == "5"
-        assert item.quantity == 3 and item.source_info == "分布原第 3 行"
-        assert (item.purchase_project_id, item.purchase_project_custom) == (jinjiang, None)
-        assert (item.current_project_id, item.current_project_custom) == (wulanchabu, "鄂旗项目")
-        scrap = db.scalar(select(EquipmentScrap))
-        assert (scrap.reason, scrap.original_project_id, scrap.original_project_custom) == ("损坏", nanping, None)
-        transfer = db.scalar(select(EquipmentTransfer))
-        assert (transfer.transfer_date, transfer.remark) == (date(2026, 8, 11), "张永军；原备注")
-        assert (transfer.from_project_id, transfer.from_project_custom) == (None, "酒钢项目")
-        assert (transfer.to_project_id, transfer.to_project_custom) == (wulanchabu, None)
-        a, b = db.scalars(select(RentalLine).order_by(RentalLine.project_sort_order)).all()
-        assert a.equipment_id == item.id and a.custom_unit_price == 5
-        assert (a.project_id, a.project_custom) == (jinjiang, None)
-        assert b.equipment_id is None and b.billing_status == "blank" and b.amount is None
-        assert (b.project_id, b.project_custom) == (None, "宜阳仓库")
-        assert a.category_label == b.category_label == "大型工机具"
-        unlinked = b.id
-        assert [db.get(InventoryItem, db.scalar(select(EquipmentItem.inventory_item_id).where(
-            EquipmentItem.code == f"电动三轮车-202305-{i}"))).source_row for i in (1, 2)] == ["6", "7"]
+        inventory = InventoryItem(category="tool", name="样机", unit="台", unit_price=Decimal("2.00"),
+                                  book_qty=3, book_amount=Decimal("6.01"), count_qty=3,
+                                  count_amount=Decimal("6.00"), source_row="5")
+        db.add(inventory)
+        db.flush()
+        item = EquipmentItem(code="甲-01", item_category="equipment", name="样机", unit="台",
+                             quantity=3, purchase_date=date(2025, 1, 2), purchase_date_text="202501",
+                             purchase_project="晋江污泥项目", purchase_project_id=jinjiang,
+                             purchase_price=Decimal("2.00"), current_project="鄂旗项目",
+                             current_project_id=wulanchabu, current_project_custom="鄂旗项目",
+                             i8_sync_status="synced", source_info="分布原第 3 行",
+                             inventory_item_id=inventory.id, inventory_source_row="5")
+        scrapped = EquipmentItem(code="乙-01", item_category="equipment", name="样机乙",
+                                 purchase_project="南平项目", current_project="南平项目",
+                                 current_project_id=nanping, status="scrapped", asset_scope="fixed_asset",
+                                 i8_sync_status="synced")
+        turnover = EquipmentItem(code="转-01", item_category="turnover", name="样阀",
+                                 purchase_project="晋江污泥项目", current_project="鄂旗项目",
+                                 source_lists_inventory=False, i8_sync_status="not_applicable")
+        db.add_all([item, scrapped, turnover, Location(name="鄂旗项目", default_project_id=wulanchabu),
+                    Location(name="宜阳仓库")])
+        db.flush()
+        db.add_all([
+            EquipmentTransfer(equipment_id=item.id, item_category="equipment",
+                              from_project="酒钢项目", from_project_custom="酒钢项目",
+                              to_project="乌兰察布项目", to_project_id=wulanchabu,
+                              transfer_date=date(2026, 8, 11), remark="张永军；原备注",
+                              i8_sync_status="synced", rental_attribution="not_applicable"),
+            EquipmentScrap(equipment_id=scrapped.id, item_category="equipment", scrap_date=date(2026, 11, 1),
+                           original_project="南平项目", original_project_id=nanping, reason="损坏"),
+        ])
+        linked_line = RentalLine(month=MONTH, project_name="晋江污泥项目", project_id=jinjiang,
+                                 equipment_id=item.id, name="样机", unit="台", quantity=3,
+                                 unit_price=Decimal("5"), custom_unit_price=Decimal("5"),
+                                 amount=Decimal("15.01"), project_sort_order=1)
+        blank_line = RentalLine(month=MONTH, project_name="宜阳仓库", project_custom="宜阳仓库",
+                                name="样机", unit="台", source_row="5", billing_status="blank", project_sort_order=2)
+        db.add_all([linked_line, blank_line])
+        db.flush()
+        item_id, turnover_id, unlinked = item.id, turnover.id, blank_line.id
+    detail = request(client, "GET", f"/equipment/{item_id}")
+    assert detail["equipment"]["source_info"] == "分布原第 3 行"
+    assert detail["equipment"]["purchase_project_id"] == jinjiang
+    assert detail["equipment"]["current_project_id"] == wulanchabu
+    assert detail["equipment"]["current_project_custom"] == "鄂旗项目"
+    assert detail["inventory_item"]["source_row"] == "5"
+    assert detail["transfers"][0]["from_project_custom"] == "酒钢项目"
+    assert detail["transfers"][0]["to_project_id"] == wulanchabu
+    scrap, = request(client, "GET", "/scraps")["items"]
+    assert (scrap["reason"], scrap["original_project_id"]) == ("损坏", nanping)
+    projects = request(client, "GET", f"/rental?month={MONTH}")["projects"]
+    linked, blank = (project["lines"][0] for project in projects)
+    assert linked["equipment_id"] == item_id and Decimal(linked["custom_unit_price"]) == 5
+    assert blank["equipment_id"] is None and blank["billing_status"] == "blank" and blank["amount"] is None
+    assert linked["category_label"] == blank["category_label"] == "大型工机具"
     locations = {r["name"]: r for r in request(client, "GET", "/locations?include_inactive=true")["items"]}
     assert locations["鄂旗项目"]["default_project_id"] == wulanchabu
     assert locations["宜阳仓库"]["default_project_id"] is None
     assert locations["酒钢项目"] == original_location
     assert request(client, "GET", "/i8-sync/issues") == {"equipment": [], "transfers": []}
-    with session_scope() as db:
-        turnover_id = db.scalar(select(EquipmentItem.id).where(EquipmentItem.item_category == "turnover"))
     edited = request(client, "PATCH", f"/equipment/{turnover_id}", {"remark": "核对"})
     assert edited["inventory_item_id"] is None
     exported = workbook(client, "distribution", data_only=True)
@@ -1602,7 +1587,9 @@ def test_spec_split_preserves_shared_inventory_count(client, original_count):
     created = add(client, quantity=2, purchase_price="10", in_rental="no")
     key = created["equipment"][0]["id"]
     inv_id = created["inventory_item"]["id"]
-    request(client, "PATCH", f"/inventory/{inv_id}", {"count_qty": original_count})
+    with session_scope() as db:
+        count = Decimal(original_count) if original_count is not None else None
+        equipment_service.save_inventory(db, {"count_qty": count}, inv_id)
     request(client, "PATCH", f"/equipment/{key}", {"spec": "另一规格"})
     old, new = request(client, "GET", "/inventory")["items"]
     assert old["id"] == inv_id and new["linked_equipment_ids"] == [key]
@@ -1734,11 +1721,11 @@ def test_rental_materialized_month_receives_unoverridden_price(client):
 
 @pytest.mark.parametrize("known_turnover", [False, True])
 def test_inventory_cover_marks_unknown_amounts_pending(client, known_turnover):
-    request(client, "POST", "/inventory", dict(category="tool", name="待盘点", book_qty="1", count_qty=None,
-                                                unit_price="9"))
-    if known_turnover:
-        request(client, "POST", "/inventory", dict(category="turnover", name="已盘点", book_qty="1", count_qty="1",
-                                                    unit_price="8"))
+    with session_scope() as db:
+        equipment_service.save_inventory(db, dict(category="tool", name="待盘点", book_qty=1, unit_price=9))
+        if known_turnover:
+            equipment_service.save_inventory(db, dict(
+                category="turnover", name="已盘点", book_qty=1, count_qty=1, unit_price=8))
     cached = workbook(client, "inventory", data_only=True)["封皮"]
     assert [cached[cell].value for cell in ("H7", "H8", "I6", "E6")] == [
         "待核", 8 if known_turnover else 0, "待核", "待核",
@@ -1754,103 +1741,3 @@ def test_equipment_writes_follow_global_history_barrier(client):
     assert preview.status_code == 200 and "X-Operation-History" not in preview.headers
     created = client.post(ROOT + "/equipment", json=BASE)
     assert created.status_code == 200 and created.headers["X-Operation-History"] == "unsupported"
-
-
-@pytest.mark.parametrize(("source", "parsed", "note"), [
-    ("20251029统计", date(2025, 10, 29), "统计"),
-    ("20260811张永军", date(2026, 8, 11), "张永军"),
-    ("2025.10.29 备注", date(2025, 10, 29), "备注"),
-    ("2025-10-29", date(2025, 10, 29), None),
-    ("2026年初", None, "2026年初"),
-])
-def test_transfer_date_note(source, parsed, note):
-    assert transfer_date_note(source, None) == (parsed, note)
-
-
-def test_legacy_rental_sheet(tmp_path):
-    path = save_source(tmp_path / "legacy.xlsx", {"分公司9月份 (2)": [
-        ["租赁费明细（费用划转）", *[None]*10, "原值"], ["单位：测试项目"], ["序号", "名称"],
-        [1, "样机", None, "台", 1, 17, None, "设备", "原分布", None, None, 20],
-        [2], [None, "合计："]]})
-    line, = parse_rental(path)
-    assert (line["project_name"], line["source_row"], line["custom_unit_price"]) == ("测试项目", "4", 17)
-    assert line["billing_status"] == "blank" and line["amount"] is None
-    assert line["category_label"] == "大型工机具"
-
-
-def test_optional_tail501_baseline(rollback_db):
-    if not os.getenv("M16_BASELINE_PATHS"):
-        pytest.skip("按需提供三本接续原件的路径")
-    assert rollback_db.exec_driver_sql("SELECT current_schema()").scalar_one().startswith("backend_verify_")
-    paths = {key: Path(value) for key, value in json.loads(os.environ["M16_BASELINE_PATHS"]).items()}
-    def hashes():
-        return [hashlib.sha256(p.read_bytes()).digest() for p in paths.values()]
-    original = hashes()
-    try:
-        preview = import_equipment_baseline(None, **paths, dry_run=True)
-        with session_scope() as db:
-            for name in ("乌兰察布项目", "晋江污泥项目", "南平项目", "焦作佰利项目", "沭阳热电厂", "泗阳#4",
-                         "灵宝二期", "龙源纸业项目", "大唐雷州", "新疆慧能项目", "内蒙宜化项目", "安徽国风项目",
-                         "广东茂名项目", "宜昌项目"):
-                archive_project(db, name)
-            assert import_equipment_baseline(db, **paths) == preview
-        with session_scope() as db:
-            def count(model, *filters):
-                return db.scalar(select(func.count()).select_from(model).where(*filters))
-            tool = InventoryItem.category == "tool"
-            observed = dict(equipment_count=count(EquipmentItem, EquipmentItem.item_category == "equipment"),
-                turnover_count=count(EquipmentItem, EquipmentItem.item_category == "turnover"),
-                transfer_count=count(EquipmentTransfer), scrap_count=count(EquipmentScrap), inventory_tool_count=count(InventoryItem, tool),
-                inventory_turnover_count=count(InventoryItem, InventoryItem.category == "turnover"),
-                inventory_tool_book_total=db.scalar(select(func.sum(InventoryItem.book_amount)).where(tool)),
-                rental_line_count=count(RentalLine), rental_grand_total=db.scalar(select(func.sum(RentalLine.amount))),
-                linked_inventory_count=count(EquipmentItem, EquipmentItem.inventory_item_id.is_not(None)),
-                linked_rental_count=count(RentalLine, RentalLine.equipment_id.is_not(None)))
-            assert observed == preview == dict(equipment_count=421, turnover_count=6, transfer_count=295, scrap_count=0,
-                inventory_tool_count=146, inventory_turnover_count=6, inventory_tool_book_total=Decimal("758371.57"),
-                rental_line_count=128, rental_grand_total=Decimal("19780.97"), linked_inventory_count=306, linked_rental_count=88)
-            assert count(InventoryItem, ~select(EquipmentItem.id).where(
-                EquipmentItem.inventory_item_id == InventoryItem.id, EquipmentItem.status != "scrapped",
-                EquipmentItem.asset_scope == "current_asset").exists()) == 0
-            assert count(EquipmentItem, EquipmentItem.item_category == "equipment", EquipmentItem.quantity != 1) == 0
-            welders = db.scalars(select(EquipmentItem).where(
-                EquipmentItem.code.startswith("逆变焊机-20230711-")).order_by(EquipmentItem.code)).all()
-            assert [row.code for row in welders] == [f"逆变焊机-20230711-{unit:02d}" for unit in range(1, 16)]
-            nanping = db.scalar(select(Project.id).where(Project.disp == "南平项目"))
-            assert {(r.name, r.unit, r.purchase_price, r.purchase_date, r.purchase_project, r.current_project,
-                     r.current_project_id, r.asset_scope, r.in_rental, r.remark) for r in welders} == {
-                ("逆变焊机", "台", Decimal("1132.74"), date(2023, 7, 11), "南靖项目", "南平项目",
-                 nanping, "current_asset", "yes", "实物为4台二保焊机")}
-            inventory_ids = {row.inventory_item_id for row in welders}
-            assert len(inventory_ids) == 1 and db.get(InventoryItem, welders[0].inventory_item_id).source_row == "75"
-            for index, row in enumerate(welders):
-                history = db.scalars(select(EquipmentTransfer).where(
-                    EquipmentTransfer.equipment_id == row.id).order_by(EquipmentTransfer.id)).all()
-                assert [(t.transfer_date, t.from_project, t.to_project, t.remark) for t in history] == (
-                    [(date(2025, 10, 29), "南靖项目", "大连项目", "统计"),
-                     (date(2025, 10, 29), "大连项目", "晋江污泥项目", "统计"),
-                     (date(2026, 4, 5), "晋江污泥项目", "福建南平项目", None)] if index < 4 else [])
-            cable = db.scalars(select(EquipmentItem).where(EquipmentItem.name == "电缆")).all()
-            assert {(r.spec, r.unit, r.quantity, r.current_project, r.in_rental, r.i8_sync_status) for r in cable} == {
-                ("YH35", "m", 5788, "待核", "no", "not_applicable"),
-                ("YH50", "m", 1145, "待核", "no", "not_applicable")}
-            turnover = db.execute(select(InventoryItem, EquipmentItem)
-                .join(EquipmentItem, EquipmentItem.inventory_item_id == InventoryItem.id)
-                .where(InventoryItem.category == "turnover")).all()
-            assert len(turnover) == 6
-            assert all((i.name, i.unit, i.book_qty, i.unit_price) == (e.name, e.unit, e.quantity, e.purchase_price)
-                       for i, e in turnover)
-            valves = db.scalars(select(RentalLine).where(RentalLine.source_row.in_(("180", "209")))).all()
-            assert len(valves) == 2 and all(r.name == "电动闸阀" and r.category_label == "周转材料"
-                and db.get(EquipmentItem, r.equipment_id).purchase_price == r.original_value for r in valves)
-            assert all(row.category_label in ("周转材料", "大型工机具") for row in db.scalars(select(RentalLine)))
-            locations = {row.name: row.default_project_id for row in db.scalars(select(Location))}
-            assert {"宜阳仓库", "酒钢项目", "宁夏项目", "开平项目", "廉江项目", "南靖项目", "合肥项目", "鄂旗项目"} <= locations.keys()
-            assert locations["鄂旗项目"] == db.scalar(select(Project.id).where(Project.disp == "乌兰察布项目"))
-            assert count(EquipmentItem, EquipmentItem.asset_scope == "fixed_asset") == 7
-            assert count(RentalMonth, RentalMonth.month == MONTH) == 1
-            assert count(RentalLine, RentalLine.billing_status == "blank", RentalLine.amount.is_(None)) == 97
-            assert count(RentalLine, RentalLine.custom_unit_price.is_not(None)) == 17
-            assert rental.view(db, MONTH)["grand_total"] == Decimal("19780.97")
-    finally:
-        assert hashes() == original

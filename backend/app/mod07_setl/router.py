@@ -6,9 +6,9 @@
    `GET /m07/big/export`（按模板导出的清单预览）· PRG `POST /m07/big/{cell,pick,move}`
    ＋ `query_params` / `_safe_back` / `_redirect` / `FLASH_KINDS`
    ＋ **`view.py`（425 行）与 `big_view.py`（261 行）**。
-   ⇒ 本模块从此**只有 JSON API 一条路**：读 `GET /api/m07/settlement` · `/api/m07/extract` · `/api/m07/big`；
+   ⇒ 本模块从此**只有 JSON API 一条路**：读 `GET /api/m07/settlement` · `/api/m07/extract-screen` · `/api/m07/big`；
    写 `POST /api/m07/fetch` · `/api/m07/big/cell` · `/api/m07/big/selection` · `/api/m07/extract/balance`；
-   导出 `/api/m07/settlement/export` · `/api/m07/big/export`（壳在用 ✓，`test_wired_m07.py` 钉着）。
+   导出 `GET /api/m07/settlement/export` · `POST /api/m07/big/export`（壳在用 ✓，`test_wired_m07.py` 钉着）。
    ⛔ 别再往本文件加页面路由（要加能力 ⇒ 加 API ＋ 壳里接，同 `D18` 的口径）。
 """
 

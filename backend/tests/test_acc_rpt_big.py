@@ -206,7 +206,6 @@ def test_开工时间只认年月格式_非法拒绝且原值不变():
         assert got["value"] is None
     # 走写动作：非法 ⇒ **不写库**，库里原值不变
     s = _session()
-    cands = _data(s)["candidates"]
     before = R.load_manual(s)[YM_PREV][WH_A]["open_ym"]
     res = S.save_manual_cell(s, month=YM_NOW, warehouse=WH_A, key="open_ym", raw="2026-3")
     assert not res["ok"] and res["message"] == B.MSG_BAD_YM
@@ -221,7 +220,6 @@ def test_非法金额与负数都被拒绝且原值不变():
         assert not got["ok"], f"{bad} 竟然被当成合法金额"
     assert B.parse_manual("0", B.FMT_MONEY) == {"ok": True, "value": Decimal("0.00"), "message": ""}
     s = _session()
-    cands = _data(s)["candidates"]
     before = R.load_manual(s)[YM_PREV][WH_A]["mech_est"]
     for bad in ("abc", "-100"):
         res = S.save_manual_cell(s, month=YM_NOW, warehouse=WH_A, key="mech_est", raw=bad)
@@ -328,16 +326,8 @@ def test_项目集合与顺序_候选在建非壳_顺序由大表自己定():
     # ⭐ **「清空」≠「从未选题」**：清空后表里是 **0 个项目**（不得悄悄回到全部候选）
     S.save_selection(s, [], month=YM_NOW)
     assert _rows(_data(s)) == {}, "清空后竟然回到了全部候选（两种状态没分开）"
-    # 再选回来（后面的调序测试要用）
-    S.save_selection(s, [WH_C, WH_A], month=YM_NOW)
-    # 逐项调序：丙仓下移
-    S.move_project(s, month=YM_NOW, warehouse=WH_C, direction="down")
-    assert list(_rows(_data(s))) == [WH_A, WH_C], "下移没生效"
-    S.move_project(s, month=YM_NOW, warehouse=WH_C, direction="up")
-    assert list(_rows(_data(s))) == [WH_C, WH_A], "上移没生效"
-    # 越界不动（不抛异常、不绕圈）
-    assert B.move_in_list([WH_A, WH_C], WH_A, "up") == [WH_A, WH_C]
-    assert B.move_in_list([WH_A, WH_C], WH_C, "down") == [WH_A, WH_C]
+    S.save_selection(s, [WH_A, WH_C], month=YM_NOW)
+    assert list(_rows(_data(s))) == [WH_A, WH_C], "调整后的项目顺序未保存"
     # 行序 = **装配行序**（⚠️ 2026-09-19 `§19` 批 2：原先这里比**旧页**与**旧导出页**两串 HTML 谁先谁后；
     # 旧页删除（授权 `D18`）后，「两处同序」改成守**同一份装配**）：
     # · **数据侧**（这里）：行序就是 `big_service` 的装配顺序 ✓；
@@ -391,18 +381,16 @@ def test_fixed_month_keeps_archived_and_editable_while_inheritance_excludes_it_a
 
 def test_only_valid_month_and_valid_cell_materialize_selection_and_legacy_requests_cannot_guess_month():
     from app.core.errors import MustReportError
-    from app.mod07_setl.api import CellRequest, MoveRequest, SelectionRequest
+    from app.mod07_setl.api import CellRequest, SelectionRequest
     from pydantic import ValidationError
 
     s = _session()
     assert _data(s)['selection'] == {'fixed': False, 'source': 'default'}
     assert not S.save_manual_cell(s, month=YM_NOW, warehouse=WH_A, key='oil', raw='-1')['ok']
     assert not _data(s)['selection']['fixed']
-    assert not S.move_project(s, month=YM_NOW, warehouse=WH_A, direction='sideways')['ok']
-    assert not _data(s)['selection']['fixed']
     with pytest.raises(MustReportError):
         S.save_manual_cell(s, month='', warehouse=WH_A, key='oil', raw='1')
-    for model in (CellRequest, MoveRequest, SelectionRequest):
+    for model in (CellRequest, SelectionRequest):
         with pytest.raises(ValidationError):
             model()
     assert S.save_manual_cell(s, month=YM_NOW, warehouse=WH_A, key='mech_est', raw='0')['ok']
@@ -426,7 +414,6 @@ def test_手填值不参与欠款计算():
         return None
 
     s = _session()
-    cands = _data(s)["candidates"]
     with patch("app.mod05_flow.repository.sync_stat_paid", _spy):
         for key, raw in (("mech_est", "888.00"), ("contract", "0"), ("note", "手改")):
             assert S.save_manual_cell(s, month=YM_NOW, warehouse=WH_A, key=key, raw=raw)["ok"]

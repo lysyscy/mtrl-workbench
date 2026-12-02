@@ -50,7 +50,8 @@ def owned_rows(rollback_db):
         s.flush()
         adjustment = InvAdjustment(row_id=detail.id, before_amount=100, amount=Decimal("101.23"), remark=M08.REMARK)
         item = FeeItem(project_id=project.id, name='油卡使用')
-        s.add(item); s.flush()
+        s.add(item)
+        s.flush()
         manual = FeeManualItem(fee_item_id=item.id,ym="2026-08", project_id=project.id, item_name="油卡使用", amount=Decimal("-88.50"))
         s.add_all([adjustment, manual])
         s.flush()
@@ -91,30 +92,34 @@ def test_m08_atomic_owned_cleanup(owned_rows, conflict):
 @pytest.mark.parametrize("conflict", [False, True])
 def test_m09_cleans_by_id_and_preserves_others(owned_rows, conflict):
     wh, _, _, _, mid = owned_rows
+    name = '__fee_probe_' + uuid.uuid4().hex
     with session_scope() as s:
         row = s.get(FeeManualItem, mid)
-        item = FeeItem(project_id=row.project_id, name='其他记录')
-        s.add(item); s.flush()
-        other = FeeManualItem(fee_item_id=item.id,ym=row.ym, project_id=row.project_id, item_name="其他记录", amount=0)
+        item_id = row.fee_item_id
+        s.get(FeeItem, item_id).name = '并发修改' if conflict else name
+        unrelated = FeeItem(project_id=row.project_id, name='其他记录')
+        s.add(unrelated)
+        s.flush()
+        other = FeeManualItem(fee_item_id=unrelated.id, ym=row.ym, project_id=row.project_id,
+                              item_name='其他记录', amount=0)
         s.add(other)
         s.flush()
         other_id = other.id
-        if conflict:
-            s.get(FeeItem, row.fee_item_id).name = "并发修改"
-    args = dict(ym="2026-08", project=wh, baseline={}, owned_id=mid,
-                expected={"item": "油卡使用", "amount": "-88.50"})
+    args = dict(ym='2026-08', project=wh, baseline_ids=set(), item_id=item_id,
+                name=name, expected_amount='-88.50')
     if conflict:
         with pytest.raises(RuntimeError, match="其他值"):
-            M09.cleanup_manual(**args)
+            M09.cleanup_item(**args)
     else:
-        assert M09.cleanup_manual(**args)
+        assert M09.cleanup_item(**args)
     with session_scope() as s:
         assert (s.get(FeeManualItem, mid) is not None) == conflict
-        assert s.get(FeeManualItem, other_id).item_name == "其他记录"
-    with pytest.raises(RuntimeError, match="稳定记录 id"):
-        M09.cleanup_manual(**{**args, "owned_id": None})
+        assert (s.get(FeeItem, item_id) is not None) == conflict
+        assert s.get(FeeManualItem, other_id).item_name == '其他记录'
+    with pytest.raises(RuntimeError, match="稳定费用项 id"):
+        M09.cleanup_item(**{**args, "item_id": None})
     with pytest.raises(RuntimeError, match="基线"):
-        M09.cleanup_manual(**{**args, "baseline": {mid: args["expected"]}})
+        M09.cleanup_item(**{**args, "baseline_ids": {item_id}})
 
 
 def test_m09_real_api_zero_baseline_and_db_failure(owned_rows, monkeypatch):
@@ -125,8 +130,8 @@ def test_m09_real_api_zero_baseline_and_db_failure(owned_rows, monkeypatch):
     wh, _, _, _, mid = owned_rows
     with session_scope() as s:
         s.get(FeeManualItem, mid).amount = Decimal("0.00")
-    request = Request({"type": "http", "query_string": urlencode({"ym": "2026-08", "pj": wh}).encode()})
-    baseline = M09.manual_snapshot(api.api_fee(request)["manuals"])
+    request = Request({"type": "http", "query_string": urlencode({"year": "2026", "pj": wh}).encode()})
+    baseline = M09.manual_snapshot(row for row in api.api_fee_year(request)["records"] if row["ym"] == "2026-08")
     assert M09.verify_db_baseline("2026-08", wh, baseline)[0]
     def fail(*args):
         raise RuntimeError("offline db")
@@ -294,52 +299,48 @@ def test_m09_main_cleanup_needs_known_id(monkeypatch, lose_response):
     class Client:
         def __init__(self):
             self.rows = []
-            self.param_reads = 0
+            self.reads = 0
 
-        def get(self, _path, params=None):
-            if params:
-                self.param_reads += 1
-            if self.param_reads == 3:
+        def get(self, path, params=None):
+            assert path.endswith('/fee/year')
+            self.reads += 1
+            if self.reads == 3:
                 raise RuntimeError("after fee create read")
             return _Response({
-                "ym": "2026-08", "project": "甲仓", "project_display": "甲仓",
-                "projects": [{"key": "甲仓"}], "auto": {},
-                "manuals": [dict(row, index=i) for i, row in enumerate(self.rows)],
-                "total": "0.00", "count": len(self.rows), "can_edit": True,
-                "columns": [], "auto_name": "自动",
+                'year': '2026', 'project': '甲仓', 'project_display': '甲仓', 'rows': self.rows,
+                'records': [], 'months': ['0.00'] * 12, 'total': '0.00',
+                'can_edit': True, 'auto_name': '自动',
             })
 
         def post(self, path, json):
-            if path.endswith("/fee/add"):
-                self.rows.append({"id": 2, "item": "新项", "amount": "0.00"})
-                if lose_response == "rejected":
-                    return _Response({"ok": False, "message": "提交后回执失败"})
-                if lose_response:
-                    raise RuntimeError("after fee create response lost")
-                return _Response({"ok": True})
-            if path.endswith("/fee/name"):
-                self.rows[0]["item"] = "油卡使用"
-                return _Response({"ok": True})
-            return _Response({"ok": True})
+            assert path.endswith('/fee/item/create')
+            self.rows.append({'item_id': 2, 'item': json['name'], 'months': [None] * 12})
+            if lose_response == 'rejected':
+                return _Response({'ok': False, 'message': '提交后回执失败'})
+            if lose_response:
+                raise RuntimeError('after fee create response lost')
+            return _Response({'ok': True, 'row_id': 2})
 
     client = Client()
-    monkeypatch.setattr(M09.httpx, "Client", lambda **kwargs: client)
+    monkeypatch.setattr(M09.httpx, 'Client', lambda **kwargs: client)
+
     def cleanup(**kwargs):
         if lose_response:
-            assert kwargs["owned_id"] is None
-            raise RuntimeError("未取得稳定记录 id，可能有残留")
-        assert kwargs["owned_id"] == 2
+            assert kwargs['item_id'] is None
+            raise RuntimeError('未取得稳定费用项 id，可能有残留')
+        assert kwargs['item_id'] == 2 and kwargs['expected_amount'] is None
         client.rows.clear()
         return True
-    monkeypatch.setattr(M09, "cleanup_manual", cleanup)
-    if lose_response == "rejected":
+
+    monkeypatch.setattr(M09, 'cleanup_item', cleanup)
+    if lose_response == 'rejected':
         assert M09.main() == 1
     else:
-        with pytest.raises(RuntimeError, match="after fee create"):
+        with pytest.raises(RuntimeError, match='after fee create'):
             M09.main()
     assert bool(client.rows) == bool(lose_response)
     if lose_response:
-        assert M09.fails  # 不能把无法认领的残留报告成通过。
+        assert M09.fails
 
 
 @pytest.mark.parametrize("failure", ["read", "response_lost", "rejected"])
@@ -367,18 +368,3 @@ def test_m08_main_cleans_after_committed_write(monkeypatch, failure):
     with pytest.raises(RuntimeError, match="response lost|after create read"):
         M08.main()
     assert client.adjustment is None
-
-
-def test_m09_owned_item_cleanup_removes_only_its_parent(owned_rows):
-    wh,_,_,_,mid=owned_rows
-    with session_scope() as s:
-        row=s.get(FeeManualItem,mid);item=s.get(FeeItem,row.fee_item_id)
-        parent_id=item.id;item.name='__fee_probe_'+uuid.uuid4().hex
-        name=item.name
-        other=FeeItem(project_id=row.project_id,name='其他保留费用')
-        s.add(other);s.flush();other_id=other.id
-    assert M09.cleanup_manual(ym='2026-08',project=wh,baseline={},owned_id=mid,
-        expected={'item':name,'amount':'-88.50'},owned_item=True)
-    with session_scope() as s:
-        assert s.get(FeeManualItem,mid) is None and s.get(FeeItem,parent_id) is None
-        assert s.get(FeeItem,other_id).name=='其他保留费用'

@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Response
 from fastapi.encoders import jsonable_encoder
 
 from app import export_registry as EXP
@@ -18,7 +18,7 @@ from app.mod02_i8.client import I8Client
 from app.mod02_i8.session_policy import unified_i8_session
 from app.mod15_user.service import active_account
 from . import rental, schemas as S, service
-from .common import ledger_lock, record
+from .common import ledger_lock
 from .sync import I8CustomFormEquipmentAdapter, sync_lock, sync_queue
 from .models import EquipmentScrap, EquipmentTransfer
 
@@ -80,14 +80,6 @@ def save_local(fn, request, field):
                          for r in result[field]]
     result["i8_sync_enabled"] = get_settings().m16_i8_sync_enabled
     return result
-
-
-PreviewQuery = Query()
-
-
-@router.get("/equipment/preview")
-def preview_get(request: S.Preview = PreviewQuery):
-    return {"codes": call(service.codes, request)}
 
 
 @router.get("/project-options")
@@ -222,20 +214,6 @@ def reorder_projects(request: S.ReorderProjects):
 @router.get("/inventory")
 def inventory(category: S.Category | None = None):
     return call(service.inventory, category)
-
-
-def inventory_write(db, request, key=None):
-    return record(service.save_inventory(db, request.model_dump(exclude_unset=key is not None), key))
-
-
-@router.post("/inventory")
-def add_inventory(request: S.InventoryCreate):
-    return call(inventory_write, request, write=True)
-
-
-@router.patch("/inventory/{id}")
-def edit_inventory(id: int, request: S.InventoryPatch):
-    return call(inventory_write, request, id, write=True)
 
 
 def download(body, filename):

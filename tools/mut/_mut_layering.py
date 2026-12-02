@@ -48,7 +48,7 @@ RESTORED = (
     ('mod05_flow/repository.py', 'revoke', 'mod03_notice', 'PaymentNotice'),
     ('mod05_flow/repository.py', 'revoke_info', 'mod03_notice', 'PaymentNotice'),
     ('mod05_flow/repository.py', 'sync_stat_paid', 'mod03_notice', 'PaymentNotice'),
-    ('mod09_fee/repository.py', 'inv_rows', 'mod08_inv', 'InvDetail'),
+    ('mod09_fee/repository.py', 'year_facts', 'mod08_inv', 'InvDetail'),
     ('mod11_jc/repository.py', 'payments_of_many', 'mod05_flow', 'PaymentFlow'),
     ('mod11_jc/repository.py', 'payments_of_many', 'mod03_notice', 'PaymentNotice'),
     ('mod11_jc/service.py', 'act_link_notice', 'mod03_notice', 'PaymentNotice'),
@@ -186,7 +186,8 @@ def alias_query(session):
         finally:
             layer._py_files = original_files
         original_app = layer.APP
-        empty = base / 'empty'; empty.mkdir()
+        empty = base / 'empty'
+        empty.mkdir()
         layer.APP = empty
         try:
             check(QUERY, '规则 C2 包数不足')

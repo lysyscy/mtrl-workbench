@@ -17,39 +17,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PY = ROOT / "backend" / ".venv" / "Scripts" / "python.exe"
-# ⚠️ 2026-09-24 订正（接手核验轮）：**靶也换了** —— 原 3 条打的是 `mod04_plan` 的旧 PRG 表单端点
-#    （`act_row_draft` / `act_force`），那些端点**已随旧渲染层删除** ⇒ 修好路径后实测 **0/3**（变异串一个都找不到）。
-#    全站现在只剩 **3 个真 PRG 端点**，都在 `mod05_flow/router.py`
-#    （`/m05/opening` · `/m05/opening/delete` · `/m05/ledger/remark`）⇒ 改指它们，**claim 一字未改**：
-#    「PRG 端点参数必须用 `Form`（输入在 body）—— 退回 `Query` ⇒ 必填则永远 422、可选则回跳筛选静默丢失」。
 TARGET = ROOT / "backend" / "app" / "mod05_flow" / "router.py"
 # ⚠️ 2026-09-24 订正：尺子已随 `TAIL-58` 搬进 `tools/audit/`（旧路径 ⇒ 子进程 rc=2 ⇒ 本件失效）。
 AUDIT = "tools/audit/prg_form_audit.py"
 
-OPEN_SIG = (
-    "def act_opening(\n"
-    '    category: str = Form(...), project_id: int = Form(...), cutoff_ym: str = Form(""),\n'
-    '    settle_amount: str = Form(""), paid_amount: str = Form(""), remark: str = Form(""),\n'
-    '    end_ym: str = Form(""),\n'
-    ") -> RedirectResponse:\n"
-)
 REMARK_SIG = (
     "def act_remark(\n"
     '    category: str = Form(...), project_id: int = Form(...), ym: str = Form(""),\n'
-    '    remark: str = Form(""), end_ym: str = Form(""),\n'
-    ") -> RedirectResponse:\n"
+    '    remark: str = Form(""), end_ym: str = Form(""), token: str = Form(""),\n'
+    ") -> dict:\n"
 )
 
 CASES = [
     # name, old, new, 期望在输出里出现, 是否期望非零退出
-    ("M1 期初录入的必填 `category` 退回 Query（表单提交即 422 ⇒ 硬档）",
-     OPEN_SIG,
-     OPEN_SIG.replace('category: str = Form(...)', 'category: str = Query(...)', 1),
-     "act_opening", True),
-    ("M2 期初录入的必填 `project_id` 退回 Query（同上 · 换一个参数位）",
-     OPEN_SIG,
-     OPEN_SIG.replace('project_id: int = Form(...)', 'project_id: int = Query(...)', 1),
-     "act_opening", True),
+    ("M1 台账备注的必填 category 退回 Query",
+     REMARK_SIG, REMARK_SIG.replace('category: str = Form(...)', 'category: str = Query(...)', 1),
+     "act_remark", True),
+    ("M2 台账备注的必填 project_id 退回 Query",
+     REMARK_SIG, REMARK_SIG.replace('project_id: int = Form(...)', 'project_id: int = Query(...)', 1),
+     "act_remark", True),
     ("M3 台账备注的可选 `remark` 退回 Query（不 422，但回跳 / 筛选静默丢失 ⇒ 软档）",
      REMARK_SIG,
      REMARK_SIG.replace('remark: str = Form("")', 'remark: str = Query("")', 1),
@@ -73,8 +59,8 @@ def main() -> int:
     base = TARGET.read_bytes()
     h0 = md5(TARGET)
     rc0, out0 = run()
-    print(f"  基线：rc={rc0} · 输出 {'干净' if 'act_opening' not in out0 else '已含 act_opening'}")
-    if rc0 != 0 or "act_opening" in out0:
+    print(f"  基线：rc={rc0} · 输出 {'干净' if 'act_remark' not in out0 else '已含 act_remark'}")
+    if rc0 != 0 or "act_remark" in out0:
         print("  ⛔ 基线不干净 ⇒ 停手")
         return 1
 

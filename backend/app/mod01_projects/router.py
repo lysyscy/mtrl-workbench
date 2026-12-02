@@ -15,30 +15,25 @@ from app.mod01_projects import archive_pending as AP
 from app.mod01_projects import pending as PE
 from app.mod01_projects import repository as repo
 from app.mod01_projects.domain import (
-    build_candidates, norm_full_name, ordered, resolve_ownership, status_label,
+    norm_full_name, ordered, resolve_ownership, status_label,
 )
 from app.mod01_projects.models import Project
 from app.mod01_projects.schemas import (
     ArchivePendingOut,
     ArchiveRowOut,
     ArchiveRowRequest,
-    CandidateOut,
     CreateProjectRequest,
-    LogOut,
     OrdRequest,
     OwnershipCandidateOut,
     OwnershipRequest,
     OwnershipResponse,
     ProjectOut,
-    PromoteCandidatesOut,
     PromoteOut,
     PromotePendingOut,
     PromoteRequest,
     ProjectExportIn,
-    PromoteRowOut,
     StatusRequest,
     TrailOut,
-    TypeRequest,
     UpdateProjectRequest,
 )
 
@@ -126,30 +121,6 @@ def export_projects(payload: ProjectExportIn) -> dict:
             "content_b64": base64.b64encode(blob).decode("ascii")}
 
 
-@router.get("/candidates", response_model=list[CandidateOut])
-def candidates(include_archived: bool = Query(True, description="候选**含归档**（排最后 + 标注）")) -> list[CandidateOut]:
-    """项目候选（§2.7.1 / §2.7.4）：键 = 仓库名 · 显示 = 展示名。"""
-    with session_scope() as s:
-        rows = list(s.execute(select(Project)).scalars().all())
-        cands = build_candidates(rows)
-    out = [
-        CandidateOut(key=c.key, display=c.display, archived=c.archived, placeholder=c.placeholder)
-        for c in cands
-    ]
-    if not include_archived:
-        out = [c for c in out if not c.archived]
-    return out
-
-
-@router.get("/projects/{project_id}", response_model=ProjectOut)
-def get_project(project_id: int) -> ProjectOut:
-    with session_scope() as s:
-        p = repo.get_project(s, project_id)
-        if p is None:
-            raise HTTPException(status_code=404, detail="档案行不存在")
-        return _out(p)
-
-
 @router.get("/projects/{project_id}/delete-impact")
 def project_delete_impact(project_id: int):
     from .deletion import impact
@@ -212,28 +183,6 @@ def set_status(project_id: int, req: StatusRequest) -> ProjectOut:
         return _out(p)
 
 
-@router.put("/projects/{project_id}/type", response_model=ProjectOut)
-def set_project_type(project_id: int, req: TypeRequest) -> ProjectOut:
-    """**人工覆盖三类判定**（`TAIL-42`）：把一条行在「普通项目 ⇄ 小微壳」之间纠正。
-
-    ⚠️ 这是**人工介入自动判定**的唯一出口 —— 判定口径与优先级仍在 `domain.classify_name`
-       （`manual_override` 是它自己的参数）；本层只负责"把人的选择落库"＋仓库名的一致性
-       （普通项目要仓库名、壳不要）＋留痕。⛔ `small` 不受理（具体小微由链路产生）。
-    """
-    with session_scope() as s:
-        p = repo.get_project(s, project_id)
-        if p is None:
-            raise HTTPException(status_code=404, detail="档案行不存在")
-        repo.set_type(
-            s,
-            p,
-            req.project_type,
-            warehouse_name=req.warehouse_name,
-            changed_by=req.changed_by or current_operator(),
-        )
-        return _out(p)
-
-
 @router.put("/projects/{project_id}/ord", response_model=list[ProjectOut])
 def set_ord(project_id: int, req: OrdRequest) -> list[ProjectOut]:
     """自定义排序（§2.7.3）：填序号 = 插到位置；上移/下移 = 与相邻对调；**不跨在建/归档分界**。"""
@@ -246,31 +195,9 @@ def set_ord(project_id: int, req: OrdRequest) -> list[ProjectOut]:
         return [_out(p) for p in repo.list_projects(s, status=None)]
 
 
-@router.get("/projects/{project_id}/logs", response_model=list[LogOut])
-def project_logs(project_id: int) -> list[LogOut]:
-    """字段留痕（仅**项目全名 / 项目状态**）。"""
-    with session_scope() as s:
-        rows = repo.list_logs(s, project_id)
-        return [
-            LogOut(
-                id=r.id,
-                field=r.field,
-                old_value=r.old_value,
-                new_value=r.new_value,
-                note=r.note,
-                changed_by=r.changed_by,
-                changed_at=r.changed_at.isoformat(timespec="seconds"),
-            )
-            for r in rows
-        ]
-
-
 @router.get("/trails", response_model=list[TrailOut])
 def trails(limit: int = Query(20, ge=1, le=200)) -> list[TrailOut]:
-    """**最近字段留痕**（§9.3：只有项目全名 / 项目状态）—— 供 `m01`「修改留痕」卡。
-
-    ⚠️ 与 `/projects/{id}/logs` 分工：那个是**单行**明细，这个给**跨项目**的最近改动。
-    """
+    """项目档案页的最近字段留痕，包括旧记录中的项目类型变更。"""
     with session_scope() as s:
         return [
             TrailOut(
@@ -299,22 +226,6 @@ def promote_pending() -> PromotePendingOut:
     """
     with session_scope() as s:
         return PromotePendingOut(**PE.live_pending(s))
-
-
-@router.get("/promote-candidates", response_model=PromoteCandidatesOut)
-def promote_candidates(
-    full: str = Query("", description="项目全名 —— **归一化后精确相等**（§17.2：不包含 / 不模糊）"),
-) -> PromoteCandidatesOut:
-    """该全名下的**候选档案行**（含归档行）—— 人工指认要先看见"有哪些行、哪几行是占位行"。
-
-    ⚠️ 这是**读**（可按全名查候选）；**写**一律按 `id` 定位（铁律 5/6：禁止用名字反查）。
-    ⚠️ 判定口径（先判壳 / ≥2 条）**不在本层重写** —— 它属于 `recovery.classify_hits`。
-    """
-    with session_scope() as s:
-        rows = PE.candidates(s, full)
-    return PromoteCandidatesOut(
-        full_name=full, count=len(rows), rows=[PromoteRowOut(**r) for r in rows]
-    )
 
 
 @router.post("/promote", response_model=PromoteOut)

@@ -145,31 +145,6 @@ class Retry(Input):
     transfer_ids: list[int] = Field(default_factory=list)
 
 
-class InventoryCreate(Input):
-    category: Category
-    name: Name
-    spec: str | None = None
-    unit: str | None = None
-    unit_price: Price | None = None
-    book_qty: Number
-    count_qty: Number | None
-    diff_qty: Number | None = None
-    diff_reason: str | None = None
-    sort_order: int = 0
-
-
-class InventoryPatch(Input):
-    name: Name = Field(default_factory=lambda: "")
-    spec: str | None = None
-    unit: str | None = None
-    unit_price: Price | None = None
-    book_qty: Number = Decimal(0)
-    count_qty: Number | None = None
-    diff_qty: Number | None = None
-    diff_reason: str | None = None
-    sort_order: int = 0
-
-
 class RentPatch(Input):
     quantity: Positive = Decimal(1)
     custom_unit_price: Price | None = None

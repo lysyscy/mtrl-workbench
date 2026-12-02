@@ -184,7 +184,7 @@ def test_改全名必须留给痕而不是静默写(rollback_db):
         repo.rename_full(s, p, new, changed_by="自检")
 
         assert p.name_full == new
-        logs = [x for x in repo.list_logs(s, p.id) if x.field == "name_full"]
+        logs = [x for x, _ in repo.list_recent_logs(s) if x.project_id == p.id and x.field == "name_full"]
         assert len(logs) == 1
         assert logs[0].old_value == old and logs[0].new_value == new
         s.rollback()

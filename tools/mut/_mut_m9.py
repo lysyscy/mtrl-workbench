@@ -1,10 +1,4 @@
-"""反向灵敏度（变异测试）—— `ACC-FEE-MON-001` 的 11 个判据点有没有区分力。
-
-纪律（`细则.md` §十七）：① 变异 / 还原**一律走 bytes**；② 片段按目标文件**行尾归一**（`_fit`）；
-③ **变异点找不到 ⇒ 当红灯**（脚本报「未验证」，不报「通过」）；④ 跑完**重跑全套 pytest**。
-
-用法：`python tools/_mut_m9.py`
-"""
+"""费用年度表的金额取数和保存校验的反向验证。"""
 from __future__ import annotations
 import hashlib
 import subprocess
@@ -13,7 +7,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PY = ROOT / 'backend' / '.venv' / 'Scripts' / 'python.exe'
 TARGETS = ['tests/test_acc_fee_mon.py', 'tests/test_wired_m09.py']
-MUTATIONS: list[tuple[str, str, str, str]] = [('backend/app/mod09_fee/domain.py', '自动项不再限定「出库」（只留 CBS 判据）', '        if str(r.get("cbs") or "") != CBS_AWF or str(r.get("direction") or "") != DIRECTION_OUT:', '        if str(r.get("cbs") or "") != CBS_AWF:'), ('backend/app/mod09_fee/domain.py', '自动项不再限定「核算年月」', '        if str(r.get("ym") or "") != str(ym or ""):', '        if False:'), ('backend/app/mod09_fee/domain.py', 'Σ 手填项漏掉第 2 项起', '    for it in items or ():\n        total += Decimal(str(it.get("amount") or 0))', '    for it in (items or ())[:1]:\n        total += Decimal(str(it.get("amount") or 0))'), ('backend/app/mod09_fee/repository.py', '取手填项时不再限定「项目」（跨项目串份）', '        .where(FeeManualItem.ym == ym, FeeManualItem.project_id == project_id)', '        .where(FeeManualItem.ym == ym)'), ('backend/app/mod09_fee/domain.py', '默认年月改成「当月」（材料报表类应为上月）', '    return default_period("fee", now)', '    return default_period("notice", now)'), ('backend/app/mod09_fee/domain.py', '金额非法时静默变 0（不再报错）', '    except (InvalidOperation, ArithmeticError, ValueError) as exc:\n        raise ValueError(MSG_BAD_AMOUNT) from exc', '    except (InvalidOperation, ArithmeticError, ValueError):\n        return ZERO'), ('backend/app/mod09_fee/service.py', '删除反馈里不再带「重算后的合计」', 'f" —— 合计重算为 {D.money_text(after)}（§5.5）")', 'f"（§5.5）")'), ('backend/app/mod09_fee/domain.py', '表头首列改成库存单据的特征列名（不再是「数据项」）', '{"key": "item", "label": "数据项", "type": "text"},', '{"key": "item", "label": "物料", "type": "text"},')]
+DOMAIN = 'backend/app/mod09_fee/domain.py'
+SERVICE = 'backend/app/mod09_fee/service.py'
+MUTATIONS = [
+    (DOMAIN, '自动费用漏掉出库条件',
+     'and r.get("direction") == DIRECTION_OUT:', ':'),
+    (DOMAIN, '月份错列',
+     'month = int(ym[5:]) - 1', 'month = int(ym[5:]) - 2'),
+    (DOMAIN, '合计漏掉最后一个费用项',
+     'for r in result), ZERO) for i in range(12)]',
+     'for r in result[:-1]), ZERO) for i in range(12)]'),
+    (DOMAIN, '默认核算月改成当月',
+     'return default_period("fee", now)', 'return default_period("notice", now)'),
+    (SERVICE, '非法金额覆盖成零',
+     'if problem:\n            return _flash("err", problem)',
+     'if problem:\n            value = "0"'),
+]
+
 
 def _fit(fragment: bytes, sample: bytes) -> bytes:
     """把片段的行尾归一成 `sample` 的样子（本仓源码行尾不统一）。"""

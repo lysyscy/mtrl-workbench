@@ -32,15 +32,12 @@ def test_flatten_keeps_empty_order_and_duplicates():
 
 def test_page_defaults_validation_and_explicit_empty(monkeypatch):
     monkeypatch.setattr(setl.D, 'default_month', lambda: '2026-09')
-    monkeypatch.setattr(fee.D, 'default_ym', lambda: '2026-09')
     monkeypatch.setattr(inv, 'default_period', lambda table: '2026-09')
     assert setl.parse_state() == {'period': '2026-09', 'explicit': False}
     assert setl.parse_state({'period': ['0', '2026-09']}) == {'period': '0', 'explicit': True}
     assert setl.parse_extract_state()['period'] == '2026'
     assert setl.parse_extract_state({'ext_period': None})['period'] == ''
     assert setl.parse_extract_state({'status': 'invalid'})['status'] == setl.X.STATUS_DEFAULT
-    assert fee.parse_state({'ym': '2026-13', 'pj': [0, 'other']}) == {'ym': '2026-09', 'project': '0'}
-    assert fee.parse_state({'ym': '', 'pj': None}) == {'ym': '2026-09', 'project': ''}
     assert inv.parse_state({'period': 'invalid', 'dir': 'invalid', 'only_adj': 0})['period'] == 'invalid'
     assert inv.parse_state()['period'] == '2026-09'
     st = proc.parse_state({'pj': [0, 'other'], 'tab': 0, 'expopen': 0})
@@ -65,8 +62,11 @@ def test_actual_settlement_and_fee_entries(monkeypatch):
     monkeypatch.setattr(setl, 'build_page_data', page)
     assert setl_api.api_settlement(request('period=2026-02&period=2026-03'))['ym'] == '2026-02'
     monkeypatch.setattr(fee_api, 'session_scope', lambda: nullcontext(None))
-    monkeypatch.setattr(fee_api, '_payload', lambda s, **kw: kw)
-    assert fee_api.api_fee(request('ym=2026-02&pj=a&pj=b')) == {'ym': '2026-02', 'pj': "['a', 'b']"}
+    def fee_year(s, *, year, project):
+        assert year == '2026' and project == "['a', 'b']"
+        return {'year': year, 'prior': 0, 'months': [0] * 12, 'total': 0, 'rows': [], 'records': []}
+    monkeypatch.setattr(fee, 'build_year_data', fee_year)
+    assert fee_api.api_fee_year(request('year=2026&pj=a&pj=b'))['year'] == '2026'
 
 
 def test_actual_proc_export_and_jc_entries(monkeypatch):
@@ -81,6 +81,7 @@ def test_actual_proc_export_and_jc_entries(monkeypatch):
     result = proc_router.api_proc_export(request('projects=a,b&projects=c&ym=2026-02'))
     assert result.status_code == 200 and '隔离导出测试' in result.body.decode()
     monkeypatch.setattr(jc_api, 'session_scope', lambda: nullcontext(None))
+    monkeypatch.setattr(jc_api.FS, 'default_since', lambda s: '')
     def build(s, **kw):
         assert kw == {'tags': [], 'arch': "['a', 'b']", 'supplier': ' x ', 'project_key': '0'}
         return {'rows': [], 'count': 0, 'totals': {}, 'columns': [], 'sum_keys': [], 'projects': []}

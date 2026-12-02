@@ -272,47 +272,6 @@ def get_opening(s: Session, opening_id: int) -> OpeningBalance | None:
     return s.get(OpeningBalance, int(opening_id))
 
 
-def upsert_opening(
-    s: Session,
-    *,
-    category: str,
-    project_id: int,
-    cutoff_ym: str,
-    settle_amount,
-    paid_amount,
-    remark: str = "",
-) -> OpeningBalance:
-    """录入 / 覆盖**期初占位行**。
-
-    「口径 + 项目 + 截止年月」三者为同一行（重复录入 = 覆盖，不产生第二行）——
-    与 `ledger_remark` 的唯一键同构（都是「同一格子只存一个值」）。
-    """
-    row = s.execute(
-        select(OpeningBalance).where(
-            OpeningBalance.category == category,
-            OpeningBalance.project_id == int(project_id),
-            OpeningBalance.cutoff_ym == str(cutoff_ym or ""),
-        )
-    ).scalars().first()
-    if row is None:
-        row = OpeningBalance(category=category, project_id=int(project_id), cutoff_ym=str(cutoff_ym or ""))
-        s.add(row)
-    row.settle_amount = to_money(settle_amount or 0)
-    row.paid_amount = to_money(paid_amount or 0)
-    row.remark = str(remark or "")
-    s.flush()
-    return row
-
-
-def delete_opening(s: Session, opening_id: int) -> int:
-    """删除一条期初占位行（**只删该行**）—— 用 ORM 删除，不走 `sa_delete`（薄层更好测）。"""
-    row = s.get(OpeningBalance, int(opening_id))
-    if row is None:
-        return 0
-    s.delete(row)
-    return 1
-
-
 # ---------------------------------------------------------------- 台账备注
 
 
@@ -376,7 +335,7 @@ __all__ = [
     "latest_effective_dates",
 
     "FLOW_SOURCE_MANUAL", "FLOW_SOURCE_IMPORTED", "FLOW_EFFECTIVE", "FLOW_REVOKED",
-    "list_openings", "get_opening", "upsert_opening", "delete_opening",
+    "list_openings", "get_opening",
     "remarks_map", "set_remark", "notice_rows", "debt_notice_rows",
 ]
 

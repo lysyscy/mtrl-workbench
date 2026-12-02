@@ -194,14 +194,14 @@ def test_清单里没有全名的条目直接丢掉():
 
 def test_候选清单只含该全名且含归档行并标出占位():
     """§17.2 / §17.4：**只查本地档案表（含归档行）**；字段单 = id / 类型 / 仓库名 / 展示名 / 状态 / phid。"""
-    rows = PE.candidates(
+    [pending] = PE.live_items(
         session(projects=[
             p(1, FULL, "未建仓-01", status=STATUS_ARCHIVED, order=9),
             p(2, FULL, "未建仓-02"),
             p(3, FULL + "（二期）", "别仓"),
-        ], records=[]),
-        FULL,
+        ], records=[rec(1, 'setl 2026-08', [item()])]),
     )
+    rows = pending['candidates']
     assert [r["id"] for r in rows] == [2, 1], "归档行**也在内**（排最后 —— 全站同一套 `ordered`）"
     assert all(r["type_label"] == "普通项目" for r in rows)
     assert [r["is_placeholder"] for r in rows] == [True, True], "哪几行是占位行要标出来"
@@ -213,20 +213,20 @@ def test_候选清单与判定吃同一份索引():
     """⭐ 防"系统说命中 2 条、弹窗里只列出 1 条"：两处必须**同一份索引**（`rows_by_full`）。"""
     proj = [p(1, FULL, "未建仓-01"), p(2, FULL, "未建仓-02")]
     by = R.rows_by_full(proj)
-    assert len(R.hits_of_full(by, FULL)) == len(PE.candidates(session(projects=proj, records=[]), FULL))
+    [pending] = PE.live_items(session(projects=proj, records=[rec(1, 'inv 2026-08', [item()])]))
+    assert [row['id'] for row in pending['candidates']] == [row.id for row in R.hits_of_full(by, FULL)]
 
 
 # ============================================================ ⑤ 端点契约
 
 
-def test_三个端点都在且写入口按id定位():
-    """`TAIL-30`-③ 的三条端点（清单 / 候选行 / 指定扶正）—— **写**必须收 `project_id`（铁律 5/6）。"""
+def test_待指认清单和扶正端点存在且写入口按id定位():
+    """`TAIL-30`-③ 的清单与指定扶正端点—— **写**必须收 `project_id`（铁律 5/6）。"""
     from app.mod01_projects.router import router as mod01_router
     from app.mod01_projects.schemas import PromoteRequest
 
     routes = {(r.path, tuple(sorted(r.methods))) for r in mod01_router.routes}
     assert ("/api/m01/promote-pending", ("GET",)) in routes
-    assert ("/api/m01/promote-candidates", ("GET",)) in routes
     assert ("/api/m01/promote", ("POST",)) in routes
     assert "project_id" in PromoteRequest.model_fields, "写入口必须按 id 定位（⛔ 不用名字反查）"
 

@@ -59,24 +59,6 @@ def finish_run_record(
     session.flush()
 
 
-def recent_fetch_failures(session: Session, *, run_type: str = "fetch", limit: int = 5) -> list[RunRecord]:
-    """最近的失败记录（供看板「最近一次抓取失败」提示）。
-
-    ⚠️ 「失败」= `status IN ('failed','partial')` —— **部分成功也算失败**（`TAIL-46` 的三态里
-       「已投递（未核实）」不并进"失败"，但本函数的用途是**提示有人要去看一眼**，故收进来）。
-    """
-    from sqlalchemy import select
-
-    return list(
-        session.execute(
-            select(RunRecord)
-            .where(RunRecord.run_type == run_type, RunRecord.status.in_(("failed", "partial")))
-            .order_by(RunRecord.id.desc())
-            .limit(limit)
-        ).scalars().all()
-    )
-
-
 def run_record_out(r: RunRecord) -> RunRecordOut:
     """执行记录 → 出参（**唯一出口**）。
 
@@ -140,7 +122,7 @@ def save_run_record(
     return rec
 
 
-__all__ = ["create_run_record", "finish_run_record", "recent_fetch_failures", "run_record_out",
+__all__ = ["create_run_record", "finish_run_record", "run_record_out",
            "save_run_record"]
 
 

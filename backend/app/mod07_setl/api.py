@@ -64,8 +64,7 @@ def _big_row(r: dict) -> dict:
 
 
 def _annual_out(annual: dict) -> dict:
-    """年度网格 → JSON（金额一律字符串；`None` **保持 `None`** ⇒ 「不可得 ≠ 0」）。
-    完整出口与屏幕读模型共用这一份，保证两边同源同值。"""
+    """序列化年度网格，保留未知金额和零的区别。"""
     return {kind: {**grid,
                    "rows": [{**row, "prior": _s(row['prior']), "balance": _s(row['balance']),
                              "cells": [_s(value) for value in row['cells']],
@@ -76,7 +75,7 @@ def _annual_out(annual: dict) -> dict:
 
 
 def _balances_out(balances: dict) -> dict:
-    """「结余」录入值 → JSON（**未录入的键不出现** ≠ 0）。完整出口与屏幕读模型共用。"""
+    """「结余」录入值 → JSON（未录入的键不出现）。"""
     return {str(kind): {str(wh): _s(v) for wh, v in ((balances or {}).get(kind) or {}).items()}
             for kind in X.KINDS}
 
@@ -112,45 +111,9 @@ def api_settlement(request: Request) -> dict:
     }
 
 
-@router.get("/api/m07/extract")
-def api_extract(year: str = "", status: str = "全部") -> dict:
-    """**焊材 / 气体提取**（§5.3.3）→ `{类别: {仓库: {核算月: 金额}}}` ＋ 「结余」录入值。
-
-    ⭐ 口径（关键词 / 白名单 / 排除子串）**唯一出口 = `extract.extract_amounts`** ——
-      壳里的「总金额（累计）」与「金额（按所选月份）」两列都从这一份取数派生（`D18`：不在前端重算规则）。
-    ⭐ `balances` = 「结余」手工录入值（**唯一取数出口 = `repository.load_balances`**，
-      粒度 = 类别 × 仓库 · 不按月）；**未录入的键不出现**（≠ 0 —— 0 是合法录入值）。
-    """
-    with session_scope() as s:
-        amounts = I.load_amounts(s)
-        balances = load_balances(s)
-        annual = S.annual_grids(s, amounts, S.parse_extract_state({"ext_period":year, "status":status}),
-                                balances=balances)
-    out: dict[str, dict[str, dict[str, object]]] = {}
-    for kind in X.KINDS:
-        by_wh = (amounts or {}).get(kind) or {}
-        out[kind] = {
-            str(wh): {str(ym): _s(v) for ym, v in (months or {}).items()}
-            for wh, months in by_wh.items()
-        }
-    return {
-        "amounts": out,
-        "annual": _annual_out(annual),
-        "annual_totals": S.extract_year_totals(amounts, balances),
-        "kinds": list(X.KINDS),
-        "balances": _balances_out(balances),
-    }
-
-
 @router.get("/api/m07/extract-screen")
 def api_extract_screen(year: str = "", status: str = "全部") -> dict:
-    """**提取页屏幕读模型** —— 与 `/api/m07/extract` 的 `annual` / `balances` **逐值同一份**，
-    只少发屏幕不消费的三项（`amounts` 全量明细字典、`annual_totals` 各年整表合计、`kinds` 常量）。
-
-    ⛔ 不是新的取数口径：`amounts` / `balances` / 年度网格仍走 `I.load_amounts` ·
-       `load_balances` · `S.annual_grids`（同一份规则与同一份历史结余）；完整出口原样保留。
-    ⚠️ 屏幕消费方 = `apps/frontend/src/settlement-api.ts` 的 `readExtract`：只校验 `annual` ＋ `balances`。
-    """
+    """焊材与气体的年度网格和历史结余。"""
     with session_scope() as s:
         amounts = I.load_amounts(s)
         balances = load_balances(s)
@@ -159,17 +122,8 @@ def api_extract_screen(year: str = "", status: str = "全部") -> dict:
     return {"annual": _annual_out(annual), "balances": _balances_out(balances)}
 
 
-@router.get("/api/m07/big/export")
-def api_big_export(period: str = ""):
-    return _big_export(period, fix_selection=False)
-
-
 @router.post("/api/m07/big/export")
 def api_big_export_save(period: str):
-    return _big_export(period, fix_selection=True)
-
-
-def _big_export(period: str, *, fix_selection: bool):
     """导出**活动大表成品**（`TAIL-04` 路径① **片 4b**）—— **一份**（全项目一张表 · ⛔ 无 zip）。
 
     ⚠️ 失败（**一行都没有** · 模板缺失/损坏 · **显示区对账不过**）⇒
@@ -184,19 +138,15 @@ def _big_export(period: str, *, fix_selection: bool):
     EX = EXP.get("service")
 
     try:
-        if fix_selection:
-            month = BS.require_month(period)
-            with session_scope() as s:
-                data = BS.build_big_data(s, {"month": month})
-            path = EX.export_big_data(data, isolated=True)
-            with session_scope() as s:
-                current = BS.selection_data(s, month)
-                if current["selected"] != data["selected"]:
-                    raise MustReportError("大表项目或顺序已变化，请重读后重新导出；本次未固定")
-                BS.materialize_selection(s, month, current)
-        else:
-            with session_scope() as s:
-                path = EX.export_big(s, str(period or ""))
+        month = BS.require_month(period)
+        with session_scope() as s:
+            data = BS.build_big_data(s, {"month": month})
+        path = EX.export_big_data(data, isolated=True)
+        with session_scope() as s:
+            current = BS.selection_data(s, month)
+            if current["selected"] != data["selected"]:
+                raise MustReportError("大表项目或顺序已变化，请重读后重新导出；本次未固定")
+            BS.materialize_selection(s, month, current)
     except MustReportError as exc:
         return JSONResponse(status_code=200, content={"ok": False, "message": str(exc)})
     return FileResponse(
@@ -270,14 +220,6 @@ class SelectionRequest(BaseModel):
     selected: list[str] = []
 
 
-class MoveRequest(BaseModel):
-    """逐项上移 / 下移一格（`direction` ∈ `up` / `down`）。"""
-
-    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    warehouse: str = ""
-    direction: str = ""
-
-
 class FetchRequest(BaseModel):
     """按月抓取；确认核算月与写入范围后使用已选的 i8 会话。"""
 
@@ -332,15 +274,6 @@ def api_big_selection(req: SelectionRequest) -> dict:
     """保存**选题**（多选）—— 顺序即所设顺序；`normalize_selection` 在服务层（唯一出口）。"""
     with session_scope() as s:
         return BS.save_selection(s, req.selected, month=req.month)
-
-
-@router.post("/api/m07/big/move")
-def api_big_move(req: MoveRequest) -> dict:
-    """逐项**上移 / 下移**一格 ⇒ 立即落库（未选题时先实体化一次，见 `big_service.move_project`）。"""
-    with session_scope() as s:
-        return BS.move_project(
-            s, month=req.month, warehouse=req.warehouse, direction=req.direction
-        )
 
 
 @router.post("/api/m07/fetch")

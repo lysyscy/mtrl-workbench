@@ -1,4 +1,4 @@
-"""机械报表读取和项目规则的反向灵敏度；只修改隔离副本。"""
+"""机械报表读取的反向灵敏度；只修改隔离副本。"""
 
 from pathlib import Path
 import subprocess
@@ -12,17 +12,14 @@ CASES = [
     ("汇总错年月", "mech_report.py", 'min(dated)-1', 'min(dated)', "test_month_sources_history_and_aggregate_rounding"),
     ("分组重复相加", "mech_report.py", '                    continue  # 项目分组的汇总值不与明细重复相加。',
      '                    sums[current] = _value(sheet, formulas[sheet_name], row, column) or Decimal(0)\n                    continue', "test_month_sources_history_and_aggregate_rounding"),
-    ("未知项目误写", "mech_matching.py", 'next(iter(matched), "")', 'next(iter(matched), rules[0]["warehouse"])', "test_same_full_name_never_matches_and_edit_takes_effect"),
-    ("规则编辑无效", "mech_matching.py", 'row.aliases = values', 'row.aliases = []', "test_editing_stored_rule_changes_current_match")
 ]
 
 
 def main():
     with isolated_backend("tmp-tail271-mut-") as (base, env):
         for label, filename, old, new, test in CASES:
-            tests_file = "test_tail271_matching.py" if filename == "mech_matching.py" else "test_tail271_report.py"
             args = [str(ROOT / "backend/.venv/Scripts/python.exe"), "-X", "utf8", "-m", "pytest",
-                    f"tests/{tests_file}::{test}", "-q", "--tb=short"]
+                    f"tests/test_tail271_report.py::{test}", "-q", "--tb=short"]
             normal = subprocess.run(args, cwd=base, env=env, capture_output=True, text=True, encoding="utf-8", timeout=45)
             assert normal.returncode == 0, normal.stdout + normal.stderr
             path = base / "app/mod06_proc" / filename

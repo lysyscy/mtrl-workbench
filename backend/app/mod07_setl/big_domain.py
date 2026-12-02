@@ -316,20 +316,6 @@ def resolve_order(order, cands, *, chosen: bool = True) -> list[str]:
     return [k for k in (str(x) for x in order) if k in keys]
 
 
-def move_in_list(order, warehouse: str, direction: str) -> list[str]:
-    """逐项**上移 / 下移**一格（§5.7.3）—— 越界即原样返回（不抛异常、不绕圈）。"""
-    seq = [str(x) for x in (order or ())]
-    key = str(warehouse or "")
-    if key not in seq:
-        return seq
-    i = seq.index(key)
-    j = i - 1 if direction == "up" else (i + 1 if direction == "down" else i)
-    if j < 0 or j >= len(seq) or j == i:
-        return seq
-    seq[i], seq[j] = seq[j], seq[i]
-    return seq
-
-
 # ============================================================ 行装配（页面与导出**共用**）
 
 def assemble_rows(projects, amounts: dict, own_by_ym: dict, *, month: str) -> list[dict]:
@@ -450,7 +436,7 @@ __all__ = [
     "MSG_BAD_YM", "MSG_BAD_MONEY", "MSG_SAVED", "MSG_CLEARED", "MSG_NO_PROJECT", "MSG_NO_COLUMN",
     "default_month", "parse_month", "parse_manual", "manual_cell", "label_of",
     "total_of", "use_rate", "output_rate",
-    "candidates", "normalize_selection", "resolve_order", "move_in_list",
+    "candidates", "normalize_selection", "resolve_order",
     "assemble_rows", "cell_value", "totals_row", "carry_count", "empty_text",
     "boundary_violations",
 ]
