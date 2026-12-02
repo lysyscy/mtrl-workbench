@@ -1,6 +1,8 @@
 """Real receipt API, cross-upload identities, money and durable original recovery."""
 from hashlib import sha256
+import json
 from io import BytesIO
+from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -9,10 +11,10 @@ from sqlalchemy import select
 
 from app.core.db import session_scope
 from app.mod13_oilcard.invoice_pdf import recognize_pdf
-from app.mod13_oilcard.models import OilInvoiceAllocation
+from app.mod13_oilcard.models import OilContinuationSource, OilInvoice, OilInvoiceAllocation, OilInvoiceRetirement
 from tests.oilcard_invoice_samples import CARD, NUMBER, invoice_pdf
-from tests.test_oilcard_archives import scene, create, edit  # noqa: F401
-from tests.test_oilcard_ledger import entry, summary
+from tests.test_oilcard_archives import create, edit, scene as scene
+from tests.test_oilcard_ledger import entry, saved_opening, summary
 
 
 def receive(client, content):
@@ -162,17 +164,23 @@ def test_uncertain_card_or_layout_never_guesses_account(scene, scenario):
     client, (project, _) = scene
     account = setup_account(client, project)
     options = {}
-    if scenario == 'unknown': options['card'] = '1000111400099999999'
-    if scenario == 'short': options['card'] = CARD[-5:]
-    if scenario == 'ambiguous': create(client, 'accounts', name='同卡第二账户', project_id=project, card_id=account['card_id'])
-    if scenario == 'archived': edit(client, 'accounts', account, status='archived')
-    if scenario == 'unreliable': options['subtotal'] = '2600.00'
+    if scenario == 'unknown':
+        options['card'] = '1000111400099999999'
+    if scenario == 'short':
+        options['card'] = CARD[-5:]
+    if scenario == 'ambiguous':
+        create(client, 'accounts', name='同卡第二账户', project_id=project, card_id=account['card_id'])
+    if scenario == 'archived':
+        edit(client, 'accounts', account, status='archived')
+    if scenario == 'unreliable':
+        options['subtotal'] = '2600.00'
     row = receive(client, invoice_pdf(**options))['item']
     assert row['status'] == 'pending' and row['reason']
     assert not row['allocations']
     assert invoices(client)['total_amount'] == '0.00'
     assert summary(client)['invoiced_amount'] == '0.00'
-    if scenario == 'short': assert row['card_no'] is None
+    if scenario == 'short':
+        assert row['card_no'] is None
 
 
 def test_invoice_number_conflict_keeps_both_originals_and_confirmed_money(scene):
@@ -228,14 +236,104 @@ def test_note_safe_undo_version_and_all_saved_export(scene):
     assert client.get(f"/api/m13/invoices/originals/{first['originals'][0]['id']}").content == invoice_pdf()
     assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
     assert invoices(client)['invoices'][0]['remark'] == '发票独立备注'
-    exported = client.get('/api/m13/invoices/export')
+    exported = client.get('/api/m13/export')
     assert exported.status_code == 200
-    sheet = load_workbook(BytesIO(exported.content)).active
+    sheet = load_workbook(BytesIO(exported.content))['发票台账']
     assert sheet.max_row == 4
     assert sheet['C2'].value == NUMBER and sheet['C2'].data_type == 's'
     assert sheet['H2'].value == '发票独立备注'
     assert sheet['C3'].value == pending['invoice_no']
     assert sheet['G3'].value == 0 and sheet['G4'].value == 3000
+
+
+def saved_continuation(session, targets=(), *, note=''):
+    source_id = str(uuid4())
+    manifest = {'source_id': source_id, 'rows': [
+        {'key': 'invoice', 'kind': 'invoice', 'raw': {'amount': '3000.00'}},
+        {'key': 'pending-invoice', 'kind': 'invoice', 'raw': {'amount': '123.00', 'original_date_text': '原始数据'}},
+    ]}
+    receipts = {'invoice': {'decision': {'note': note}, 'targets': targets}} if targets else {}
+    session.add(OilContinuationSource(source_id=source_id, fingerprint=sha256(source_id.encode()).hexdigest(),
+        manifest_json=json.dumps(manifest), confirmations_json=json.dumps(receipts)))
+
+
+def test_historical_continuation_audit_note_stays_out_of_invoice_read_and_export(scene):
+    client, (project, _) = scene
+    setup_account(client, project)
+    invoice = receive(client, invoice_pdf())['item']
+    note = '历史接续核定说明'
+    with session_scope() as session:
+        session.get(OilInvoice, invoice['id']).change_note = note
+        saved_continuation(session, [{'id': invoice['id'], 'kind': 'invoice', 'snapshot': {'change_note': note}}], note=note)
+
+    def exported_note():
+        response = client.get('/api/m13/export')
+        assert response.status_code == 200, response.text
+        return load_workbook(BytesIO(response.content), data_only=True)['发票台账']['L2'].value
+
+    read = invoices(client)
+    assert len(read['invoices']) == 1 and read['total_amount'] == '3000.00'
+    assert read['invoices'][0]['change_note'] == '' and exported_note() is None
+    with session_scope() as session:
+        row = session.get(OilInvoice, invoice['id'])
+        assert row.change_note == note
+        row.change_note = '更正票面归属'
+    assert invoices(client)['invoices'][0]['change_note'] == '更正票面归属'
+    assert exported_note() == '更正票面归属'
+
+
+@pytest.mark.parametrize('protected_kind', ['invoice', 'pdf'])
+def test_historical_continuation_reference_prevents_retirement_and_reregistration(scene, protected_kind):
+    client, (project, _) = scene
+    setup_account(client, project)
+    content = invoice_pdf()
+    received = receive(client, content)
+    invoice, original = received['item'], received['original']
+    target_id = invoice['id'] if protected_kind == 'invoice' else original['id']
+    with session_scope() as session:
+        saved_continuation(session, [{'id': target_id, 'kind': protected_kind, 'snapshot': {}}])
+
+    response = client.post(f"/api/m13/invoices/{invoice['id']}/delete", json={'version': invoice['version']})
+    assert response.status_code == 200, response.text
+    assert invoices(client) == {'invoices': [], 'total_amount': '0.00'}
+    assert summary(client)['invoiced_amount'] == '0.00'
+    with session_scope() as session:
+        assert session.get(OilInvoiceRetirement, invoice['id']) is None
+        assert session.get(OilInvoice, invoice['id']).deleted
+    assert client.get(f"/api/m13/invoices/originals/{original['id']}").content == content
+    replayed = receive(client, content)
+    assert replayed['receipt_status'] == 'deleted'
+    assert replayed['item']['id'] == invoice['id'] and replayed['original']['id'] == original['id']
+    assert invoices(client) == {'invoices': [], 'total_amount': '0.00'}
+
+
+def test_historical_manual_invoice_and_boundary_transfer_keep_original_facts(scene):
+    client, (project, _) = scene
+    account = create(client, 'accounts', name='保留账户', project_id=project)
+    with session_scope() as session:
+        saved_opening(session, source_key='historical-boundary-transfer', source_note='已结项目转出，仅接续在建侧',
+            project_id=project, account_id=account['id'], amount='70', cutoff_ym='2025-12', confirmed=True)
+    response = client.post('/api/m13/invoices/manual', json={'request_id': str(uuid4()),
+        'date_text': '原始数据', 'cutoff_ym': '2025-12', 'amount': '23.45',
+        'allocations': [{'account_id': account['id'], 'project_id': project, 'amount': '23.45'}]})
+    assert response.status_code == 200, response.text
+    data = invoices(client)
+    invoice = data['invoices'][0]
+    assert invoice['invoice_no'] is invoice['invoice_date'] is None and not invoice['originals']
+    assert (invoice['manual_date_text'], invoice['manual_cutoff_ym'], invoice['change_note']) == ('原始数据', '2025-12', '')
+    assert data['total_amount'] == '23.45'
+    totals = summary(client)['rows'][0]
+    assert (totals['opening_amount'], totals['invoiced_amount'], totals['difference_amount']) == ('70.00', '23.45', '46.55')
+    assert client.get('/api/m13/ledger').json()['entries'] == []
+    workbook = load_workbook(BytesIO(client.get('/api/m13/export').content), data_only=True)
+    header, exported, *_ = workbook['发票台账'].values
+    exported = dict(zip(header, exported, strict=True))
+    assert (exported['开票日期'], exported['发票号'], exported['历史截至月'], exported['票据关系']) == (
+        '原始数据', None, '2025-12', '手工登记')
+    edited = client.put(f"/api/m13/invoices/{invoice['id']}/remark",
+        json={'version': invoice['version'], 'remark': '人工修订'})
+    assert edited.status_code == 200, edited.text
+    assert invoices(client)['invoices'][0]['remark'] == '人工修订'
 
 
 def test_invalid_and_unreadable_pdf_keep_boundaries(scene):

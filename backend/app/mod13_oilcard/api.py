@@ -156,28 +156,6 @@ def archive_account(account_id: int, req: AccountArchive):
         return {'ok': True, 'item': service.account_data(row), 'card': service.card_data(card) if card is not None else None}
 
 
-class ReplacementCard(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    card_no: StrictStr | None = Field(default=None, max_length=128)
-    parent_card_id: int | None = Field(default=None, gt=0)
-    remark: StrictStr = ''
-
-
-class CardReplacement(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    request_id: UUID
-    version: UUID
-    card_id: int | None = Field(default=None, gt=0)
-    new_card: ReplacementCard | None = None
-
-
-@router.post('/accounts/{account_id}/replace-card')
-def replace_card(account_id: int, req: CardReplacement):
-    with session_scope() as session:
-        account, event = service.replace_card(session, account_id, req.model_dump(mode='json'))
-        return {'ok': True, 'item': service.account_data(account), 'assignment': service.assignment_data(event)}
-
-
 class EntryFields(BaseModel):
     model_config = ConfigDict(extra='forbid')
     kind: Literal['recharge', 'adjustment', 'refund', 'transfer_out', 'transfer_in'] = 'recharge'
@@ -194,15 +172,6 @@ class EntryCreate(EntryFields):
 
 class EntryUpdate(EntryFields):
     version: UUID
-
-
-class RefundCreate(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    request_id: UUID
-    original_id: int = Field(gt=0)
-    date_text: StrictStr = Field(default='', max_length=128)
-    amount: StrictStr
-    remark: StrictStr = ''
 
 
 @router.get('/ledger')
@@ -285,17 +254,6 @@ def export_total_ledger():
                  'Cache-Control': 'no-store'})
 
 
-@router.get('/ledger/export')
-def export_ledger():
-    with session_scope() as session:
-        snapshot = ledger.export_snapshot(session)
-    filename = quote('油卡充值台账（全量）.xlsx')
-    return Response(content=export_registry.get('oilcard').build(snapshot),
-        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        headers={'X-Export-Filename': filename, 'Content-Disposition': f"attachment; filename*=UTF-8''{filename}",
-                 'Cache-Control': 'no-store'})
-
-
 @router.post('/ledger/entries')
 def create_entry(req: EntryCreate):
     return _write(lambda session: ledger.save_entry(session, req.model_dump(mode='json')), ledger.entry_data)
@@ -311,24 +269,6 @@ def update_entry(entry_id: int, req: EntryUpdate):
 def delete_entry(entry_id: int, req: VersionedDelete):
     with session_scope() as session:
         return {'ok': True, 'ids': ledger.delete_entry(session, entry_id, str(req.version))}
-
-
-class AttributionCorrection(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    version: UUID
-    project_id: int = Field(gt=0)
-    account_id: int = Field(gt=0)
-    card_id: int | None = Field(default=None, gt=0)
-
-
-@router.put('/ledger/entries/{entry_id}/attribution')
-def correct_attribution(entry_id: int, req: AttributionCorrection):
-    return _write(lambda session: ledger.correct_attribution(session, entry_id, req.model_dump(mode='json')), ledger.entry_data)
-
-
-@router.post('/ledger/refunds')
-def create_refund(req: RefundCreate):
-    return _write(lambda session: ledger.refund(session, req.model_dump(mode='json')), ledger.entry_data)
 
 
 class TransferCreate(BaseModel):
@@ -412,16 +352,6 @@ def invoice_original(original_id: int, download: bool = False):
     return Response(content=content, media_type='application/pdf', headers={'X-Export-Filename': name,
         'Content-Disposition': f"{'attachment' if download else 'inline'}; filename*=UTF-8''{name}",
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
-
-
-@router.get('/invoices/export')
-def export_invoices():
-    with session_scope() as session:
-        snapshot = invoices.export_snapshot(session)
-    name = quote('油卡发票台账（全量）.xlsx')
-    return Response(content=export_registry.get('oilcard').build_invoices(snapshot),
-        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        headers={'X-Export-Filename': name, 'Content-Disposition': f"attachment; filename*=UTF-8''{name}", 'Cache-Control': 'no-store'})
 
 
 class InvoiceAllocation(BaseModel):
@@ -546,12 +476,6 @@ def create_delivery_batch(req: DeliveryBatchCreate):
     with session_scope() as session:
         batch = invoice_batches.create(session, str(req.request_id), req.links)
         return {'ok': True, 'batch': invoice_batches.batch_data(session, batch)}
-
-
-@router.get('/invoice-batches')
-def recent_delivery_batches():
-    with session_scope() as session:
-        return invoice_batches.recent(session)
 
 
 @router.get('/invoice-batches/request/{request_id}')

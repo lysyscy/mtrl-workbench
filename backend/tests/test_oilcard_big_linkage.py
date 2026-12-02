@@ -12,11 +12,10 @@ from app.core.errors import DataConflictError, MustReportError
 from app.history_bindings import configure
 from app.mod07_setl import service as big
 from app.mod07_setl.models import AnalysisBigManual
-from app.mod13_oilcard.ledger import stage_opening
 from app.mod13_oilcard import linkage
 from app.mod13_oilcard.models import OilBigCustom
-from tests.test_oilcard_archives import scene, create, edit  # noqa: F401
-from tests.test_oilcard_ledger import entry
+from tests.test_oilcard_archives import create, edit, scene as scene
+from tests.test_oilcard_ledger import entry, saved_opening
 from tests.test_oilcard_fee_linkage import row, save, enable
 from tests.test_operation_history import perform, replay
 
@@ -66,7 +65,8 @@ def big_row(client, ym='2026-10'):
 def test_confirmed_formula_carry_zero_clear_and_actual_big_excel(scene, tmp_path, monkeypatch):
     client, (project, _) = scene
     account = create(client, 'accounts', project_id=project, name='大表公式')
-    enable(client, project); enable_big(client, project)
+    enable(client, project)
+    enable_big(client, project)
     entry(client, account, '10000', date_text='2026-10-01')
     entry(client, account, '200', kind='adjustment', date_text='2026-10-31')
     save(client, row(client, project), '50', '十月特殊费用')
@@ -114,15 +114,17 @@ def test_prior_year_confirmed_opening_cutoff_attribution_and_transfers(scene):
     account = create(client, 'accounts', project_id=project, name='跨年账户')
     peer = create(client, 'accounts', project_id=project, name='同项目另一账户')
     target = create(client, 'accounts', project_id=other, name='另一项目账户')
-    enable(client, project); enable_big(client, project)
-    enable(client, other); enable_big(client, other)
+    enable(client, project)
+    enable_big(client, project)
+    enable(client, other)
+    enable_big(client, other)
     entry(client, account, '70', date_text='2025-12-31')
     entry(client, account, '10200', date_text='2026-10-01')
     entry(client, account, '88888', date_text='原始数据')
     with session_scope() as session:
         for key, amount, cutoff, confirmed in [('confirmed', '100', '2025-11', True),
                 ('unconfirmed', '9000', '2025-11', False), ('future', '8000', '2026-11', True)]:
-            stage_opening(session, source_key=key, source_note='合成期初依据', project_id=project,
+            saved_opening(session, source_key=key, source_note='合成期初依据', project_id=project,
                 account_id=account['id'], amount=amount, cutoff_ym=cutoff, confirmed=confirmed)
     save(client, row(client, project, '2025-12'), '5', '往年自定义')
     save(client, row(client, project), '50', '当月自定义')
@@ -142,7 +144,8 @@ def test_prior_year_confirmed_opening_cutoff_attribution_and_transfers(scene):
 def test_source_conflict_scope_permissions_and_zero_requires_review(scene):
     client, (project, other) = scene
     assert client.post(f'/api/m13/linkage/{project}/big/enable').status_code == 400
-    enable(client, project); enable_big(client, project)
+    enable(client, project)
+    enable_big(client, project)
     october = extra(client, row(client, project), '1000', '沿用来源')
     stale = row(client, project, '2026-11')
     extra(client, october, '1100', '另一账号更新来源')
@@ -169,7 +172,9 @@ def test_explicit_old_totals_preserved_other_fields_work_and_remarks_independent
     with session_scope() as session:
         old = AnalysisBigManual(ym='2026-10', warehouse_name='__oilcard_a__', project_id=project,
             oil=Decimal('12000'), note='大表通用备注')
-        session.add(old); session.flush(); old_id = old.id
+        session.add(old)
+        session.flush()
+        old_id = old.id
         reviewed = big.review_big_oil(session, project_id=project)
     assert not big_row(client)['oil_linked'] and big_row(client)['manual']['oil']['value'] == '12000.00'
     assert client.post('/api/m07/big/cell', json={'month': '2026-10', 'warehouse': '__oilcard_a__', 'key': 'oil', 'raw': '999'}).json()['ok'] is False

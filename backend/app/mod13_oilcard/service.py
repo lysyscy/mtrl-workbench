@@ -1,7 +1,5 @@
 """油卡档案业务出口；项目身份只通过项目域服务取得。"""
-from hashlib import sha256
-import json
-from uuid import UUID, uuid4, uuid5
+from uuid import uuid4
 
 from sqlalchemy import cast, func, or_, select, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -195,38 +193,6 @@ def archive_account(session, key, version, *, card_version=None):
             'status': 'archived', 'remark': card.remark}
         card = save_card(session, fields, key=card.id, version=card_version)
     return row, card
-
-
-def replace_card(session, account_id, values):
-    """换卡只修改选定账户；新卡、关联事件与账户在同一历史事务中保存。"""
-    _lock(session)
-    fingerprint = sha256(json.dumps({'account_id': account_id, **values}, sort_keys=True).encode('utf-8')).hexdigest()
-    existing = session.scalar(select(OilAccountAssignment).where(OilAccountAssignment.request_id == values['request_id']))
-    if existing is not None:
-        if existing.request_fingerprint != fingerprint:
-            raise DataConflictError('这次换卡请求已保存且内容不同，请重读核对。')
-        return _get(session, OilAccount, account_id), existing
-    row = _get(session, OilAccount, account_id)
-    _check_version(row, values['version'])
-    if (values['card_id'] is None) == (values['new_card'] is None):
-        raise MustReportError('请选择已有副卡或建立一张新副卡。')
-    if values['new_card'] is not None:
-        card = save_card(session, {**values['new_card'], 'kind': 'secondary',
-            'request_id': str(uuid5(UUID(values['request_id']), 'replacement-card'))})
-    else:
-        card = _get(session, OilCard, values['card_id'])
-    if card.kind != 'secondary' or card.id == row.card_id:
-        raise MustReportError('换卡请选择另一张副卡；卡号录错请更正原卡号。')
-    _active_parent(card)
-    if row.status == 'active' and card.parent_card_id is not None:
-        _active_parent(_get(session, OilCard, card.parent_card_id))
-    event = OilAccountAssignment(account_id=row.id, project_id=row.project_id, previous_card_id=row.card_id,
-        card_id=card.id, change_kind='replacement', request_id=values['request_id'],
-        request_fingerprint=fingerprint, changed_by=current_operator())
-    session.add(event)
-    row.card_id, row.version, row.updated_by = card.id, str(uuid4()), current_operator()
-    session.flush()
-    return row, event
 
 
 def card_data(row):

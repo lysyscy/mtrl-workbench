@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 
 from app.core import session as SESS
 from tests.oilcard_invoice_samples import CARD, NUMBER, invoice_pdf
-from tests.test_oilcard_archives import scene, create  # noqa: F401
+from tests.test_oilcard_archives import create, scene as scene
 from tests.test_oilcard_invoices import invoices, receive, setup_account
 
 
@@ -122,13 +122,14 @@ def test_conflict_resolution_is_reversible_without_mutating_original(scene):
     replay(client, 'redo', operation)
     assert invoices(client)['invoices'][0]['originals'][-1]['resolution']
     assert client.get(f"/api/m13/invoices/originals/{source['id']}").content == content
-    sheet = load_workbook(BytesIO(client.get('/api/m13/invoices/export').content)).active
+    sheet = load_workbook(BytesIO(client.get('/api/m13/export').content))['发票台账']
     assert sheet['I2'].value is None
 
 
 def credit(client, red, original, account, amount=None):
     fields = {key: red[key] for key in ('invoice_no', 'invoice_date', 'amount', 'card_no', 'version')}
-    if amount is not None: fields['amount'] = amount
+    if amount is not None:
+        fields['amount'] = amount
     return client.post(f"/api/m13/invoices/{red['id']}/credit", json={**fields,
         'related_invoice_id': original['id'], 'note': '实际收到合成红票', 'allocations': [allocation(account, fields['amount'])]})
 

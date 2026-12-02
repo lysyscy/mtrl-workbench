@@ -203,30 +203,6 @@ def receive_pdf(session, content, recognized, *, submitted_at=None):
     return _archive(session, content, recognized, invoice.id, outcome, reason)
 
 
-def attach_original(session, *, content, digest, invoice_id, version):
-    """Explicitly reviewed historical PDF: archive only, never register more money."""
-    from .invoice_pdf import recognize_pdf
-    _lock(session)
-    if content is None or sha256(content).hexdigest() != digest:
-        raise DataConflictError('补档原件未提供或hash与已核来源不一致。')
-    recognized = recognize_pdf(content)
-    row = _get(session, OilInvoice, invoice_id)
-    _check_version(row, version)
-    require_editable(row)
-    facts = (recognized['invoice_no'], recognized['invoice_date'], recognized['amount'])
-    if row.status != 'registered' or facts != (row.invoice_no,
-            row.invoice_date.isoformat() if row.invoice_date else None, str(row.amount)) or not all(facts):
-        raise DataConflictError('PDF票号、日期、金额与已记发票未能核对，保留待核，不新增金额。')
-    if number_owner(session, row.invoice_no) != row.id:
-        raise DataConflictError('PDF票号已有冲突，不能补档。')
-    existing = session.scalar(select(OilInvoiceOriginal).where(OilInvoiceOriginal.sha256 == digest))
-    if existing is not None:
-        if existing.invoice_id != row.id:
-            raise DataConflictError('此PDF已属于另一发票，请核对，不能改挂。')
-        return ReceivedOriginal(existing, repeated=True)
-    return _archive(session, content, recognized, row.id, 'duplicate', '首次接续人工核对补档；原已记金额保持。')
-
-
 def receipt(session, digest):
     source = session.scalar(select(OilInvoiceOriginal).where(OilInvoiceOriginal.sha256 == digest))
     if source is None:

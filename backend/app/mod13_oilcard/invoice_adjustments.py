@@ -164,7 +164,7 @@ def save_manual(session, values, *, key=None):
     return row
 
 
-def correct(session, key, values, *, credit=False, initial_continuation=False):
+def correct(session, key, values, *, credit=False):
     _lock(session)
     row = _get(session, OilInvoice, key)
     _check_version(row, values['version'])
@@ -187,8 +187,7 @@ def correct(session, key, values, *, credit=False, initial_continuation=False):
     for field, value in facts.items():
         setattr(row, field, value)
     row.kind, row.related_invoice_id = kind, parent_id
-    if not initial_continuation:
-        row.change_note = values['note'].strip()
+    row.change_note = values['note'].strip()
     _replace_allocations(session, row, values['allocations'])
     if values.get('review_original_id'):
         _review(session, row, values['review_original_id'], 'corrected', values['note'])

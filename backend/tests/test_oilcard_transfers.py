@@ -9,7 +9,7 @@ from sqlalchemy import event
 from app.core import session as SESS
 from app.core.money import to_money
 from app.mod13_oilcard.models import OilEntry
-from tests.test_oilcard_archives import scene, create  # noqa: F401
+from tests.test_oilcard_archives import create, scene as scene
 from tests.test_oilcard_ledger import entry, ledger, summary, update
 
 
@@ -52,7 +52,7 @@ def test_paired_transfer_is_idempotent_zero_company_total_and_complete_export(sc
     assert len(ledger(client)['entries']) == 3
     assert ledger(client)['total_amount'] == summary(client)['total_amount'] == '10000.00'
     assert next(row for row in ledger(client)['entries'] if row['id'] == original['id']) == original
-    rows = list(load_workbook(BytesIO(client.get('/api/m13/ledger/export').content), data_only=True).active.values)
+    rows = list(load_workbook(BytesIO(client.get('/api/m13/export').content), data_only=True)['充值台账'].values)
     assert [row[2] for row in rows[2:4]] == ['转出', '转入']
     assert [to_money(row[6]) for row in rows[2:4]] == [to_money('-1000'), to_money('1000')]
     assert rows[2][9] == rows[3][9] == values['request_id']

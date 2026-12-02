@@ -1,4 +1,4 @@
-"""油卡总台账及兼容单表出口；取数与金额合计归业务服务。"""
+"""油卡总台账；取数与金额合计归业务服务。"""
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
@@ -78,18 +78,6 @@ def _invoices(workbook, snapshot, *, total=False):
     _sheet(workbook, '发票台账', columns, _invoice_rows(snapshot), money=('amount', 'registered_amount'),
         totals={'registered_amount': snapshot['total_amount']},
         widths=(12, 16, 28, 28, 24, 18, 18, 40, 60, 16, 16, 40, 14) + ((30, 12, 16, 12) if total else ()))
-
-
-def build(snapshot):
-    workbook = _workbook()
-    _recharges(workbook, snapshot)
-    return workbook_bytes(workbook)
-
-
-def build_invoices(snapshot):
-    workbook = _workbook()
-    _invoices(workbook, snapshot)
-    return workbook_bytes(workbook)
 
 
 def build_total(snapshot):

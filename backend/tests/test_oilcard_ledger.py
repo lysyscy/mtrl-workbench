@@ -1,13 +1,11 @@
 """从真实业务API检查统一金额、历史归属、关联退款和安全撤销。"""
 from uuid import uuid4
 
-import pytest
-
 from app.core import session as SESS
 from app.core.db import session_scope
-from app.core.errors import MustReportError
-from app.mod13_oilcard.ledger import stage_opening
-from tests.test_oilcard_archives import scene, create, edit, read  # noqa: F401
+from app.core.money import to_money
+from app.mod13_oilcard.models import OilEntry, OilOpeningBalance
+from tests.test_oilcard_archives import create, edit, read, scene as scene
 
 
 def entry(client, account, amount, **values):
@@ -18,9 +16,12 @@ def entry(client, account, amount, **values):
     return response.json()['item']
 
 
+def entry_fields(row):
+    return {key: row[key] for key in ('kind', 'account_id', 'project_id', 'date_text', 'amount', 'remark', 'version')}
+
+
 def update(client, row, **values):
-    fields = {key: row[key] for key in ('kind', 'account_id', 'project_id', 'date_text', 'amount', 'remark', 'version')}
-    response = client.put(f"/api/m13/ledger/entries/{row['id']}", json={**fields, **values})
+    response = client.put(f"/api/m13/ledger/entries/{row['id']}", json={**entry_fields(row), **values})
     assert response.status_code == 200, response.text
     return response.json()['item']
 
@@ -29,6 +30,24 @@ def ledger(client):
     response = client.get('/api/m13/ledger')
     assert response.status_code == 200
     return response.json()
+
+
+def saved_refund(client, original, amount, *, date_text='', remark=''):
+    with session_scope() as session:
+        row = OilEntry(request_id=str(uuid4()), kind='refund', related_entry_id=original['id'],
+            account_id=original['account_id'], project_id=original['project_id'], card_id=original['card_id'],
+            amount=to_money(amount), date_text=date_text, remark=remark)
+        session.add(row)
+        session.flush()
+        refund_id = row.id
+    return next(row for row in ledger(client)['entries'] if row['id'] == refund_id)
+
+
+def saved_opening(session, *, amount, **fields):
+    row = OilOpeningBalance(amount=to_money(amount), **fields)
+    session.add(row)
+    session.flush()
+    return row
 
 
 def summary(client):
@@ -105,24 +124,23 @@ def test_current_archive_changes_do_not_reassign_old_accounting(scene):
     assert next(row for row in ledger(client)['entries'] if row['account_id'] == same_card['id'])['amount'] == '20.00'
 
 
-def test_linked_refund_and_correction_undo_redo_are_real_transactions(scene):
+def test_historical_refund_and_correction_undo_redo_are_real_transactions(scene):
     client, (project, _) = scene
     account = create(client, 'accounts', project_id=project, name='退款账户')
     original = entry(client, account, '1000')
-    request = {'request_id': str(uuid4()), 'original_id': original['id'], 'amount': '125.50', 'date_text': '退回待核日期', 'remark': '实际退款'}
-    result = client.post('/api/m13/ledger/refunds', json=request)
-    assert result.status_code == 200
-    refund = result.json()['item']
+    refund = saved_refund(client, original, '-125.50', date_text='退回待核日期', remark='实际退款')
     assert refund['amount'] == '-125.50' and refund['related_entry_id'] == original['id']
-    assert client.post('/api/m13/ledger/refunds', json=request).json()['item'] == refund
-    assert client.post('/api/m13/ledger/refunds', json={**request, 'amount': '130'}).status_code == 409
-    assert ledger(client)['entries'][0] == original
+    assert ledger(client)['entries'] == [original, refund]
     assert summary(client)['total_amount'] == '874.50'
+    result = client.post(f"/api/m13/ledger/entries/{refund['id']}/delete", json={'version': refund['version']})
+    assert result.status_code == 200
+    assert summary(client)['total_amount'] == '1000.00'
     operation = client.get('/api/history/status').json()['undo']
     assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert summary(client)['total_amount'] == '1000.00'
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
     assert summary(client)['total_amount'] == '874.50'
+    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
+    assert summary(client)['total_amount'] == '1000.00'
+    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
     changed = update(client, original, amount='1100')
     assert summary(client)['total_amount'] == '974.50'
     operation = client.get('/api/history/status').json()['undo']
@@ -131,8 +149,7 @@ def test_linked_refund_and_correction_undo_redo_are_real_transactions(scene):
     assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
     assert ledger(client)['entries'][0] == changed
     # 退款保固定类型及原记录，不能经普通下拉变成另一类账。
-    fields = {key: refund[key] for key in ('kind', 'account_id', 'project_id', 'date_text', 'amount', 'remark', 'version')}
-    assert client.put(f"/api/m13/ledger/entries/{refund['id']}", json={**fields, 'kind': 'adjustment'}).status_code == 400
+    assert client.put(f"/api/m13/ledger/entries/{refund['id']}", json={**entry_fields(refund), 'kind': 'adjustment'}).status_code == 400
 
 
 def test_only_confirmed_openings_enter_full_history_once_without_made_up_dates(scene):
@@ -142,16 +159,9 @@ def test_only_confirmed_openings_enter_full_history_once_without_made_up_dates(s
         'project_id': project, 'account_id': account['id'], 'amount': '1000',
         'original_date_text': '原始数据', 'cutoff_ym': '2025-12', 'confirmed': True}
     with session_scope() as session:
-        first = stage_opening(session, **source)
-        assert stage_opening(session, **source).id == first.id
-        stage_opening(session, source_key='isolated:unconfirmed', source_note='未裁定样例',
+        first = saved_opening(session, **source)
+        saved_opening(session, source_key='isolated:unconfirmed', source_note='未裁定样例',
             project_id=project, account_id=account['id'], amount='9000', original_date_text='日期不明')
-    with pytest.raises(MustReportError, match='内容不同'):
-        with session_scope() as session:
-            stage_opening(session, **{**source, 'amount': '2000'})
-    with pytest.raises(MustReportError, match='截至月份'):
-        with session_scope() as session:
-            stage_opening(session, **{**source, 'source_key': 'bad-cutoff', 'cutoff_ym': None})
     entry(client, account, '50', date_text='2026-01-01')
     assert ledger(client)['total_amount'] == '50.00'
     openings = client.get('/api/m13/ledger/openings').json()
@@ -179,8 +189,8 @@ def test_delete_recharge_preserves_identity_and_redo_checks_new_refunds(scene):
     assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
     assert ledger(client)['entries'] == [row]
     client.cookies.set(SESS.COOKIE_NAME, SESS.make('__oilcard_other_actor__'))
-    refund = {'request_id': str(uuid4()), 'original_id': row['id'], 'amount': '10'}
-    assert client.post('/api/m13/ledger/refunds', json=refund).status_code == 200
+    refund = saved_refund(client, row, '-10')
+    assert ledger(client)['entries'] == [row, refund]
     assert client.post(path, json={'version': row['version']}).status_code == 400
     client.cookies.set(SESS.COOKIE_NAME, SESS.make('__oilcard_actor__'))
     assert client.post('/api/history/redo', json={'operation_id': operation['id']}).status_code == 409

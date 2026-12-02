@@ -10,11 +10,10 @@ from app.core.errors import DataConflictError, MustReportError
 from app.mod09_fee import service as fees
 from app.mod09_fee.models import FeeItem, FeeManualItem, FeeOilBinding
 from app.mod09_fee.oil_linkage import OIL_NAME
-from app.mod13_oilcard.ledger import stage_opening
 from app.mod13_oilcard import linkage
 from app.mod13_oilcard.models import OilFeeCustom
 from tests.test_oilcard_archives import create, scene as scene
-from tests.test_oilcard_ledger import entry
+from tests.test_oilcard_ledger import entry, saved_opening
 
 
 def row(client, project, ym='2026-10'):
@@ -68,7 +67,7 @@ def test_monthly_result_adjustments_transfers_invoice_exclusion_and_export(scene
     entry(client, first, '8000', date_text='2026-11-01')
     entry(client, first, '70', date_text='2025-12-31')
     with session_scope() as session:
-        stage_opening(session, source_key='fee-opening', source_note='合成已核期初', account_id=first['id'],
+        saved_opening(session, source_key='fee-opening', source_note='合成已核期初', account_id=first['id'],
             project_id=project, amount='500', cutoff_ym='2025-11', confirmed=True)
         # 开票仅参与核对，绝不冲减报表充值。
         from app.mod13_oilcard.models import OilInvoice, OilInvoiceAllocation

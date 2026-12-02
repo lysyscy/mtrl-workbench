@@ -859,14 +859,6 @@
         "lineCount": 1
       }
     ],
-    "app/mod13_oilcard/continuation.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 43,
-        "endColumn": 54,
-        "lineCount": 1
-      }
-    ],
     "app/mod15_user/api.py": [
       {
         "rule": "invalid-explicit-return",

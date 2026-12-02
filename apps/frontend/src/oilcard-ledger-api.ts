@@ -78,13 +78,6 @@ export async function saveOilEntry(fields: EntryFields, target: { id: number; ve
   confirmWrite(('id' in target ? row.id === target.id : row.request_id === target.request_id) && row.kind === fields.kind && row.account_id === fields.account_id && row.project_id === fields.project_id && row.date_text === fields.date_text && row.remark === fields.remark, '充值保存回执与输入不一致，请重读核对。');
   return row;
 }
-export async function refundOilEntry(fields: { request_id: string; original_id: number; amount: string; date_text: string; remark: string }, signal: AbortSignal) {
-  const result = await requestJson('/api/m13/ledger/refunds', { method: 'POST', signal, ...body(fields) });
-  confirmWrite(record(result) && result.ok === true, '退款登记回执待核实，请重读，勿重复办理。');
-  const row = readOilEntry((result as Record<string, unknown>).item);
-  confirmWrite(row.kind === 'refund' && row.request_id === fields.request_id && row.related_entry_id === fields.original_id && row.date_text === fields.date_text && row.remark === fields.remark, '退款登记回执与输入不一致，请重读核对。');
-  return row;
-}
 
 export interface OilTransferFields { request_id: string; out_project_id: number; out_account_id: number; in_project_id: number; in_account_id: number; amount: string; date_text: string; out_remark: string; in_remark: string }
 export async function transferOilEntries(fields: OilTransferFields, signal: AbortSignal) {

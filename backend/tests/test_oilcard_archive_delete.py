@@ -12,7 +12,7 @@ from app.core import session as SESS
 from app.core.db import session_scope
 from app.mod13_oilcard.models import OilCard, OilInvoice
 from tests.oilcard_invoice_samples import CARD, invoice_pdf
-from tests.test_oilcard_archives import scene, create, edit, read  # noqa: F401
+from tests.test_oilcard_archives import create, edit, read, scene as scene
 from tests.test_oilcard_invoice_adjustments import allocation, allocate, correct, credit, replay
 from tests.test_oilcard_invoices import invoices, receive, setup_account
 from tests.test_oilcard_ledger import entry, ledger
@@ -87,8 +87,8 @@ def test_archive_hierarchy_preserves_money_and_requires_children_first(scene):
     assert legacy.status_code == 200 and legacy.json()['item']['status'] == 'archived'
     assert client.post('/api/m13/accounts', json={'request_id': str(uuid4()), 'name': '新关系',
         'project_id': project, 'card_id': card['id']}).status_code == 400
-    assert client.post(f"/api/m13/accounts/{other['id']}/replace-card", json={
-        'request_id': str(uuid4()), 'version': other['version'], 'card_id': card['id']}).status_code == 400
+    fields = {key: value for key, value in other.items() if key not in ('id', 'request_id')}
+    assert client.put(f"/api/m13/accounts/{other['id']}", json={**fields, 'card_id': card['id']}).status_code == 400
     pending = receive(client, invoice_pdf(number='20261031000000000002'))['item']
     assert pending['status'] == 'pending' and pending['allocations'] == []
     assert invoices(client)['total_amount'] == '3000.00'

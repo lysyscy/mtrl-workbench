@@ -103,11 +103,6 @@ def by_request(session, request_id):
     return {'found': batch is not None, 'batch': batch_data(session, batch) if batch else None}
 
 
-def recent(session):
-    return {'batches': [{'id': b.id, 'request_id': b.request_id, 'created_at': b.created_at.isoformat()}
-        for b in session.scalars(select(OilDeliveryBatch).order_by(OilDeliveryBatch.id.desc()))]}
-
-
 def _claim(session, batch_id, item_id):
     _lock(session)
     item = _get(session, OilDeliveryItem, item_id)
