@@ -603,8 +603,10 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
                             'bare_remote': str(state.bare_remote) if state.bare_remote else None})
     for path, record in sorted(records.items()):
         if path not in known_paths:
+            local_runs = local_run_finalizers(path, now, runs) if disk_kind(path) == 'directory' else []
             review.append({'id': path.name, 'path': str(path), 'head': record.get('HEAD'),
-                           'branch': record.get('branch'), 'reason': 'unknown-worktree-ownership'})
+                           'branch': record.get('branch'), 'reason': 'unknown-worktree-ownership',
+                           'protected_runs': local_runs})
     if directory is not None and disk_kind(directory) is not None:
         for path in sorted(directory.iterdir()):
             if path in known_paths or path in records:

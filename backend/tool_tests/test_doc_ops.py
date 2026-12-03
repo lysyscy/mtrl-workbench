@@ -414,12 +414,20 @@ def test_apply_reports_git_error_and_resumes_unregistered_worktree(closeout_repo
     assert doc(root, config_path, 'closeout-plan', '--strict')['actions'] == []
 
 
-def test_strict_flags_unowned_worktree_and_accepts_declared_in_use(closeout_repo):
+def test_strict_flags_unowned_worktree_and_accepts_declared_in_use(closeout_repo, runtime_cli):
     root, config_path, config, _, _ = closeout_repo
     path, spec = add_worktree(root, 'active-tree')
+    area = path / '.artifacts/runs'
+    command(path, *runtime_cli, 'enroll', '--root', str(area), '--project', str(path))
+    record = register_run(path, runtime_cli, area, 'local-proof', 'evidence')
     unknown = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
     assert unknown['actions'] == unknown['disk_orphans'] == []
-    assert [(item['id'], item['reason']) for item in unknown['review']] == [(path.name, 'unknown-worktree-ownership')]
+    item, = unknown['review']
+    assert (item['id'], item['reason']) == (path.name, 'unknown-worktree-ownership')
+    assert item['protected_runs'] == [{
+        'code': 'WORKTREE_LOCAL_RUN_RETAINED', 'run_id': 'local-proof', 'state': 'active',
+        'expires_at': None, 'record': str(record),
+    }]
     config['closeout']['worktrees'] = [{**spec, 'state': 'in-use'}]
     put_json(config_path, config)
     retained = doc(root, config_path, 'closeout-plan', '--strict')
