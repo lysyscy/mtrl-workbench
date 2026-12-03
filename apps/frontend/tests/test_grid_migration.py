@@ -76,7 +76,7 @@ def test_detail_draft_keeps_inputs_and_complete_totals(
     request.addfinalizer(restore_shown_projects)
     warehouse = state['projects'][0]['warehouse']
     project = next(p for p in projects if p['warehouse_name'] == warehouse)
-    page.get_by_role('button', name='显示项目', exact=True).click()
+    page.get_by_role('button', name='管理显示名单', exact=True).click()
     dialog = page.get_by_role('dialog', name='选择显示项目及顺序', exact=True)
     dialog.get_by_role('button', name='全不选', exact=True).click()
     dialog.get_by_role('checkbox', name=project['disp'], exact=True).check()

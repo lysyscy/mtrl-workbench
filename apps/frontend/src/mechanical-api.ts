@@ -12,7 +12,8 @@ export interface DetailDraft {
 export interface Effective { warehouse: string; ym: string; signature: string; values: Record<string, string | null>; sources: Record<string, { mode: string }> }
 export type InternalColumn = 'mech_1';
 export function internalAmount(value: string): string | null {
-  return /^\d+(?:\.\d{1,2})?$/.test(value.trim()) ? detailSum([value]) : null;
+  const normalized = normalizeAmountInput(value);
+  return normalized !== null && !normalized.startsWith('-') ? detailSum([normalized]) : null;
 }
 const effective = v.looseObject({
   warehouse: v.string(), ym: v.string(), signature: v.string(),
@@ -23,10 +24,10 @@ export function readInternalSave(value: unknown, warehouse: string, ym: string, 
   if (!v.is(effective, value) || value.ok !== true || value.warehouse !== warehouse || value.ym !== ym || !value.signature || typeof value.values[column] !== 'string' || internalAmount(value.values[column]) !== expected) throw new ApiError('内租保存回执不完整，请重新读取核对。', 0, 'invalid_receipt');
   return value;
 }
-export interface SourceRow { id: string; bill?: string | null; periodName?: string | null; periodKey?: string | null; amount?: string | null; approval?: string | null }
+export interface SourceRow { id: string; bill?: string | null; title?: string | null; periodName?: string | null; periodKey?: string | null; amount?: string | null; approval?: string | null }
 export interface Relation { warehouse: string; relation: string; left: string | null; right: string | null; pending: string | null; raw: string | null; ignored: string; revision: number; i8_revision: number; i6: string | null; fetched_at?: string; recorded_total:string|null; recorded_months:string[]; i8_usage:string|null; missing_reasons:string[]; i8_checked_at?:string|null; i8_source_status?:string|null }
-export interface BillDifference extends SourceRow { warehouse: string; document_id: string; fact: string; settlement: string; difference: string; ignored: boolean; revision: number }
-export interface Discovery { id: string; warehouse: string; kind: string; status: string; revision: number; note?: string; projectName?: string; projectId?: string; totals?: Record<string,string | null>; sources?: Record<string,SourceRow[]> }
+export interface BillDifference extends SourceRow { warehouse: string; document_id: string; fact: string; month?: string; settlement: string; difference: string; ignored: boolean; revision: number }
+export interface Discovery { id: string; warehouse: string; kind: string; status: string; revision: number; note?: string; projectName?: string; projectId?: string; fetched_at?: string | null; updated_at?: string | null; totals?: Record<string,string | null>; sources?: Record<string,SourceRow[]> }
 export interface Matter { id: string; warehouse: string; text: string; completed: boolean; revision: number; metadata: Record<string,unknown> }
 export interface I8Snapshot { warehouse: string; sources: Record<string,SourceRow[]>; totals: Record<string,string | null>; scope?: unknown }
 export interface I8Project extends I8Snapshot { before: Partial<I8Snapshot>; complete: boolean; reduction: boolean; changed: boolean; missing: string[]; source_status?:'no-records'|'available'|'incomplete' }
@@ -105,17 +106,18 @@ type PreviewDiscovery = Omit<Discovery, 'revision' | 'note' | 'projectName' | 'p
 };
 const sourceKinds = ['usage','project','team'] as const;
 function sources(value: unknown): boolean {
-  return record(value) && sourceKinds.every(kind => Array.isArray(value[kind]) && value[kind].every((row: unknown) => record(row) && typeof row.id === 'string' && !!row.id && ['bill','periodName','periodKey'].every(key => row[key] == null || typeof row[key] === 'string') && ['amount','approval'].every(key => row[key] === undefined || nullableAmount(row[key]))));
+  return record(value) && sourceKinds.every(kind => Array.isArray(value[kind]) && value[kind].every((row: unknown) => v.is(sourceRow, row)));
 }
 const totals = (value: unknown) => record(value) && sourceKinds.every(kind => nullableAmount(value[kind]));
 const snapshot = (value: unknown) => record(value) && typeof value.warehouse === 'string' && !!value.warehouse && sources(value.sources) && totals(value.totals);
 function discovery(value: unknown, requireRevision = true): boolean {
-  return record(value) && typeof value.id === 'string' && !!value.id && typeof value.warehouse === 'string' && ['first','changed','unmapped','missing-project'].includes(String(value.kind)) && ['pending','resolved'].includes(String(value.status)) && (!requireRevision || revision(value.revision)) && ['note','projectName','projectId'].every(key => value[key] == null || typeof value[key] === 'string') && (value.sources === undefined || sources(value.sources)) && (value.totals === undefined || totals(value.totals));
+  return v.is(previewDiscovery, value) && (!requireRevision || revision(value.revision))
+    && (value.sources === undefined || sources(value.sources)) && (value.totals === undefined || totals(value.totals));
 }
 const matter = (value: unknown) => record(value) && typeof value.id === 'string' && !!value.id && typeof value.warehouse === 'string' && typeof value.text === 'string' && typeof value.completed === 'boolean' && revision(value.revision) && record(value.metadata);
 const sourceRow = v.looseObject({
   id: v.pipe(v.string(), v.nonEmpty()),
-  ...v.entriesFromList(['bill', 'periodName', 'periodKey'], v.exactOptional(v.nullable(v.string()))),
+  ...v.entriesFromList(['bill', 'title', 'periodName', 'periodKey'], v.exactOptional(v.nullable(v.string()))),
   ...v.entriesFromList(['amount', 'approval'], v.exactOptional(v.custom<string | null>(nullableAmount))),
 });
 const sourceRows = v.record(v.string(), v.array(sourceRow));
@@ -127,7 +129,7 @@ const snapshotSchema = v.looseObject(snapshotFields);
 const previewDiscovery = v.looseObject({
   id: v.pipe(v.string(), v.nonEmpty()), warehouse: v.string(),
   kind: v.picklist(['first', 'changed', 'unmapped', 'missing-project']), status: v.picklist(['pending', 'resolved']),
-  ...v.entriesFromList(['note', 'projectName', 'projectId'], v.exactOptional(v.nullable(v.string()))),
+  ...v.entriesFromList(['note', 'projectName', 'projectId', 'fetched_at', 'updated_at'], v.exactOptional(v.nullable(v.string()))),
   sources: v.exactOptional(sourceRows), totals: v.exactOptional(sourceTotals),
 });
 const previewSchema = v.looseObject({
@@ -212,7 +214,7 @@ const reconciliationSchema = v.object({
     ...v.entriesFromList(['fetched_at','i8_checked_at','i8_source_status'], v.nullable(v.string())),
     recorded_months: v.array(ymSchema), missing_reasons: v.array(v.string()), needs_clearing_review: v.boolean() })),
   reconciling_items: v.array(itemSchema),
-  billDifferences: v.array(v.object({ ...sourceRow.entries, warehouse: id, document_id: id, fact: id,
+  billDifferences: v.array(v.object({ ...sourceRow.entries, warehouse: id, document_id: id, fact: id, month: v.exactOptional(ymOrUnknown),
     settlement: moneySchema, approval: moneySchema, difference: moneySchema, ignored: v.boolean(), revision: natural })),
   discoveries: v.array(v.custom<Discovery>(value => discovery(value))),
   history_bases: v.array(v.object({ warehouse: id, revision: natural, signature: v.string(), can_initialize: v.boolean(),
@@ -235,7 +237,17 @@ export function nextMonth(ym: string): string {
 }
 
 export function validAmount(value: string): boolean {
-  return /^-?\d+(\.\d{1,2})?$/.test(value) && !new Decimal(value).isZero();
+  return parseSignedAmount(value) !== null;
+}
+
+export function normalizeAmountInput(value: string): string | null {
+  const trimmed = value.trim();
+  return /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(trimmed) ? trimmed.replace(/[+,]/g, '') : null;
+}
+
+export function parseSignedAmount(value: string): string | null {
+  const normalized = normalizeAmountInput(value);
+  return normalized !== null && !new Decimal(normalized).isZero() ? normalized : null;
 }
 
 export function previewUnexplained(
@@ -247,11 +259,12 @@ export function previewUnexplained(
   const oldRemaining = new Decimal(existingItem && existingItem.kind !== 'clue' ? existingItem.remaining_amount : 0);
   const before = currentUnexplained === null ? null : new Decimal(currentUnexplained);
   if (nextKind === 'clue') return { kind: 'clue', unchanged: before?.plus(oldRemaining).toFixed(2) ?? null };
-  if (!validAmount(nextAmount)) return { kind: 'invalid' };
+  const parsed = parseSignedAmount(nextAmount);
+  if (parsed === null) return { kind: 'invalid' };
   if (before === null) return { kind: 'valid', before: null, after: null, signReversed: false };
 
   const cleared = existingItem?.kind === 'timing' ? new Decimal(existingItem.original_amount).minus(oldRemaining) : 0;
-  const newRemaining = new Decimal(nextAmount).minus(cleared);
+  const newRemaining = new Decimal(parsed).minus(cleared);
   const base = before.plus(oldRemaining);
   const after = base.minus(newRemaining);
   return {

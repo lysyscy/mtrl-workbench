@@ -98,7 +98,7 @@ registerHooks({
     if (specifier === './grid') return stub("export const numberColumnWidth = () => ({}); export const textWidth = numberColumnWidth;");
     if (specifier === './grid-text') return stub("export const EllipsisText = 'ellipsis'; export const completeColumnWidth = () => ({});");
     if (specifier === './mechanical-details') return stub("export const MechanicalDialog = 'mechanical-dialog';");
-    if (specifier === 'antd') return stub("export const Button = 'button'; export const Checkbox = 'checkbox'; export const Input = {}; export const Select = 'select';");
+    if (specifier === 'antd') return stub("export const App = { useApp: () => ({ message: { success() {} } }) }; export const Button = 'button'; export const Checkbox = 'checkbox'; export const Input = {}; export const Select = 'select'; export const Segmented = 'segmented'; export const Popconfirm = 'popconfirm';");
     if (specifier.startsWith('antd/es/')) {
       return stub('export default function Stub(p) { return { type: "antd", props: p }; }');
     }
@@ -839,7 +839,7 @@ test('mechanical wait keeps writes unlocked and can be closed before readiness',
     cells.index = 0;
     cells.month = null;
     return MechanicalWork({
-      me, data: {projects: [], discoveries: [], warehouses: [], history_bases: []}, warehouses: [],
+      me, data: {projects: [], discoveries: [], warehouses: [], history_bases: [], relations: []}, warehouses: [],
       label: String, writable: true, busy: false, paused: false,
       operate: async issue => {locks += 1; await issue();}, refresh: async () => true, added() {},
     });

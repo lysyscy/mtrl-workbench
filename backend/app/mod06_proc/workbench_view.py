@@ -6,7 +6,7 @@ from __future__ import annotations
 
 def source_row(row):
     """Fields used to inspect an i8 document; raw source responses stay server-side."""
-    return {field: row[field] for field in ('id', 'bill', 'periodName', 'periodKey', 'amount',
+    return {field: row[field] for field in ('id', 'bill', 'title', 'periodName', 'periodKey', 'amount',
                                           'approval', 'projectId', 'status', 'workflow') if field in row}
 
 
@@ -18,6 +18,14 @@ def source_payload(payload):
     if 'unknown_documents' in payload:
         result['unknown_documents'] = [{**source_row(row), **({'kind': row['kind']} if 'kind' in row else {})}
                                        for row in payload['unknown_documents']]
+    return result
+
+
+def discovery(record, *, page_only):
+    payload = source_payload(record.payload) if page_only else record.payload
+    result = {**payload, 'revision': record.revision}
+    if record.updated_at is not None:
+        result['updated_at'] = record.updated_at.isoformat()
     return result
 
 

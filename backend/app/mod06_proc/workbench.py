@@ -824,12 +824,13 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None, company_rental=None
     return result
 
 
-def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=False, grouped=None):
+def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=False, grouped=None, cycle_map=None):
     if grouped is None:
         item_records = records if records is not None else {
             row.key: row for row in s.scalars(select(Record).where(
                 Record.key.like('ignore:%') | Record.key.like('matter:%') | Record.key.like('reconciling-item:%')))}
         grouped = items.grouped_items(item_records, recon.as_of_month())
+    overrides = cycle_map if cycle_map is not None else items.cycle_map(s, records=records)
     result, bill_differences = [], []
     for wh in warehouses:
         history, _ = read(s, key('history', wh), records=records)
@@ -879,6 +880,8 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
                 ignored, ignore_revision = read(s, key('document-ignore', wh, fact), records=records)
                 bill_differences.append({**deepcopy(view.source_row(row) if page_only else row), 'warehouse': wh, 'document_id': row['id'],
                                          'fact': fact, 'settlement': a, 'approval': b,
+                                         'title': str(row.get('title') or ''),
+                                         'month': recon.bill_month(wh, 'team', row, overrides),
                                          'difference': money(Decimal(b) - Decimal(a), nonnegative=False),
                                          'ignored': bool(ignored.get('ignored')), 'revision': ignore_revision})
     return result, bill_differences
@@ -961,7 +964,7 @@ def state(s, ym=''):
         elif record.key.startswith('history:'):
             histories.append({**deepcopy(record.payload), 'revision': record.revision})
         elif record.key.startswith('discovery:'):
-            discoveries.append({**deepcopy(record.payload), 'revision': record.revision})
+            discoveries.append(deepcopy(view.discovery(record, page_only=False)))
         elif record.key.startswith('matter:') and not (record.payload.get('migrated_to') or record.payload.get('withdrawn')):
             matters.append({**deepcopy(record.payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
@@ -1022,7 +1025,7 @@ def page_state(s, ym):
             histories.append({'warehouse': payload['warehouse'], 'revision': record.revision,
                               'original_months': {ym: {'weekly': monthly.get('weekly')}}})
         elif record.key.startswith('discovery:'):
-            discoveries.append({**deepcopy(view.source_payload(payload)), 'revision': record.revision})
+            discoveries.append(deepcopy(view.discovery(record, page_only=True)))
         elif record.key.startswith('matter:') and not (record.payload.get('migrated_to') or record.payload.get('withdrawn')):
             matters.append({**deepcopy(payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
@@ -1058,9 +1061,9 @@ def reconciliation_state(s, as_of=''):
     warehouses = [p['warehouse'] for p in projects]
     config = settings(s, records=records)
     grouped = items.grouped_items(records, as_of)
-    relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,
-                                       grouped=grouped, page_only=True)
     cycle_map = items.cycle_map(s, records=records)
+    relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,
+                                       grouped=grouped, cycle_map=cycle_map, page_only=True)
     details = {}
     discoveries = []
     for r in records.values():
@@ -1071,7 +1074,7 @@ def reconciliation_state(s, as_of=''):
             rows = [{f: row[f] for f in fields if f in row} for row in p['rows']]
             details.setdefault(p['warehouse'], {}).setdefault(p['ym'], {})[p['category']] = rows
         elif r.key.startswith('discovery:'):
-            discoveries.append({**view.source_payload(p), 'revision': r.revision})
+            discoveries.append(view.discovery(r, page_only=True))
     monthly, diffs = {}, {}
     for p in projects:
         wh = p['warehouse']

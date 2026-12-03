@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
-import { nextMonth, previewUnexplained } from '../../src/mechanical-api.ts';
+import { nextMonth, normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
+import { countPendingByMode, discoverySummary, groupDiscoveriesByProject, projectQueueSignals, projectRelationTier } from '../../src/mechanical-work-model.ts';
 
 test('default make-up month advances across years and preserves the fallback for a missing or invalid month', () => {
   assert.equal(nextMonth('2026-08'), '2026-09');
@@ -20,6 +21,27 @@ test('new difference items reduce the gap by the signed amount while an inquiry 
   assert.deepEqual(previewUnexplained('100.30', 'clue', ''), { kind: 'clue', unchanged: '100.30' });
   assert.deepEqual(previewUnexplained('100.30', 'timing', '1.001'), { kind: 'invalid' });
   assert.deepEqual(previewUnexplained('100.30', 'timing', '0.00'), { kind: 'invalid' });
+});
+
+test('amount entry accepts grouped pasted numbers without accepting misplaced commas or precision', () => {
+  for (const [input, normalized] of [[' 18,800.00 ', '18800.00'], ['-1,234.5', '-1234.5'], ['1,000', '1000'], [' +100.5 ', '100.5']]) {
+    assert.equal(normalizeAmountInput(input), normalized);
+    assert.equal(parseSignedAmount(input), normalized);
+    assert.equal(validAmount(input), true);
+  }
+  for (const input of ['1,2', '1000,50', '1,,000', '12.3,4', '1.001', 'NaN', '1 000']) {
+    assert.equal(normalizeAmountInput(input), null);
+    assert.equal(validAmount(input), false);
+    assert.equal(internalAmount(input), null);
+    assert.deepEqual(previewUnexplained('20000.50', 'timing', input), { kind:'invalid' });
+  }
+  assert.equal(validAmount('0.00'), false);
+  assert.equal(parseSignedAmount('-0.00'), null);
+  assert.equal(internalAmount(' 0.00 '), '0.00');
+  assert.equal(internalAmount(' 18,800.00 '), '18800.00');
+  assert.equal(internalAmount('-1,234.5'), null);
+  assert.equal(previewUnexplained('20000.50', 'timing', '18,800.00').after, '1200.50');
+  assert.equal(previewUnexplained('20000.50', 'permanent', ' 100.5 ').after, '19900.00');
 });
 
 test('a warning appears when a deduction makes the gap larger, including a wrong-sign amount', () => {
@@ -136,6 +158,69 @@ test('reconciliation distinguishes empty data from missing financial evidence',(
   assert.throws(()=>readReconciliationState({...reconciliation,monthly:{甲:{months:[]}}}));
   assert.throws(()=>readReconciliationState({...reconciliation,shown:['甲']}));
 });
+
+test('reconciliation reads document labels and dates while retaining older receipts', () => {
+  const diff = { id:'t', warehouse:'甲', document_id:'t', fact:'t:3:4', settlement:'3.00', approval:'4.00',
+    difference:'1.00', ignored:false, revision:0 };
+  const d = { id:'d', warehouse:'甲', kind:'changed', status:'pending', revision:1, totals:{usage:'17.00',project:'0.00',team:null} };
+  const current = { ...reconciliation, billDifferences:[{...diff,title:'吊车班组审批',month:'2026-09'}], discoveries:[{
+    ...d, fetched_at:'2026-11-02T08:30:00+08:00', updated_at:'2026-11-02T08:31:00',
+    sources:{ usage:[{id:'1',title:'班组吊车',amount:'17.00'}], project:[], team:[] },
+  }] };
+  assert.equal(readReconciliationState(current), current);
+  assert.doesNotThrow(() => readReconciliationState({...reconciliation, billDifferences:[diff], discoveries:[{...d, fetched_at:null}]}));
+  assert.throws(() => readReconciliationState({...current, billDifferences:[{...diff, month:'2026-13'}]}));
+  assert.throws(() => readReconciliationState({...current, discoveries:[{...d, updated_at:12}]}));
+  assert.throws(() => readReconciliationState({...current, billDifferences:[{...diff, title:12}]}));
+});
+
+test('queue tiers and actionable counts follow the selected relation and preserve unknown amounts', () => {
+  const projects = ['甲','乙','丙','丁','戊','己'].map(warehouse => ({ warehouse, has_data:warehouse !== '己', tier:1 }));
+  const relations = projects.flatMap(({warehouse}) => ['report','internal'].map(relation => ({
+    warehouse, relation, unexplained:'0.00', raw:'0.00', needs_clearing_review:false,
+  })));
+  const relation = (warehouse, mode) => relations.find(r => r.warehouse === warehouse && r.relation === mode);
+  Object.assign(relation('甲','report'), { unexplained:'100.00' });
+  Object.assign(relation('乙','report'), { unexplained:null, raw:null });
+  Object.assign(relation('丙','internal'), { unexplained:null, needs_clearing_review:true });
+  Object.assign(relation('己','report'), { unexplained:null, raw:null });
+  const data = { relations, billDifferences:[{warehouse:'戊',ignored:false},{warehouse:'己',ignored:true}], reconciling_items:[
+    { warehouse:'丁', relation:'report', kind:'timing', status:'open', overdue:false },
+    { warehouse:'丁', relation:'internal', kind:'timing', status:'open', overdue:true },
+    { warehouse:'戊', relation:'report', kind:'clue', status:'completed', overdue:false },
+    { warehouse:'乙', relation:'internal', kind:'clue', status:'open', overdue:false },
+  ] };
+  assert.deepEqual(projects.map(p => projectRelationTier(data, p, 'report')), [1,2,4,3,4,4]);
+  assert.deepEqual(projects.map(p => projectRelationTier(data, p, 'internal')), [4,2,1,2,2,4]);
+  assert.deepEqual(countPendingByMode(data, projects, 'report'), {actionable:2,unexplained:1});
+  assert.deepEqual(countPendingByMode(data, projects, 'internal'), {actionable:4,unexplained:1});
+});
+
+test('queue signals deduplicate before shortening and keep the complete description', () => {
+  const warehouse = '甲';
+  const data = { relations:[
+    { warehouse,relation:'report',unexplained:'0.00',i8_source_status:'no-records', missing_reasons:['本次i8来源无记录','累计起点待补'] },
+    { warehouse,relation:'internal',unexplained:'0.00' },
+  ], reconciling_items:[], billDifferences:[], monthly:{甲:{months:[{has_diff:true}]}} };
+  assert.deepEqual(projectQueueSignals(data, {warehouse,has_data:true}, 'report'), {
+    text:'本次i8来源无记录，累计起点待补 等 3 项', full:'本次i8来源无记录，累计起点待补，1 个月有差',
+  });
+});
+
+test('discovery summaries use source amounts and groups keep the latest individual records', () => {
+  const fetched = { id:'old', warehouse:'甲', kind:'first', fetched_at:'2026-11-01T08:30:00+08:00',
+    totals:{usage:'1234.50',project:'0.00',team:null} };
+  const updated = { id:'new', warehouse:'甲', kind:'changed', fetched_at:null, updated_at:'2026-11-02T08:31:00',
+    sources:{team:[{id:'t',amount:'20.00',approval:'15.90'}]} };
+  const unmatched = { id:'u', warehouse:'', kind:'unmapped', projectId:'外部1', projectName:'甲项目' };
+  assert.equal(discoverySummary(fetched), '班组使用 1,234.50 元，项目结算 0.00 元');
+  assert.equal(discoverySummary(updated), '班组审批 15.90 元（1 笔）');
+  assert.equal(discoverySummary({...updated, totals:{team:null}}), '班组审批 1 笔');
+  assert.equal(discoverySummary({...fetched, totals:undefined, kind:'missing-project'}), '本轮未返回，旧值保留');
+  assert.deepEqual(groupDiscoveriesByProject([fetched, unmatched, updated], wh => wh+'项目'), [
+    {key:'warehouse:甲',name:'甲项目',findings:[updated,fetched]}, {key:'project:外部1',name:'甲项目',findings:[unmatched]},
+  ]);
+});
 test('reconciliation receipts identify the exact revision, amount, clearing and mapped month',()=>{
   const item={ok:true,id:'i',kind:'timing',relation:'report',warehouse:'甲',revision:1,origin_month:'2026-09',
     expected_month:'2026-10',note:'核实',aging_months:2,overdue:true,original_amount:'-100.00',remaining_amount:'-100.00',status:'open',clearings:[]};
@@ -168,10 +253,10 @@ test('internal rent accepts explicit zero and preserves the nonnegative two-deci
 });
 
 test('internal rent acknowledges only the submitted project month field and amount',()=>{
-  const receipt={ok:true,warehouse:'甲',ym:'2026-10',signature:'new-effective',values:{mech_0:'125.50',mech_1:'88.00'},sources:{}};
-  assert.equal(readInternalSave(receipt,'甲','2026-10','mech_0','125.50'),receipt);
-  for(const corrupt of [{...receipt,ok:false},{...receipt,warehouse:'乙'},{...receipt,ym:'2026-09'},{...receipt,signature:''},{...receipt,values:{mech_0:'125.00'}}]){
-    assert.throws(()=>readInternalSave(corrupt,'甲','2026-10','mech_0','125.50'),error=>error.code==='invalid_receipt');
+  const receipt={ok:true,warehouse:'甲',ym:'2026-10',signature:'new-effective',values:{mech_0:'88.00',mech_1:'125.50'},sources:{}};
+  assert.equal(readInternalSave(receipt,'甲','2026-10','mech_1','125.50'),receipt);
+  for(const corrupt of [{...receipt,ok:false},{...receipt,warehouse:'乙'},{...receipt,ym:'2026-09'},{...receipt,signature:''},{...receipt,values:{mech_0:'125.50'}},{...receipt,values:{mech_1:'125.00'}}]){
+    assert.throws(()=>readInternalSave(corrupt,'甲','2026-10','mech_1','125.50'),error=>error.code==='invalid_receipt');
   }
 });
 
@@ -194,12 +279,20 @@ test('history initialization acknowledges only the submitted project and first r
 });
 
 function workbench(){return {ok:true,months:['2026-10'],settings:{shown_projects:['甲'],plate_keywords:[],revision:0},projects:[{warehouse:'甲'}],details:[],effective:[],reconciliations:[{warehouse:'甲',relation:'report',left:null,right:null,pending:null,raw:null,ignored:'0.00',revision:0,i8_revision:0,i6:null,recorded_total:'9600.00',recorded_months:['2026-10'],i8_usage:'9599.00',missing_reasons:['累计起点待补','固定i6待补'],i8_checked_at:'2026-11-02T00:00:00Z',i8_source_status:'no-records'}],billDifferences:[],discoveries:[],matters:[],i8:[],histories:[],summary:[],history_bases:[base]};}
-function page(){return {...workbench(),company_rows:[{warehouse:'甲',values:['1','甲项目','2025','06',...Array(10).fill(null),'原备注']}]};}
+function page(){return {...workbench(),
+  company_rows:[{warehouse:'甲',values:['1','甲项目','2025','06',...Array(10).fill(null),'原备注']}],
+  company_rental_alerts:{month_opened:true,pending_count:1,pending_by_warehouse:{甲:1},
+    unlinked_positive:[{name:'待关联位置',amount:'20.00',line_count:1}]},
+};}
 test('page reads require one complete company row per project and only the requested financial month',()=>{
   const data=page();data.months.unshift('2026-09');
-  assert.deepEqual(readWorkbenchPage(data,'2026-10').months,['2026-09','2026-10']);
+  const result=readWorkbenchPage(data,'2026-10');
+  assert.deepEqual(result.months,['2026-09','2026-10']);
+  assert.deepEqual(result.company_rental_alerts,data.company_rental_alerts);
   for(const corrupt of [
     value=>delete value.company_rows,
+    value=>delete value.company_rental_alerts,
+    value=>value.company_rental_alerts.unlinked_positive[0].amount='0.00',
     value=>value.company_rows[0].values.pop(),
     value=>value.company_rows[0].values[4]='NaN',
     value=>value.company_rows[0].values[2]=2025,

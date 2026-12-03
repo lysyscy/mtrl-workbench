@@ -189,6 +189,8 @@ def test_write_guards_month_project_removal_and_warehouse_promotion(client):
 def test_backfill_cli_dry_run_apply_retry_and_conflict(tmp_path):
     root = Path(__file__).resolve().parents[2]
     tool = root / 'tools/mut/backfill_company_rental_history.py'
+    source_env = tmp_path / 'isolated.env'
+    source_env.touch()
     path = tmp_path / 'input.json'
     approved = os.environ.get('MTRL_COMPANY_RENTAL_APPROVED')
     if approved:
@@ -203,7 +205,8 @@ def test_backfill_cli_dry_run_apply_retry_and_conflict(tmp_path):
         s.add_all(Project(id=pid, warehouse_name=f'回填测试-{pid}') for pid in project_ids)
 
     def run(*args, input_file=path):
-        return subprocess.run([sys.executable, '-B', '-X', 'utf8', str(tool), '--input', str(input_file), *args],
+        return subprocess.run([sys.executable, '-B', '-X', 'utf8', str(tool), '--input', str(input_file),
+                               '--source-env', str(source_env), *args],
                               cwd=root, capture_output=True, encoding='utf-8', check=False)
 
     try:

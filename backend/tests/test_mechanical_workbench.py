@@ -79,15 +79,20 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
         'reference_months': {'2026-08': {'mech_2': '10.00', 'mech_1': '0.00', 'mech_3': '0.00'}},
         'original_months': {'2026-08': {'weekly': '9.00'}, '2026-09': {'weekly': '7.00'}},
         'annual_rows': [{'cells': {'A': 'raw'}}]}
-    document = {'id': 't', 'bill': '单据1', 'periodKey': 'unknown', 'amount': '3.00', 'approval': '4.00',
+    document = {'id': 't', 'bill': '单据1', 'title': '吊车班组审批', 'periodKey': 'unknown', 'amount': '3.00', 'approval': '4.00',
                 'source': {'raw': ['original response']}}
     i8 = {'warehouse': '甲', 'sources': {'usage': [], 'project': [], 'team': [document]},
           'totals': {'usage': '1.00', 'project': '0.00', 'team': '4.00'}, 'unknown_documents': [document]}
+    discovery = {'id': 'd', 'warehouse': '甲', 'kind': 'changed', 'status': 'pending',
+                 'fetched_at': '2026-11-02T08:30:00+08:00', 'totals': i8['totals']}
     payloads = [(W.key('details', '甲', '2026-09', 'zero'), detail),
                 (W.key('details', '甲', '2026-08', 'zero'), {**detail, 'ym': '2026-08'}),
                 (W.key('history', '甲'), history), (W.key('i8', '甲'), i8),
+                (W.key('discovery', '甲', 'd'), discovery),
+                ('i8-period-map', {'bills': {'甲:team:t': '2026-09'}}),
                 (W.key('adoption', '甲', '2026-10'), {'columns': ['mech_2'], 'versions': {'mech_2': 3}})]
-    records = [SimpleNamespace(key=key, payload=payload, revision=1) for key, payload in payloads]
+    records = [SimpleNamespace(key=key, payload=payload, revision=1, updated_at=datetime(2026, 11, 2, 8, 31))
+               for key, payload in payloads]
 
     class CapturedSession:
         def scalars(self, statement):
@@ -95,6 +100,7 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
 
     captured = CapturedSession()
     full = W.state(captured, '2026-09')
+    reconciliation = W.reconciliation_state(captured, as_of='2026-11')
 
     class SourceWithoutCopies(dict):
         def __deepcopy__(self, memo):
@@ -108,6 +114,10 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
     manual[0].source_batches = SourceWithoutCopies(sources)
     manual[1].source_batches = SourceWithoutCopies(sources)
     page = W.page_state(captured, '2026-09')
+    for result in (full, page, reconciliation):
+        difference, = result['billDifferences']
+        assert (difference['title'], difference['month']) == ('吊车班组审批', '2026-09')
+        assert result['discoveries'] == [{**discovery, 'revision': 1, 'updated_at': '2026-11-02T08:31:00'}]
     assert page['months'] == full['months'] == ['2026-08', '2026-09', '2026-10']
     assert page['projects'] == full['projects'] and page['settings'] == full['settings']
     assert len(page['details']) == 1

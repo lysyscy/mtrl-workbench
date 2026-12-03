@@ -81,7 +81,8 @@ test('bounded page tables use BoundedGrid and keep scrolling inside the grid', (
     'i8.tsx': ['i8-records'],
     'oilcard-openings.tsx': ['oilcard-openings'],
     'oilcard.tsx': ['oilcard-assignments'],
-    'mechanical-work.tsx': ['mechanical-i8-review', 'mechanical-i6', 'mechanical-discoveries'],
+    'mechanical-work.tsx': ['mechanical-i8-review', 'mechanical-i6'],
+    'mechanical-discoveries.tsx': ['mechanical-discoveries'],
   };
   for (const [file, keys] of Object.entries(tables)) {
     const grids = [...read(file).matchAll(/<([A-Z]\w*)\b[^<>]*?\btable="([^"]+)"/g)];
@@ -114,7 +115,8 @@ test('native table markup opts into sticky column headers', () => {
   const tableCounts = new Map([
     ['equipment-dialogs.tsx', 1],
     ['history-details.tsx', 1],
-      ['mechanical-months.tsx', 2],
+    ['mechanical-months.tsx', 2],
+    ['mechanical-project-desk.tsx', 1],
     ['oilcard-receive-detail.tsx', 2],
   ]);
   for (const file of readdirSync(src).filter(name => name.endsWith('.tsx'))) {

@@ -61,7 +61,7 @@ def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,
     months = state['months']
     page,_=browser_page
     open_page(page,server,'mechanical','机械费')
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     picker=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
     picker.get_by_role('button',name='全不选',exact=True).click()
     picker.get_by_role('checkbox',name=name,exact=True).check()
@@ -70,16 +70,21 @@ def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,
     expect(page.get_by_text('累计起点待补',exact=True).first).to_be_visible()
     expect(page.get_by_text('已采用i8 '+format(Decimal(relation['i8_usage']),',.2f'),exact=False)).to_be_visible()
     preview_screenshot('cumulative-opening-missing')
-    page.get_by_role('button',name='补齐累计起点',exact=True).click()
+    page.locator('.recon-header').get_by_role('button',name='补齐累计起点',exact=True).click()
     dialog=page.get_by_role('dialog',name='补齐累计起点，'+name,exact=True)
     save=dialog.get_by_role('button',name='保存累计起点',exact=True)
-    expect(save).to_be_disabled()
-    dialog.get_by_label('累计截止月',exact=True).fill(cutoff)
+    expect(save).to_be_enabled()
+    save.click()
+    expect(dialog.get_by_text('请选择累计截止月',exact=True)).to_be_visible()
+    month = dialog.get_by_label('累计截止月',exact=True)
+    expect(month).to_be_focused()
+    month.fill(cutoff)
+    month.press('Enter')
     for label in ['零租累计（元）','包月累计（元）','租赁公司内租累计（元）','固定i6（元）']:
         field=dialog.get_by_label(label,exact=True)
         expect(field).to_have_value('')
         field.fill('0')
-    expect(save).to_be_disabled()
+    expect(dialog.get_by_text('请填写来源说明',exact=True)).to_be_visible()
     dialog.get_by_label('累计起点来源说明',exact=True).fill('可丢弃真实副本的累计起点录入验证')
     preview_screenshot('cumulative-opening-form')
     with page.expect_response('**/api/m06/workbench/history-initialize') as response:
@@ -107,7 +112,7 @@ def test_actual_three_sheet_download_and_independent_project_preferences(server,
     assert len(eligible)>=2,'真实副本缺少两个报表项目，导出顺序未覆盖'
     project,other=eligible[:2]
     open_page(page,server,'mechanical','机械费')
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     dialog=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
     dialog.get_by_role('button',name='全不选',exact=True).click()
     dialog.get_by_role('checkbox',name=project['disp'],exact=True).check()

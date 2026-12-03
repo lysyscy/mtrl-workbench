@@ -27,7 +27,7 @@ def select_project(page, name, ym, category='zero'):
     month=page.get_by_label('月份',exact=True)
     month.fill(ym)
     month.press('Enter')
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     dialog=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
     dialog.get_by_role('button',name='全不选',exact=True).click()
     dialog.get_by_role('checkbox',name=name,exact=True).check()
@@ -243,10 +243,11 @@ def internal_fields(page,server,api,projects):
     open_page(page,server,'mechanical','机械费')
     select_project(page,project['disp'],ym)
     page.get_by_role('button',name='表1 公司汇总',exact=True).click()
-    return project,ym,page.get_by_label(' 内租（租赁公司）',exact=False),page.get_by_label(' 内租（工程公司）',exact=False)
+    engineering = page.locator(f'.ag-center-cols-container [row-id="{project["id"]}"] [col-id="c13"]')
+    return project,ym,page.get_by_label(' 内租（租赁公司）',exact=False),engineering
 
 
-def test_internal_blur_and_enter_save_only_their_field_and_keep_later_draft(server,browser_page,api,projects,disposable):
+def test_internal_blur_and_enter_save_only_rental_company_and_keep_later_draft(server,browser_page,api,projects,disposable):
     page,_=browser_page
     project,ym,rental,engineering=internal_fields(page,server,api,projects)
     expect(page.get_by_role('button',name='取消内租修改',exact=True)).to_have_count(0)
@@ -254,13 +255,16 @@ def test_internal_blur_and_enter_save_only_their_field_and_keep_later_draft(serv
     pending=[]
     writes=[]
     effective=next(item for item in workbench_page(api, ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
-    rental_value=format(Decimal(effective['values']['mech_1'] or '0')+Decimal('1.25'),'.2f')
-    engineering_value=format(Decimal(effective['values']['mech_0'] or '0')+Decimal('2.50'),'.2f')
+    current_rental=Decimal(effective['values']['mech_1'] or '0')
+    rental_value=format(current_rental+Decimal('1.25'),'.2f')
+    later_rental_value=format(current_rental+Decimal('2.50'),'.2f')
+    expect(engineering).to_be_visible()
+    expect(engineering.locator('input')).to_have_count(0)
     page.route('**/api/m06/workbench/internal-save',lambda route:pending.append(route))
     with page.expect_request('**/api/m06/workbench/internal-save'):
         rental.fill(rental_value)
         engineering.click()
-    engineering.fill(engineering_value)
+    rental.fill(later_rental_value)
     assert len(pending)==1
     route=pending.pop()
     writes.append(route.request.post_data_json)
@@ -269,20 +273,21 @@ def test_internal_blur_and_enter_save_only_their_field_and_keep_later_draft(serv
     assert response.ok
     route.fulfill(response=response)
     expect(page.get_by_role('button',name='表2 零租明细',exact=True)).to_be_enabled()
-    expect(engineering).to_have_value(engineering_value)
+    expect(rental).to_have_value(later_rental_value)
     with page.expect_request('**/api/m06/workbench/internal-save'):
-        engineering.press('Enter')
+        rental.press('Enter')
     assert len(pending)==1
     route=pending.pop()
     writes.append(route.request.post_data_json)
-    assert writes[1]['values']=={'mech_0':engineering_value}
+    assert writes[1]['values']=={'mech_1':later_rental_value}
     assert writes[1]['effective_signature']!=writes[0]['effective_signature']
     response=route.fetch()
     assert response.ok
     route.fulfill(response=response)
     expect(page.get_by_role('button',name='表2 零租明细',exact=True)).to_be_enabled()
     saved=next(item for item in workbench_page(api, ym)['effective'] if item['warehouse']==project['warehouse_name'] and item['ym']==ym)
-    assert saved['values']['mech_1']==rental_value and saved['values']['mech_0']==engineering_value
+    assert saved['values']['mech_1']==later_rental_value
+    assert saved['values']['mech_0']==effective['values']['mech_0']
 
 
 def test_internal_lost_receipt_locks_writes_and_rereads_without_duplicate(server,browser_page,api,projects,disposable):
@@ -299,7 +304,8 @@ def test_internal_lost_receipt_locks_writes_and_rereads_without_duplicate(server
     rental.press('Enter')
     expect(page.get_by_role('alert').filter(has_text='保存结果待核实')).to_be_visible()
     expect(rental).not_to_be_editable()
-    expect(engineering).not_to_be_editable()
+    expect(engineering).to_be_visible()
+    expect(engineering.locator('input')).to_have_count(0)
     page.get_by_role('button',name='重读内租',exact=True).click()
     resume=page.get_by_role('button',name='已核对，继续',exact=True)
     expect(resume).to_be_enabled()
@@ -340,7 +346,7 @@ def test_settings_mouse_close_and_navigation_keep_only_effective_drafts(server,b
     confirmation.get_by_role('button',name='放弃并关闭',exact=True).click()
     assert workbench_page(api)['settings']['plate_keywords']==[word for word in original.split('\n') if word]
 
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     picker=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
     picker.get_by_role('button',name='全不选',exact=True).click()
     boxes=picker.get_by_role('checkbox')
@@ -349,12 +355,12 @@ def test_settings_mouse_close_and_navigation_keep_only_effective_drafts(server,b
     boxes.nth(1).check()
     picker.get_by_role('button',name='应用项目选择',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     # Reordering an unselected project changes no effective display setting.
     picker.locator('.export-project-row').nth(2).get_by_role('button',name='下移',exact=False).click()
     picker.get_by_role('button',name='取消',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     boxes.nth(0).uncheck()
     picker.get_by_role('button',name='取消',exact=True).click()
     confirmation.get_by_role('button',name='继续编辑',exact=True).click()
@@ -362,7 +368,7 @@ def test_settings_mouse_close_and_navigation_keep_only_effective_drafts(server,b
     boxes.nth(0).check()
     picker.get_by_role('button',name='取消',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
-    page.get_by_role('button',name='显示项目',exact=True).click()
+    page.get_by_role('button',name='管理显示名单',exact=True).click()
     picker.locator('.export-project-row').first.get_by_role('button',name='下移',exact=False).click()
     picker.get_by_role('button',name='关闭弹窗',exact=True).click()
     confirmation.get_by_role('button',name='放弃并关闭',exact=True).click()
@@ -382,7 +388,7 @@ def test_unknown_settings_receipt_keeps_input_and_rereads_without_repeat_write(s
         field.fill(draft)
         save=dialog.get_by_role('button',name='保存规则',exact=True)
     else:
-        page.get_by_role('button',name='显示项目',exact=True).click()
+        page.get_by_role('button',name='管理显示名单',exact=True).click()
         dialog=page.get_by_role('dialog',name='选择显示项目及顺序',exact=True)
         box=dialog.get_by_role('checkbox').first
         checked=not box.is_checked()
