@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -112,6 +113,15 @@ def export_extract(session: Session, period: str, status: str = "") -> Path:
     return Path(weldgas_export.build_xlsx(plan["grids"], EXPORT_ROOT, plan["report_ym"], annual_grids=plan["annual_grids"]))
 
 
+def build_workbook_zip(paths, out_dir, name: str) -> Path:
+    output = Path(out_dir) / name
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        for path in paths:
+            archive.write(str(path), Path(path).name)
+    return output
+
+
 def export_ledger(session: Session, projects, ym: str = "") -> Path:
     """导出**台账成品**（`TAIL-04` 路径① **片 2＋3**）—— 每个项目**一本工作簿 / 三个 sheet**
     （`辅材` / `机械` / `特殊费用月报表`）；≥2 个项目 ⇒ 打一个 zip ⇒ 返回成品（或 zip）的绝对路径。
@@ -149,8 +159,8 @@ def export_ledger(session: Session, projects, ym: str = "") -> Path:
         made.append(ledger_export.build_xlsx(sections, out_dir, display=display, ym=report_ym))
     if len(made) == 1:
         return Path(made[0])
-    return Path(ledger_export.build_zip(
-        made, out_dir, "%s_%s.zip" % (ledger_export.FILE_SUFFIX, period_label(report_ym))))
+    return build_workbook_zip(
+        made, out_dir, "%s_%s.zip" % (ledger_export.FILE_SUFFIX, period_label(report_ym)))
 
 
 def export_proc(session: Session, projects, tab, ym: str = "") -> Path:
@@ -208,8 +218,8 @@ def export_proc(session: Session, projects, tab, ym: str = "") -> Path:
                                               ym=report_ym))
     if len(made) == 1:
         return Path(made[0])
-    return Path(process_export.build_zip(
-        made, out_dir, D.export_manifest(keys, tab=tab_no, ym=report_ym)["zip_name"]))
+    return build_workbook_zip(
+        made, out_dir, D.export_manifest(keys, tab=tab_no, ym=report_ym)["zip_name"])
 
 
 def export_big_data(data: dict, *, isolated: bool = False) -> Path:

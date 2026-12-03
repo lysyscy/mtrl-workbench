@@ -16,7 +16,7 @@ from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
 from app.mod01_projects.models import Project
 from app.mod08_inv.models import InvDetail
 from app.mod09_fee.models import FeeItem, FeeManualItem
-from tests.m04_helpers import make_project
+from tests.m05_helpers import make_project
 
 
 class _Result:
@@ -106,10 +106,14 @@ class M09Session:
             if isinstance(node, BinaryExpression):
                 op = node.operator.__name__
                 left, right = value(node.left, row), value(node.right, row)
-                if op == 'eq': return left == right
-                if op == 'ne': return left != right
-                if op == 'le': return left <= right
-                if op == 'is_': return left is right
+                if op == 'eq':
+                    return left == right
+                if op == 'ne':
+                    return left != right
+                if op == 'le':
+                    return left <= right
+                if op == 'is_':
+                    return left is right
             raise AssertionError(f'桩不支持过滤条件：{node!r}')
         rows = [row for row in rows if matches(stmt.whereclause, row)]
         if len(descriptions) == 2 and entity is FeeManualItem:

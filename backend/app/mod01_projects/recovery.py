@@ -26,6 +26,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from sqlalchemy.orm import Session
 
 from app.core.errors import human_reason
@@ -211,6 +213,15 @@ def _blank(message: str = "", *, degraded: bool = False, unresolved: int = 0) ->
     return out
 
 
+def warehouse_snapshot_loader(warehouse_rows: list[dict] | None) -> Callable[[], list[dict]]:
+    def load() -> list[dict]:
+        if warehouse_rows is None:
+            raise RuntimeError("仓库名单本次没取到")
+        return warehouse_rows
+
+    return load
+
+
 def recover_unknown_warehouses(
     session: Session,
     *,
@@ -341,4 +352,4 @@ __all__ = ["PLAN_KEYS", "KIND_NO_OWNER", "KIND_NOT_ARCHIVED", "KIND_MULTI",
            "KIND_REAL_WAREHOUSE", "BUCKET_OF_KIND",
            "rows_by_full", "hits_of_full", "classify_hits",
            "unknown_warehouses", "plan_recovery", "counts_of",
-           "recover_unknown_warehouses", "summary_text"]
+           "recover_unknown_warehouses", "summary_text", "warehouse_snapshot_loader"]

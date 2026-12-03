@@ -31,7 +31,7 @@ from app.mod08_inv import fetch_service as FS
 from app.mod08_inv import importer
 from app.mod08_inv.models import InvAdjustment, InvDetail
 from app.mod08_inv.repository import load_rows
-from tests.m04_helpers import make_project
+from tests.m05_helpers import make_project
 from tests.m08_helpers import FakeSession
 
 @pytest.fixture(autouse=True)
@@ -156,7 +156,7 @@ def test_按表头文字认列且缺关键列即报错():
     # 挪列（把「金额」挪到最前）也能认出 ⇒ 证明**不依赖下标**
     base = _row()
     moved = ["金额"] + [h for h in HEADER if h != "金额"]
-    by_name = dict(zip(HEADER, base))
+    by_name = dict(zip(HEADER, base, strict=False))
     rows2 = importer.parse_rows(_xlsx([[by_name[h] for h in moved]], header=moved))
     assert rows2[0]["amount"] == Decimal("100.00") and rows2[0]["doc_no"] == "K1"
 

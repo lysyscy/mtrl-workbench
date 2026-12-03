@@ -79,6 +79,15 @@ export async function requestJson(path: string, init: RequestInit = {}): Promise
   return result;
 }
 
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export async function requestFile(path: string, signal?: AbortSignal, method: 'GET' | 'POST' = 'GET'): Promise<{ blob: Blob; filename: string }> {
   const response = await requestResponse(path, { method, ...(signal ? { signal } : {}) });
   if (!response.ok || response.headers.get('content-type')?.includes('json')) {

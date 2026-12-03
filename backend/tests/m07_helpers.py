@@ -12,9 +12,22 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+import openpyxl
+
 from app.mod07_setl.models import SOURCE_AUTO, SetlDetail, WeldGasBalance
 from app.mod08_inv.models import InvDetail
 from tests.m08_helpers import FakeSession  # noqa: F401  —— 会话桩共用（不另写一份）
+
+
+def read_sheet_values(path, name: str) -> list[list]:
+    workbook = openpyxl.load_workbook(str(path), data_only=True)
+    try:
+        sheet = workbook[name]
+        return [[sheet.cell(row=row, column=column).value for column in range(1, sheet.max_column + 1)]
+                for row in range(1, sheet.max_row + 1)]
+    finally:
+        workbook.close()
+
 
 # 三个核算月；**行数合计互不相同**（17 / 18 / 4）⇒ 001-03 的"切月有区分力"成立
 # ⚠️ 2026-07 「丙仓」差 **+0.50**、「戊仓」差 **-0.20** ⇒ 合计行差 **+0.30**

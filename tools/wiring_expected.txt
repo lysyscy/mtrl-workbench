@@ -1,6 +1,4 @@
 # W2 exclusions for known dynamic/framework uses; inspect current callers before changing.
-W2 backend/app/core/config.py:i8_base
-W2 backend/app/core/config.py:i8_endpoint
 W2 backend/app/core/money.py:sub_money
 W2 backend/app/core/money.py:is_equal
 W2 backend/app/core/money.py:to_cents
@@ -13,7 +11,6 @@ W2 backend/app/mod03_notice/domain.py:recompute_debt
 W2 backend/app/mod03_notice/domain.py:verify_row
 W2 backend/app/mod03_notice/domain.py:remove_from_batch
 W2 backend/app/mod03_notice/domain.py:check_batch
-W2 backend/app/mod03_notice/page.py:nav_violations
 W2 backend/app/mod03_notice/print/fields.py:uncovered_field_ids
 W2 backend/app/mod06_proc/domain.py:column_editable
 W2 backend/app/mod06_proc/domain.py:boundary_violations
@@ -25,9 +22,4 @@ W2 backend/app/mod08_inv/domain.py:make_adjustment
 W2 backend/app/mod08_inv/domain.py:with_adjustment
 W2 backend/app/mod08_inv/domain.py:boundary_violations
 W2 backend/app/mod01_projects/recovery.py:summary_text
-W2 backend/app/mod03_notice/list_page.py:tip_block_count
-W2 backend/app/mod03_notice/list_page.py:segment_sequence
-W2 backend/app/mod03_notice/list_page.py:is_sortable
-W2 backend/app/mod03_notice/list_page.py:render_list_page
-W2 backend/app/mod03_notice/list_page.py:next_sort_direction
 W2 backend/app/mod07_setl/service.py:build_extract_data

@@ -7,7 +7,7 @@ import Select from 'antd/es/select';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, FilterChangedEvent, GridApi, ICellRendererParams } from 'ag-grid-community';
-import { ApiError, cents, decimal, money, projectLabel, requestFile, requestJson } from './api';
+import { ApiError, cents, decimal, money, projectLabel, requestFile, requestJson, saveBlob } from './api';
 import type { Identity, Project } from './api';
 import { BusinessGrid } from './business-grid';
 import { contentWidth, fixedWidth } from './grid';
@@ -284,7 +284,7 @@ export function OilInvoiceSheet({ me, archives, projects, active, blocked, scale
     try {
       const file = await requestFile(path, controller.signal);
       if (controller.signal.aborted || !alive.current) return;
-      const url = URL.createObjectURL(file.blob), link = document.createElement('a'); link.href = url; link.download = file.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveBlob(file.blob, file.filename);
     } catch (failure) { if (!controller.signal.aborted && alive.current) setDownloadError(failure instanceof Error ? failure.message : '文件下载失败，请重试。'); }
     finally { if (alive.current) setDownloading(false); }
   }

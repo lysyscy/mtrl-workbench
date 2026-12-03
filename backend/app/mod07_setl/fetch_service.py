@@ -30,6 +30,7 @@ from app.core.session import current_name
 from app.mod01_projects.pending import record_detail
 from app.mod01_projects.recovery import (
     recover_unknown_warehouses,
+    warehouse_snapshot_loader,
     unknown_warehouses as shared_unknown_warehouses,
 )
 from app.mod01_projects import service as P1S
@@ -58,21 +59,6 @@ def build_plan(year_month: str) -> dict:
 def unknown_warehouses(s: Session, rows: list[dict]) -> list[str]:
     """导出里出现、但**项目档案里没有**的仓库（§2.5「陌生仓库」）—— 实体在 `MOD-01`，此处只是**薄名**。"""
     return shared_unknown_warehouses(s, rows)
-
-
-def _load_wh_rows(client) -> list[dict] | None:
-    """取一次**仓库名单**（`API-05`，**复用本次登录会话**）—— 实体在 `mod02_i8.sources`，此处只是**薄名**。"""
-    return load_warehouse_rows(client)
-
-
-def _wh_loader(wh_rows):
-    """把「已经取到的名单」包成 `recovery` 要的 loader（取不到 ⇒ 抛，由编排转成降级说明）。"""
-    def _load() -> list[dict]:
-        if wh_rows is None:
-            raise RuntimeError("仓库名单本次没取到")
-        return wh_rows
-
-    return _load
 
 
 def run_fetch(
@@ -111,7 +97,7 @@ def run_fetch(
             client = client_factory()
             try:
                 content = export(client, plan["ym"], ids)
-                wh_rows = _load_wh_rows(client)          # ⭐ 顺手取仓库名单（链路 B 建档要用；失败⇒None）
+                wh_rows = load_warehouse_rows(client)
             finally:
                 close = getattr(client, "close", None)
                 if callable(close):
@@ -149,7 +135,7 @@ def run_fetch(
             unknown = unknown_warehouses(s, rows)
             # ⭐ 链路 B：遇陌生仓库 ⇒ **自动**建档 / 扶正（无感；失败降级，不拖垮抓取）
             recovery_result = recover_unknown_warehouses(
-                s, unknown_wh=unknown, load_warehouse_rows=_wh_loader(wh_rows), operator=operator)
+                s, unknown_wh=unknown, load_warehouse_rows=warehouse_snapshot_loader(wh_rows), operator=operator)
             run = save_run_record(s, **fetch_task.fetch_record_payload(
                 object_desc=target, success=len(rows), fail=0),
                 # ⭐ 「待人工」清单随抓取记录落库（`TAIL-30`-③）—— 回执里那句话**只出现一次**，

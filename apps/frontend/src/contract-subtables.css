@@ -39,7 +39,6 @@
 .contract-subtable-dialog .contract-subtables>section,
 .contract-subtable-dialog .subtable-invoices>section{display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
 .contract-subtable-dialog .subtable-detail-scroll{flex:0 1 auto;min-height:0}
-.subtable-scroll{border:1px solid var(--bd);border-radius:var(--radius-inner)}
 .subtable-payment-table col:nth-child(1){width:21%}
 .subtable-payment-table col:nth-child(2){width:24%}
 .subtable-payment-table col:nth-child(3){width:30%}
@@ -53,7 +52,6 @@
 .subtable-draft .ant-picker input{text-align:left}
 .subtable-draft-actions{display:flex;flex-wrap:wrap;gap:calc(8px*var(--fscale))}
 .subtable-draft .ant-btn{min-height:var(--control-h);padding:calc(4px*var(--fscale)) calc(8px*var(--fscale));font-size:calc(12px*var(--fscale))}
-.subtable-pagination{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:calc(8px*var(--fscale)) 0 calc(16px*var(--fscale));color:var(--tx2);font-size:calc(12px*var(--fscale))}
 .subtable-linked-group{margin:calc(16px*var(--fscale)) 0}
 .subtable-links{gap:calc(8px*var(--fscale));margin-bottom:8px;line-height:1.5;overflow-wrap:anywhere}
 .subtable-links>span{color:var(--tx2)}
@@ -65,7 +63,6 @@
 @media(max-width:760px){
   .subtable-summary-facts{grid-template-columns:minmax(0,1fr);gap:12px}
   .contract-subtables colgroup{display:none}
-  .subtable-pagination{justify-content:flex-start}
   .contract-subtables .ant-pagination{display:flex;flex-wrap:wrap;gap:4px}
   .subtable-detail-scroll{--subtable-detail-max:calc(420px*var(--fscale))}
 }
@@ -97,7 +94,6 @@
 .subtable-payment-source{display:flex;align-items:center;gap:calc(8px*var(--fscale));flex-wrap:nowrap;min-width:0}
 .subtable-payment-source small{margin:0}
 .subtable-payment-source .ant-btn{flex:none}
-.contract-subtable-dialog .subtable-pagination{margin:calc(8px*var(--fscale)) 0}
 .contract-subtable-dialog .subtable-linked-group{margin:calc(8px*var(--fscale)) 0}
 .contract-subtable-dialog .subtable-links{margin-bottom:0}
 .contract-subtable-dialog .subtable-links .ant-btn{min-height:calc(28px*var(--fscale))}

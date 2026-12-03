@@ -85,7 +85,6 @@
 .big-manual .ant-input:hover { border-color: var(--pri); }
 .big-manual .ant-input:focus { background: var(--sf); border-color: var(--pri); }
 .big-manual .ant-input:focus-visible { outline-offset: -2px; }
-.big-manual.is-draft .ant-input:not(.ant-input-status-error) { border-color: var(--pri); background: var(--sf); }
 .big-manual .ant-tag, .big-origin {
   align-self: flex-end;
   margin: 0;

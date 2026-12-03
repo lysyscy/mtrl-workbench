@@ -1,5 +1,6 @@
 import Button from 'antd/es/button';
 import { useEffect, useRef, useState } from 'react';
+import { saveBlob } from './api';
 import type { Project } from './api';
 import { ProjectExport } from './ledger-controls';
 import { loadContractExport } from './contract-export-api';
@@ -28,9 +29,8 @@ export function ContractExports({ owner, projects, project, getIds, scope, searc
     const failure = await run(async () => {
       const result = await loadContractExport('ordinary', getIds(), request.current!.signal);
       if (!valid()) return;
-      const url = URL.createObjectURL(result.blob), link = document.createElement('a');
-      link.href = url; link.download = result.filename; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000); setFeedback('集采台账已导出。');
+      saveBlob(result.blob, result.filename);
+      setFeedback('集采台账已导出。');
     });
     if (failure) setFeedback(failure);
   }

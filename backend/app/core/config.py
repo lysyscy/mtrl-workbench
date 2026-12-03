@@ -166,14 +166,6 @@ class Settings(BaseSettings):
         """走**唯一取值出口**（见模块级 `effective_of`）。"""
         return effective_of(key, fallback)
 
-    def i8_base(self) -> str:
-        """i8 服务地址（`host:port`）—— 页面可改（§7.8 设置项 1）。"""
-        return i8_base_of(self)
-
-    def i8_endpoint(self, path: str) -> str:
-        """⭐ i8 端点 = **服务地址 ＋ 常量路径**（四个端点**不得各存一份**，§7.8 ①）。"""
-        return i8_endpoint_of(self, path)
-
     def print_id_for_bill_type(self, bill_type: str) -> str:
         """两类分流（001-02）：机械类 → 机械 printId；其余（辅材·集采类）→ 辅材 printId。
 

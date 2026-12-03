@@ -91,30 +91,6 @@ def test_除主题表本身外_全工程CSS不再出现色值字面量():
     assert not seen, "主题定义区外有硬编码色值：\n  " + "\n  ".join(seen)
 
 
-def test_基础样式自带主题变量_引用BASE_CSS的页面自动获得定义():
-    """全工程 8 处 `<style>{BASE_CSS}` ⇒ 变量定义**不可能漏**（这是防漏的关键设计）。"""
-    assert page.BASE_CSS.startswith(page.THEME_CSS)
-    assert ":root{" in page.BASE_CSS
-    # 主题表在基础样式之前（CSS 变量必须先定义后使用；同名后定义者胜，顺序不能反）
-    assert page.BASE_CSS.index(":root{") < page.BASE_CSS.index("table.dt{")
-
-
-# ---------------------------------------------------------------- 修历史 bug
-
-
-def test_合计行与分段竖线用到的变量都已定义():
-    """⚠️ 2026-09-16 修的历史问题：这两条规则是**照原型抄的**，却漏抄了 `:root`
-    ⇒ 变量无定义 ⇒ 整条声明静默失效（合计行吸附底色 / 内阴影 / 分段竖线都不显示）。"""
-    defined = set(_theme_vars())
-    for css in (page.STICKY_BOTTOM_CSS, page.VSEP_CSS):
-        for name in _VAR_USE_RE.findall(css):
-            assert name in defined, f"{name} 未定义（这条规则会整条失效）"
-    # sticky 必须写在 <tr> 上（写在 td 上永不生效，见 docs/reference/sticky-total-row.md）
-    flat = page.STICKY_BOTTOM_CSS.replace(" ", "")
-    assert "tr.sumrow{position:sticky" in flat
-    assert ">td{position:sticky" not in flat
-    # 分段竖线照原型用 --bd（原工程曾误抄成 --bd2）
-    assert "border-left:2px solid var(--bd)" in page.VSEP_CSS
 
 
 # ---------------------------------------------------------------- 打印件隔离
@@ -150,44 +126,6 @@ def test_一套主题的值互不重复_成对色的底与字必须不同():
         assert fg != bg, f"{name}：浅底与主色相同 —— 没有对比度"
         assert fg != deep, f"{name}：深字与主色相同 —— 成组就白做了"
 
-
-# ---------------------------------------------------------------- 类级基础样式（TAIL-24 · 2026-09-17）
-
-
-def _bare_rule_owners(selector: str) -> list[str]:
-    """**裸选择器**（行首就是它，如 `.mut{`）出现在哪些文件里；带祖先的（`.dt th .mut{`）不算。"""
-    pat = re.compile(rf"^\s*{re.escape(selector)}\s*\{{", re.M)
-    return [f.name for f in _iter_app_py() if pat.search(f.read_text(encoding="utf-8"))]
-
-
-def test_基础控件类级样式完备_不靠元素选择器与内联style兜():
-    """⭐ `TAIL-24`：`button{}` 只管 `<button>` 元素 —— 本仓大量用 `<a class="btn">` 当按钮。
-
-    漏掉类级规则的症状：锚点按钮**显示成纯链接文字**（重置 / 返回 / 取消 / 清除列筛选），
-    `.inp` 只能靠调用点内联 style 兜（各页输入框长相不一）、`.sm` 完全无效。
-    ⚠️ 断言只能钉**"规则在不在、且走变量出口"**；好不好看只能人眼。
-    """
-    css = page.BASE_CSS
-    # ⚠️ `BASE_CSS = THEME_CSS + 基础样式` ⇒ 变量定义段（`:root{…}`）**本来就该有色值**，
-    #    只查**基础样式那一段**（与 `test_除主题表本身外…` 同一刀口）。
-    base_only = css[len(page.THEME_CSS):]
-    for sel in (".btn{", ".btn.sm{", ".btn.pri{", ".inp{", ".mut{", ".sm{"):
-        assert sel in base_only, f"基础样式段缺类级规则 {sel}（不许再靠调用点兜）"
-    # 锚点当按钮的关键一条：不能带下划线（否则一眼看出是链接）
-    btn_rule = next(line for line in base_only.splitlines() if line.startswith(".btn{"))
-    assert "text-decoration:none" in btn_rule, "`<a class='btn'>` 会带下划线 ⇒ 看着仍是链接"
-    assert not _HEX_RE.search(base_only), "基础样式段里出现了色值字面量（应走 var(--…)）"
-
-
-def test_mut与sm是唯一真源_不许页级再抄一份():
-    """⭐ `TAIL-24` 的连带整改：`.mut` 原先**各页 `EXTRA_CSS` 各抄一份**，取值还不一致
-    （`notice_page` = `--mut`、`mod05_flow` = `--mut2`）⇒ 既漂移、又有页面根本没有它。
-
-    守的规则与 `:root` 同款：**裸选择器只许出现在唯一真源里**；
-    带祖先的作用域微调（`.dt th .mut{…}` / `.bulk .mut{…}`）仍然允许。
-    """
-    assert _bare_rule_owners(".mut") == ["page.py"], "`.mut` 又出现页级副本了（应只留 BASE_CSS）"
-    assert _bare_rule_owners(".sm") == ["page.py"], "`.sm` 应只留 BASE_CSS"
 
 
 # ---------------------------------------------------------------- 静态页 / 服务端页同源

@@ -31,6 +31,7 @@ from app.core.session import current_name
 from app.mod01_projects.pending import record_detail
 from app.mod01_projects.recovery import (
     recover_unknown_warehouses,
+    warehouse_snapshot_loader,
     unknown_warehouses,
 )
 from app.mod01_projects import service as P1S
@@ -70,16 +71,6 @@ def group_by_scope(rows: list[dict]) -> dict[tuple[str, str], list[dict]]:
         key = (str(row.get("ym") or ""), str(row.get("warehouse_name") or ""))
         out.setdefault(key, []).append(row)
     return out
-
-
-def _wh_loader(wh_rows):
-    """把「已经取到的名单」包成 `recovery` 要的 loader（取不到 ⇒ 抛，由编排转成**降级说明**）。"""
-    def _load() -> list[dict]:
-        if wh_rows is None:
-            raise RuntimeError("仓库名单本次没取到")
-        return wh_rows
-
-    return _load
 
 
 def run_fetch(
@@ -151,7 +142,7 @@ def run_fetch(
             # ⭐ 链路 B：遇陌生仓库 ⇒ **自动**建档 / 扶正（无感；失败降级，不拖垮抓取）
             unknown = unknown_warehouses(s, rows)
             recovery_result = recover_unknown_warehouses(
-                s, unknown_wh=unknown, load_warehouse_rows=_wh_loader(wh_rows), operator=operator)
+                s, unknown_wh=unknown, load_warehouse_rows=warehouse_snapshot_loader(wh_rows), operator=operator)
 
             run = save_run_record(s, **fetch_task.fetch_record_payload(
                 object_desc=target, success=len(rows), fail=0),

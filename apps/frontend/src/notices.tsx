@@ -16,7 +16,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { AgGridReactProps } from 'ag-grid-react';
 import type { ColDef, GridApi, ICellRendererParams, PostSortRowsParams } from 'ag-grid-community';
-import { ApiError, decodeBase64, confirmWrite, uncertainWrite, projectLabel, record, requestJson } from './api';
+import { ApiError, decodeBase64, confirmWrite, uncertainWrite, projectLabel, record, requestJson, saveBlob } from './api';
 import { loadTextFonts } from './appearance-ready';
 import type { Identity, Project } from './api';
 import { ProjectPicker } from './ledger-controls';
@@ -42,7 +42,6 @@ import { NoticePrint, PrinterSettings, recoverNoticePrint } from './notice-print
 import type { BatchView } from './notice-print';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 import { NoticeFlows } from './notice-flows';
-import { saveBlob } from './flow-api';
 import { TimePicker, timeMatches, timeRange } from './time-picker';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 const noticeRowId = (row: NoticeRow) => String(row.notice_id);

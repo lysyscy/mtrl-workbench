@@ -35,6 +35,7 @@ from app.mod05_flow.models import (
 from app.mod08_inv.models import InvDetail
 from app.mod09_fee.models import FeeItem, FeeManualItem
 from app.report_export import ledger_export as LX
+from app.report_export.service import build_workbook_zip
 from tests.m05_helpers import make_notice_row, make_opening, make_project
 from tests.m09_helpers import M09Session, make_inv, make_item
 
@@ -149,7 +150,7 @@ def row_matches(got: list, want: tuple, *, money: tuple[int, ...]) -> str:
     ⭐ 金额列按**数值**比 —— Excel 存回来的整数金额是 `int`（`800`）、带小数的是 `float`（`1000.0`），
        ⛔ 按字符串比会把**正确的实现判成错的**（实测踩到：`800` ≠ `800.00`）。
     """
-    for i, (g, w) in enumerate(zip(got, want)):
+    for i, (g, w) in enumerate(zip(got, want, strict=False)):
         if i in money:
             if dec(g) != dec(w):
                 return f"第 {i + 1} 列（金额）：{g!r} ≠ {w!r}"
@@ -247,7 +248,7 @@ def test_全本只有一个报告月(tmp_path):
        （⚠️ **没埋那条数据时，"止月没钉住"在断言里根本看不出来** —— 数据本来就只到 09）。
     """
     path = build(tmp_path)
-    for cat, want in LEDGER_EXPECT.items():
+    for cat in LEDGER_EXPECT:
         name = LX.SHEET_OF_CATEGORY[cat]
         rows = sheet(path, name)
         # 最后一条数据行 = **尾块（合计行）的上一行** —— ⛔ 不按"期望行数"数着取：
@@ -336,7 +337,7 @@ def test_两个项目打成一个zip(tmp_path):
     b = tmp_path / LX.file_name("乙公司项目", YM)
     a.write_text("A", encoding="utf-8")
     b.write_text("B", encoding="utf-8")
-    z = LX.build_zip([str(a), str(b)], tmp_path, "欠款台账_2026年9月.zip")
+    z = build_workbook_zip([str(a), str(b)], tmp_path, "欠款台账_2026年9月.zip")
     import zipfile
 
     with zipfile.ZipFile(z) as zf:
@@ -386,7 +387,7 @@ def test_多项目费用按各自首个非零月展开且保跨年空月和真�
     assert b_rows[1] == ['数据项', *expected_b_months, '合计']
     assert a_rows[1] == ['数据项', *expected_b_months[1:], '合计']
     assert b_rows[0][0] == '乙公司项目费用汇总表'
-    fees = {row[0]: dict(zip(b_rows[1][1:], row[1:])) for row in b_rows[2:]}
+    fees = {row[0]: dict(zip(b_rows[1][1:], row[1:], strict=False)) for row in b_rows[2:]}
     assert set(fees) == {'安全文明施工费（按 CBS 分类）', '运输费统一名称'}
     auto, manual = fees['安全文明施工费（按 CBS 分类）'], fees['运输费统一名称']
     assert auto['2025-12'] == 10 and auto[YM] == 500 and auto['合计'] == 510

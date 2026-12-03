@@ -1,7 +1,6 @@
 import * as schema from 'valibot';
 import type { Project } from './api';
-import { ApiError, body, record, requestFile, requestJson } from './api';
-import { saveBlob } from './flow-api';
+import { ApiError, body, record, requestFile, requestJson, saveBlob } from './api';
 import { requireEquipmentSyncExtension, sessionParams } from './i8-browser-relay';
 import type { SessionChoice } from './i8-browser-relay';
 

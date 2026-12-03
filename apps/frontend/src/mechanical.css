@@ -15,9 +15,7 @@
 .mechanical-card .ag-cell .ant-btn,.mechanical-detail-head .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
 .mechanical-boundary,.mechanical-feedback{margin:calc(12px * var(--fscale)) calc(16px * var(--fscale));color:var(--tx2);font-size:calc(12px * var(--fscale))}
 .mechanical-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale));overflow-wrap:anywhere}
-.mechanical-locate{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale));margin:calc(12px * var(--fscale)) calc(16px * var(--fscale))}
 .mechanical-locate label,.mechanical-edit-tools label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
-.mechanical-locate .ant-input{width:calc(200px * var(--fscale));max-width:100%;height:calc(32px * var(--fscale));border-radius:var(--radius-input)}
 .mechanical-card:has(>.mechanical-grid){display:flex;flex-direction:column;height:auto;min-height:0}
 .mechanical-card:has(>.mechanical-grid)>:not(.mechanical-grid){flex-shrink:0}
 .mechanical-grid{flex:none;height:calc(300px * var(--fscale));min-height:0;width:100%;min-width:0}
@@ -32,21 +30,10 @@
 .mechanical-grid .ag-row-pinned{font-weight:600;background:var(--sf2)}
 .mechanical-grid .ag-row-pinned .ag-cell{border-top:1px solid var(--bd3)}
 .mechanical-grid .mechanical-group-end{border-right:1px solid var(--bd3)}
-.mechanical-card .ant-btn.mechanical-link{height:auto;min-height:0;max-width:100%;padding:0;color:var(--pri-d);font:inherit;text-decoration:underline;text-underline-offset:.2em;white-space:normal;overflow-wrap:anywhere;line-height:inherit;vertical-align:baseline}
-.mechanical-card .ant-btn.mechanical-link:hover{color:var(--pri);text-decoration:underline}
 .mechanical-card .ag-cell .ant-btn.mechanical-amount-button{height:auto;min-height:calc(28px * var(--fscale));width:max-content;max-width:none;flex:none;padding:calc(2px * var(--fscale)) calc(4px * var(--fscale));font:inherit;white-space:nowrap;overflow-wrap:normal;word-break:normal;line-height:1.4}
 .mechanical-internal-input{width:100%;min-width:0;height:calc(28px * var(--fscale));background:var(--sf2);color:var(--tx);border-color:var(--bd3);border-radius:var(--radius-input);padding-inline:calc(4px * var(--fscale));font:inherit;text-align:right}
 .mechanical-internal-input:focus{background:var(--sf);border-color:var(--pri)}
 .mechanical-internal-input:focus-visible{outline-offset:-2px}
-.mechanical-card .mechanical-detail-group{padding:calc(16px * var(--fscale));min-width:0;border:0;border-bottom:1px solid var(--bd2);border-radius:0;overflow:visible;background:transparent}
-.mechanical-detail-head h2{font-size:calc(15px * var(--fscale));font-weight:600;margin:0}
-.mechanical-detail-head>button:last-child{margin-left:auto}
-.mechanical-detail-head>span,.mechanical-detail-totals{font-size:calc(12px * var(--fscale));color:var(--tx2)}
-.mechanical-detail-totals{margin:calc(8px * var(--fscale)) 0 calc(12px * var(--fscale));justify-content:space-between;font-variant-numeric:tabular-nums;line-height:1.6}
-.mechanical-detail-totals .mechanical-number{font-size:calc(var(--font-ui-size) * 1px * var(--fscale));white-space:nowrap;overflow-wrap:normal;word-break:normal}
-.mechanical-detail-totals strong{font-weight:600;color:var(--tx)}
-.mechanical-detail-grid{width:100%;min-width:0}
-.mechanical-detail-grid .mechanical-missing{background:var(--wn-l);color:var(--wn-d);text-decoration:underline dotted;text-underline-offset:.3em}
 .business-modal .mechanical-dialog{width:min(calc(940px * var(--fscale)),calc(100vw - 24px));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale));font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .business-modal .mechanical-project-dialog{width:min(calc(600px * var(--fscale)),calc(100vw - 24px))}
 .business-modal--pane .mechanical-project-dialog .export-project-list{flex:1 1 auto;min-height:calc(140px * var(--fscale));max-height:52dvh;overflow:auto;scroll-padding:4px}
@@ -70,7 +57,6 @@
 @media(max-width:740px){.mechanical-toolbar .mechanical-project-entry{margin-left:0}.mechanical-toolbar .filters{max-width:100%}.mechanical-locate label{max-width:100%;flex-wrap:wrap}.business-modal .mechanical-dialog{padding:calc(16px * var(--fscale))}.mechanical-detail-totals{align-items:flex-start;flex-direction:column}}
 
 .mechanical-work small,.mechanical-dialog small { display:block; color:var(--tx2); font-weight:400; white-space:normal; }
-.mechanical-difference { color:var(--dg-d); }
 .mechanical-reduction-fields { display:grid; gap:calc(8px * var(--fscale)); margin-top:calc(12px * var(--fscale)); }
 
 
@@ -83,7 +69,6 @@
 .mechanical-detail-table .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
 
 
-.mechanical-detail-table .mechanical-detail-actions{position:sticky;right:0;z-index:1;background:var(--sf);border-left:1px solid var(--bd2);text-align:center}.mechanical-detail-table .mechanical-detail-group-row .mechanical-detail-actions{background:var(--sf2)}
 
 
 

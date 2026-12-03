@@ -1,6 +1,6 @@
 import Button from 'antd/es/button';
 import { useEffect, useRef, useState } from 'react';
-import { requestFile } from './api';
+import { requestFile, saveBlob } from './api';
 
 export function OilTotalExport({ disabled, active }: { disabled: boolean; active: boolean }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -13,8 +13,7 @@ export function OilTotalExport({ disabled, active }: { disabled: boolean; active
     try {
       const file = await requestFile('/api/m13/export', controller.signal);
       if (controller.signal.aborted || !alive.current) return;
-      const url = URL.createObjectURL(file.blob), link = document.createElement('a');
-      link.href = url; link.download = file.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveBlob(file.blob, file.filename);
     } catch (failure) { if (!controller.signal.aborted && alive.current) setError(failure instanceof Error ? failure.message : '总台账导出失败，请重试。'); }
     finally { if (alive.current) setBusy(false); }
   }

@@ -3,7 +3,7 @@ import Button from 'antd/es/button';
 import Checkbox from 'antd/es/checkbox';
 import { useEffect, useRef, useState } from 'react';
 import type { Project } from './api';
-import { requestFile } from './api';
+import { requestFile, saveBlob } from './api';
 import { BusinessModal } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { tabLabels } from './process-api';
@@ -23,7 +23,7 @@ export function ProcessExport({projects,current,tab,paused,reason}:{projects:Pro
     try {
       const file=await requestFile(`/api/m06/export?${new URLSearchParams({projects:chosen.join(','),tab:String(tab)})}`,controller.signal);
       if(controller.signal.aborted || state.current.paused || state.current.reason || state.current.tab!==tab) return;
-      const url=URL.createObjectURL(file.blob),link=document.createElement('a');link.href=url;link.download=file.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);close();
+      saveBlob(file.blob, file.filename); close();
     }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'导出失败，请重试。');}
     finally{lock.current=false;setBusy(false);}
   }

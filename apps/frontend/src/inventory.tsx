@@ -17,8 +17,7 @@ import { money } from './notices-api';
 import { coarseRows, effectiveValues, fields, getInventory, sumRows } from './inventory-api';
 import type { Field, InventoryRow } from './inventory-api';
 import { InventoryAdjust } from './inventory-adjust';
-import { InventoryFetch } from './inventory-fetch';
-import { useReportFetchPending } from './i8-report-fetch';
+import { I8ReportFetch, useReportFetchPending } from './i8-report-fetch';
 import { SettlementExport } from './settlement-export';
 import { readHistory, useHistoryGuard } from './history';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
@@ -156,6 +155,6 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
       getRowId:p=>String(p.data.id),defaultColDef:defaultColumn,suppressScrollOnNewData:true,suppressColumnVirtualisation:true,
       localeText:{noRowsToShow:emptyResult,noMatchingRows:emptyResult},onGridReady:e=>{grid.current=e.api;}}} />}
     <DialogPresence>{editRow && <InventoryAdjust key={editRow.id} row={editRow} properties={query.data?.materialProperties??[]} adjustment={query.data?.adjustments.find(a => a.row_id === editRow.id)} me={editMissing ? null : me} paused={paused} close={() => setEditing(null)} reload={reload} unknown={Boolean(pending)} onUnknown={value => setPending(value ? editRow : null)} missing={editMissing} />}</DialogPresence>
-    <DialogPresence>{fetchMonth !== null && <InventoryFetch month={fetchMonth} me={me} paused={paused} close={() => setFetchMonth(null)} refresh={async() => {await reload();}} pending={Boolean(fetchPending)} onPending={updateFetchPending} />}</DialogPresence>
+    <DialogPresence>{fetchMonth !== null && <I8ReportFetch source="inventory" month={fetchMonth} me={me} paused={paused} close={() => setFetchMonth(null)} refresh={async() => {await reload();}} pending={Boolean(fetchPending)} onPending={updateFetchPending} />}</DialogPresence>
   </section>;
 }

@@ -34,13 +34,12 @@ import openpyxl
 import pytest
 
 from app.core.errors import MustReportError
-from app.mod07_setl import extract as X
 from app.mod07_setl.service import build_extract_data, build_extract_export, parse_extract_state
 from app.report_export import resources as R
 from app.report_export import tpl_fill
 from app.report_export import weldgas_export as W
 from tests.m07_helpers import (
-    ARCHIVED_WAREHOUSE,
+    read_sheet_values as _sheet,
     EXTRACT_EXPECT,
     FakeSession,
     extract_dataset,
@@ -60,15 +59,6 @@ def _plan(*, status: str = "在建", period: str = "2026-08") -> dict:
 
 def _build(tmp_path, plan: dict) -> str:
     return W.build_xlsx(plan["grids"], tmp_path, plan["report_ym"])
-
-
-def _sheet(path, name: str) -> list[list]:
-    wb = openpyxl.load_workbook(str(path), data_only=True)
-    try:
-        ws = wb[name]
-        return [[ws.cell(row=r, column=c).value for c in range(1, ws.max_column + 1)] for r in range(1, ws.max_row + 1)]
-    finally:
-        wb.close()
 
 
 # ============================================================ 形态（001-05）

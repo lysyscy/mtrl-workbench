@@ -10,7 +10,7 @@ import Radio from 'antd/es/radio';
 import Select from 'antd/es/select';
 import theme from 'antd/es/theme';
 import type { Project } from './api';
-import { projectLabel, requestFile } from './api';
+import { projectLabel, requestFile, saveBlob } from './api';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { projectPickerProjects } from './project-picker-order';
 
@@ -170,8 +170,7 @@ export function ProjectExport({ kind, owner, projects, project, defaultProjects,
       const failure = await run(async () => {
         const result = await exportFile(snapshot, signal);
         if (!valid() || signal?.aborted) return;
-        const url = URL.createObjectURL(result.blob); const link = document.createElement('a'); link.href = url; link.download = result.filename; link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000); close(); message(success);
+        saveBlob(result.blob, result.filename); close(); message(success);
       }, snapshot.map(item => item.id));
       if (valid() && failure) setFeedback(failure);
     } finally { setBusy(false); }

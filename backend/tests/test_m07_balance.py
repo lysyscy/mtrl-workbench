@@ -27,7 +27,6 @@ import inspect
 from decimal import Decimal
 from pathlib import Path
 
-import openpyxl
 import pytest
 
 from app.mod07_setl import extract as X
@@ -38,6 +37,7 @@ from app.mod07_setl.repository import load_balances
 from app.mod07_setl.service import build_extract_export, parse_extract_state, save_balance_cell
 from app.report_export import weldgas_export as W
 from tests.m07_helpers import (
+    read_sheet_values as _sheet,
     BALANCE_EXPECT,
     FakeSession,
     balance_rows,
@@ -61,17 +61,6 @@ def _plan(*, with_balances: bool = True) -> dict:
 
 def _build(tmp_path, plan: dict) -> str:
     return W.build_xlsx(plan["grids"], tmp_path, plan["report_ym"])
-
-
-def _sheet(path, name: str) -> list[list]:
-    """读回一个 sheet 的全部格（值模式）。"""
-    wb = openpyxl.load_workbook(str(path), data_only=True)
-    try:
-        ws = wb[name]
-        return [[ws.cell(row=r, column=c).value for c in range(1, ws.max_column + 1)]
-                for r in range(1, ws.max_row + 1)]
-    finally:
-        wb.close()
 
 
 def _balance_cells(tmp_path, plan: dict) -> dict[str, list]:
@@ -128,7 +117,7 @@ def test_录入后导出按类别仓库带上该值(tmp_path):
     plan = _plan()
     cells = _balance_cells(tmp_path, plan)
     for kind in W.SHEET_OF_KIND:
-        for wh, value in zip(_warehouses(plan, kind), cells[kind]):
+        for wh, value in zip(_warehouses(plan, kind), cells[kind], strict=False):
             want = indep_balance(kind, wh)
             if want is None:
                 continue

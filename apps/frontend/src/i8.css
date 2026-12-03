@@ -165,14 +165,6 @@
   background: var(--sf);
 }
 
-.notice-fetch-mode {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: calc(12px * var(--fscale)) 0 0;
-  font-size: calc(12px * var(--fscale));
-  color: var(--tx2);
-}
 
 /* Shared by the execution-history dialogs and the receipt shown after a fetch. */
 .i8-receipt-summary {

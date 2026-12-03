@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import re
-import zipfile
 from copy import copy
 from decimal import Decimal
 from pathlib import Path
@@ -205,17 +204,6 @@ def build_xlsx(sections: dict, out_dir, *, display: str, ym: str) -> str:
     return str(out)
 
 
-def build_zip(paths, out_dir, name: str) -> str:
-    """把**每个项目一本**的工作簿打成一个 zip（≥2 个项目时的交付形态）⇒ 返回 zip 路径。"""
-    out = Path(out_dir) / name
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-        for p in paths:
-            zf.write(str(p), Path(p).name)
-    return str(out)
-
-
 __all__ = ["SHEET_OF_CATEGORY", "SHEET_FEE", "TITLE_SUFFIX", "FILE_SUFFIX", "LEDGER_COL",
            "CUT_MONTH_FMT", "TEXT_FMT", "money", "title_of", "month_text", "ledger_spec",
-           "fee_spec", "layout_fee_months", "file_name", "build_xlsx",
-           "build_zip"]
+           "fee_spec", "layout_fee_months", "file_name", "build_xlsx"]

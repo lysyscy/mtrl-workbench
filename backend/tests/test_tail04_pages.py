@@ -1,46 +1,16 @@
-"""`TAIL-04` 的**最后两页**（`MOD-03` 付款通知书台账 · `MOD-04` 付款计划审查结果）＋ ⭐ **`exp` 真分发**。
-
-绑 `ACC-X-EXP-001/001-01`（**逐页都有导出入口**）与 `001-08`（**导出内容须与当前筛选一致**）——
-⚠️ 这两条**早已有主**（`test_acc_x_exp.py` / `test_path1_weldgas.py`）；本件是**加绑**，
-   不是抢注：`acc_report` 对"一据点多测试"的口径是**有红即红,否则绿**（`acc_report.py` L129）。
-   ⭐ 为什么必须加绑：那两条此前**只在路径①（模板填充）那几页成立** ——
-   4 个列表页的按钮按下去只弹「尚未落地」（`exp` 那时是一条诚实提示）⇒
-   "逐页都有导出入口"其实**没有落点**，"与当前筛选一致"更无从谈起。本件把它补上。
-
-⚠️ **本件守的三件"会静默失效"的事**（都踩过同类）：
-1. **导出列与页面表头脱钩** —— 页面加了一列、导出没跟 ⇒ 表与屏幕对不上，**不报错**；
-2. **合计行口径** —— `MOD-03` 只合「有效行」（`NoticeRow.is_live`）、`MOD-04` 只合**两列**；
-   写错就是**悄悄多算/少算几笔**（`list_data.summary_row` 就是这么错了好几个月）；
-3. **`pjVisible` 与 `V.m01` 的筛选失配** —— 两份是**故意**的（理由见 `core.js` 那段注释），
-   所以**必须钉住**它们逐字一致；否则导出的是"另一个筛选"的结果，**页面上一点看不出来**。
-"""
+"""付款通知书导出的路由、列、所选行顺序和合计。"""
 
 from __future__ import annotations
 
 import base64
 import io
-import re
 
 import openpyxl
 import pytest
-from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
 
 from app.main import create_app
-from app.mod03_notice.models import PaymentNotice
-from app.mod03_notice.notice_api_router import get_session
 from app.report_export import fl_export, nt_export
-from tests.m03_action_helpers import FakeWriteSession, _notice
-
-#: 壳里的 `data-act="exp"` 按钮的 `data-t`（**真源 = `index.html`**，本表只在测试里对账用）。
-#: ⚠️ 2026-09-21：`i8 接口清单` 的卡片已随「接口清单删除」裁定移除（m02 清单卡）⇒ 从本表摘除。
-#: ⚠️ 2026-09-28（`TAIL-124`）：`全量台账` 摘除 —— 那是 `m13` 「演示导出」枚假按钮的落点，
-#:    本批把整页改成用户视角时把它删了（`m13` 无自有数据源 ⇒ 不设导出入口）。
-BUTTON_T = (
-    "付款通知书台账", "付款流水", "项目档案",
-    "过程资料", "库存单据明细总表", "差异清单", "集采台账",
-)
-
-
+from tests.m03_action_helpers import _notice
 
 
 def _export_labels(columns) -> list[str]:

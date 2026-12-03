@@ -33,10 +33,10 @@ MUTS = [
     ("⑤ 扶正口**不再拒绝真实名**（人工改仓库名的后门被打开）", REPO,
      "    if not old.startswith(PLACEHOLDER_PREFIX):\n", "    if False:\n", T_AUTO),
     ("⑥ 收发结存抓取**根本不调用**自动建档（回到「只报不建」）", FS7,
-     "    recovery_result = recover_unknown_warehouses(\n"
-     "        s, unknown_wh=unknown, load_warehouse_rows=_wh_loader(wh_rows), operator=operator)\n",
-     "    recovery_result = {\"promote\": 0, \"create\": 0, \"unresolved\": 0, \"promoted\": [],\n"
-     "                       \"created\": [], \"unresolved_items\": [], \"degraded\": False, \"message\": \"\"}\n",
+     "            recovery_result = recover_unknown_warehouses(\n"
+     "                s, unknown_wh=unknown, load_warehouse_rows=warehouse_snapshot_loader(wh_rows), operator=operator)\n",
+     "            recovery_result = {\"promote\": 0, \"create\": 0, \"unresolved\": 0, \"promoted\": [],\n"
+     "                               \"created\": [], \"unresolved_items\": [], \"degraded\": False, \"message\": \"\"}\n",
      T_SETL),
 ]
 

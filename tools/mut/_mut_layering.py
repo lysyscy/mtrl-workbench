@@ -17,7 +17,7 @@ TARGETS = ("tests/test_layering.py",)
 
 # 归档旧靶的路径/规则已逐项与现行源码比较；不再使用旧脚本的正式树写入入口。
 IMPORT_CASES = (
-    ("core/nav.py", "from app.mod01_projects import models as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
+    ("core/frontend.py", "from app.mod01_projects import models as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
     ("core/app_settings.py", "from app.mod14_config.models import AppSetting as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
     ("core/projects.py", "from app.mod01_projects import repository as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
     ("mod09_fee/models.py", "from app.report_export import service as ghost", "test_B_业务包不得直接_import_导出层_除放行名单", "改一侧牵动另一侧"),

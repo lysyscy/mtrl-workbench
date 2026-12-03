@@ -27,6 +27,7 @@ from app.core.errors import MustReportError
 from app.core.period import default_period
 from app.mod03_notice import repository as repo
 from app.mod03_notice.list_data import PERIOD_DEFAULT_KEY, build_page_data
+from app.mod03_notice.list_page import SORT_NONE
 from app.mod03_notice.list_view import CATEGORY_ALL, NoticeFilters, home_todo_counts
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_NONE
 from app.mod03_notice.notice_actions import (
@@ -34,7 +35,6 @@ from app.mod03_notice.notice_actions import (
     manual_exclude,
     restore_excluded,
 )
-from app.mod03_notice.page import SORT_NONE
 from app.mod03_notice.plan_audit_api import router as plan_audit_router
 from app.mod05_flow.models import PAY_METHODS
 

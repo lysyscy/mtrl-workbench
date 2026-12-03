@@ -412,7 +412,6 @@ DIFF_COLUMNS: tuple[dict, ...] = (
 )
 # ⚠️ 差异表**可求和的列限于三列**（001-07）：原值 / 调整后 / 差额
 DIFF_SUM_KEYS: tuple[str, ...] = ("before", "after", "delta")
-DIFF_PAGE_ONLY_KEYS: tuple[str, ...] = ("ops",)
 
 
 def diff_rows(inv_rows: list[dict], *, warehouse: str) -> list[dict]:
@@ -552,7 +551,7 @@ __all__ = [
     "TAB_RAW", "TAB_ADJUSTED", "TAB_DIFF", "TABS", "DEFAULT_TAB", "tab_of", "build_matrix", "build_matrix_pair",
     "difference_rows",
     "column_totals", "segment_totals", "segments_from_totals", "grand_total",
-    "DIFF_COLUMNS", "DIFF_SUM_KEYS", "DIFF_PAGE_ONLY_KEYS", "diff_rows", "diff_totals",
+    "DIFF_COLUMNS", "DIFF_SUM_KEYS", "diff_rows", "diff_totals",
     "EXPORT_DOMAIN", "tab_name", "export_selection", "export_file_name", "export_manifest",
     "MATERIAL_READONLY", "boundary_violations",
 ]

@@ -300,7 +300,7 @@ def test_当前登录用户是唯一出口且不得写死人名():
     # ⚠️ 2026-09-21（`§19` 四个暂留件收口）：系统设置页搬进新壳 ⇒ 那个"写留痕的模块"从
     #    `mod14_config/router.py`（服务端渲染 ＋ PRG，**已删**）换成 `mod14_config/settings_api.py`
     #    （JSON 保存路径，同样 `save(..., operator=current_operator())`）—— ①③④ 半一字未动。
-    must = ["mod01_projects/router.py", "mod03_notice/list_data.py", "mod07_setl/api.py",
+    must = ["mod01_projects/router.py", "mod03_notice/notice_api_router.py", "mod07_setl/api.py",
             "mod08_inv/router.py", "mod11_jc/fetch_service.py", "mod14_config/settings_api.py"]
     missing = [m for m in must
                if "current_operator" not in (root / m).read_text(encoding="utf-8")]

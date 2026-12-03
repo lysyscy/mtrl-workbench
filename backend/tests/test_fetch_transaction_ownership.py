@@ -63,7 +63,7 @@ def test_fetch_releases_connection_and_actor_lock_until_atomic_apply(domain, mon
         from app.mod07_setl.api import api_fetch, FetchRequest
         from tests.test_acc_setl_fetch import build_xlsx, _line, _values, _total_line
         content = build_xlsx([_line(_values(code='R450', warehouse=warehouse)), _total_line()])
-        monkeypatch.setattr(fetch, '_load_wh_rows', lambda c: external('warehouse', []))
+        monkeypatch.setattr(fetch, 'load_warehouse_rows', lambda c: external('warehouse', []))
     elif domain == 'inv':
         from app.mod08_inv import fetch_service as fetch
         from app.mod08_inv.router import api_fetch, FetchRequest
@@ -142,9 +142,12 @@ def test_jc_rejects_changed_ignore_scope_before_any_apply(initially_ignored, iso
         token,_=history.begin_request(actor,'POST','/api/m14/jc-ignore')
         try:
             with db.session_scope() as session:
-                if rule:contracts.delete_ignored(session,ignore_id=rule['id'])
-                else:contracts.add_ignored(session,name_full=name)
-        finally:history.end_request(token)
+                if rule:
+                    contracts.delete_ignored(session, ignore_id=rule['id'])
+                else:
+                    contracts.add_ignored(session, name_full=name)
+        finally:
+            history.end_request(token)
         return []
 
     applied=[]
@@ -156,7 +159,8 @@ def test_jc_rejects_changed_ignore_scope_before_any_apply(initially_ignored, iso
                 client_factory=lambda:SimpleNamespace(close=lambda:None),
                 fetch=lambda client:[{'contract_no':no,'project_name':name,'contract_amt':'10.00'}],
                 loaders=(change_rule,lambda:[]))
-    finally:history.end_request(token)
+    finally:
+        history.end_request(token)
     assert not applied
     with db.session_scope() as session:
         assert contracts.one_by_no(session,no) is None
