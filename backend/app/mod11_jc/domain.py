@@ -512,6 +512,28 @@ def match_notice_contract(
     return review("insufficient_corroboration", "同额采购应付有对应合同，仍需核对付款侧发票或合同", supplier_contracts)
 
 
+def _invoice_combination(rows, target: Decimal):
+    amounts = [Decimal(str(row['amount'])) for row in rows]
+    middle = len(rows) // 2
+
+    def subsets(indices: range):
+        for size in range(len(indices) + 1):
+            for group in combinations(indices, size):
+                yield sum((amounts[i] for i in group), Decimal(0)), group
+
+    right_by_sum = {}
+    for total, group in subsets(range(middle, len(rows))):
+        right_by_sum.setdefault(total, group)
+
+    matches = (
+        left + right_by_sum[target - total]
+        for total, left in subsets(range(middle))
+        if target - total in right_by_sum
+    )
+    best = min(matches, key=lambda group: (len(group), group), default=())
+    return [rows[i] for i in best]
+
+
 def recommend_link(*, amount, title, contract_no, trade_co, invoices, linked_notices, remark: str = ''):
     """返回证据，不返回选择；供应商票与贸易公司票分别展示、按付款侧匹配。"""
     target = Decimal(str(amount or 0))
@@ -524,10 +546,8 @@ def recommend_link(*, amount, title, contract_no, trade_co, invoices, linked_not
     if not matched and target > 0:
         if rows and sum(Decimal(str(r['amount'])) for r in rows) == target:
             matched = rows
-        # shortcut: 超过12笔只匹配单笔和全部合计；确有大批拆票需求再改用有界组合求和。
-        elif len(rows) <= 12:
-            matched = next((list(group) for size in range(2, len(rows)) for group in combinations(rows, size)
-                            if sum(Decimal(str(r['amount'])) for r in group) == target), None)
+        elif 2 < len(rows) <= 12:
+            matched = _invoice_combination(rows, target)
     if matched:
         reasons.append({'kind': 'invoice', 'text': '单笔发票金额一致' if len(matched) == 1 else '多笔发票合计一致',
                         'invoice_ids': [r['id'] for r in matched],

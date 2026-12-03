@@ -4,8 +4,9 @@ import json
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from app.core.db import any_ids
 from app.core.errors import DataConflictError
 from app.core.money import MoneyError, ledger_product
 
@@ -23,9 +24,14 @@ def require(db, model, key):
 
 
 def batch(db, model, ids):
+    if not ids:
+        return []
     if len(ids) != len(set(ids)):
         raise DataConflictError("所选记录中有重复项")
-    return [require(db, model, key) for key in ids]
+    rows = {row.id: row for row in db.scalars(select(model).where(model.id == any_ids(ids)))}
+    if len(rows) != len(ids):
+        raise HTTPException(404, "台账记录不存在")
+    return [rows[key] for key in ids]
 
 
 def record(row):
