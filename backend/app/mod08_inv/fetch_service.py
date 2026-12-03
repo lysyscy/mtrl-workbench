@@ -112,29 +112,33 @@ def run_fetch(
                 close = getattr(client, "close", None)
                 if callable(close):
                     close()
+            rows = importer.parse_rows(content)
+            groups = group_by_scope(rows)
+            unexpected = sorted({ym for ym, _ in groups if ym != plan["ym"]})
+            if unexpected:
+                raise MustReportError(f"请求核算月 {plan['ym']}，导出含范围外月份：{'、'.join(unexpected)}")
             try:                                   # ⭐ 2026-09-21 用户裁定「抓取导出分开」：
                 source_cache.save(SPEC_KEY, plan["ym"], content)   # 源文件按月存档 ⇒
             except OSError as cache_exc:           # 「含透视导出」只读这份缓存（⛔ 不再现场登 i8）。
                 logger.warning("i8 源文件存档失败（不影响抓取）：%s", cache_exc)
-            rows = importer.parse_rows(content)
         except (StrictSessionStopped, I8OnlineConflictError):
             # ⛔（`TAIL-476`）浏览器方式的停止**不是**「i8 抓不到数、请稍后重试」：
             #    真实原因是连接不在 / 站点或身份不符 / 会话已失效。
             raise
         except Exception as exc:                      # noqa: BLE001 —— 一律降级，不静默
-            notice = fetch_task.degrade_no_manual(exc)   # ⭐ m08 无手动兜底（2026-09-22 用户裁定）
+            message = exc.message if isinstance(exc, MustReportError) else fetch_task.degrade_no_manual(exc)["message"]
             with session_scope() as s:
                 run = save_run_record(s, **fetch_task.fetch_record_payload(
                     object_desc=target, success=0, fail=1,          # fail=1 ⇒ status=failed（这一批失败）
                     error_message=f"{type(exc).__name__}: {exc}"),
                     detail=record_detail(), operator=operator,      # ⭐ 「待人工」清单：本次没有 ⇒ 写空（pending 口径 1）
                     started_at=t0)
-            return {"ok": False, "degraded": True, "message": notice["message"],
+            return {"ok": False, "degraded": True, "message": message,
                     "run_record_id": getattr(run, "id", None)}
 
         with session_scope() as s:
             stats = {"inserted": 0, "updated": 0, "deleted": 0, "kept_with_adjustment": 0}
-            for (ym, warehouse), group in group_by_scope(rows).items():
+            for (ym, warehouse), group in groups.items():
                 part = upsert_details(s, ym=ym, warehouse=warehouse, rows=group)
                 for k in stats:
                     stats[k] += part[k]

@@ -140,10 +140,11 @@ def resolve_ownership(
             reason="单据名未命中该壳下任何小微 ⇒ 需用户指定（选已有小微并补词 / 新建小微）",
         )
 
-    # 普通项目：全名唯一命中（决策 2 推论）⇒ 归属天生确定，永不「待指定」
-    normals = [p for p in projects if p.project_type == TYPE_NORMAL and norm_full_name(p.name_full) == key]
-    if normals:
-        return OwnershipDecision("normal", target_id=normals[0].id)
+    normal_ids = sorted({p.id for p in projects if p.project_type == TYPE_NORMAL and norm_full_name(p.name_full) == key})
+    if len(normal_ids) == 1:
+        return OwnershipDecision("normal", target_id=normal_ids[0])
+    if normal_ids:
+        return OwnershipDecision("needs_choice", matched_ids=normal_ids, reason="多个普通项目全名相同，请核对项目档案")
 
     # 壳未建档 / 项目未建档 ⇒ 走链路 A 建档（**不得用全名反查命中已存在的小微**，§9.8-6）
     return OwnershipDecision("not_archived", reason="未建档 ⇒ 需先补齐项目档案（抓 i8 的信息化编号与仓库）")

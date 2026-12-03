@@ -228,8 +228,6 @@ VERIFY_ITEMS: tuple[str, ...] = ("approve_status",)
 BLOCK_STATUS = "approve_status"        # 不可付原因①：审批状态非「已批」
 BLOCK_NOTHING_DUE = "nothing_due"      # 不可付原因②：本次应付 ≤ 0（前置状态，不是核验项）
 #: 不可付原因⑤：**集采分类但未关联集采合同**（§4.4.3 · 用户 2026-09-24 口述「不关联不允许付款」，**无例外**）。
-#: ⚠️ ③④（已剔除 / i8 已撤单）在 `notice_pay_actions.apply_batch_pay` 那层就**被排除出批次**（§4.2.2 / §4.2.7），
-#:    **不进** `PayRow`；本层只判「已在批次里的行能不能付」。
 BLOCK_JC_UNLINKED = "jc_unlinked"
 
 

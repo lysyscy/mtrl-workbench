@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
-from app.core.money import amount_text, sum_money
+from app.core.money import ZERO, amount_text, sum_money, to_money
 from app.core.period import default_period
 from app.core.timing import shift_ym
 
@@ -19,7 +19,6 @@ AUTO_NAME = f"{AUTO_NAME_MAIN}（{AUTO_NAME_NOTE}）"
 CBS_AWF = "CBS-安文费"
 DIRECTION_OUT = "出库"
 
-ZERO = Decimal("0.00")
 MSG_BAD_AMOUNT = "金额不合法：请填数字（2 位小数，允许 0 与负数），已保留原值"
 
 
@@ -44,8 +43,8 @@ def parse_amount(raw) -> Decimal:
     if not text:
         return ZERO
     try:
-        return Decimal(text).quantize(Decimal("0.01"))
-    except (InvalidOperation, ArithmeticError, ValueError) as exc:
+        return to_money(text)
+    except (ArithmeticError, ValueError) as exc:
         raise ValueError(MSG_BAD_AMOUNT) from exc
 
 
@@ -74,7 +73,7 @@ def annual_rows(*, year: str, project_key: str, items: list[dict], inv_rows: lis
                                     "months": [None for _ in range(12)], "periods": set()})
         row["manual"] = row["manual"] or manual
         row["periods"].add(ym)
-        value = Decimal(str(amount or 0))
+        value = parse_amount(amount)
         if ym < f"{year}-01":
             row["prior"] = (row["prior"] or ZERO) + value
         else:
@@ -107,7 +106,7 @@ def export_rows(*, end_ym: str, project_key: str, items: list[dict], inv_rows: l
         key = key or name
         names[key] = name
         values = amounts.setdefault(key, {})
-        values[ym] = values.get(ym, ZERO) + Decimal(str(amount or 0))
+        values[ym] = values.get(ym, ZERO) + parse_amount(amount)
 
     for row in inv_rows:
         if (row.get('warehouse') == project_key and row.get('cbs') == CBS_AWF

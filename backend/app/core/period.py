@@ -15,6 +15,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from app.core.errors import MustReportError
+from app.core.timing import CN_TZ, today_cn
 
 MODE_MONTH = "month"
 MODE_SPAN = "span"
@@ -43,13 +44,20 @@ def period_capabilities(context: str) -> tuple[str, ...]:
     return _MONTH_ONLY if context in ("fetch", "opening", "fee") else _LIST_MODES
 
 
+def _beijing_date(now: date | None) -> date:
+    if now is None:
+        return today_cn()
+    if isinstance(now, datetime):
+        return (now.astimezone(CN_TZ) if now.tzinfo is not None else now).date()
+    return now
+
+
 def default_period(table: str, now: date | None = None) -> str:
     """各表**默认年月**（§9.2）：付款侧（通知书/计划/流水）= **当月**；材料报表类 = **上月**。
 
     ⚠️ 只是**默认值**，用户可改；本函数只钉默认口径。
     """
-    now = now or date.today()
-    first = now.replace(day=1)
+    first = _beijing_date(now).replace(day=1)
     if table in ("notice", "plan", "flow"):
         return first.strftime("%Y-%m")
     return (first - timedelta(days=1)).replace(day=1).strftime("%Y-%m")
@@ -121,7 +129,7 @@ def export_filename(table: str, value: str, now: datetime | None = None) -> str:
     m = month_of(value)
     if m:
         return f"{table}-{m}"
-    return f"{table}-{(now or datetime.now()).strftime('%Y-%m')}"
+    return f"{table}-{_beijing_date(now).strftime('%Y-%m')}"
 
 
 __all__ = [

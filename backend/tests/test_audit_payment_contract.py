@@ -31,11 +31,13 @@ def http_case(monkeypatch):
         try:
             with db.session_scope() as s:
                 project = Project(warehouse_name=key, name_full=key)
-                s.add(project); s.flush()
+                s.add(project)
+                s.flush()
                 notices = [PaymentNotice(ph_id=f'__325_{token}_{i}', bill_no=f'325-{token}-{i}',
                            doc_date='2026-10-14', approve_status='已批', amount_approved=100,
                            ownership_id=project.id, stat_paid=0) for i in range(2)]
-                s.add_all(notices); s.flush()
+                s.add_all(notices)
+                s.flush()
                 ids = [n.id for n in notices]
                 pid = project.id
             client = TestClient(create_app(), raise_server_exceptions=False)
@@ -67,7 +69,7 @@ def test_http_duplicate_full_payment_preserves_first_selected_order(http_case):
     client, ids, _, _ = http_case
     a, b = ids
     rid = uuid4().hex
-    response = _pay(client, [b, -325, a, b, a], request_id=rid)
+    response = _pay(client, [b, a, b, a], request_id=rid)
     assert response.status_code == 200
     result = response.json()
     assert result['ok'] and result['created'] == [b, a] and result['count'] == 2

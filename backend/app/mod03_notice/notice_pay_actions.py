@@ -53,9 +53,9 @@ def apply_batch_pay(
     """提交**批量付款**（§4.4.4）的**唯一出口** —— PRG（`POST /m03/pay`）与 JSON API
     （`POST /api/m03/actions/batch-pay`）**共用这一份**：⛔ 不许两份判定、不许两份文案。
 
-    管线（与 `act_pay` 原来的逐句一致，只是搬了个家）：
+    提交流程：
       ① 按ID锁定并刷新整批通知书，再读实际流水 / 关联 ⇒ ② **以库里最新状态重算**（防"勾上之后才被改成不可付"；
-         **撤单 / 剔除行一律排除** §4.2.7）⇒ ③ `confirm_batch` 判定（金额 / 方式 / 备注 / 状态）
+         缺失、撤单或剔除即整批拒付）⇒ ③ `confirm_batch` 判定（金额 / 方式 / 备注 / 状态）
       ⇒ ④ 有错 ⇒ **整批不产生任何流水**（不落半批）⇒ ⑤ **`request_id` 幂等**（拒重复提交）
       ⇒ ⑥ `flow_service.create_flow` 逐条落流水（一次付款一条独立流水）。
 
@@ -65,7 +65,6 @@ def apply_batch_pay(
 
     返回 `(created, message)`：`created` = 落了流水的 `notice_id` 列表。
     """
-    from app.core.money import to_money
     from app.mod03_notice.domain import PayDraft, PayRow, confirm_batch
     from app.mod03_notice.repository import get_notices_by_ids
     from app.mod05_flow import service as flow_service
@@ -73,18 +72,19 @@ def apply_batch_pay(
     from app.mod11_jc import service as contracts
 
     selected_ids = list(dict.fromkeys(ids))
+    if not selected_ids:
+        raise MustReportError("没有可付款的行")
     by_id = {int(n.id): n for n in get_notices_by_ids(session, selected_ids, for_update=True)}
+    targets = []
+    for notice_id in selected_ids:
+        row = by_id.get(notice_id)
+        if row is None or row.i8_revoked or row.excluded:
+            raise MustReportError(f"勾选的通知书 {notice_id} 不存在、已撤单或已剔除，整批未产生任何流水")
+        targets.append(row)
     flows: dict[int, list[dict]] = {}
     for f in flow_service.flows_of_notices(session, selected_ids):
         flows.setdefault(int(f.notice_id), []).append({"amount": f.amount, "status": f.status})
     links = contracts.links_by_notice(session, notice_ids=selected_ids)
-    targets = [
-        by_id[i] for i in selected_ids
-        if i in by_id and not by_id[i].i8_revoked and not by_id[i].excluded
-    ]
-    if not targets:
-        raise MustReportError("没有可付款的行（勾选的单据可能已撤单 / 已被剔除）")
-
     pay_rows = [
         PayRow(
             notice_id=int(r.id),
