@@ -65,6 +65,13 @@ def note_text(value):
     return value.strip()
 
 
+def validate_clearing_month(mode, origin, target):
+    if mode == 'retrospective' and target != origin:
+        raise MustReportError('回改原月的入账月份须等于发生月份')
+    if mode == 'prospective' and target <= origin:
+        raise MustReportError('后续月补报的入账月份须晚于发生月份')
+
+
 def edit_item(old, data):
     kind = data.get('kind', old.get('kind'))
     if kind not in ('timing', 'permanent', 'clue'):
@@ -75,6 +82,9 @@ def edit_item(old, data):
     active = [c for c in clearings if not c.get('undone_at')]
     if active and kind != 'timing':
         raise MustReportError('请先撤销有效销账再更改处理方式')
+    if origin != old.get('origin_month'):
+        for clearing in active:
+            validate_clearing_month(clearing['mode'], origin, clearing['target_month'])
     if kind == 'clue':
         completed = data.get('completed', old.get('completed', False))
         if type(completed) is not bool:
@@ -124,8 +134,10 @@ def change_clearing(item, data, *, undo, operator):
         mode = data.get('mode')
         if mode not in ('retrospective', 'prospective'):
             raise MustReportError('请选择回改原月或后续月补报')
+        target_month = recon.month(data.get('target_month'))
+        validate_clearing_month(mode, item['origin_month'], target_month)
         entries.append({'id': str(uuid4()), 'amount': recon.currency(amount.copy_sign(remaining)), 'mode': mode,
-                        'target_month': recon.month(data.get('target_month')), 'note': note_text(data.get('note')),
+                        'target_month': target_month, 'note': note_text(data.get('note')),
                         'created_at': now.isoformat(), 'operator': operator, 'undone_at': None, 'undone_by': None})
     return {**item, 'clearings': entries}
 

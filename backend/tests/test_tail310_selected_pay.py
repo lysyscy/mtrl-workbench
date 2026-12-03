@@ -27,7 +27,8 @@ def sample():
                              doc_date=date, approve_status='已批', category='',
                              amount_approved=Decimal('1000.00'), stat_paid=0)
                 for i, date in enumerate(('2020-01-01', '2026-10-12'))]
-        s.add_all([a, b]); s.flush()
+        s.add_all([a, b])
+        s.flush()
         try:
             yield s, a, b
         finally:
@@ -48,7 +49,8 @@ def test_selected_beyond_display_cap_uses_actual_money(sample, monkeypatch):
     s, a, b = sample
     flows.create_flow(s, notice_id=a.id, project_id=None, amount=300)
     revoked = flows.create_flow(s, notice_id=a.id, project_id=None, amount=200)
-    revoked.status = 'revoked'; s.flush()
+    revoked.status = 'revoked'
+    s.flush()
     apply_stat_change(s, notice_id=a.id, field='stat_paid', value='50', changed_by='310测试')
 
     # SQL limit 反例：缩小展示 cap，无需造 5001 条；旧日期 a 不在展示行内。
@@ -75,7 +77,8 @@ def test_selected_beyond_display_cap_uses_actual_money(sample, monkeypatch):
                 return original(session, chosen, for_update=True)
             return original(session, chosen)
         monkeypatch.setattr(module, name, spy)
-    a.planned_pay_method = '承兑'; s.flush()
+    a.planned_pay_method = '承兑'
+    s.flush()
     created, message = pay(s, [a.id])
     assert created == [a.id] and '700.00' in message
     assert len(seen) == 3
@@ -94,14 +97,19 @@ def test_order_duplicates_missing_and_archived_rows(sample, monkeypatch):
         return original(session, ids, for_update=for_update)
     monkeypatch.setattr(notices, 'get_notices_by_ids', spy)
     missing = -310
-    created, _ = pay(s, [b.id, missing, a.id, b.id], drafts={
+    with pytest.raises(MustReportError):
+        pay(s, [b.id, missing, a.id, b.id])
+    assert not paid(s, [a.id, b.id])
+    created, _ = pay(s, [b.id, a.id, b.id], drafts={
         a.id: {'amount': Decimal('10')}, b.id: {'amount': Decimal('20')}})
     assert created == [b.id, a.id]
-    assert selected == [[b.id, missing, a.id]]
+    assert selected == [[b.id, missing, a.id], [b.id, a.id]]
     assert [(f.notice_id, f.amount) for f in paid(s, [a.id, b.id])] == [
         (b.id, Decimal('20.00')), (a.id, Decimal('10.00'))]
-    a.excluded = True; b.i8_revoked = True; s.flush()
-    with pytest.raises(MustReportError, match='没有可付款的行'):
+    a.excluded = True
+    b.i8_revoked = True
+    s.flush()
+    with pytest.raises(MustReportError, match='整批未产生任何流水'):
         pay(s, [b.id, missing, a.id])
     with pytest.raises(MustReportError, match='没有可付款的行'):
         pay(s, [])
@@ -137,7 +145,8 @@ def test_selected_links_and_default_full_query(sample, monkeypatch):
 def test_entire_batch_validates_before_first_write(sample, change, draft):
     s, a, b = sample
     if change:
-        b.approve_status = change; s.flush()
+        b.approve_status = change
+        s.flush()
     with pytest.raises(MustReportError, match='整批未产生任何流水'):
         pay(s, [a.id, b.id], drafts={b.id: draft})
     assert not paid(s, [a.id, b.id])

@@ -95,7 +95,7 @@ async function readCandidates(document: OwnershipDocument, signal: AbortSignal) 
     !Array.isArray(response.candidates) || !response.candidates.every(candidate)) {
     throw new ApiError('归属候选读取不完整，请重读。');
   }
-  const reason = response.kind === 'needs_choice' ? '单据名称匹配到多个归属项目，请选择其中一个。'
+  const reason = response.kind === 'needs_choice' && response.shell_id !== null ? '单据名称匹配到多个归属项目，请选择其中一个。'
     : response.kind === 'needs_keyword' ? '单据名称未匹配到归属项目，可选择现有项目或新建。'
     : response.kind === 'not_archived' ? '项目尚未建档，请先补齐项目档案。' : clean(response.reason);
   return { reason, shellId: response.shell_id, candidates: response.candidates };

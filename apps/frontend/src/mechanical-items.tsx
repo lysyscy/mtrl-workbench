@@ -6,7 +6,7 @@ import type { ReconcilingItem, ReconciliationMode } from './mechanical-api';
 import { Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { MonthPicker, ReconField, RequiredMark, signedAmountError, useReconValidation, validMonth } from './mechanical-fields';
-import { isDraftModified, signedMoney } from './mechanical-work-model';
+import { clearingMonthError, isDraftModified, signedMoney } from './mechanical-work-model';
 import type { ItemDraftFields } from './mechanical-work-model';
 
 type Kind = ReconcilingItem['kind'];
@@ -96,8 +96,11 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
   const dirty = isDraftModified(draft, initial);
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   const amount = parseSignedAmount(draft.amount);
+  const originConflicts = draft.item?.kind === 'timing' && draft.origin !== draft.item.origin_month
+    && draft.item.clearings.some(c => !c.undone_at && clearingMonthError(c.mode, draft.origin, c.target_month));
   const validation = useReconValidation({
-    origin: (meta.originRequired || draft.origin) && !validMonth(draft.origin) ? '请选择发生月份' : undefined,
+    origin: (meta.originRequired || draft.origin) && !validMonth(draft.origin) ? '请选择发生月份'
+      : originConflicts ? '发生月份与已登记的销账冲突，请先撤销对应销账' : undefined,
     expected: draft.kind === 'timing' && draft.expected && !validMonth(draft.expected) ? '请选择预计补平月份' : undefined,
     amount: draft.kind !== 'clue' && amount === null ? signedAmountError : undefined,
     note: !draft.note.trim() ? '请填写说明' : undefined,
@@ -189,7 +192,7 @@ export function ClearingForm({item, disabled, write, cancel, saved, onDirty}: {
   const validation = useReconValidation({
     amount: parsed === null || new Decimal(parsed).lte(0) ? '请输入大于 0 的销账金额，最多两位小数'
       : new Decimal(parsed).gt(initialAmount) ? `不能超过当前待销账余额（${initialAmount}）` : undefined,
-    target: !validMonth(target) ? '请选择入账月份' : undefined,
+    target: !validMonth(target) ? '请选择入账月份' : clearingMonthError(mode, item.origin_month, target),
     note: !note.trim() ? '请填写说明' : undefined,
   });
   const amountField = validation.field('amount'), targetField = validation.field('target'), noteField = validation.field('note');

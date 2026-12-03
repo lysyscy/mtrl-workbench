@@ -75,7 +75,7 @@ def match_projects(rows: list[dict], projects: list) -> dict:
     （2026-09-25 实测 **23 条**）。这正是**铁律 §9.8-6**「先判断这个全名是不是壳，**不要直接拿全名去撞项目表**」要防的事。
 
     ⇒ 本函数**只做分堆**，判定一律委托 `resolve_ownership`（⛔ 本层不再自己判一遍 —— 判定只有一个主人）：
-    · 普通项目全名 ⇒ `normal` ⇒ 落库
+    · 普通项目全名唯一命中时落库，多个同名普通项目进入待指定清单。
     · **壳全名 ＋ 单据名命中该壳下某一个小微** ⇒ `small` ⇒ **落到那个小微**（不弹窗）
     · 壳全名 ＋ 命中多个 / 一个都没命中 / 项目未建档 ⇒ `settled=False` ⇒ **不落库**，随回执与执行记录报出（**禁静默**）
 
@@ -92,7 +92,6 @@ def match_projects(rows: list[dict], projects: list) -> dict:
             projects=projects,
         )
         if not d.settled:
-            # ⭐ `needs_choice` = 壳下命中小微**多个**（= 老口径里 `multi` 那批，但现在**不落库**、报出来让人选）
             if d.kind == "needs_choice":
                 multi += 1
             unmatched.append({**row, "unsettled_kind": d.kind, "unsettled_reason": d.reason})
@@ -343,7 +342,6 @@ def run_fetch(
                 "matched": len(m["matched"]), "unmatched": len(m["unmatched"]), "multi": m["multi"],
                 # ⭐ `TAIL-92`：没落库的按**归属类别**分开报（⛔ 禁静默 —— 得让人看出"卡在哪一步"）：
                 #    `needs_keyword` = 壳认出来了、但单据名里没有该壳下任何小微的关键词（**最常见**，要人去指认/补词）
-                #    `needs_choice`  = 命中了多个小微（要人挑一个）· `not_archived` = 项目还没建档
                 "unsettled": _tally(m["unmatched"], "unsettled_kind"),
                 "stats": stats,
                 # ⭐ **匹配预览**（落库前就该让人看见的那两块；这里随回执一起回，壳直接用）

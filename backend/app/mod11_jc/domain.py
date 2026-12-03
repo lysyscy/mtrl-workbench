@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from itertools import combinations
 import hashlib
 import json
@@ -26,7 +26,8 @@ import re
 from typing import Any, Literal
 
 from app.mod05_flow.models import PAY_METHODS
-from app.core.money import amount_text            # ⭐ `TAIL-63`：金额洗净的唯一出口
+from app.core.money import ZERO, amount_text, require_positive, sub_money, sum_money
+from app.core.timing import parse_iso_date
 from app.mod11_jc.models import (
     KIND_SUPPLIER,
     KIND_TRADE,
@@ -34,8 +35,6 @@ from app.mod11_jc.models import (
     TAG_OUT,
     TAGS,
 )
-
-ZERO = Decimal("0.00")
 
 MSG_BAD_AMOUNT = "金额不合法：必须是大于 0 的数字（不设上限），已保留原值"
 MSG_NEED_DATE = "日期必填：发票要能对上所属期（默认取系统当日，可改）"
@@ -114,20 +113,10 @@ def parse_amount(raw) -> Decimal:
 
     ⚠️ 与 `MOD-09` 手填项的口径**刻意不同**（那边允许 0 与负数）—— 别把两套搅在一起。
     """
-    text = amount_text(raw)
-    if not text:
-        raise ValueError(MSG_BAD_AMOUNT)
     try:
-        value = Decimal(text).quantize(Decimal("0.01"))
-    except (InvalidOperation, ArithmeticError, ValueError) as exc:
+        return require_positive(amount_text(raw))
+    except (ArithmeticError, ValueError) as exc:
         raise ValueError(MSG_BAD_AMOUNT) from exc
-    if value <= 0:
-        raise ValueError(MSG_BAD_AMOUNT)
-    return value
-
-
-def _date_text(raw) -> str:
-    return str(raw if raw is not None else "").strip()
 
 
 def invoice_problem(date, amount) -> str | None:
@@ -135,8 +124,15 @@ def invoice_problem(date, amount) -> str | None:
 
     ⚠️ 判据 `001-05` 钉的是「**只填金额不填日期 ⇒ 不得落库**」—— 本函数非空时**调用方必须拒写**。
     """
-    if not _date_text(date):
+    day = str(date or "").strip()
+    if not day:
         return MSG_NEED_DATE
+    try:
+        canonical_day = parse_iso_date(day).isoformat()
+    except ValueError:
+        canonical_day = None
+    if canonical_day != day:
+        return "请填写有效的年月日（YYYY-MM-DD）"
     try:
         parse_amount(amount)
     except ValueError as exc:
@@ -216,11 +212,7 @@ def subtable_result_conflict(request_id: str) -> dict:
 
 
 def _sum(rows: list[dict] | None, key: str = "amount") -> Decimal:
-    total = ZERO
-    for r in rows or ():
-        value = r.get(key)
-        total += value if isinstance(value, Decimal) else Decimal(str(value or 0))
-    return total.quantize(Decimal("0.01"))
+    return sum_money(row.get(key) or ZERO for row in rows or ())
 
 
 def supplier_invoice_sum(invoices: list[dict] | None) -> Decimal:
@@ -254,7 +246,7 @@ def settle_amount(*, trade_co, invoices: list[dict] | None) -> Decimal:
 
 def debt_amount(*, settle, pay) -> Decimal:
     """**欠款 = 结算 − 付款**（§6.4.4）· **合同级实时、不拆月度**（⇒ 签名里**没有年月**，这是刻意的）。"""
-    return (Decimal(str(settle or 0)) - Decimal(str(pay or 0))).quantize(Decimal("0.01"))
+    return sub_money(settle or ZERO, pay or ZERO)
 
 
 def contract_amounts(*, trade_co, invoices: list[dict] | None, payments: list[dict] | None) -> dict:

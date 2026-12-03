@@ -75,12 +75,9 @@ class FetchRequest(BaseModel):
     kick_token: str = ""
 
 
-def _money(x) -> float:
-    """金额 → JSON 数字（2 位）。⚠️ 出 **number** 而不是字符串：壳里这些值直接参与求和。"""
-    try:
-        return round(float(to_money(x)), 2)
-    except (TypeError, ValueError):
-        return 0.0
+def _money(x) -> str:
+    """JSON 使用十进制文本，保留 numeric(18,2) 的全部有效位。"""
+    return format(to_money(x), ".2f")
 
 
 @router.get("/api/m08/inventory")

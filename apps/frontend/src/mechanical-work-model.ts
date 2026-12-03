@@ -31,6 +31,14 @@ export function isDraftModified(draft: ItemDraftFields, initial: ItemDraftFields
   return (['kind', 'origin', 'expected', 'amount', 'note'] as const).some(key => draft[key] !== initial[key]);
 }
 
+type Clearing = Extract<ReconcilingItem, {kind: 'timing'}>['clearings'][number];
+
+export function clearingMonthError(mode: Clearing['mode'], origin: string, target: string) {
+  if (mode === 'retrospective' && target !== origin) return '回改原月的入账月份须等于发生月份';
+  if (mode === 'prospective' && target <= origin) return '后续月补报的入账月份须晚于发生月份';
+  return undefined;
+}
+
 const MonthAmount = Decimal.clone({ precision: 32 });
 
 export function monthElimination(row: MonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {

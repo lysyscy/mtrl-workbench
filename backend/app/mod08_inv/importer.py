@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from io import BytesIO
+import re
 
 from app.core.errors import MustReportError
 from app.core.money import MoneyError, to_money
@@ -107,11 +108,13 @@ def map_columns(header: list[str]) -> dict[str, int]:
 
 
 def _ym_of(row: list, index: dict[str, int]) -> str:
-    year = _norm(row[index["核算年"]]).split(".")[0]
-    month = _norm(row[index["核算月"]]).split(".")[0]
-    if not year or not month:
-        raise MustReportError("核算年 / 核算月 为空 —— 无法定位核算年月")
-    return f"{int(year):04d}-{int(float(month)):02d}"
+    year = _norm(row[index["核算年"]])
+    month = _norm(row[index["核算月"]])
+    y = re.fullmatch(r"([0-9]{4})(?:\.0+)?", year)
+    m = re.fullmatch(r"(0?[1-9]|1[0-2])(?:\.0+)?", month)
+    if not y or y[1] == "0000" or not m:
+        raise MustReportError(f"核算年 / 核算月无效：{year!r} / {month!r}")
+    return f"{y[1]}-{int(m[1]):02d}"
 
 
 def _num_of(raw, *, header: str, row_no: int):

@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from app.core.errors import MustReportError
+from app.core.money import to_money
 from app.mod06_proc.workbench_view import company_rows
 from app.report_export.resources import MECHANICAL_TEMPLATE, require_template
 from app.report_export.save import Formula, save_workbook, set_formula
@@ -56,7 +57,7 @@ def amount(data, wh, ym, column):
                  if r['warehouse'] == wh and r['ym'] == ym), None)
 
 
-def sum_formula(sheet, row, col, rows, *, empty_zero=False, require_complete=False):
+def sum_formula(sheet, row, col, rows, *, empty_zero=False, require_complete=False, project_subtotal=False):
     rows = list(rows)
     cells = [sheet.cell(r, col) for r in rows]
     values = [c.value.result if isinstance(c.value, Formula) else numeric(c.value) for c in cells]
@@ -73,6 +74,10 @@ def sum_formula(sheet, row, col, rows, *, empty_zero=False, require_complete=Fal
     else:
         refs = ','.join(c.coordinate for c in cells) or '0'
     expression = f'SUM({refs})'
+    if project_subtotal:
+        expression = f'ROUND({expression},2)'
+        if result is not None:
+            result = to_money(result)
     set_formula(sheet.cell(row, col), Formula(
         f'={expression}' if empty_zero else
         f'=IF(COUNT({refs})<{len(values)},"",{expression})' if require_complete else
@@ -167,7 +172,7 @@ def build(data):
             for col in (total_col, net_col):
                 included = [group_row + index + 1 for index, item in enumerate(rows)
                             if item.get('amount') is not None] if col == net_col else range(group_row + 1, row_no)
-                sum_formula(sheet, group_row, col, included, require_complete=col == net_col,
+                sum_formula(sheet, group_row, col, included, require_complete=col == net_col, project_subtotal=True,
                             empty_zero=bool(detail and not rows and numeric(detail['totals'].get('gross')) == 0))
             effective = amount(data, wh, ym, CATEGORY_COLUMNS[category])
             if (detail and effective is not None and numeric(effective) == numeric(gross)

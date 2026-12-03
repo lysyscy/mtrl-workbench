@@ -421,7 +421,8 @@ def act_add_invoice(s: Session, *, contract_id: int, kind: str, date, amount,
     """
     if str(kind) not in INVOICE_KINDS:
         return {"ok": False, "kind": "err", "message": f"不认识的子表类型：{kind}"}
-    bad = D.invoice_problem(date, amount)
+    day = str(date or "").strip()
+    bad = D.invoice_problem(day, amount)
     if bad:
         return {"ok": False, "kind": "err", "message": bad}
     key = _request_key(request_id)
@@ -429,14 +430,14 @@ def act_add_invoice(s: Session, *, contract_id: int, kind: str, date, amount,
         return {"ok": False, "kind": "err", "message": D.MSG_REQUEST_BAD}
     money = D.parse_amount(amount)
     fields = dict(contract_id=int(contract_id or 0), kind=str(kind),
-                  date=str(date or "").strip(), amount=str(money))
+                  date=day, amount=str(money))
     if key:
         R.lock_subtable_operations(s)
         hit = _replay(s, key=key, action=SUBOP_INVOICE_ADD, **fields)
         if hit is not None:
             return hit
     row = R.insert_invoice(s, contract_id=contract_id, kind=str(kind),
-                           invoice_date=date, amount=money)
+                           invoice_date=day, amount=money)
     result = {"ok": True, "kind": "ok", "id": int(row.id), "message": "已增发票行"}
     _remember(s, key=key, action=SUBOP_INVOICE_ADD, result=result, fields=fields,
               row_id=int(row.id))
@@ -477,14 +478,15 @@ def act_add_payment(s: Session, *, contract_id: int, date, amount,
     ⚠️ 去重范围 = **全库、不分合同**（§6.6.2）⇒ 入参是 `R.notice_ids_used(s)` 的全集。
     ⭐ 带 `request_id` 时幂等：重复请求回放原回执，⛔ 不重复付款。
     """
-    bad = D.payment_problem(date, amount)
+    day = str(date or "").strip()
+    bad = D.payment_problem(day, amount)
     if bad:
         return {"ok": False, "kind": "err", "message": bad}
     key = _request_key(request_id)
     if str(request_id or "").strip() and not key:
         return {"ok": False, "kind": "err", "message": D.MSG_REQUEST_BAD}
     money = D.parse_amount(amount)
-    fields = dict(contract_id=int(contract_id or 0), date=str(date or "").strip(),
+    fields = dict(contract_id=int(contract_id or 0), date=day,
                   amount=str(money), source=str(source or SRC_MANUAL),
                   notice_id=str(notice_id if notice_id not in (None, "") else ""))
     if key:
@@ -499,7 +501,7 @@ def act_add_payment(s: Session, *, contract_id: int, date, amount,
             notice_id=notice_id, existing_notice_ids=R.notice_ids_used(s)):
         return {"ok": False, "kind": "err",
                 "message": "该付款通知书已被引用过（全库去重，不分合同）"}
-    row = R.insert_payment(s, contract_id=contract_id, pay_date=date,
+    row = R.insert_payment(s, contract_id=contract_id, pay_date=day,
                            amount=money, source=source, notice_id=notice_id)
     result = {"ok": True, "kind": "ok", "id": int(row.id), "message": "已增付款行"}
     _remember(s, key=key, action=SUBOP_PAYMENT_ADD, result=result, fields=fields,

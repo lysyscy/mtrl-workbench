@@ -2,7 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 import { nextMonth, normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
-import { countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
+import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
+
+test('回改原月须同月，后续月补报可跨年', () => {
+  const origin = '2026-12';
+  assert.equal(clearingMonthError('retrospective', origin, origin), undefined);
+  assert.ok(clearingMonthError('retrospective', origin, '2027-01'));
+  assert.ok(clearingMonthError('prospective', origin, origin));
+  assert.ok(clearingMonthError('prospective', origin, '2026-11'));
+  assert.equal(clearingMonthError('prospective', origin, '2027-01'), undefined);
+});
 
 test('default make-up month advances across years and preserves the fallback for a missing or invalid month', () => {
   assert.equal(nextMonth('2026-08'), '2026-09');
