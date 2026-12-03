@@ -314,6 +314,7 @@ function EquipmentForm({ state, close, done }: Props) {
           item_category: category,
           expected_codes: codes.data.codes,
         });
+        await action.refresh();
         done(
           '分布新增 ' +
             result.equipment.length +
@@ -449,6 +450,7 @@ function MovementForm({ state, close, done }: Props) {
         transfer_date: values.date,
         remark: values.note,
       });
+      await action.refresh();
       done(
         '分布更新 ' +
           r.equipment_ids.length +

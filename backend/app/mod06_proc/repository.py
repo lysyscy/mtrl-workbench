@@ -10,6 +10,8 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.mod06_proc.company_rental import (CompanyRentalProjection, load_company_rental_projection,
+                                           reject_company_rental_write)
 from app.mod06_proc.domain import CATEGORIES, MECH_COLUMNS, MECH_KEYS, MATERIAL_KEYS
 from app.mod06_proc.models import (
     BATCH_ACTIVE,
@@ -36,7 +38,8 @@ def mech_sources(row):
     return {column: deepcopy(stored.get(column, {'mode': 'manual'})) for column in MECH_KEYS}
 
 
-def mech_effective(row, warehouse, ym, *, compact=False, with_source=True):
+def mech_effective(row, warehouse, ym, *, compact=False, with_source=True,
+                   company_rental: CompanyRentalProjection | None = None):
     """有效六列值 ＋ 来源 ＋ 签名；`compact` 只投影 `mode`，`with_source` 控制整包副本。"""
     from app.core.money import to_money
     values = {column: format(to_money(getattr(row, column)), '.2f')
@@ -51,6 +54,10 @@ def mech_effective(row, warehouse, ym, *, compact=False, with_source=True):
     signature = hashlib.sha256(json.dumps([values, sources, str(row.updated_at) if row else None],
                                          ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     result = {'warehouse': warehouse, 'ym': ym, 'values': values, 'sources': sources, 'signature': signature}
+    if company_rental is not None:
+        amount = company_rental.monthly(warehouse, ym)
+        values['mech_0'] = None if amount is None else format(amount, '.2f')
+        result['mech_0_source'] = company_rental.source(warehouse, ym)
     if compact:
         result['sources'] = {column: {'mode': source.get('mode', 'manual')} for column, source in sources.items()}
     elif with_source:
@@ -78,6 +85,7 @@ def writable_mech_values(row, values):
     """A detail-confirmed cell keeps its amount and provenance on an identical import."""
     from app.core.errors import MustReportError
     from app.core.money import to_money
+    reject_company_rental_write(values)
     sources, writable = mech_sources(row), {}
     for column, value in values.items():
         if sources[column]['mode'] == 'detail':
@@ -116,13 +124,17 @@ def load_mech(s: Session, *, with_sources: bool = True, warehouse: str | None = 
     return out
 
 
-def load_mech_screen(s: Session) -> list[dict]:
+def load_mech_screen(s: Session, *, months: set[tuple[str, str]]) -> list[dict]:
     """屏幕读模型：来源只带 `mode`（投影在复制前），签名仍按完整原来源计算。"""
+    company_rental = load_company_rental_projection(s)
+    rows = {(row.warehouse_name, row.ym): row for row in s.scalars(select(ProcMechManual))}
+    company_months = {(warehouse, ym) for warehouse, values in company_rental.amounts.items() for ym in values}
     out = []
-    for row in s.execute(select(ProcMechManual)).scalars():
-        state = mech_effective(row, row.warehouse_name or '', row.ym or '', compact=True)
-        out.append({'ym': state['ym'], 'warehouse': state['warehouse'], 'project_id': row.project_id,
-                    **{column: getattr(row, column) for column in MECH_KEYS},
+    for warehouse, ym in sorted(rows.keys() | months | company_months):
+        row = rows.get((warehouse, ym))
+        state = mech_effective(row, warehouse, ym, compact=True, company_rental=company_rental)
+        out.append({'ym': ym, 'warehouse': warehouse, 'has_manual_row': row is not None,
+                    'mech_0_source': state['mech_0_source'], **state['values'],
                     'sources': state['sources'], 'effective_signature': state['signature']})
     return out
 
@@ -133,6 +145,8 @@ def save_mech(s: Session, *, ym: str, warehouse: str, values: dict, project_id: 
     from app.core.money import require_non_negative
     from app.mod06_proc.domain import normalize_ym
 
+    reject_company_rental_write(values)
+    reject_company_rental_write(detail_sources or {})
     ym = normalize_ym(ym)
     if not ym:
         raise ValueError("核算月认不出，请写 YYYY-MM")
@@ -169,6 +183,7 @@ def save_mech(s: Session, *, ym: str, warehouse: str, values: dict, project_id: 
 
 
 def source_manual(s, *, warehouse, ym, columns, operator):
+    reject_company_rental_write(columns)
     row = mech_row(s, warehouse, ym)
     if row is None:
         return

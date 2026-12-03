@@ -1,34 +1,23 @@
-"""Mechanical source protection on a private in-memory database."""
+"""Mechanical source protection on the isolated database."""
 from copy import deepcopy
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import Session
 
 from app.core.errors import MustReportError
 from app.mod01_projects.models import Project
 from app.mod06_proc import repository as R, workbench as W
-from app.mod06_proc.models import (ProcMechManual, ProcMaterialManual, ProcCutoff, ProcHistoryBatch,
-                                   ProcHistorySnapshot, ProcMechImportChange, ProcMechMatchRule)
-from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord, MechanicalWorkbenchPreview
+from app.mod06_proc.models import (ProcMechManual, ProcHistoryBatch,
+                                   ProcHistorySnapshot, ProcMechImportChange)
 
 
 @pytest.fixture
-def session():
-    engine = create_engine('sqlite:///:memory:')
-    metadata = MetaData()
-    for model in (Project, ProcMechManual, ProcMaterialManual, ProcCutoff, ProcHistoryBatch, ProcHistorySnapshot,
-                  ProcMechImportChange, ProcMechMatchRule, MechanicalWorkbenchRecord, MechanicalWorkbenchPreview):
-        table = model.__table__.to_metadata(metadata)
-        for column in table.columns:
-            column.server_default = None  # PostgreSQL casts are irrelevant to this private schema.
-    metadata.create_all(engine)
-    with Session(engine, autoflush=False, expire_on_commit=False) as s:
+def session(rollback_db):
+    with Session(rollback_db, autoflush=False, expire_on_commit=False) as s:
         s.add(Project(warehouse_name='甲', name_full='甲项目'))
         s.flush()
         yield s
-    engine.dispose()
 
 
 def test_plain_save_cannot_overwrite_detail_confirmed_cell(session):

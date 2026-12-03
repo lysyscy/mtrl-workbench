@@ -7,11 +7,30 @@ from sqlalchemy import func, or_, select, update as update_rows
 
 from app.core.errors import DataConflictError
 from app.core.identity import current_operator
+from app.core.references import project_references as read_project_references
 from . import rental
-from .common import batch, product, record, require, total
+from .common import batch, ledger_lock, product, record, require, total
 from .models import EquipmentItem, EquipmentScrap, EquipmentTransfer, InventoryItem, Location, RentalLine
 from .projects import ProjectRef, project_index, requested_project
 from .sync import ISSUES, UNAVAILABLE, i8_scope, transfer_awaiting_readback
+
+
+def lock_ledger(db):
+    ledger_lock(db)
+
+
+def load_company_rental_facts(db, *, since: str, through: str | None = None):
+    return rental.load_company_rental_facts(db, since=since, through=through)
+
+
+def project_references(db, project_id, *, lock=False):
+    return read_project_references(db, (
+        (EquipmentItem, '设备台账'),
+        (EquipmentTransfer, '设备调拨'),
+        (EquipmentScrap, '设备报废'),
+        (Location, '设备台账位置'),
+        (RentalLine, '设备租赁明细'),
+    ), project_id, '', lock=lock)
 
 
 def project_options(db):

@@ -82,14 +82,15 @@ def title_of(display: str) -> str:
     return f"{display or ''}{TITLE_SUFFIX}"
 
 
-def _num(value) -> Decimal | None:
+def _num(value, *, keep_zero=False) -> Decimal | None:
     """Only the exported cells hide zero; domain and stored zero values retain their meaning."""
     if value is None or value == "":
         return None
-    return (value if isinstance(value, Decimal) else Decimal(str(value))) or None
+    number = value if isinstance(value, Decimal) else Decimal(str(value))
+    return number if keep_zero or number else None
 
 
-def body_spec(rows: list[dict]) -> dict:
+def body_spec(rows: list[dict], *, keep_company_zero=True) -> dict:
     """表体 → 引擎 `spec`：数据行（`label` = **序号**）＋ **4 行尾块**（小计 / 合计 / 脚注×2）。
 
     ⚠️ 尾块只给**我方要覆盖的格**（小计 16 列 ＋ 合计 4 个锚点）—— 脚注那两行**原样留着**
@@ -104,12 +105,14 @@ def body_spec(rows: list[dict]) -> dict:
             value = row.get(key)
             if value is None:
                 continue                                    # 空态 ⇒ 该格留空（⛔ 不写 0）
-            cells[col] = str(value) if key == D.YM_KEY else _num(value)
+            cells[col] = str(value) if key == D.YM_KEY else _num(value, keep_zero=keep_company_zero and key == 'mech_0')
         data.append((i, cells))
 
     totals = D.column_totals(list(rows or ()))
     # 尾块空列也须显式清掉模板公式；空串是现有引擎的留空约定，不能把None改成0。
     sub = {COL_OF_KEY[k]: totals[k] or "" for k in D.DATA_KEYS}
+    if keep_company_zero and totals['mech_0'] is not None:
+        sub['M'] = totals['mech_0']
     segments = D.segment_totals(list(rows or ()))
     total = {anchor: seg['total'] or '' for anchor, seg in zip(TOTAL_ANCHORS, segments, strict=False)}
     # ⚠️ 尾块的**标签写在 B 列**（`小计` / `合计：`），⛔ **不是**引擎的 `label`（那会落到 A 列）——
@@ -135,7 +138,7 @@ def build_xlsx(rows: list[dict], out_dir, *, display: str, tab, ym: str) -> str:
     try:
         ws = wb[SHEET]
         ws["A1"] = title_of(display)                        # 模板标题里写着**别的项目名** ⇒ 整格换掉
-        spec = body_spec(rows)
+        spec = body_spec(rows, keep_company_zero=D.tab_of(tab) != D.TAB_DIFF)
         sheet_plan = tpl_fill.fill_sheet(ws, spec)
         tpl_fill.set_text_format(ws, sheet_plan, TIME_COL)  # 「时间」列：写文本前先设文本格式
         start, subtotal = sheet_plan['data_start'], sheet_plan['tail_start']

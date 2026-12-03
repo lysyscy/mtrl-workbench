@@ -10,7 +10,7 @@ export interface DetailDraft {
   version: number; error: string; conflicted?: boolean;
 }
 export interface Effective { warehouse: string; ym: string; signature: string; values: Record<string, string | null>; sources: Record<string, { mode: string }> }
-export type InternalColumn = 'mech_0' | 'mech_1';
+export type InternalColumn = 'mech_1';
 export function internalAmount(value: string): string | null {
   return /^\d+(?:\.\d{1,2})?$/.test(value.trim()) ? detailSum([value]) : null;
 }
@@ -41,7 +41,21 @@ export function historyInitialization(base:HistoryBase|undefined,draft:HistoryBa
 }
 export interface Workbench { months: string[]; shown: string[]; warehouses: string[]; details: Detail[]; effective: Effective[]; relations: Relation[]; billDifferences: BillDifference[]; discoveries: Discovery[]; matters: Matter[]; i8: I8Snapshot[]; histories: Record<string,unknown>[]; history_bases:HistoryBase[]; summary:WorkbenchSummary[]; settings: { revision: number; plate_keywords: string[] } }
 export interface CompanyRow { warehouse: string; values: (string | null)[] }
-export interface WorkbenchPage extends Workbench { company_rows: CompanyRow[] }
+const alertCount = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const companyRentalAlerts = v.object({
+  month_opened: v.boolean(),
+  pending_count: alertCount,
+  pending_by_warehouse: v.record(v.string(), alertCount),
+  unlinked_positive: v.array(v.object({
+    name: v.pipe(v.string(), v.nonEmpty()),
+    amount: v.pipe(v.string(), v.regex(/^(?!0+\.00$)\d+\.\d{2}$/)),
+    line_count: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  })),
+});
+export interface WorkbenchPage extends Workbench {
+  company_rows: CompanyRow[];
+  company_rental_alerts: v.InferOutput<typeof companyRentalAlerts>;
+}
 export interface CompanySummaryRow { id: string; [column: string]: string | null }
 const detail = v.looseObject({
   warehouse: v.string(), ym: v.string(), category: v.picklist(['zero', 'monthly']),
@@ -321,14 +335,15 @@ export function readWorkbench(value: unknown): Workbench {
 }
 export function readWorkbenchPage(value: unknown, ym: string): WorkbenchPage {
   const data = readWorkbench(value);
-  if (!record(value) || !Array.isArray(value.company_rows) || value.company_rows.length !== data.warehouses.length) throw invalid();
+  if (!record(value) || !Array.isArray(value.company_rows) || value.company_rows.length !== data.warehouses.length ||
+      !v.is(companyRentalAlerts, value.company_rental_alerts)) throw invalid();
   const company_rows = value.company_rows.map((row: unknown): CompanyRow => {
     if (!record(row) || typeof row.warehouse !== 'string' || !data.warehouses.includes(row.warehouse) || !Array.isArray(row.values) || row.values.length !== 15
       || row.values.some((cell, index) => index >= 4 && index <= 13 ? !nullableAmount(cell) : cell !== null && typeof cell !== 'string')) throw invalid();
     return { warehouse: row.warehouse, values: row.values as (string | null)[] };
   });
   if (new Set(company_rows.map(row => row.warehouse)).size !== company_rows.length || [...data.details, ...data.effective, ...data.summary].some(item => item.ym !== ym)) throw invalid();
-  return { ...data, company_rows };
+  return { ...data, company_rows, company_rental_alerts: value.company_rental_alerts };
 }
 export function companySummaryRows(data: WorkbenchPage, ym: string, projects: { warehouse: string; id: number }[]): CompanySummaryRow[] {
   const company = new Map(data.company_rows.map(row => [row.warehouse, row]));

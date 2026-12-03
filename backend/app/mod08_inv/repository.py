@@ -123,6 +123,11 @@ def load_process_rows(s: Session) -> list[dict]:
         in s.execute(stmt)]
 
 
+def process_months(s: Session) -> set[tuple[str, str]]:
+    stmt = select(InvDetail.warehouse_name, InvDetail.ym).distinct()
+    return {(warehouse, ym) for warehouse, ym in s.execute(stmt) if warehouse and ym}
+
+
 def save_adjustment(
     s: Session, *, row_id: int, new_amount, remark: str, operator: str, at: datetime | None = None
 ) -> InvAdjustment:

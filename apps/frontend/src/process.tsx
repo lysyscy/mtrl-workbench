@@ -17,7 +17,7 @@ import { useCellSaveQueue } from './use-cell-save';
 import { BusinessModal } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { cents, money } from './notices-api';
-import { categories, dataKeys, getProcess, mechKeys, mechLabels, saveProcess, tabLabels } from './process-api';
+import { categories, companyRentalColumn, dataKeys, getProcess, mechKeys, mechLabels, saveProcess, tabLabels } from './process-api';
 import type { Confirmation, Difference, ProcessData, ProcessRow } from './process-api';
 import { ProcessExport } from './process-export';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
@@ -85,6 +85,7 @@ const AmountInput = memo(function AmountInput({cellKey,ym,column,label,amount,dr
     {draft?.error?<div className="process-cell-error" role="alert"><span>{draft.error}</span><div><Button size="small" disabled={disabled} onClick={()=>actions.current.save(cellKey,true)}>重试</Button><Button size="small" disabled={disabled} onClick={()=>actions.current.cancel(cellKey)}>取消修改</Button></div></div>:detail&&<small>明细确认</small>}</div>;
 });
 function MechanicalCell({data,column}:{data:ProcessRow;column:string}) {
+  if (column === companyRentalColumn) return show(data[column]);
   return <ProcessAmountCell data={data} column={column} label={mechLabels[mechKeys.indexOf(column)]!} mechanical/>;
 }
 function MaterialCell({data,column,label,adjusted}:{data:ProcessRow;column:string;label:string;adjusted:boolean}) {
@@ -133,6 +134,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     return client.fetchQuery({queryKey:['process'],staleTime:0,queryFn:({signal})=>getProcess(signal)});
   }
   function change(ym:string,column:string,value:string){
+    if (column === companyRentalColumn) return;
     const key=keyOf(warehouse,ym,column);
     const expected=query.data?.matrices[warehouse]?.[kind].find(row=>row.ym===ym)?.[column]??null;
     saves.update(drafts=>({...drafts,[key]:{warehouse,ym,column,value,expected:drafts[key]&&!drafts[key].error?drafts[key].expected:expected,revision:++revision.current,error:''}}));
@@ -147,7 +149,8 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
         const next=draft.value.trim()?cents(draft.value):null;
         const signed=query.data?.effectiveValues[draft.warehouse]?.[draft.ym];
         const expected=signed?signed[draft.column]??null:query.data?.matrices[draft.warehouse]?.[kind].find(row=>row.ym===draft.ym)?.[draft.column]??null;
-        if(signed&&next===(expected===null?null:cents(expected))) {
+        const hasManualRow=query.data?.manualMonths[draft.warehouse]?.has(draft.ym);
+        if(signed&&(hasManualRow||next!==null)&&next===(expected===null?null:cents(expected))) {
           saves.update(current=>{const result={...current};if(result[key]?.revision===draft.revision)delete result[key];return result;});return;
         }
         if((next===null||next>=0n)&&requiresConfirmation(draft)) {
@@ -169,7 +172,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
       const key=keyOf(submitted.warehouse,submitted.ym,submitted.column),draft=current[key];
       if(!draft)return current;
       const expected=query.data?.matrices[submitted.warehouse]?.[kind].find(row=>row.ym===submitted.ym)?.[submitted.column]??null;
-      const hasRecord=!mechKeys.includes(submitted.column)||Boolean(query.data?.effectiveValues[submitted.warehouse]?.[submitted.ym]);
+      const hasRecord=!mechKeys.includes(submitted.column)||query.data?.manualMonths[submitted.warehouse]?.has(submitted.ym)===true;
       let matches=false;
       try{matches=hasRecord&&(submitted.value.trim()?cents(submitted.value):null)===(expected===null?null:cents(expected));}catch{return current;}
       if(!matches)return current;
@@ -258,7 +261,7 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
     const messages=new Map<string,string>(JSON.parse(errors));
     return {signature:(row:MatrixRow,column:string,pinned:boolean)=>{
       if (pinned) return JSON.stringify(row);
-      if (!column.startsWith('mech_') && row.materialEditable!=='yes') return row[column]==null?'empty':'amount';
+      if (column === companyRentalColumn || !column.startsWith('mech_') && row.materialEditable!=='yes') return row[column]==null?'empty':'amount';
       return JSON.stringify(['input',messages.get(keyOf(warehouse,row.ym,column))??'',sources?.[row.ym]?.[column]?.mode==='detail']);
     }};
   },[errors,warehouse,sources]);
@@ -280,7 +283,7 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
         children:matrixColumns.slice(start,end).map((column,index):ColDef<MatrixRow>=>({
           field:column.field,headerName:column.header,headerTooltip:column.label,headerClass:column.segment?'process-segment':'',
           headerComponentParams:{innerHeaderComponent:MatrixHeader},
-          ...numberColumnWidth([...rows.map(row=>show(row[column.field])),show(matrix.totals[kind][column.field])],scale,true,1),
+          ...numberColumnWidth([...rows.map(row=>show(row[column.field])),show(matrix.totals[kind][column.field])],scale,column.field!==companyRentalColumn,1),
           wrapText:false,
           cellClass:p=>'money'+(column.segment?' process-segment':'')+(isAdjusted(p.data,column.field)?' process-adjusted':''),
           colSpan:layoutCallback(p=>p.data?.rowkind==='segments'&&index===0?end-start:1),

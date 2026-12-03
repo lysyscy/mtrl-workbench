@@ -29,7 +29,7 @@ def test_material_i8_same_month_precedence_keeps_history_mechanical():
     adj = D.build_matrix(inv_rows=inv, history_rows=history, manual_rows=[{"warehouse": "A", "ym": "2025-11", "mech_0": 7}, {"warehouse": "A", "ym": "2025-10", "mech_0": 6}], warehouse="A", adjusted=True, cutoff_ym="2025-11")
     assert raw[1]["in_主辅材"] == Decimal("10.00")
     assert adj[1]["in_主辅材"] == Decimal("15.00")
-    assert raw[1]["mech_0"] == adj[1]["mech_0"] == Decimal("7.00")
+    assert raw[1]["mech_0"] is adj[1]["mech_0"] is None
     assert raw[0]["in_主辅材"] == Decimal("8.00")
     assert raw[1]["in_工具"] == adj[1]["in_工具"] == Decimal("0.00")
     assert D.difference_rows(raw, adj)[1]["in_主辅材"] == Decimal("5.00")

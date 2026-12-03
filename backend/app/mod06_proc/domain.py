@@ -19,6 +19,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from app.core.money import sum_money, to_money
+from app.mod06_proc.company_rental import COMPANY_RENTAL_COLUMN, CompanyRentalProjection
 from app.mod08_inv.adjustment_values import effective_value, LABELS
 
 # ============================================================ 材料类别（用户口述 2026-09-16）
@@ -103,7 +104,9 @@ def section_of(ym: str, cutoff_ym: str | None) -> str:
 
 
 def column_source(key: str, *, ym: str, cutoff_ym: str | None, has_inventory: bool = False) -> str:
-    """列来源唯一出口：材料同月优先 i8，无 i8 读有效历史；机械统一有效表。"""
+    """材料同月优先 i8。工程公司内租由设备台账和核定历史提供。"""
+    if key == COMPANY_RENTAL_COLUMN:
+        return 'company_rental'
     if key in MECH_KEYS:
         return SOURCE_MANUAL
     if has_inventory:
@@ -112,8 +115,7 @@ def column_source(key: str, *, ym: str, cutoff_ym: str | None, has_inventory: bo
 
 
 def column_editable(key: str, *, ym: str, cutoff_ym: str | None) -> bool:
-    """机械任何月份可编辑，材料只读；截止只筛选本次导入。"""
-    return key in MECH_KEYS
+    return key in MECH_KEYS and key != COMPANY_RENTAL_COLUMN
 
 # ⛔ 本页**不得出现**的自算表述 / 不得提供的入口（001-08：材料费只作引用 · 只读）
 FORBIDDEN_PHRASES: tuple[str, ...] = ("理论上 =", "理论上=")
@@ -266,6 +268,7 @@ def build_matrix(
     warehouse: str,
     adjusted: bool,
     cutoff_ym: str | None = None,
+    company_rental: CompanyRentalProjection | None = None,
 ) -> list[dict]:
     """按月份组装有效金额；截止仅保留展示分组兼容，不遮挡任何已写入金额。"""
     formal = material_by_month(inv_rows, warehouse=warehouse, adjusted=adjusted)
@@ -279,7 +282,9 @@ def build_matrix(
 
     inv_months = {str(r.get("ym") or "") for r in inv_rows or ()
                   if str(r.get("warehouse") or "") == warehouse and r.get("ym")}
-    months = sorted(inv_months | set(history) | set(mech) | set(material_manual))
+    company_rental = company_rental or CompanyRentalProjection()
+    months = sorted(inv_months | set(history) | set(mech) | set(material_manual) |
+                    company_rental.amounts.get(warehouse, {}).keys())
     rows: list[dict] = []
     for ym in months:
         section = section_of(ym, cutoff_ym)
@@ -295,7 +300,9 @@ def build_matrix(
         row: dict = {YM_KEY: ym, "section": section, "material_empty": not has_mat and not any(v is not None for v in overrides.values()),
                      "material_editable": ym <= '2025-11' and ym not in inv_months}
         for key in DATA_KEYS:
-            if key in MECH_KEYS:
+            if key == COMPANY_RENTAL_COLUMN:
+                row[key] = company_rental.monthly(warehouse, ym)
+            elif key in MECH_KEYS:
                 idx = int(key.split("_")[1])
                 row[key] = mech.get(ym, [Decimal("0.00")] * len(MECH_COLUMNS))[idx]
             elif key in overrides:
@@ -309,18 +316,20 @@ def build_matrix(
 
 
 def build_matrix_pair(*, inv_rows: list[dict], manual_rows: list[dict], history_rows: list[dict],
-                      warehouse: str, cutoff_ym: str | None = None) -> dict[str, list[dict]]:
+                      warehouse: str, cutoff_ym: str | None = None,
+                      company_rental: CompanyRentalProjection | None = None) -> dict[str, list[dict]]:
     """原始与调整表共用来源；仅有库存调整的月份需要重新组装。"""
     sources = {"inv_rows": inv_rows, "manual_rows": manual_rows, "history_rows": history_rows}
-    raw = build_matrix(**sources, warehouse=warehouse, cutoff_ym=cutoff_ym, adjusted=False)
+    raw = build_matrix(**sources, warehouse=warehouse, cutoff_ym=cutoff_ym, adjusted=False, company_rental=company_rental)
     changed_months = {str(row["ym"]) for row in inv_rows
                       if row.get("ym") and str(row.get("warehouse") or "") == warehouse
                       and (row.get("adj_amount") not in (None, "") or row.get("adjusted_values"))}
     if changed_months and len(changed_months) < len(raw):
         sources = {name: [row for row in rows if str(row.get("ym") or "") in changed_months]
                    for name, rows in sources.items()}
-    changed = build_matrix(**sources, warehouse=warehouse, cutoff_ym=cutoff_ym, adjusted=True) if changed_months else []
-    by_month = {row[YM_KEY]: row for row in changed}
+    changed = (build_matrix(**sources, warehouse=warehouse, cutoff_ym=cutoff_ym, adjusted=True, company_rental=company_rental)
+               if changed_months else [])
+    by_month = {row[YM_KEY]: row for row in changed if row[YM_KEY] in changed_months}
     # Every returned table owns its rows, including months without adjustments.
     adjusted = [by_month[row[YM_KEY]] if row[YM_KEY] in by_month else row.copy() for row in raw]
     return {"raw": raw, "adjusted": adjusted}

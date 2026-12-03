@@ -16,9 +16,11 @@ def impact(session, project_id, *, lock=False):
     from app.mod09_fee import service as fee
     from app.mod11_jc import service as jc
     from app.mod13_oilcard import service as oilcard
+    from app.mod16_equipment import service as equipment
 
     if lock:
         session.execute(text("SET LOCAL lock_timeout = '3s'"))
+        equipment.lock_ledger(session)
         session.execute(text('LOCK TABLE project IN SHARE ROW EXCLUSIVE MODE'))
     p = session.execute(select(Project).where(Project.id == project_id)
                         .execution_options(populate_existing=True)).scalar_one_or_none()
@@ -26,6 +28,7 @@ def impact(session, project_id, *, lock=False):
         raise MustReportError('项目档案已不存在，请刷新列表。')
     groups = project_references(session, ((ProjectFieldLog, '项目修改留痕'),),
                                 p.id, p.warehouse_name, lock=lock)
+    groups += equipment.project_references(session, p.id, lock=lock)
     for provider in (notice, plan, flow, proc, setl, inv, fee, jc, oilcard):
         groups += provider.project_references(session, p.id, p.warehouse_name, lock=lock)
     children = session.execute(select(Project).where(Project.parent_shell_id == p.id)).scalars().all()

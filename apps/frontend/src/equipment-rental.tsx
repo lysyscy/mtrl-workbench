@@ -19,6 +19,7 @@ import {
   decimalInput,
   formatNum,
   formatMoney,
+  invalidateRentalConsumers,
   LoadState,
   options,
   rowId,
@@ -66,10 +67,10 @@ function EditCell({ data, context, api: grid, node, field }: { field: Editable }
     mutationFn: async (input: { id: number; value: string }) => {
       await api.patchLine(input.id, { [field]: input.value || null });
       try {
-        await client.invalidateQueries(
-          { queryKey: ['equipment-ledger', 'rental', data?.month] },
-          { throwOnError: true }
-        );
+        await Promise.all([
+          invalidateRentalConsumers(client),
+          client.invalidateQueries({ queryKey: ['equipment-ledger', 'rental'] }, { throwOnError: true }),
+        ]);
       } catch {
         throw new Error('修改已保存，月租表重读失败。请重新读取后核对。');
       }
@@ -338,12 +339,16 @@ export function Rental({ target, scale, goToDistribution }: {
   const scroll = useRef<HTMLDivElement>(null);
   const resolved = useRef<RentalTarget | null>(null);
   const columns = useMemo(() => rentalColumns(scale), [scale]);
-  const query = useLedgerQuery(['rental', month], () => api.rental(month)),
+  const client = useQueryClient();
+  const query = useLedgerQuery(['rental', month], async () => {
+    const result = await api.rental(month);
+    await invalidateRentalConsumers(client);
+    return result;
+  }),
     action = useLedgerAction(),
     { enabled, writable } = useAccess(),
     data = query.data;
   const savingCells = useIsMutating({ mutationKey: ['equipment-rental-edit', month] }) > 0;
-  const client = useQueryClient();
   const locked = !writable || query.isError || action.busy;
   const canReorder = !locked && !savingCells && (data?.projects.length ?? 0) > 1;
   const context: RentalActions = {
@@ -452,7 +457,13 @@ export function Rental({ target, scale, goToDistribution }: {
         <Button
           className="equipment-toolbar-actions"
           disabled={!data || action.busy || savingCells}
-          onClick={() => void action.run(() => exportEquipment('rental', month), false)}
+          onClick={() => void action.run(async () => {
+            try {
+              await exportEquipment('rental', month);
+            } finally {
+              await invalidateRentalConsumers(client);
+            }
+          }, false)}
         >
           导出租赁 Excel
         </Button>

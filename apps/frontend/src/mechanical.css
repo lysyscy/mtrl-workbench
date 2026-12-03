@@ -3,6 +3,7 @@
 .mechanical-card .card-head{flex-wrap:wrap}
 .mechanical-tabs,.mechanical-detail-head,.mechanical-detail-totals,.mechanical-project-tools,.mechanical-project-entry{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale))}
 .mechanical-toolbar,.mechanical-edit-tools,.mechanical-summary-tools{border-bottom:1px solid var(--bd2)}
+.mechanical-rental-warning{margin:0;padding:calc(8px * var(--fscale)) calc(16px * var(--fscale));background:var(--wn-l);color:var(--wn-d);overflow-wrap:anywhere}
 .mechanical-toolbar .mechanical-tabs,.mechanical-toolbar .filters{padding:0;margin:0;border:0}
 .mechanical-toolbar .mechanical-project-entry{margin-left:auto}
 .mechanical-toolbar .business-project-picker{min-width:min(calc(180px * var(--fscale)),100%);max-width:min(calc(320px * var(--fscale)),100%)}

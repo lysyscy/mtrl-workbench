@@ -64,8 +64,7 @@ function Summary({ scale, ym, projects, detail, internal, data, warehouses, acti
   const rows = useMemo(() => companySummaryRows(data, ym, projects), [data, ym, projects]);
   const openDetail = useRef(detail); openDetail.current = detail;
   const renderInternal = useCallback((params: ICellRendererParams<SummaryRow,string>) => {
-    const index = params.colDef?.field === 'c12' ? 3 : 4;
-    return params.node.rowPinned ? money(params.value) : <InternalCell id={params.data!.id} column={index === 3 ? 'mech_1' : 'mech_0'} value={params.value ?? ''} label={`${params.data?.c1} ${groupLabels[index]}`} editing={current} />;
+    return params.node.rowPinned ? money(params.value) : <InternalCell id={params.data!.id} column="mech_1" value={params.value ?? ''} label={`${params.data?.c1} ${groupLabels[3]}`} editing={current} />;
   }, []);
   const renderDetail = useCallback((params: ICellRendererParams<SummaryRow,string>) => {
     const index = params.colDef?.field === 'c9' ? 0 : 1;
@@ -76,8 +75,8 @@ function Summary({ scale, ym, projects, detail, internal, data, warehouses, acti
     { field: 'c1', headerName: '项目名称', pinned: 'left', ...textWidth(120, 200, scale), wrapText: false, autoHeight: false, cellRenderer: (p: ICellRendererParams<SummaryRow,string>) => <EllipsisText text={p.value ?? ''} /> },
     { headerName: '开工日期', children: [{ field: 'c2', headerName: '年', ...completeColumnWidth(rows.map(row=>row.c2), '年', scale) }, { field: 'c3', headerName: '月', ...completeColumnWidth(rows.map(row=>row.c3), '月', scale), cellClass: 'mechanical-group-end', headerClass: 'mechanical-group-end' }] },
     ...['开工累计费用（元）', '本月产生费用（元）'].map((name, group) => ({ headerName: name, headerClass: 'mechanical-group-end', children: groupLabels.map((label, index): ColDef<SummaryRow> => ({
-      field: `c${4 + group * 5 + index}`, headerName: label, ...mechanicalNumberWidth(rows.map(row => money(row[`c${4 + group * 5 + index}`])), scale, group === 1 && index !== 2,1), minWidth: Math.max(mechanicalNumberWidth(rows.map(row => money(row[`c${4 + group * 5 + index}`])), scale, group === 1 && index !== 2).minWidth, completeColumnWidth([],label,scale).minWidth), wrapText: false, autoHeight: false, valueFormatter:p=>money(p.value), cellClass: index === 4 ? 'money mechanical-group-end' : 'money', headerClass: index === 4 ? 'mechanical-group-end' : '',
-      ...(group===1&&index>2?{cellRenderer:renderInternal}:{}),
+      field: `c${4 + group * 5 + index}`, headerName: label, ...mechanicalNumberWidth(rows.map(row => money(row[`c${4 + group * 5 + index}`])), scale, group === 1 && index !== 2,1), minWidth: Math.max(mechanicalNumberWidth(rows.map(row => money(row[`c${4 + group * 5 + index}`])), scale, group === 1 && index !== 2).minWidth, completeColumnWidth([],label,scale).minWidth), wrapText: false, autoHeight: false, valueFormatter:p=>group===1&&index===4&&p.value==null?'':money(p.value), cellClass: index === 4 ? 'money mechanical-group-end' : 'money', headerClass: index === 4 ? 'mechanical-group-end' : '',
+      ...(group===1&&index===3?{cellRenderer:renderInternal}:{}),
       ...(group === 1 && index < 2 ? { cellRenderer: renderDetail } : {}),
     })) })),
     { field: 'c14', headerName: '备注', ...textWidth(72, 144, scale), wrapText: false, autoHeight: false, cellRenderer: (p: ICellRendererParams<SummaryRow,string>) => <EllipsisText text={p.value ?? ''} /> },
@@ -96,6 +95,15 @@ function Summary({ scale, ym, projects, detail, internal, data, warehouses, acti
         if (scrollbar) visibility.observe(scrollbar, { attributes: true, attributeFilter: ['class','style'] });
         event.api.addEventListener('gridPreDestroyed', () => { observer.disconnect(); visibility.disconnect(); });
       }}} />;
+}
+function CompanyRentalWarning({ alerts }: { alerts: WorkbenchPage['company_rental_alerts'] }) {
+  const { pending_count, unlinked_positive } = alerts;
+  if (!pending_count && !unlinked_positive.length) return null;
+  const locations = unlinked_positive.map(({ name, amount }) => `${name} ${money(amount)} 元`).join('、');
+  return <p className="mechanical-rental-warning" role="status">
+    {pending_count > 0 && `设备租赁有 ${pending_count} 条待确认。`}
+    {locations && `以下位置尚未关联项目，金额未计入汇总：${locations}。`}
+  </p>;
 }
 function MechanicalExport({ owner, month, projects, defaults, unavailable, paused, message }: {
   owner: string; month: string; projects: Project[]; defaults: number[]; unavailable: string; paused: boolean; message: (text: string) => void;
@@ -192,7 +200,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     },
     validate:draft=>isInternalDraft(draft)&&internalAmount(draft.value)===null?'内租须填写非负金额，最多两位小数。':'',
     saved:()=>'',stopOnRejection:true,recoverInterrupted:true,
-    describe:draft=>`${draft.warehouse}，${draft.ym}${isInternalDraft(draft)?draft.column==='mech_0'?'，工程公司内租 ':'，租赁公司内租 ':' '}`,
+    describe:draft=>`${draft.warehouse}，${draft.ym}${isInternalDraft(draft)?'，租赁公司内租 ':' '}`,
   },{key:'mechanical-details',label:'机械费'});
   const writing=operating||saves.busy;
   const writable = Boolean(me) && active && !blocked && !operating && !needsRead && !saves.uncertain && Boolean(currentData) && !currentRead.isError && !projects.isError;
@@ -353,6 +361,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     <div className="mechanical-project-entry"><Button disabled={blocked||writing||currentRead.isFetching||!currentData} onClick={openPicker}>显示项目</Button></div>
     </div>
     {tab==='summary'&&<div data-page-chrome className="wb-toolbar mechanical-summary-tools"><strong>公司汇总</strong><span className="muted">金额单位：元</span><div className="mechanical-project-tools">{exportControl()}</div></div>}
+    {tab==='summary' && !scopeMismatch && state.data && <CompanyRentalWarning alerts={state.data.company_rental_alerts} />}
     {needsRead && <p className="notice" role="alert">保存后需要重新读取。<Button onClick={()=>void refresh()}>重新读取</Button></p>}
     {saves.uncertain&&<p className="notice" role="alert">{saves.error||'已重读，请核对保存结果后继续。'}<Button disabled={blocked||writing||verifying||state.isFetching} onClick={()=>void rereadCells()}>{internalSubmitted.current?'重读内租':'重读明细'}</Button><Button disabled={blocked||writing||verifying||!saves.verified||state.isFetching||state.isError} onClick={confirmCellRead}>已核对，继续</Button></p>}
     <ReadStatusLane phase={monthRead} announce="正在读取机械报表…" className="mechanical-read-status">
@@ -362,7 +371,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     {(tab==='zero'||tab==='monthly') && <div data-page-chrome className="wb-toolbar mechanical-edit-tools"><strong>{category==='zero'?'零租设备月报':'包月外租设备月报'}</strong>{temporary&&<><span>临时筛选：{label(temporary)}</span><Button onClick={()=>{setTemporary('');}}>取消筛选</Button></>}<label><Checkbox checked={problemsOnly} onChange={e=>{setProblemsOnly(e.target.checked);}} >仅看待补字段</Checkbox></label><span className="mechanical-tools-spacer" /><Button disabled={!writable||writing||state.isFetching} onClick={()=>{const text=(state.data?.settings.plate_keywords??[]).join('\n');setKeywords(text);setKeywordsBaseline(JSON.stringify(plateKeywords(text)));setMessage('');setDialog('plate');}}>车牌规则</Button>{exportControl()}</div>}
     {Object.entries(saves.drafts).filter(([,draft])=>draft.error).map(([key,draft])=>
       <div key={key} className="mechanical-feedback">
-        <span role="alert">{label(draft.warehouse)}，{draft.ym} {isInternalDraft(draft)?(draft.column==='mech_0'?'工程公司内租':'租赁公司内租'):(draft.category==='zero'?'零租明细':'包月明细')}：{draft.error}</span>
+        <span role="alert">{label(draft.warehouse)}，{draft.ym} {isInternalDraft(draft)?'租赁公司内租':(draft.category==='zero'?'零租明细':'包月明细')}：{draft.error}</span>
         {!isInternalDraft(draft) && draft.conflicted ? <>
           <Button size="small" disabled={blocked||writing||verifying} onClick={()=>reviewDetail(key,draft,false)}>查看已保存明细</Button>
           <Button size="small" disabled={blocked||writing||verifying} onClick={()=>reviewDetail(key,draft,true)}>查看保留输入</Button>

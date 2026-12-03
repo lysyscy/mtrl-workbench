@@ -94,83 +94,42 @@ def api_proc_matrix():
 @router.get("/api/m06/mech-screen")
 def api_mech_screen() -> dict:
     """屏幕保完整金额、月份与来源敏感签名，仅投影来源模式。"""
+    from app.mod06_proc import workbench
+    from app.mod08_inv import service as inventory
+
     with session_scope() as s:
-        rows = repo.load_mech_screen(s)
-        snaps = repo.load_history(s)
+        months = inventory.process_months(s)
+        months.update((row['warehouse'], row['ym']) for row in repo.load_history(s))
         cutoffs = repo.load_cutoffs(s)
-        from app.mod06_proc import workbench
         details = workbench.detail_signatures(s)
-        existing = {(row['warehouse'], row['ym']) for row in rows}
-        for wh, months in details.items():
-            for ym in months:
-                if (wh, ym) not in existing:
-                    # 只有明细、没有手录行 ⇒ 仍走同一条有效值出口，签名逐字一致；
-                    # 这些月份极少，投影放在这里发生即可。
-                    state = workbench.effective(s, wh, ym)
-                    rows.append({'warehouse': wh, 'ym': ym, **state['values'],
-                                 'effective_signature': state['signature'],
-                                 'sources': {column: {'mode': source.get('mode', 'manual')}
-                                             for column, source in state['sources'].items()}})
+        months.update((wh, ym) for wh, periods in details.items() for ym in periods)
+        rows = repo.load_mech_screen(s, months=months)
 
-    return _mech_payload(rows, snaps, cutoffs, details)
+    return _mech_payload(rows, cutoffs, details)
 
 
-def _mech_payload(rows: list[dict], snaps: list[dict], cutoffs: dict,
-                  details: dict) -> dict:
-    """两路（完整/屏幕）共用的装配：值、分段、来源、签名、有效值。"""
-
-    zeros = [0.0] * len(D.MECH_COLUMNS)
-
-    def _vals(src: dict) -> list[float]:
-        """一条源行 → `[6 个金额]`（`MACH6` 的形状：**只能给数**，没有"空态"这一档）。"""
-        out: list[float] = []
-        for i in range(len(D.MECH_COLUMNS)):
-            try:
-                out.append(round(float(src.get(f"mech_{i}") or 0), 2))
-            except (TypeError, ValueError):
-                out.append(0.0)
-        return out
-
-    def _key(r: dict) -> tuple[str, str]:
-        return str(r.get("warehouse") or "").strip(), str(r.get("ym") or "").strip()
-
-    manual: dict[tuple[str, str], list[float]] = {}
-    snap: dict[tuple[str, str], list[float]] = {}
-    for r in rows:
-        wh, ym = _key(r)
-        if wh and ym:
-            manual[(wh, ym)] = _vals(r)
-    for wh in {str(r.get("warehouse") or "") for r in snaps}:
-        for ym, bucket in D.snapshot_by_month(snaps, warehouse=wh).items():
-            if wh and ym:
-                snap[(wh, ym)] = _vals(bucket)
-
-    # ⭐ 逐月按**分界月**定来源（`column_source` = 唯一出口，⛔ 不在这里另判）：
-    #    历史段 ⇒ 快照值；正式段 ⇒ 手录值。两边都取不到 ⇒ 全 0（`MACH6` 只能给数；页面表体的
-    #    "空态"那一档由 `domain.build_matrix` 表达，本端点不吃那一套）。
-    out: dict[str, dict[str, list[float]]] = {}
-    sections: dict[str, dict[str, str]] = {}
-    for wh, ym in sorted(set(manual) | set(snap)):
-        cut = cutoffs.get(wh) or ""
-        section = D.section_of(ym, cut)
-        from_snapshot = (D.column_source(D.MECH_KEYS[0], ym=ym, cutoff_ym=cut)
-                         == D.SOURCE_SNAPSHOT)
-        out.setdefault(wh, {})[ym] = (snap.get((wh, ym), zeros) if from_snapshot
-                                      else manual.get((wh, ym), zeros))
-        sections.setdefault(wh, {})[ym] = section
-    sources, signatures, effective_values = {}, {}, {}
+def _mech_payload(rows: list[dict], cutoffs: dict, details: dict) -> dict:
+    out, sections, sources, signatures, effective_values, company_sources, manual_months = {}, {}, {}, {}, {}, {}, {}
     for row in rows:
-        sources.setdefault(row['warehouse'], {})[row['ym']] = row['sources']
-        signatures.setdefault(row['warehouse'], {})[row['ym']] = row['effective_signature']
-        effective_values.setdefault(row['warehouse'], {})[row['ym']] = {
-            column: format(Decimal(str(row[column])), '.2f') if row[column] not in (None, '') else None
-            for column in D.MECH_KEYS}
-    return {"mech": out, "count": len(rows), "columns": list(D.MECH_COLUMNS),
-            "sections": sections, "sources": sources, "effective_signatures": signatures, "detail_signatures": details, "effective_values": effective_values}
+        wh, ym = row['warehouse'], row['ym']
+        if not wh or not ym:
+            continue
+        out.setdefault(wh, {})[ym] = [None if column == 'mech_0' and row[column] is None
+                                     else float(row[column] or 0) for column in D.MECH_KEYS]
+        sections.setdefault(wh, {})[ym] = D.section_of(ym, cutoffs.get(wh))
+        sources.setdefault(wh, {})[ym] = row['sources']
+        signatures.setdefault(wh, {})[ym] = row['effective_signature']
+        effective_values.setdefault(wh, {})[ym] = {column: row[column] for column in D.MECH_KEYS}
+        company_sources.setdefault(wh, {})[ym] = row['mech_0_source']
+        if row['has_manual_row']:
+            manual_months.setdefault(wh, []).append(ym)
+    return {"mech": out, "count": sum(map(len, manual_months.values())), "columns": list(D.MECH_COLUMNS),
+            "sections": sections, "sources": sources, "effective_signatures": signatures, "detail_signatures": details,
+            "effective_values": effective_values, "mech_0_source": company_sources, "manual_months": manual_months}
 
 
 class MechSaveRequest(BaseModel):
-    """手录机械 6 列（项目键 = 仓库名；`ym` = 核算月；`values` = `{mech_0…mech_5: 原值}`）。"""
+    """按仓库和核算月手录 mech_1 至 mech_5。"""
 
     warehouse: str = ""
     ym: str = ""
@@ -214,6 +173,9 @@ def api_mech_cell_save(req: MechSaveRequest) -> dict:
 
 def _save_mech(req: MechSaveRequest) -> dict:
     """保存实际提交的机械列；任意月份可改，校验失败不写入。"""
+    from app.mod06_proc.company_rental import reject_company_rental_write
+
+    reject_company_rental_write(req.values)
     warehouse = str(req.warehouse or "").strip()
     if not warehouse:
         raise MustReportError("没有选中项目 —— 项目键 = 仓库名。")

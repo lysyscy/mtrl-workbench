@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.query import query_one
 
 from app.mod06_proc import domain as D
+from app.mod06_proc.company_rental import load_company_rental_projection
 from app.mod06_proc.repository import load_batches
 
 
@@ -115,8 +116,10 @@ def _load_report_data(s: Session) -> dict:
     `effective_signature` ⇒ 这里要 `with_sources=False`，别让整包来源副本白做一遍。
     """
     inv, manual, history = load_inv_rows(s), load_mech(s, with_sources=False), load_history(s)
+    company_rental = load_company_rental_projection(s)
     return {"inv": _by_warehouse(inv), "manual": _by_warehouse(manual), "history": _by_warehouse(history),
-            "projects": projects_of(inv, history + manual), "cutoffs": load_cutoffs(s)}
+            "company_rental": company_rental, "cutoffs": load_cutoffs(s),
+            "projects": sorted(set(projects_of(inv, history + manual)) | company_rental.amounts.keys())}
 
 
 def _matrix_for(data: dict, warehouse: str) -> dict:
@@ -126,7 +129,7 @@ def _matrix_for(data: dict, warehouse: str) -> dict:
     manual = data["manual"].get(warehouse, [])
     history = data["history"].get(warehouse, [])
     tables = D.build_matrix_pair(inv_rows=inv, manual_rows=manual, history_rows=history,
-                                 warehouse=warehouse, cutoff_ym=cutoff)
+                                 warehouse=warehouse, cutoff_ym=cutoff, company_rental=data["company_rental"])
     diffs = D.diff_rows(inv, warehouse=warehouse)
     totals = {name: D.column_totals(rows) for name, rows in tables.items()}
     return {**tables, "cutoff_ym": cutoff, "diffs": diffs, "diff_totals": D.diff_totals(diffs),
@@ -214,6 +217,6 @@ __all__ = ["project_references", "parse_state", "build_page_data", "build_matric
 def project_references(session, project_id, warehouse, *, lock=False):
     """项目安全删除的只读关联明细；包括停用、撤销及恢复记录。"""
     from app.core.references import project_references as read
-    from .models import ProcMechMatchRule, ProcMechManual, ProcMaterialManual, ProcHistoryBatch, ProcHistorySnapshot, ProcCutoff, ProcMechImportChange
+    from .models import ProcCompanyRentalHistory, ProcMechMatchRule, ProcMechManual, ProcMaterialManual, ProcHistoryBatch, ProcHistorySnapshot, ProcCutoff, ProcMechImportChange
 
-    return read(session, ((ProcMechMatchRule, '机械匹配规则'), (ProcMechManual, '机械手录'), (ProcMaterialManual, '过程资料历史材料手录'), (ProcHistoryBatch, '过程资料历史批次'), (ProcHistorySnapshot, '过程资料历史快照'), (ProcCutoff, '过程资料截止月'), (ProcMechImportChange, '机械导入恢复记录'),), project_id, warehouse, lock=lock)
+    return read(session, ((ProcCompanyRentalHistory, '工程公司内租历史'), (ProcMechMatchRule, '机械匹配规则'), (ProcMechManual, '机械手录'), (ProcMaterialManual, '过程资料历史材料手录'), (ProcHistoryBatch, '过程资料历史批次'), (ProcHistorySnapshot, '过程资料历史快照'), (ProcCutoff, '过程资料截止月'), (ProcMechImportChange, '机械导入恢复记录'),), project_id, warehouse, lock=lock)

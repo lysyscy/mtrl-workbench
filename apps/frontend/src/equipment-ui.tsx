@@ -2,6 +2,7 @@ import { layoutCallback } from './grid-layout-callback';
 import { createContext, useContext, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import Button from 'antd/es/button';
 import DatePicker from 'antd/es/date-picker';
 import dayjs from 'dayjs';
@@ -100,30 +101,44 @@ export function useLedgerQuery<T>(key: readonly unknown[], load: () => Promise<T
   const { enabled } = useAccess();
   return useQuery({ queryKey: ['equipment-ledger', ...key], queryFn: load, enabled: enabled && active });
 }
+export async function invalidateRentalConsumers(client: QueryClient) {
+  await Promise.all(['mechanical-state', 'process'].map(async (key) => {
+    const queryKey = [key];
+    await client.cancelQueries({ queryKey });
+    await client.invalidateQueries({ queryKey });
+  }));
+}
+
 export function useLedgerAction() {
   const client = useQueryClient(),
     lock = useRef(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  async function run(fn: () => Promise<void>, refresh = true) {
+  async function refresh() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['equipment-ledger'] }),
+      invalidateRentalConsumers(client),
+    ]);
+  }
+  async function run(fn: () => Promise<void>, refreshAfter = true) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError('');
     try {
       await fn();
-      if (refresh) await client.invalidateQueries({ queryKey: ['equipment-ledger'] });
+      if (refreshAfter) await refresh();
     } catch (e) {
       setError(
         (e instanceof Error ? e.message : '操作失败。') +
-          (refresh && uncertainWrite(e) ? ' 请重读台账核对结果后再操作。' : '')
+          (refreshAfter && uncertainWrite(e) ? ' 请重读台账核对结果后再操作。' : '')
       );
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
-  return { run, busy, error };
+  return { run, refresh, busy, error };
 }
 export function LoadState({
   query,

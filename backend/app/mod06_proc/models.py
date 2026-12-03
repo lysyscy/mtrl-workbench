@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, JSON, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, JSON, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, MONEY
@@ -25,7 +25,7 @@ class ProcMechMatchRule(Base):
 
 
 class ProcMechManual(Base):
-    """过程资料 · 机械 6 列手录值（一「核算月 × 仓库」一行）；任何月份可编辑。"""
+    """过程资料机械手录值。旧 mech_0 只保留历史留痕。"""
 
     __tablename__ = "proc_mech_manual"
     __table_args__ = (
@@ -50,6 +50,23 @@ class ProcMechManual(Base):
     source_batches: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'::json"))
 
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class ProcCompanyRentalHistory(Base):
+    __tablename__ = 'proc_company_rental_history'
+    __table_args__ = (
+        CheckConstraint("ym ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' AND ym < '2026-11'", name='ck_proc_company_rental_ym'),
+        CheckConstraint('amount >= 0', name='ck_proc_company_rental_amount'),
+    )
+
+    project_id: Mapped[int] = mapped_column(ForeignKey('project.id'), primary_key=True)
+    ym: Mapped[str] = mapped_column(String(7), primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    audit_batch: Mapped[str] = mapped_column(String(64))
+    source_ref: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 # ============================================================ 历史段（§5.2.5）
@@ -161,5 +178,5 @@ class ProcMechImportChange(Base):
     before_batch: Mapped[str] = mapped_column(String(64), default="")
 
 
-__all__ = ["ProcMechManual", "ProcMaterialManual", "ProcHistoryBatch", "ProcHistorySnapshot", "ProcCutoff",
+__all__ = ["ProcMechManual", "ProcCompanyRentalHistory", "ProcMaterialManual", "ProcHistoryBatch", "ProcHistorySnapshot", "ProcCutoff",
            "BATCH_ACTIVE", "BATCH_ROLLED_BACK"]

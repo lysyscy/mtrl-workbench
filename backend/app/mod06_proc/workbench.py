@@ -18,6 +18,9 @@ from sqlalchemy import select
 from app.core.errors import MustReportError
 from app.core.money import to_money
 from app.mod01_projects import service as project_service
+from app.mod16_equipment import service as equipment
+from app.mod06_proc.company_rental import (CompanyRentalProjection, load_company_rental_projection,
+                                           reject_company_rental_write)
 from app.mod06_proc.domain import normalize_ym
 from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc import repository as repo
@@ -52,7 +55,7 @@ def monthly_args(s, data):
     return wh, ym, category
 
 
-def effective(s, wh, ym, *, lock=False, cached_rows=None):
+def effective(s, wh, ym, *, lock=False, cached_rows=None, company_rental=None):
     if lock:
         row = repo.mech_row(s, wh, ym)
     elif cached_rows is None:
@@ -60,11 +63,13 @@ def effective(s, wh, ym, *, lock=False, cached_rows=None):
             ProcMechManual.warehouse_name == wh, ProcMechManual.ym == ym))
     else:
         row = cached_rows.get((wh, ym))
-    return repo.mech_effective(row, wh, ym)
+    if company_rental is None:
+        company_rental = load_company_rental_projection(s, through=ym)
+    return repo.mech_effective(row, wh, ym, company_rental=company_rental)
 
 
-def check_effective(s, wh, ym, signature):
-    current = effective(s, wh, ym, lock=True)
+def check_effective(s, wh, ym, signature, *, company_rental=None):
+    current = effective(s, wh, ym, lock=True, company_rental=company_rental)
     if not signature or signature != current['signature']:
         raise MustReportError('有效月值已变化，请刷新并重新确认')
     return current
@@ -235,6 +240,7 @@ def detail_signatures(s):
 def save_process_mech(s, *, warehouse, ym, values, confirmed=False, effective_signature='',
                       detail_signature='', operator=''):
     """One transaction checks the decision, changes source and saves only edited cells."""
+    reject_company_rental_write(values)
     current = effective(s, warehouse, ym, lock=True)
     has_row = repo.mech_row(s, warehouse, ym) is not None
     changed = {column: value for column, value in values.items()
@@ -260,6 +266,7 @@ def source_manual(s, data, operator=''):
     if (not ym or not isinstance(columns, list) or not columns or
             any(not isinstance(column, str) or column not in {f'mech_{i}' for i in range(6)} for column in columns)):
         raise MustReportError('请选择有效月份和金额格')
+    reject_company_rental_write(columns)
     if data.get('confirmed') is not True:
         raise MustReportError('请明确确认切换为手填')
     check_effective(s, wh, ym, data.get('effective_signature'))
@@ -277,17 +284,18 @@ def rebase_empty_month(s, wh, ym, row, history):
                key('adoption', wh, ym): Record(payload=adopted, revision=0)}
     present, absent = {wh: [row]}, {wh: []}
     rebased = deepcopy(history)
+    company_rental = CompanyRentalProjection()
     if history.get('report_total') is not None:
         contribution = (Decimal(report_total(s, wh, records=records, manual_rows=present)) -
                         Decimal(report_total(s, wh, records=records, manual_rows=absent)))
         rebased['report_total'] = format(Decimal(str(history['report_total'])) + contribution, 'f')
 
     def adjust(base, period):
-        with_month = cumulative(s, wh, period, records=records, manual_rows=present)
-        without_month = cumulative(s, wh, period, records=records, manual_rows=absent)
+        with_month = cumulative(s, wh, period, records=records, manual_rows=present, company_rental=company_rental)
+        without_month = cumulative(s, wh, period, records=records, manual_rows=absent, company_rental=company_rental)
         return {category: (format(Decimal(str(amount)) + Decimal(with_month[category]) -
                                   Decimal(without_month[category]), 'f')
-                           if amount is not None and with_month.get(category) is not None else amount)
+                           if category != 'company' and amount is not None and with_month.get(category) is not None else amount)
                 for category, amount in base.items()}
 
     for period, base in history.get('cumulative_at', {}).items():
@@ -297,11 +305,15 @@ def rebase_empty_month(s, wh, ym, row, history):
     records[history_key].payload = fallback
     if history.get('category_totals'):
         rebased['category_totals'] = adjust(history['category_totals'], max(ym, history.get('base_month') or ym))
-    rebased.setdefault('reference_months', {})[ym] = dict.fromkeys(repo.MECH_KEYS, '0.00')
+    cleared = dict.fromkeys(repo.MECH_KEYS[1:], '0.00')
+    rebased.setdefault('reference_months', {}).setdefault(ym, {}).update(cleared)
     for period, references in rebased.get('reference_at', {}).items():
         if period >= ym:
-            references[ym] = dict.fromkeys(repo.MECH_KEYS, '0.00')
-    rebased.get('effective_base', {}).pop(ym, None)
+            references.setdefault(ym, {}).update(cleared)
+    effective_base = rebased.get('effective_base', {})
+    old_month = effective_base.pop(ym, {})
+    if 'mech_0' in old_month:
+        effective_base[ym] = {'mech_0': old_month['mech_0']}
     return rebased
 
 
@@ -316,13 +328,17 @@ def empty_month_remove(s, data, operator=''):
         raise MustReportError('请选择有效月份')
     if data.get('confirmed') is not True:
         raise MustReportError('请明确确认删除空月份')
-    current = check_effective(s, wh, ym, data.get('effective_signature'))
+    equipment.lock_ledger(s)
+    company_rental = load_company_rental_projection(s, through=ym)
+    if ym in company_rental.amounts.get(wh, {}):
+        raise MustReportError('该月有工程公司内租核定记录或设备租赁明细，不能删除')
+    current = check_effective(s, wh, ym, data.get('effective_signature'), company_rental=company_rental)
     row = repo.mech_row(s, wh, ym)
     if row is None:
         raise MustReportError('该月没有可删除的机械记录')
     if any(Decimal(value or '0') != 0 for value in current['values'].values()):
         raise MustReportError('该月机械费尚有金额，不能删除')
-    if any(source.get('mode') == 'detail' for source in current['sources'].values()):
+    if any(current['sources'][column].get('mode') == 'detail' for column in repo.MECH_KEYS[1:]):
         raise MustReportError('该月仍有明细确认金额，不能删除')
     details = list(s.scalars(select(Record).where(Record.key.in_(
         [key('details', wh, ym, category) for category in CATEGORY_COLUMNS])).with_for_update()))
@@ -382,10 +398,11 @@ def internal_save(s, data):
     ym = normalize_ym(data.get('ym'))
     if not ym:
         raise MustReportError('月份格式不正确')
-    check_effective(s, wh, ym, data.get('effective_signature'))
     values = data.get('values') or {}
-    if not values or set(values) - {'mech_0', 'mech_1'}:
-        raise MustReportError('此处仅确认两类内租金额')
+    reject_company_rental_write(values)
+    if set(values) != {'mech_1'}:
+        raise MustReportError('此处仅保存租赁公司内租金额')
+    check_effective(s, wh, ym, data.get('effective_signature'))
     parsed = {k: Decimal(money(v, nullable=False)) for k, v in values.items()}
     repo.save_mech(s, ym=ym, warehouse=wh, values=parsed)
     mark_adoption(s, wh, ym, list(parsed))
@@ -770,17 +787,17 @@ def report_total(s, wh, *, records=None, manual_rows=None):
     return format(to_money(Decimal(base) + delta), '.2f')
 
 
-def cumulative(s, wh, ym, *, records=None, manual_rows=None):
+def cumulative(s, wh, ym, *, records=None, manual_rows=None, company_rental=None):
     history, _ = read(s, key('history', wh), records=records)
     reference = history.get('cumulative_at', {}).get(ym, {})
     if not reference and ym >= str(history.get('base_month') or '~'):
         reference = history.get('category_totals', {})
     refs = history.get('reference_at', {}).get(ym, history.get('reference_months', {}))
-    mapping = {'zero': 'mech_2', 'monthly': 'mech_3', 'internal': 'mech_1', 'company': 'mech_0'}
+    mapping = {'zero': 'mech_2', 'monthly': 'mech_3', 'internal': 'mech_1'}
     rows = (list(s.scalars(select(ProcMechManual).where(ProcMechManual.warehouse_name == wh, ProcMechManual.ym <= ym)))
             if manual_rows is None else [r for r in manual_rows.get(wh, []) if r.ym <= ym])
     result = {}
-    for category in ('zero', 'monthly', 'weekly', 'internal', 'company'):
+    for category in ('zero', 'monthly', 'weekly', 'internal'):
         base = reference.get(category)
         if base is None:
             result[category] = None
@@ -790,8 +807,6 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None):
         if column:
             for row in rows:
                 old = refs.get(row.ym, {}).get(column)
-                if old is None and column == 'mech_0':
-                    old = history.get('original_months', {}).get(row.ym, {}).get(column)
                 initial = history.get('effective_base', {}).get(row.ym, {}).get(column)
                 if (money(getattr(row, column)) == initial
                         and not adopted_after_history(s, history, wh, row.ym, column, records=records)):
@@ -803,6 +818,9 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None):
                 elif row.ym > str(history.get('base_month') or '~'):
                     amount += Decimal(str(getattr(row, column) or 0))
         result[category] = format(to_money(amount), '.2f')
+    if company_rental is None:
+        company_rental = load_company_rental_projection(s, through=ym)
+    result['company'] = company_rental.cumulative(wh, ym)
     return result
 
 
@@ -920,19 +938,20 @@ def discovery_resolve(s, data):
 
 
 def workbench_inputs(s):
-    projects = [{'warehouse': p.warehouse_name, 'name': p.disp or p.warehouse_name, 'phid': p.phid}
-                for p in sorted(project_service.all_projects(s), key=lambda p: (p.ord, p.id)) if p.warehouse_name]
+    archive = [p for p in sorted(project_service.all_projects(s), key=lambda p: (p.ord, p.id)) if p.warehouse_name]
+    projects = [{'warehouse': p.warehouse_name, 'name': p.disp or p.warehouse_name, 'phid': p.phid} for p in archive]
     records = {record.key: record for record in s.scalars(select(Record))}
     manual = list(s.scalars(select(ProcMechManual)))
     manual_rows = {}
     for row in manual:
         manual_rows.setdefault(row.warehouse_name, []).append(row)
-    return projects, records, manual_rows
+    return projects, records, manual_rows, {p.id: p.warehouse_name for p in archive}
 
 
 def state(s, ym=''):
-    projects, records, manual_rows = workbench_inputs(s)
+    projects, records, manual_rows, warehouses = workbench_inputs(s)
     manual = [r for rows in manual_rows.values() for r in rows]
+    company_rental = load_company_rental_projection(s, warehouses=warehouses)
     cached_rows = {(r.warehouse_name, r.ym): r for r in manual}
     config = settings(s, records=records)
     details, histories, discoveries, matters, snapshots = [], [], [], [], []
@@ -947,11 +966,13 @@ def state(s, ym=''):
             matters.append({**deepcopy(record.payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
             snapshots.append({**deepcopy(record.payload), 'revision': record.revision})
-    amounts = [effective(s, r.warehouse_name, r.ym, cached_rows=cached_rows) for r in manual]
+    scopes = dict.fromkeys(cached_rows)
     if normalize_ym(ym):
-        present = {(r['warehouse'], r['ym']) for r in amounts}
-        amounts.extend(effective(s, p['warehouse'], ym, cached_rows=cached_rows) for p in projects if (p['warehouse'], ym) not in present)
-    months = sorted({r['ym'] for r in [*details, *amounts]})
+        scopes.update(dict.fromkeys((p['warehouse'], ym) for p in projects))
+    scopes.update(dict.fromkeys((wh, month) for wh, values in company_rental.amounts.items() for month in values))
+    amounts = [effective(s, wh, month, cached_rows=cached_rows, company_rental=company_rental)
+               for wh, month in scopes]
+    months = sorted({r['ym'] for r in [*details, *amounts]} | company_rental.opened_months)
     if normalize_ym(ym) and ym not in months:
         months.append(ym)
         months.sort()
@@ -960,13 +981,15 @@ def state(s, ym=''):
     checks, bills = reconciliations(s, [p['warehouse'] for p in projects], records=records, manual_rows=manual_rows)
     return {'ok': True, 'settings': config, 'projects': projects, 'months': months,
             'ym': ym, 'details': details, 'effective': amounts, 'histories': histories,
+            'company_rental_alerts': company_rental.month_alerts(ym),
             'reconciliations': checks, 'billDifferences': bills, 'discoveries': discoveries,
             'matters': matters, 'i8': snapshots,
             'history_bases': [history_basis(s, p['warehouse'], records=records, manual_rows=manual_rows) for p in projects],
             'summary': [{'warehouse': p['warehouse'], 'ym': month,
                          'start_year': int(openings[p['warehouse']][month][:4]) if openings[p['warehouse']][month] else None,
                          'start_month': int(openings[p['warehouse']][month][5:]) if openings[p['warehouse']][month] else None,
-                         'cumulative': cumulative(s, p['warehouse'], month, records=records, manual_rows=manual_rows)}
+                         'cumulative': cumulative(s, p['warehouse'], month, records=records,
+                                                  manual_rows=manual_rows, company_rental=company_rental)}
                         for p in projects for month in months]}
 
 
@@ -979,11 +1002,14 @@ def page_state(s, ym):
     ym = normalize_ym(ym)
     if not ym:
         raise MustReportError('请选择有效报表月份')
-    projects, records, manual_rows = workbench_inputs(s)
+    projects, records, manual_rows, warehouses = workbench_inputs(s)
+    company_rental = load_company_rental_projection(s, warehouses=warehouses)
     manual = [r for rows in manual_rows.values() for r in rows]
     config = settings(s, records=records)
     details, histories, discoveries, matters, snapshots = [], [], [], [], []
     months = {row.ym for row in manual}
+    months.update(month for values in company_rental.amounts.values() for month in values)
+    months.update(company_rental.opened_months)
     months.add(ym)
     for record in records.values():
         payload = record.payload
@@ -1001,9 +1027,10 @@ def page_state(s, ym):
             matters.append({**deepcopy(payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
             snapshots.append({**deepcopy(view.source_payload(payload)), 'revision': record.revision})
-    amounts = [repo.mech_effective(row, row.warehouse_name, ym, compact=True) for row in manual if row.ym == ym]
+    amounts = [repo.mech_effective(row, row.warehouse_name, ym, compact=True, company_rental=company_rental)
+               for row in manual if row.ym == ym]
     present = {row['warehouse'] for row in amounts}
-    amounts.extend(repo.mech_effective(None, p['warehouse'], ym, compact=True)
+    amounts.extend(repo.mech_effective(None, p['warehouse'], ym, compact=True, company_rental=company_rental)
                    for p in projects if p['warehouse'] not in present)
     from app.mod07_setl import service as meetings
     openings = meetings.opening_months(s, [p['warehouse'] for p in projects], [ym])
@@ -1011,13 +1038,15 @@ def page_state(s, ym):
                                    manual_rows=manual_rows, page_only=True)
     result = {'ok': True, 'settings': config, 'projects': projects, 'months': sorted(months),
               'ym': ym, 'details': details, 'effective': amounts, 'histories': histories,
+              'company_rental_alerts': company_rental.month_alerts(ym),
               'reconciliations': checks, 'billDifferences': bills, 'discoveries': discoveries,
               'matters': matters, 'i8': snapshots,
               'history_bases': [history_basis(s, p['warehouse'], records=records, manual_rows=manual_rows) for p in projects],
               'summary': [{'warehouse': p['warehouse'], 'ym': ym,
                            'start_year': int(openings[p['warehouse']][ym][:4]) if openings[p['warehouse']][ym] else None,
                            'start_month': int(openings[p['warehouse']][ym][5:]) if openings[p['warehouse']][ym] else None,
-                           'cumulative': cumulative(s, p['warehouse'], ym, records=records, manual_rows=manual_rows)}
+                           'cumulative': cumulative(s, p['warehouse'], ym, records=records,
+                                                    manual_rows=manual_rows, company_rental=company_rental)}
                           for p in projects]}
     result['company_rows'] = view.company_rows(result)
     return result
@@ -1025,7 +1054,7 @@ def page_state(s, ym):
 
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
-    projects, records, manual_rows = workbench_inputs(s)
+    projects, records, manual_rows, _ = workbench_inputs(s)
     warehouses = [p['warehouse'] for p in projects]
     config = settings(s, records=records)
     grouped = items.grouped_items(records, as_of)

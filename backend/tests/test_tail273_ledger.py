@@ -5,15 +5,19 @@ from app.mod03_notice.models import PaymentNotice
 from app.mod05_flow import service
 from app.mod05_flow.models import CATEGORY_MECH, OpeningBalance
 from app.mod06_proc import repository
-from tests.test_proc_split_cutoffs import session
+from app.mod06_proc.models import ProcMechManual
+from tests.test_proc_split_cutoffs import session as session
 
 
 def test_mechanical_ledger_uses_effective_taxed_values(session):
     p=Project(project_type='normal',name_full='__tail273_a__',warehouse_name='__tail273_a__',disp='甲')
     q=Project(project_type='normal',name_full='__tail273_b__',warehouse_name='__tail273_b__',disp='乙')
-    session.add_all([p,q]); session.flush()
+    session.add_all([p, q])
+    session.flush()
+    session.add(ProcMechManual(ym='2026-09', warehouse_name=p.warehouse_name, project_id=p.id, mech_0=1255))
+    session.flush()
     for ym,wh,values in [
-        ('2026-09',p.warehouse_name,dict(mech_0=1255,mech_1=777,mech_2=52600,mech_3=33000,mech_4=51067.96,mech_5=32266.02)),
+        ('2026-09',p.warehouse_name,dict(mech_1=777,mech_2=52600,mech_3=33000,mech_4=51067.96,mech_5=32266.02)),
         ('2026-07',p.warehouse_name,dict(mech_2=99,mech_3=1)),
         ('2026-11',p.warehouse_name,dict(mech_2=600)),
         ('2026-09',q.warehouse_name,dict(mech_2=900000)),

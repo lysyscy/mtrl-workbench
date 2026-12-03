@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal
-from pathlib import Path
 
 from app.mod06_proc import domain as D
 from app.mod06_proc.service import build_page_data, parse_state
@@ -67,18 +66,19 @@ def test_一个核算月一行且月份升序逐列独立复算():
     assert [r["ym"] for r in rows] == ["2026-07", "2026-08"], "月份必须升序、一月一行"
 
     # 逐列 = 独立复算（期望值由桩样本手工推导）
-    assert rows[0][f"in_劳保"] == Decimal("20.00")
-    assert rows[0][f"in_临时设施"] == Decimal("50.00")
-    assert rows[0][f"out_周转材料"] == Decimal("10.00")
-    assert rows[1][f"in_主辅材"] == Decimal("80.00")      # 主材 100 → 调整单改成 80
-    assert rows[1][f"out_主辅材"] == Decimal("40.00")     # 辅材 40 归入「主辅材」
-    assert rows[1][f"in_工具"] == Decimal("30.00")
+    assert rows[0]["in_劳保"] == Decimal("20.00")
+    assert rows[0]["in_临时设施"] == Decimal("50.00")
+    assert rows[0]["out_周转材料"] == Decimal("10.00")
+    assert rows[1]["in_主辅材"] == Decimal("80.00")
+    assert rows[1]["out_主辅材"] == Decimal("40.00")
+    assert rows[1]["in_工具"] == Decimal("30.00")
     # ⚠️ 未登记的物料性质（金额 999）**必须被跳过**，不得凭空进任何列
     assert Decimal("999.00") not in [rows[0][k] for k in D.DATA_KEYS] + [rows[1][k] for k in D.DATA_KEYS]
 
     totals = D.column_totals(rows)
     for key in D.DATA_KEYS:
-        assert totals[key] == sum((r[key] for r in rows), Decimal("0.00")), f"逐列合计不符：{key}"
+        values = [row[key] for row in rows if row[key] is not None]
+        assert totals[key] == (sum(values, Decimal("0.00")) if values else None), key
 
 
 def test_周转物资与周转材料归入同一列且保留库存原值():
@@ -150,8 +150,8 @@ def test_总求和按四段给出且跨列数与分段一致():
     assert sum(s["span"] for s in segs) == len(D.DATA_KEYS)
     got = {s["name"]: s["total"] for s in segs}
     assert got["入库"] == Decimal("180.00") and got["出库"] == Decimal("50.00")
-    assert got["机械"] == Decimal("10.00") and got["不含税"] == Decimal("11.00")
-    assert adj["grand_total"] == Decimal("251.00")
+    assert got["机械"] == Decimal("9.00") and got["不含税"] == Decimal("11.00")
+    assert adj["grand_total"] == Decimal("250.00")
 
     # ⚠️ 2026-09-18（`§19` 批 2）：原先借旧页 html 看「总求和行的跨列数之和 = 表头列数」与各段名；
     #    旧页删（`D18`）后形态搬到壳（`test_wired_m06.py::test_合计行格数由表头派生` ✓）

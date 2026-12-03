@@ -5,10 +5,8 @@ from __future__ import annotations
 import copy
 from decimal import Decimal
 
-import pytest
 
 from app.mod06_proc import domain as D
-from app.mod06_proc import mech_ui
 from app.mod06_proc.models import ProcCutoff, ProcHistoryBatch, ProcHistorySnapshot
 from app.mod06_proc.repository import save_mech
 from app.mod06_proc.service import build_page_data, parse_state
@@ -38,15 +36,15 @@ def _by_month(s: FakeSession) -> dict[str, dict]:
 def test_同月库存优先_无库存历史材料取快照():
     rows = _by_month(_sess())
     assert rows["2026-05"]["section"] == D.SECTION_HISTORY
-    assert rows["2026-05"][f"in_主辅材"] == Decimal("9999.00")
-    assert rows["2026-06"][f"out_主辅材"] == Decimal("200.00")
+    assert rows["2026-05"]["in_主辅材"] == Decimal("9999.00")
+    assert rows["2026-06"]["out_主辅材"] == Decimal("200.00")
 
     # ⭐ 改库存单据（历史段内的那个月）之后，历史段金额**不变**（快照说了算）
     s = _sess()
     for r in s.by_model[InvDetail]:
         if r.ym == "2026-05":
             r.amount = Decimal("88888.00")
-    assert _by_month(s)["2026-05"][f"in_主辅材"] == Decimal("88888.00"), "同月材料优先库存"
+    assert _by_month(s)["2026-05"]["in_主辅材"] == Decimal("88888.00"), "同月材料优先库存"
     s.by_model[InvDetail] = [r for r in s.by_model[InvDetail] if r.ym != "2026-05"]
     assert _by_month(s)["2026-05"]["in_主辅材"] == Decimal("1000.00"), "无库存历史取快照"
 
@@ -56,9 +54,9 @@ def test_同月库存优先_无库存历史材料取快照():
 def test_正式段只读引用库存单据且分界可移动():
     rows = _by_month(_sess())
     assert rows["2026-07"]["section"] == D.SECTION_FORMAL
-    assert rows["2026-07"][f"in_主辅材"] == Decimal("100.00")
-    assert rows["2026-08"][f"in_主辅材"] == Decimal("200.00")
-    assert rows["2026-09"][f"out_工具"] == Decimal("50.00")
+    assert rows["2026-07"]["in_主辅材"] == Decimal("100.00")
+    assert rows["2026-08"]["in_主辅材"] == Decimal("200.00")
+    assert rows["2026-09"]["out_工具"] == Decimal("50.00")
     assert all(D.column_source(k, ym="2026-07", cutoff_ym=CUTOFF_YM, has_inventory=True) == D.SOURCE_INV
                for k in D.MATERIAL_KEYS), "正式段材料列 = 只读引用库存单据"
 
@@ -68,26 +66,22 @@ def test_正式段只读引用库存单据且分界可移动():
     moved = _by_month(s)
     assert moved["2026-07"]["section"] == D.SECTION_HISTORY
     assert moved["2026-07"]["material_empty"] is False
-    assert moved["2026-07"][f"in_主辅材"] == Decimal("100.00")
+    assert moved["2026-07"]["in_主辅材"] == Decimal("100.00")
     assert moved["2026-09"]["section"] == D.SECTION_FORMAL
 
 
 # ------------------------------------------------------------ 001-03 机械列按段切来源（2026-09-26 改口径）
 
-def test_机械六列_历史段以导入值为准_正式段手录():
-    """机械导入和手录共用有效表，任何月份可编辑；材料仍只读。"""
+def test_工程公司内租历史不沿用旧机械金额():
     s = _sess()
-    rows = _by_month(s)
-    assert rows["2026-06"]["mech_0"] == Decimal("7.00")
+    assert _by_month(s)["2026-06"]["mech_0"] is None
     for ym in ("2026-06", "2026-07"):
-        assert all(D.column_source(k, ym=ym, cutoff_ym=CUTOFF_YM) == D.SOURCE_MANUAL for k in D.MECH_KEYS)
-        assert all(D.column_editable(k, ym=ym, cutoff_ym=CUTOFF_YM) for k in D.MECH_KEYS)
+        assert not D.column_editable("mech_0", ym=ym, cutoff_ym=CUTOFF_YM)
+        assert all(D.column_source(k, ym=ym, cutoff_ym=CUTOFF_YM) == D.SOURCE_MANUAL for k in D.MECH_KEYS[1:])
+        assert all(D.column_editable(k, ym=ym, cutoff_ym=CUTOFF_YM) for k in D.MECH_KEYS[1:])
         assert not any(D.column_editable(k, ym=ym, cutoff_ym=CUTOFF_YM) for k in D.MATERIAL_KEYS)
-    save_mech(s, ym="2026-06", warehouse=WAREHOUSE, values={"mech_0": Decimal("12.34")})
-    assert _by_month(s)["2026-06"]["mech_0"] == Decimal("12.34")
-    assert mech_ui.parse_mech_values({"mech_1": "0"})["mech_1"] == Decimal("0.00")
-    with pytest.raises(ValueError):
-        mech_ui.parse_mech_values({"mech_1": "-0.01"})
+    save_mech(s, ym="2026-06", warehouse=WAREHOUSE, values={"mech_1": Decimal("12.34")})
+    assert _by_month(s)["2026-06"]["mech_1"] == Decimal("12.34")
 
 
 # ------------------------------------------------------------ 001-04 两段互不覆盖
@@ -135,7 +129,7 @@ def test_机械列与材料列同构且数据源可插拔():
     assert hist == {D.SOURCE_SNAPSHOT} and formal == {D.SOURCE_INV}
     # ⭐ 2026-09-26（`TAIL-107`）：机械 6 列**走的还是这同一个出口**，只是结果也**按段切**
     #    （历史段 = 快照 / 正式段 = 手录）—— "同构、数据源可插拔"这条 claim 没变，变的是插头插在哪。
-    assert mech_h == mech_f == {D.SOURCE_MANUAL}
+    assert mech_h == mech_f == {D.SOURCE_MANUAL, "company_rental"}
     assert D.column_source(D.MATERIAL_KEYS[0], ym="2026-06", cutoff_ym="", has_inventory=True) == D.SOURCE_INV
     # 两类列**同一张表、同一套渲染出口** ⇒ 换机械费数据源时不动界面。
     # ⚠️ 2026-09-18（`§19` 批 2）：原先借旧页 html 的 `class="tw"` 计数观测；旧页删（`D18`）后
@@ -150,7 +144,7 @@ def test_正式段无i8数据时给空态不臆造零():
     row = rows["2026-10"]
     assert row["section"] == D.SECTION_FORMAL and row["material_empty"] is True
     assert all(row[k] is None for k in D.MATERIAL_KEYS), "材料列必须留空，不得臆造 0"
-    assert row["mech_0"] == Decimal("9.00"), "同一行的机械列照常显示手录值"
+    assert row["mech_0"] is None, "未核定的历史工程公司内租保持空白"
 
     # ⚠️ 2026-09-18（`§19` 批 2）：原先还借旧页 html 看「—而不是 0.00」；旧页删（`D18`）后
     #    那条形态 claim 搬到壳：`test_wired_m06.py::test_正式段空态在壳里渲染成破折号而不是零`

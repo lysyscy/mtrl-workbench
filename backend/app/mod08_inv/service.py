@@ -45,6 +45,13 @@ def load_process_rows(session):
     return R.load_process_rows(session)
 
 
+def process_months(session):
+    """过程资料中有库存单据的仓库和月份。"""
+    from app.mod08_inv import repository as R
+
+    return R.process_months(session)
+
+
 def parse_state(params: dict | None = None) -> dict:
     """把扁平查询参数解析成**筛选状态**（视图与路由共用同一个出口，不在各处各解一遍）。"""
     p = params or {}

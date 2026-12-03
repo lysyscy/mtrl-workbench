@@ -4,6 +4,7 @@ import { body } from './notices-api';
 export const categories = ['主辅材','工具','劳保','周转材料','临时设施'];
 export const mechLabels = ['租分公司设备','内租设备','外租零租含税','外租包月含税','外租零租不含税','外租包月不含税'];
 export const mechKeys = mechLabels.map((_, i) => `mech_${i}`);
+export const companyRentalColumn = 'mech_0';
 export const materialKeys = ['in','out'].flatMap(direction => categories.map(name => `${direction}_${name}`));
 export const dataKeys = [...materialKeys,...mechKeys];
 export const tabLabels = ['表① 原始表','表② 调整后表','差异表'];
@@ -12,7 +13,7 @@ export type ProcessRow = Amounts & { ym:string; materialEditable:string };
 export interface Difference { id:number; doc_no:string; seq:string; material:string; warehouse:string; before:string|null; after:string|null; delta:string|null; remark:string; changes?:string; operator:string; at:string }
 export interface Matrix { raw:ProcessRow[]; adjusted:ProcessRow[]; totals:{raw:Amounts;adjusted:Amounts}; segments:{raw:{name:string;total:string|null}[];adjusted:{name:string;total:string|null}[]}; diffs:Difference[]; diff_totals:Amounts }
 export interface Confirmation { confirmed:true; effective_signature:string; detail_signature:string }
-export interface ProcessData { effectiveValues:Record<string,Record<string,Amounts>>; detailSignatures:Record<string,Record<string,string>>; projects:string[]; matrices:Record<string,Matrix>; sources:Record<string,Record<string,Record<string,{mode:string}>>>; signatures:Record<string,Record<string,string>> }
+export interface ProcessData { effectiveValues:Record<string,Record<string,Amounts>>; manualMonths:Record<string,Set<string>>; detailSignatures:Record<string,Record<string,string>>; projects:string[]; matrices:Record<string,Matrix>; sources:Record<string,Record<string,Record<string,{mode:string}>>>; signatures:Record<string,Record<string,string>> }
 const invalid = () => new ApiError('过程资料读取不完整，请重读。');
 function amount(value:unknown):string|null {
   if (value === null) return null;
@@ -74,7 +75,13 @@ export function readProcess(value:unknown,mechanical:unknown):ProcessData {
       if(typeof signature!=='string' || !record(mechanical.effective_signatures[warehouse]) || typeof mechanical.effective_signatures[warehouse][ym]!=='string') throw invalid();
     }
   }
-  return {effectiveValues:mechanical.effective_values as ProcessData['effectiveValues'],detailSignatures:mechanical.detail_signatures as ProcessData['detailSignatures'],projects:value.projects as string[],matrices,sources:mechanical.sources as ProcessData['sources'],signatures:mechanical.effective_signatures as ProcessData['signatures']};
+  if (!record(mechanical.manual_months)) throw invalid();
+  const manualMonths: ProcessData['manualMonths'] = {};
+  for (const [warehouse, months] of Object.entries(mechanical.manual_months)) {
+    if (!Array.isArray(months) || !months.every((ym: unknown) => typeof ym === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(ym))) throw invalid();
+    manualMonths[warehouse] = new Set(months);
+  }
+  return {manualMonths,effectiveValues:mechanical.effective_values as ProcessData['effectiveValues'],detailSignatures:mechanical.detail_signatures as ProcessData['detailSignatures'],projects:value.projects as string[],matrices,sources:mechanical.sources as ProcessData['sources'],signatures:mechanical.effective_signatures as ProcessData['signatures']};
 }
 export async function getProcess(signal?:AbortSignal) {
   const init=signal ? {signal} : {};
@@ -82,6 +89,7 @@ export async function getProcess(signal?:AbortSignal) {
   return readProcess(matrix,mechanical);
 }
 export async function saveProcess(warehouse:string,ym:string,column:string,value:string,expected:string|null,signal:AbortSignal,confirmation?:Confirmation) {
+  if (column === companyRentalColumn) throw new ApiError('租分公司设备金额为只读。');
   const material=materialKeys.includes(column);
   const result=await requestJson(material?'/api/m06/material':'/api/m06/mech-cell',{method:'POST',signal,...body(material?{warehouse,ym,column,value,expected}:{warehouse,ym,values:{[column]:value},...confirmation})});
   if(!record(result) || result.ok!==true || result.warehouse!==warehouse || result.ym!==ym || material&&result.column!==column) throw new ApiError('保存回执未确认，请重读核对，勿重复提交。',0,'invalid_response');

@@ -57,6 +57,8 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
     """A captured read model exercises historical/future facts without a database."""
     from app.mod07_setl import service as meetings
 
+    monkeypatch.setattr(W, 'load_company_rental_projection',
+                        lambda s, **kw: W.CompanyRentalProjection({'甲', '乙'}))
     projects = [SimpleNamespace(warehouse_name=wh, disp=wh + '项目', phid='', ord=i, id=i)
                 for i, wh in enumerate(('甲', '乙'))]
     monkeypatch.setattr(W.project_service, 'all_projects', lambda s: projects)
@@ -116,7 +118,8 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
     full_current = [item for item in full['effective'] if item['ym'] == '2026-09']
     assert [{key: item[key] for key in ('warehouse', 'ym', 'values', 'signature')} for item in page['effective']] == [
         {key: item[key] for key in ('warehouse', 'ym', 'values', 'signature')} for item in full_current]
-    assert all(set(item) == {'warehouse', 'ym', 'values', 'signature', 'sources'} for item in page['effective'])
+    assert all(set(item) == {'warehouse', 'ym', 'values', 'signature', 'sources', 'mech_0_source'}
+               for item in page['effective'])
     assert page['effective'][0]['sources']['mech_2'] == {'mode': 'detail'}
     assert page['summary'] == [item for item in full['summary'] if item['ym'] == '2026-09']
     assert page['history_bases'] == full['history_bases']
@@ -127,8 +130,8 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
     assert 'source' not in page['billDifferences'][0] and 'source' not in page['i8'][0]['sources']['team'][0]
     assert page['histories'] == [{'warehouse': '甲', 'revision': 1, 'original_months': {'2026-09': {'weekly': '7.00'}}}]
     assert page['company_rows'][0]['values'] == ['1', '甲项目', '2024', '3', '113.00', '0.00', None,
-                                               '0.00', None, '103.00', '0.00', None, '0.00', None, None]
-    assert page['company_rows'][1]['values'][4:] == [None] * 11
+                                               '0.00', '0.00', '103.00', '0.00', None, '0.00', None, None]
+    assert page['company_rows'][1]['values'][4:] == [None] * 4 + ['0.00'] + [None] * 6
     # Initialization protection must notice a non-displayed month's per-column adoption.
     records[-1].payload['versions']['mech_2'] = 4
     assert W.page_state(captured, '2026-09')['history_bases'][0]['signature'] != page['history_bases'][0]['signature']
@@ -351,7 +354,9 @@ def test_empty_month_has_signature_and_unknown_cumulative(session):
     result = W.state(session, '2026-11')
     assert len(result['effective']) == 2
     assert result['effective'][0]['signature']
-    assert set(result['effective'][0]['values'].values()) == {None}
+    assert result['effective'][0]['values']['mech_0'] == '0.00'
+    assert result['summary'][0]['cumulative']['company'] == '0.00'
+    assert all(result['effective'][0]['values'][column] is None for column in W.repo.MECH_KEYS[1:])
     assert result['summary'][0]['cumulative']['zero'] is None
 
 
@@ -572,8 +577,7 @@ def test_state_batches_reads_and_returns_independent_history_values(session):
         elapsed = perf_counter() - started
         event.remove(session.bind, 'before_cursor_execute', capture)
     print(f'mechanical state: {len(queries)} SQL, {elapsed:.3f}s')
-    # 64b5948 added the AnalysisBigManual batch; the scale/carry test proves four fixed reads.
-    assert len(queries) == 4
+    assert len(queries) == 6
     assert len(result['summary']) == 216
     assert result['summary'][0]['cumulative']['zero'] == '123.45'
     assert result['reconciliations'][0]['left'] == '273.45'
@@ -631,17 +635,14 @@ def test_resolved_discovery_reopens_only_after_another_observed_fact(session):
     assert len(pending) == 1 and pending[0]['id'] == a['id']
 
 
-def test_confirm_old_company_month_replaces_historical_component(session):
-    W.repo.save_mech(session,ym='2026-02',warehouse='甲',values={'mech_0':Decimal('100')})
-    W.write(session,W.key('history','甲'),{'warehouse':'甲','base_month':'2026-09',
-        'cumulative_at':{'2026-02':{'company':'100'}},
-        'original_months':{'2026-02':{'mech_0':'100'}},
-        'effective_base':{'2026-02':W.effective(session,'甲','2026-02')['values']}},0)
-    current = W.effective(session, '甲', '2026-02')
-    assert W.cumulative(session, '甲', '2026-02')['company'] == '100.00'
-    W.internal_save(session, {'warehouse': '甲', 'ym': '2026-02', 'values': {'mech_0': '150.00'},
-                              'effective_signature': current['signature']})
-    assert W.cumulative(session, '甲', '2026-02')['company'] == '150.00'
+def test_history_base_does_not_supply_company_rental(session):
+    session.add(ProcMechManual(ym='2026-02', warehouse_name='甲', mech_0=100))
+    W.write(session, W.key('history', '甲'), {'warehouse': '甲',
+        'cumulative_at': {'2026-02': {'company': '100'}},
+        'original_months': {'2026-02': {'mech_0': '100'}}}, 0)
+    session.flush()
+    assert W.effective(session, '甲', '2026-02')['values']['mech_0'] is None
+    assert W.cumulative(session, '甲', '2026-02')['company'] == '0.00'
 
 
 def test_postgresql_effective_and_preview_queries_acquire_row_share_locks(session):

@@ -109,7 +109,12 @@ def manual_rows() -> list[dict]:
 
 def matrix(adjusted: bool) -> list[dict]:
     return D.build_matrix(inv_rows=inv_rows(), manual_rows=manual_rows(),
-                          history_rows=[], warehouse=WH, adjusted=adjusted, cutoff_ym="")
+                          history_rows=[], warehouse=WH, adjusted=adjusted, cutoff_ym="",
+                          company_rental=company_rental())
+
+
+def company_rental():
+    return D.CompanyRentalProjection({WH}, amounts={WH: {YM_C: Decimal("111.00")}})
 
 
 @pytest.fixture(autouse=True)
@@ -123,6 +128,7 @@ def _export_root(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "load_mech", lambda s, **kw: manual_rows())
     monkeypatch.setattr(R, "load_history", lambda s=None: [])
     monkeypatch.setattr(R, "load_cutoffs", lambda s: {})
+    monkeypatch.setattr(M6, "load_company_rental_projection", lambda s: company_rental())
     monkeypatch.setattr(M6, "displays_by_key", lambda s: {WH: DISP})
 
 
@@ -151,7 +157,7 @@ def row16(rows: list[list], r: int) -> list:
 
 
 def same(got: list, want: list) -> str:
-    for i, (g, w) in enumerate(zip(got, want)):
+    for i, (g, w) in enumerate(zip(got, want, strict=True)):
         if w is None or w == 0:
             if g not in (None, ""):
                 return f"第 {i + 1} 个数据列（{LETTERS16[i]}）该**留空**，实得 {g!r}"
@@ -328,6 +334,7 @@ def test_拒做取不到展示名(monkeypatch):
     """⛔ 不拿仓库名冒充展示名（用户 2026-09-18 裁）⇒ 取不到就**拒做并说清原因**。"""
     from app.mod06_proc import service as M6
 
+    monkeypatch.setattr(M6, "load_company_rental_projection", lambda s: company_rental())
     monkeypatch.setattr(M6, "displays_by_key", lambda s: {})   # 该项目没建档
     with pytest.raises(MustReportError) as e:
         export(1)

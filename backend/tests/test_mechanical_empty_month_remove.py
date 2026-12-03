@@ -4,31 +4,20 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import MetaData, select
+from sqlalchemy import select
 
 from app.core.errors import MustReportError
 from app.mod01_projects.models import Project
 from app.mod06_proc import domain as D, repository as R, workbench as W
 from app.mod06_proc.models import ProcHistoryBatch, ProcHistorySnapshot, ProcMechImportChange
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord
-from app.mod08_inv.models import InvDetail, InvAdjustment
-from tests.test_mechanical_source_protection import session as source_session  # noqa: F401
-
-
-@pytest.fixture
-def session(source_session):
-    metadata = MetaData()
-    for model in (Project, InvDetail, InvAdjustment):
-        table = model.__table__.to_metadata(metadata)
-        for column in table.columns:
-            column.server_default = None
-    metadata.create_all(source_session.bind)
-    return source_session
+from app.mod08_inv.models import InvDetail
+from tests.test_mechanical_source_protection import session as session
 
 
 def prepare(s, wh='甲'):
-    prior = dict(zip(D.MECH_KEYS, ('9748.83', '0.00', '64000.00', '189000.00', '62135.92', '183649.51')))
-    september = dict(zip(D.MECH_KEYS, ('13046.19', '0.00', '107500.00', '225000.00', '104368.93', '220995.15')))
+    prior = dict(zip(D.MECH_KEYS, ('9748.83', '0.00', '64000.00', '189000.00', '62135.92', '183649.51'), strict=True))
+    september = dict(zip(D.MECH_KEYS, ('13046.19', '0.00', '107500.00', '225000.00', '104368.93', '220995.15'), strict=True))
     history = {'warehouse': wh, 'base_month': '2026-09', 'report_total': '3333293.94',
                'category_totals': {'company': '135800.26', 'internal': '18209.00', 'zero': '1446375.00',
                                    'monthly': '1868709.94', 'weekly': '0.00'},
@@ -42,8 +31,8 @@ def prepare(s, wh='甲'):
                'source': {'file': 'original.xlsx', 'sha256': 'source-version'},
                'annual_rows': [{'source': {'row': 71}, 'raw': 'original annual fact'}]}
     W.write(s, W.key('history', wh), history, 0)
-    R.save_mech(s, warehouse=wh, ym='2025-01', values={column: 0 for column in D.MECH_KEYS})
-    R.save_mech(s, warehouse=wh, ym='2026-09', values={**september, 'mech_3': '227700.00'})
+    R.save_mech(s, warehouse=wh, ym='2025-01', values={column: 0 for column in D.MECH_KEYS[1:]})
+    R.save_mech(s, warehouse=wh, ym='2026-09', values={**{column: september[column] for column in D.MECH_KEYS[1:]}, 'mech_3': '227700.00'})
     batch_no = 'REMOVE-' + uuid4().hex
     s.add(ProcHistoryBatch(batch_no=batch_no, warehouse_name=wh, row_count=2, status='active', cutoff_ym='2026-08'))
     s.add(ProcHistorySnapshot(batch_no=batch_no, warehouse_name=wh, ym='2025-01', material_present=True, **prior))
@@ -82,8 +71,8 @@ def test_remove_cleared_month_preserves_total_categories_and_other_manual_edit(s
     history, _ = W.read(session, W.key('history', '甲'))
     for field in ('source', 'original_months', 'annual_rows'):
         assert history[field] == original[field]
-    assert history['reference_months']['2025-01'] == dict.fromkeys(D.MECH_KEYS, '0.00')
-    assert '2025-01' not in history['effective_base']
+    assert history['reference_months']['2025-01'] == {'mech_0': '9748.83', **dict.fromkeys(D.MECH_KEYS[1:], '0.00')}
+    assert history['effective_base']['2025-01'] == {'mech_0': '9748.83'}
     assert R.load_batches(session)[0].row_count == 1
     assert len(list(session.scalars(select(ProcMechImportChange)))) == 6
     audit = session.get(MechanicalWorkbenchRecord, result['audit_key']).payload

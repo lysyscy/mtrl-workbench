@@ -87,8 +87,7 @@ def sources(monkeypatch, tmp_path):
     ]
     history = [{"warehouse": HIST, "ym": "2025-10", "in_主辅材": Decimal("17")},
                {"warehouse": MIX, "ym": "2025-12", "in_主辅材": Decimal("6")}]
-    manual = [{"warehouse": MECH, "ym": "2026-02", "mech_0": Decimal("7")},
-              {"warehouse": MIX, "ym": "2026-03", "mech_1": Decimal("0")}]
+    manual = [{"warehouse": MIX, "ym": "2026-03", "mech_1": Decimal("0")}]
     cutoffs = {INV: "2026-01", HIST: "2025-11", MECH: "2025-11", MIX: "2025-11"}
     displays = {INV: "库存展示", HIST: "历史展示", MECH: "机械展示",
                 MIX: "混合展示", EMPTY: "空档案展示"}
@@ -100,6 +99,11 @@ def sources(monkeypatch, tmp_path):
             return value
         return load
 
+
+    from app.mod06_proc.company_rental import CompanyRentalProjection
+
+    monkeypatch.setattr(M6, "load_company_rental_projection",
+                        lambda s: CompanyRentalProjection({MECH}, amounts={MECH: {"2026-02": Decimal("7")}}))
     monkeypatch.setattr(R, "load_inv_rows", loader("inventory", inv))
     monkeypatch.setattr(R, "load_mech", loader("mechanical", manual))
     monkeypatch.setattr(R, "load_history", loader("history", history))
@@ -239,6 +243,7 @@ def test_bucketed_matrices_keep_precedence_null_zero_order_and_document_trace(mo
     for name, value in (("load_inv_rows", inv), ("load_history", history), ("load_mech", manual)):
         monkeypatch.setattr(R, name, lambda s, value=value, **kw: value)
     monkeypatch.setattr(M6, "load_cutoffs", lambda s: {"A": "2025-11"})
+    monkeypatch.setattr(M6, "load_company_rental_projection", lambda s: M6.D.CompanyRentalProjection())
     pair = M6.D.build_matrix_pair
     seen = []
 

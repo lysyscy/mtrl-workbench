@@ -67,8 +67,8 @@ def test_postgresql_cell_clear_preserves_legacy_empty_as_zero(rollback_db, zero)
         assert router.api_mech_screen()['effective_values'][wh]['2026-09']['mech_2'] is None
 
 
-@pytest.mark.parametrize('column',[f'mech_{i}' for i in range(6)])
-def test_any_saved_details_require_confirmation_across_all_six_columns(session, column):
+@pytest.mark.parametrize('column',[f'mech_{i}' for i in range(1, 6)])
+def test_any_saved_details_require_confirmation_across_editable_columns(session, column):
     details(session, 'monthly' if column in ('mech_2','mech_4') else 'zero')
     with pytest.raises(MustReportError, match='明细'):
         save(session,column)
@@ -124,10 +124,10 @@ def test_postgresql_process_cell_api_requires_confirmation_and_preserves_other_c
         W.save_details(s,{'warehouse':wh,'ym':'2026-09','category':'monthly','revision':0,
             'rows':[{'id':'row','device':'升降车','amount':'103','tax':'3%专'}]})
         s.commit()
-        req=router.MechSaveRequest(warehouse=wh,ym='2026-09',values={'mech_0':'77'})
+        req=router.MechSaveRequest(warehouse=wh,ym='2026-09',values={'mech_1':'77'})
         with pytest.raises(MustReportError,match='明细'):
             router.api_mech_cell_save(req)
-        assert R.mech_row(s,wh,'2026-09').mech_0 is None
+        assert R.mech_row(s,wh,'2026-09').mech_1 is None
         screen = router.api_mech_screen()
         router.api_mech_cell_save(req.model_copy(update={
             'confirmed': True,
@@ -135,14 +135,14 @@ def test_postgresql_process_cell_api_requires_confirmation_and_preserves_other_c
             'detail_signature': screen['detail_signatures'][wh]['2026-09'],
         }))
         fetched=router.api_mech_screen()
-        assert fetched['effective_values'][wh]['2026-09']['mech_0']=='77.00'
+        assert fetched['effective_values'][wh]['2026-09']['mech_1']=='77.00'
         with pytest.raises(MustReportError,match='明细'):
             router.api_mech_cell_save(router.MechSaveRequest(warehouse=wh,ym='2026-09',values={'mech_2':'88'}))
         router.api_mech_cell_save(router.MechSaveRequest(warehouse=wh,ym='2026-09',values={'mech_2':'88'},confirmed=True,
             effective_signature=fetched['effective_signatures'][wh]['2026-09'],detail_signature=fetched['detail_signatures'][wh]['2026-09']))
         s.expire_all()
         final=W.effective(s,wh,'2026-09')
-        assert final['values']['mech_0']=='77.00' and final['values']['mech_2']=='88.00'
+        assert final['values']['mech_1']=='77.00' and final['values']['mech_2']=='88.00'
         assert W.read(s,W.key('details',wh,'2026-09','monthly'))[0]['rows'][0]['amount']=='103'
 
 

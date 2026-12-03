@@ -68,8 +68,8 @@ def test_期初与i8期间流水不重叠且台账自截止月起排行():
 def test_过程资料机械手录入口保留():
     assert {'/api/m06/mech-screen', '/api/m06/mech-cell'} <= set(_paths())
     st = FakeSession({ProcMechManual: []})
-    save_mech(st, ym='2025-12', warehouse=WAREHOUSE, values={'mech_0': Decimal('100.00')})
-    assert [r['mech_0'] for r in load_mech(st)] == [Decimal('100.00')]
+    save_mech(st, ym='2025-12', warehouse=WAREHOUSE, values={'mech_1': Decimal('100.00')})
+    assert [r['mech_1'] for r in load_mech(st)] == [Decimal('100.00')]
 
 
 # ============================================================ 库存单据 · 补抓历史月份

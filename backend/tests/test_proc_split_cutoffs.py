@@ -22,22 +22,21 @@ def test_single_cell_api_preserves_other_amounts_and_origins(session, monkeypatc
 
     monkeypatch.setattr(router, "session_scope", scope)
     session.add(Project(warehouse_name="A"))
-    row = R.save_mech(session, ym="2025-01", warehouse="A",
-                      values={"mech_0": 1200, "mech_1": 765})
+    row = R.save_mech(session, ym="2025-01", warehouse="A", values={"mech_1": 765, "mech_2": 1200})
     row.source_batches = {"mech_1": "import-1"}
-    router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
-                                               values={"mech_0": "15000"}))
-    assert row.mech_0 == Decimal("15000")
-    assert row.mech_1 == Decimal("765")
+    router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01", values={"mech_2": "15000"}))
+    assert row.mech_2 == Decimal("15000") and row.mech_1 == Decimal("765")
     assert row.source_batches["mech_1"] == "import-1"
     for invalid in ("-1", "abc"):
         with pytest.raises(MustReportError):
-            router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
-                                                       values={"mech_0": invalid}))
-        assert row.mech_0 == Decimal("15000")
-    router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01",
-                                               values={"mech_0": ""}))
-    assert row.mech_0 is None and row.mech_1 == Decimal("765")
+            router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01", values={"mech_2": invalid}))
+        assert row.mech_2 == Decimal("15000")
+    with pytest.raises(MustReportError, match="只读"):
+        router.api_mech_cell_save(router.MechSaveRequest(
+            warehouse="A", ym="2025-01", values={"mech_0": "5", "mech_2": "99"}))
+    assert row.mech_0 is None and row.mech_2 == Decimal("15000")
+    router.api_mech_cell_save(router.MechSaveRequest(warehouse="A", ym="2025-01", values={"mech_2": ""}))
+    assert row.mech_2 is None and row.mech_1 == Decimal("765")
 
 
 @pytest.fixture
@@ -73,8 +72,8 @@ def test_migration_uses_old_effective_history_and_preserves_formal_manual(sessio
     spec.loader.exec_module(migration)
     session.add(ProcCutoff(warehouse_name="A", cutoff_ym="2025-11"))
     session.flush()
-    R.save_mech(session, ym="2025-11", warehouse="A", values={"mech_0": 99})
-    R.save_mech(session, ym="2025-12", warehouse="A", values={"mech_0": 88})
+    session.add_all([ProcMechManual(ym="2025-11", warehouse_name="A", mech_0=99),
+                     ProcMechManual(ym="2025-12", warehouse_name="A", mech_0=88)])
     session.add(ProcHistoryBatch(batch_no="active", warehouse_name="A", status="active"))
     session.add(ProcHistoryBatch(batch_no="replaced", warehouse_name="A", status="replaced"))
     session.add_all([

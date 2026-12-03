@@ -1,5 +1,7 @@
 """月租的接续、当月决议与排序。"""
 import json
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -286,6 +288,35 @@ def view(db, month, project=None):
         group["subtotal"] = total(line["amount"] for line in group["lines"])
     return {"month": month, "status": "draft", "pending_count": pending, "projects": projects,
             "grand_total": total(amounts), "printable_project_count": sum((g["subtotal"] or 0) != 0 for g in projects)}
+
+
+@dataclass(frozen=True)
+class RentalChargeGroup:
+    month: str
+    project: int | str
+    amount: Decimal | None
+    line_count: int
+    pending_count: int
+
+
+def load_company_rental_facts(db, *, since: str, through: str | None = None) -> tuple[set[str], list[RentalChargeGroup]]:
+    """Read opened months and their current line amounts without carrying forward rent."""
+    stmt = select(RentalMonth.month, RentalLine.id, RentalLine.project_id, RentalLine.project_name,
+                  RentalLine.project_custom, RentalLine.amount, RentalLine.pending_action_type).outerjoin(
+        RentalLine, RentalLine.month == RentalMonth.month).where(RentalMonth.month >= since)
+    if through is not None:
+        stmt = stmt.where(RentalMonth.month <= through)
+    opened: set[str] = set()
+    grouped: dict[tuple[str, int | str], list[tuple[Decimal | None, bool]]] = defaultdict(list)
+    for month, line_id, project_id, name, custom, amount, pending in db.execute(stmt):
+        opened.add(month)
+        if line_id is not None:
+            project = ProjectRef(name, project_id, custom).key()
+            grouped[month, project].append((amount, pending != 'none'))
+    groups = [RentalChargeGroup(month, project, total(amount for amount, _ in lines), len(lines),
+                                sum(pending for _, pending in lines))
+              for (month, project), lines in grouped.items()]
+    return opened, groups
 
 
 def equipment_lines(db, equipment_id, month, *, include_current=False):
