@@ -1,4 +1,4 @@
-"""机械费核对的归月、累计分解、采用差异和调节项读模型。"""
+"""机械费核对的归月、累计分解、采用差异和挂项读模型。"""
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal

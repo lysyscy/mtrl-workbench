@@ -207,6 +207,45 @@ const reconciliationSchema = v.object({
 });
 export type ReconciliationState = v.InferOutput<typeof reconciliationSchema>;
 export type ReconcilingItem = v.InferOutput<typeof itemSchema>;
+
+type PreviewUnexplained =
+  | { kind: 'clue'; unchanged: string | null }
+  | { kind: 'invalid' }
+  | { kind: 'valid'; before: string | null; after: string | null; signReversed: boolean };
+
+export function nextMonth(ym: string): string {
+  if (!v.is(ymSchema, ym) || ym.startsWith('0000') || ym === '9999-12') return '次月';
+  const year = ym.slice(0, 4);
+  const month = Number(ym.slice(5));
+  return month === 12 ? `${String(Number(year) + 1).padStart(4, '0')}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+}
+
+export function validAmount(value: string): boolean {
+  return /^-?\d+(\.\d{1,2})?$/.test(value) && !new Decimal(value).isZero();
+}
+
+export function previewUnexplained(
+  currentUnexplained: string | null,
+  nextKind: ReconcilingItem['kind'],
+  nextAmount: string,
+  existingItem?: ReconcilingItem,
+): PreviewUnexplained {
+  const oldRemaining = new Decimal(existingItem && existingItem.kind !== 'clue' ? existingItem.remaining_amount : 0);
+  const before = currentUnexplained === null ? null : new Decimal(currentUnexplained);
+  if (nextKind === 'clue') return { kind: 'clue', unchanged: before?.plus(oldRemaining).toFixed(2) ?? null };
+  if (!validAmount(nextAmount)) return { kind: 'invalid' };
+  if (before === null) return { kind: 'valid', before: null, after: null, signReversed: false };
+
+  const cleared = existingItem?.kind === 'timing' ? new Decimal(existingItem.original_amount).minus(oldRemaining) : 0;
+  const newRemaining = new Decimal(nextAmount).minus(cleared);
+  const base = before.plus(oldRemaining);
+  const after = base.minus(newRemaining);
+  return {
+    kind: 'valid', before: before.toFixed(2), after: after.toFixed(2),
+    signReversed: !base.isZero() && after.abs().gt(base.abs()),
+  };
+}
+
 export type ReconciliationMode = ReconcilingItem['relation'];
 export type MonthComparison = v.InferOutput<typeof monthRow>;
 export type MonthlyBreakdown = v.InferOutput<typeof breakdown>;

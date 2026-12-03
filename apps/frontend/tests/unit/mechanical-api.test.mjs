@@ -1,6 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
+import { nextMonth, previewUnexplained } from '../../src/mechanical-api.ts';
+
+test('default make-up month advances across years and preserves the fallback for a missing or invalid month', () => {
+  assert.equal(nextMonth('2026-08'), '2026-09');
+  assert.equal(nextMonth('2026-12'), '2027-01');
+  assert.equal(nextMonth(''), '次月');
+  assert.equal(nextMonth('2026-13'), '次月');
+});
+
+test('new difference items reduce the gap by the signed amount while an inquiry leaves it unchanged', () => {
+  assert.deepEqual(previewUnexplained('100.30', 'timing', '0.10'), {
+    kind: 'valid', before: '100.30', after: '100.20', signReversed: false,
+  });
+  assert.deepEqual(previewUnexplained('-100.30', 'permanent', '-40.13'), {
+    kind: 'valid', before: '-100.30', after: '-60.17', signReversed: false,
+  });
+  assert.deepEqual(previewUnexplained('100.30', 'clue', ''), { kind: 'clue', unchanged: '100.30' });
+  assert.deepEqual(previewUnexplained('100.30', 'timing', '1.001'), { kind: 'invalid' });
+  assert.deepEqual(previewUnexplained('100.30', 'timing', '0.00'), { kind: 'invalid' });
+});
+
+test('a warning appears when a deduction makes the gap larger, including a wrong-sign amount', () => {
+  assert.deepEqual(previewUnexplained('100.00', 'timing', '-25'), {
+    kind: 'valid', before: '100.00', after: '125.00', signReversed: true,
+  });
+  assert.deepEqual(previewUnexplained('100.00', 'permanent', '125'), {
+    kind: 'valid', before: '100.00', after: '-25.00', signReversed: false,
+  });
+});
+
+test('editing replaces only the outstanding portion and converting a deduction restores it to the gap', () => {
+  const timing = { kind: 'timing', original_amount: '70.00', remaining_amount: '50.00' };
+  const permanent = { kind: 'permanent', original_amount: '70.00', remaining_amount: '70.00' };
+  assert.deepEqual(previewUnexplained('10.00', 'timing', '60', timing), {
+    kind: 'valid', before: '10.00', after: '20.00', signReversed: false,
+  });
+  assert.deepEqual(previewUnexplained('10.00', 'permanent', '50', permanent), {
+    kind: 'valid', before: '10.00', after: '30.00', signReversed: false,
+  });
+  assert.deepEqual(previewUnexplained('10.00', 'clue', '', permanent), { kind: 'clue', unchanged: '80.00' });
+});
+
+test('a missing cumulative gap stays unknown after either kind of entry', () => {
+  assert.deepEqual(previewUnexplained(null, 'timing', '10'), {
+    kind: 'valid', before: null, after: null, signReversed: false,
+  });
+  assert.deepEqual(previewUnexplained(null, 'clue', ''), { kind: 'clue', unchanged: null });
+});
 
 const submittedDetail = {
   warehouse: '甲', ym: '2026-10', category: 'zero', revision: 4, version: 1, error: '保存已中断',

@@ -1,4 +1,4 @@
-"""调节项的版本写入、核销流水与历史记录转换。"""
+"""挂项的版本写入、销账流水与历史记录转换。"""
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
@@ -68,27 +68,27 @@ def note_text(value):
 def edit_item(old, data):
     kind = data.get('kind', old.get('kind'))
     if kind not in ('timing', 'permanent', 'clue'):
-        raise MustReportError('调节项类型无效')
+        raise MustReportError('挂项处理方式无效')
     origin = recon.month(data.get('origin_month', old.get('origin_month')), optional=kind != 'timing')
     item = {**old, 'kind': kind, 'origin_month': origin, 'note': note_text(data.get('note', old.get('note')))}
     clearings = old.get('clearings', [])
     active = [c for c in clearings if not c.get('undone_at')]
     if active and kind != 'timing':
-        raise MustReportError('请先撤销有效核销再转换类型')
+        raise MustReportError('请先撤销有效销账再更改处理方式')
     if kind == 'clue':
         completed = data.get('completed', old.get('completed', False))
         if type(completed) is not bool:
             raise MustReportError('完成状态无效')
         if data.get('original_amount') is not None:
-            raise MustReportError('待查线索不能填写金额')
+            raise MustReportError('待核实事项不能填写金额')
         item.update(original_amount=None, completed=completed)
     else:
         amount = money(data.get('original_amount', old.get('original_amount')), nullable=False, nonnegative=False)
         if Decimal(amount) == 0:
-            raise MustReportError('调节金额不能为零')
+            raise MustReportError('差异金额不能为零')
         used = sum((Decimal(c['amount']) for c in active), ZERO)
         if used and (used * Decimal(amount) < 0 or abs(used) > abs(Decimal(amount))):
-            raise MustReportError('调节金额与有效核销不符，请先撤销核销')
+            raise MustReportError('差异金额与有效销账不符，请先撤销销账')
         item['original_amount'] = amount
         item.pop('completed', None)
     if kind == 'timing':
@@ -100,7 +100,7 @@ def edit_item(old, data):
     else:
         item.pop('expected_month', None)
     if 'metadata' in data and not isinstance(data['metadata'], dict):
-        raise MustReportError('线索附注格式无效')
+        raise MustReportError('事项附注格式无效')
     if kind == 'clue' or 'metadata' in data:
         item['metadata'] = {**old.get('metadata', {}), **data.get('metadata', {})}
     return item
@@ -108,22 +108,22 @@ def edit_item(old, data):
 
 def change_clearing(item, data, *, undo, operator):
     if item['kind'] != 'timing':
-        raise MustReportError('只有时间性差异可以核销')
+        raise MustReportError('只有待补平项可以销账')
     now = datetime.now(recon.BEIJING)
     entries = list(item['clearings'])
     if undo:
         pos = next((i for i, c in enumerate(entries) if c['id'] == data.get('clearing_id')), None)
         if pos is None or entries[pos].get('undone_at'):
-            raise MustReportError('该核销不存在或已撤销')
+            raise MustReportError('该销账记录不存在或已撤销')
         entries[pos] = {**entries[pos], 'undone_at': now.isoformat(), 'undone_by': operator}
     else:
         amount = Decimal(money(data.get('amount'), nullable=False))
         remaining = Decimal(recon.item_state(item, now.strftime('%Y-%m'))['remaining_amount'])
         if amount <= 0 or amount > abs(remaining):
-            raise MustReportError('核销金额须大于零且不能超过未核销余额')
+            raise MustReportError('销账金额须大于零且不能超过未销账余额')
         mode = data.get('mode')
         if mode not in ('retrospective', 'prospective'):
-            raise MustReportError('请选择回改原月或后期补记')
+            raise MustReportError('请选择回改原月或后续月补报')
         entries.append({'id': str(uuid4()), 'amount': recon.currency(amount.copy_sign(remaining)), 'mode': mode,
                         'target_month': recon.month(data.get('target_month')), 'note': note_text(data.get('note')),
                         'created_at': now.isoformat(), 'operator': operator, 'undone_at': None, 'undone_by': None})
@@ -134,15 +134,15 @@ def item_action(s, name, data, operator):
     revision = expected_revision(data)
     item_id = data.get('id', '')
     if not isinstance(item_id, str):
-        raise MustReportError('调节项标识无效')
+        raise MustReportError('挂项标识无效')
     record_type, record_key = item_record(item_id)
     original, current = read(s, record_key)
     old = legacy_item(record_type, original)
     if revision != current or (item_id and not old) or (not item_id and name != 'reconciling-item-save'):
-        raise MustReportError('调节项已变化，请刷新后重试')
+        raise MustReportError('挂项已变化，请刷新后重试')
     if name == 'reconciling-item-delete':
         if any(not c.get('undone_at') for c in old.get('clearings', [])):
-            raise MustReportError('请先撤销有效核销再删除')
+            raise MustReportError('请先撤销有效销账再撤回')
         tombstone = {'amount': '0.00'} if record_type == 'ignore' else {'withdrawn': True}
         rev = write(s, record_key, {**original, **tombstone}, revision)
         return {'id': item_id, 'deleted': True, 'revision': rev}

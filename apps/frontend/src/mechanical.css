@@ -172,13 +172,58 @@
 .recon-entry-line { justify-content: space-between; gap: .35rem 1rem; }
 .recon-entry-body { flex: 1 1 12rem; overflow-wrap: anywhere; }
 .recon-entry-body strong, .recon-document strong { font-weight: 550; }
+.recon-entry-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .65rem; min-width: 0; overflow-wrap: anywhere; }
 .recon-balance { text-align: end; }
 .recon-editor { margin-block: .5rem; padding: .85rem 1rem; background: var(--sf2); border-block: 1px solid var(--bd); }
+.recon-item-editor h4 { margin: 0; }
+.recon-ctx-tag { padding: .15rem .45rem; border: 1px solid var(--bd2); border-radius: var(--radius-input); background: var(--sf); color: var(--tx2); font-size: .9rem; }
+.recon-kind-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; margin-block: .75rem; }
+@container (width > 40rem) {
+  .recon-kind-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.recon-kind-card {
+  display: grid;
+  align-content: start;
+  gap: .35rem;
+  min-width: 0;
+  padding: .6rem .7rem;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-input);
+  background: var(--sf);
+  color: var(--tx);
+  text-align: start;
+}
+.recon-kind-card:not(:disabled):hover { border-color: var(--pri); }
+.recon-kind-card[aria-checked=true] { border-color: var(--pri-bd); background: var(--pri-l); }
+.recon-kind-card:focus-visible { outline: 2px solid var(--pri-d); outline-offset: 2px; }
+.recon-kind-card:disabled { color: var(--mut); cursor: not-allowed; }
+.recon-kind-top { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .4rem; }
+.recon-kind-radio { flex: 0 0 .9em; height: .9em; border: 1px solid var(--mut); border-radius: 50%; }
+.recon-kind-card[aria-checked=true] .recon-kind-radio { border: .25em solid var(--pri-d); background: var(--sf); }
+.recon-kind-pill { margin-inline-start: auto; padding-inline: .35em; border: 1px solid var(--bd2); border-radius: var(--radius-input); color: var(--tx2); }
+.recon-kind-desc { color: var(--tx2); font-size: .9rem; overflow-wrap: anywhere; }
 .recon-fields { align-items: end; margin-block: .65rem .9rem; }
 .recon-fields label { display: grid; gap: .25rem; min-width: 0; color: var(--tx2); font-size: .94rem; }
 .recon-fields label > :is(.ant-input,.ant-select) { width: 10.5rem; max-width: 100%; }
 .recon-fields .recon-note { flex: 1 1 15rem; }
 .recon-fields .recon-note .ant-input { width: 100%; }
+.recon-item-editor .recon-fields .recon-note { flex-basis: 100%; }
+.recon-field-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .45rem; }
+.recon-field-hint { color: var(--mut); }
+.recon-preview {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem .7rem;
+  margin-block: 0 .7rem;
+  padding: .45rem .65rem;
+  border: 1px solid var(--bd2);
+  border-radius: var(--radius-input);
+  background: var(--sf);
+  color: var(--tx2);
+}
+.recon-preview-warn { border-color: var(--wn-bd); background: var(--wn-l); color: var(--wn-d); }
+.recon-preview-values { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: .3rem; }
 .recon-clearing { padding: .4rem 0 .2rem; }
 @media (max-width: 1040px) {
   .recon-shell { grid-template-columns: minmax(0, 1fr); }
