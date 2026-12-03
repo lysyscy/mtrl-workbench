@@ -80,7 +80,7 @@ export function reconcileDetailDraft(current: DetailDraft, submitted: DetailDraf
 export interface ReportCell { value: string; rowspan: number; colspan: number; column: number }
 export interface ReportSheet { name: string; rows: ReportCell[][]; project_rows: { warehouse: string; row: number }[] }
 export interface MechanicalReport { ym: string; sheets: ReportSheet[] }
-const sheetNames = ['工程公司汇总表', '零租设备月报表', '包月外租设备月报', '年度汇总'];
+const sheetNames = ['工程公司汇总表', '零租设备月报表', '包月外租设备月报'];
 const invalid = () => new ApiError('机械报表结果不完整，请重新读取；仍失败请联系维护人员。');
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 const revision = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -137,10 +137,128 @@ export function readI8Preview(value: unknown): I8Preview {
   if (new Set(value.projects.map(item => item.warehouse)).size !== value.projects.length) throw invalid();
   return value;
 }
+
+const ymSchema = v.pipe(v.string(), v.regex(/^\d{4}-(0[1-9]|1[0-2])$/));
+const moneySchema = v.custom<string>(amount);
+const maybeMoney = v.nullable(moneySchema);
+const natural = v.custom<number>(revision);
+const id = v.pipe(v.string(), v.nonEmpty());
+const relationKind = v.picklist(['report', 'internal']);
+const billKind = v.picklist(sourceKinds);
+const ymOrUnknown = v.union([ymSchema, v.literal('unmapped')]);
+const optionalMonth = v.union([ymSchema, v.literal('')]);
+const clearing = v.object({
+  id, amount: moneySchema, mode: v.picklist(['retrospective', 'prospective']),
+  target_month: ymSchema, note: id, created_at: id, operator: v.string(),
+  undone_at: v.nullable(v.string()), undone_by: v.nullable(v.string()),
+});
+const itemFields = {
+  id, warehouse: id, relation: relationKind, revision: natural, origin_month: optionalMonth,
+  note: v.string(), aging_months: natural, overdue: v.boolean(), legacy_id: v.optional(id),
+  metadata: v.optional(v.record(v.string(), v.unknown())),
+};
+const itemSchema = v.variant('kind', [
+  v.object({ ...itemFields, kind: v.literal('timing'), original_amount: moneySchema, remaining_amount: moneySchema,
+    origin_month: ymSchema, expected_month: ymSchema, clearings: v.array(clearing), status: v.picklist(['open','cleared']) }),
+  v.object({ ...itemFields, kind: v.literal('permanent'), original_amount: moneySchema, remaining_amount: moneySchema, status: v.literal('permanent') }),
+  v.object({ ...itemFields, kind: v.literal('clue'), original_amount: v.null(), remaining_amount: v.null(), completed: v.boolean(), status: v.picklist(['open','completed']) }),
+]);
+const bill = v.object({ ...sourceRow.entries, title: v.string(), month: ymOrUnknown, cross_month_hint: v.string() });
+const bills = v.object(v.entriesFromList(sourceKinds, v.array(bill)));
+const parts = v.entriesFromList(['zero','monthly','internal','total'], maybeMoney);
+const monthRow = v.object({
+  ym: ymSchema, report: v.object({ ...parts, detail_counts: v.object(v.entriesFromList(['zero','monthly'], natural)) }),
+  i8: v.object({ ...v.entriesFromList(sourceKinds, maybeMoney), settlement_plus_approval: maybeMoney }),
+  report_diff: maybeMoney, internal_diff: maybeMoney, has_diff: v.boolean(), has_internal_diff: v.boolean(),
+  has_recent_change: v.boolean(), bills, report_details: v.object(v.entriesFromList(['zero','monthly'], v.array(v.looseObject({ id })))),
+});
+const breakdown = v.object({
+  months: v.array(monthRow),
+  i6_history: v.object({ cutoff_month: v.literal('2025-11'), opening_remainder: maybeMoney, report_total: maybeMoney,
+    i6: maybeMoney, diff: maybeMoney, months: v.array(v.object({ ym: ymSchema, ...parts })),
+    bills: v.optional(bills), i8_usage: v.optional(maybeMoney) }),
+  unmapped_bills: v.object({ ...bills.entries, usage_total: maybeMoney, settlement_plus_approval_total: maybeMoney,
+    undetailed_totals: v.record(billKind, maybeMoney) }),
+});
+const changeFields = { kind: billKind, id, bill: v.nullable(v.string()), title: v.nullable(v.string()), month: ymOrUnknown };
+const changedBill = v.object({ ...changeFields, amount: maybeMoney, approval: maybeMoney });
+const adoption = v.object({ added: v.array(changedBill), removed: v.array(changedBill),
+  changed: v.array(v.object({ ...changeFields, before_month: ymOrUnknown, ...v.entriesFromList(['before_amount','after_amount','before_approval','after_approval'], maybeMoney) })),
+  affected_months: v.array(ymOrUnknown), adopted_at: id, previous_fetched_at: v.nullable(v.string()) });
+const mapSchema = v.object({ ...v.entriesFromList(['verified','cycle_keys','bills'], v.record(v.string(), ymSchema)), revision: natural });
+const reconciliationSchema = v.object({
+  ok: v.literal(true), as_of_month: ymSchema,
+  settings: v.object({ shown_projects: v.array(id), plate_keywords: v.array(v.string()), revision: natural }),
+  projects: v.array(v.object({ warehouse: id, name: id, phid: v.nullable(v.string()), has_data: v.boolean(),
+    tier: v.picklist([1,2,3,4]), tier_label: v.picklist(['unexplained','attention','tracking','settled']) })),
+  shown: v.array(id), warehouses: v.array(id),
+  relations: v.array(v.object({ warehouse: id, relation: relationKind, revision: natural, i8_revision: natural,
+    ...v.entriesFromList(['left','right','pending','raw','recorded_total','i8_usage','i6','unexplained'], maybeMoney),
+    ...v.entriesFromList(['ignored','open_timing_total','permanent_total'], moneySchema),
+    ...v.entriesFromList(['fetched_at','i8_checked_at','i8_source_status'], v.nullable(v.string())),
+    recorded_months: v.array(ymSchema), missing_reasons: v.array(v.string()), needs_clearing_review: v.boolean() })),
+  reconciling_items: v.array(itemSchema),
+  billDifferences: v.array(v.object({ ...sourceRow.entries, warehouse: id, document_id: id, fact: id,
+    settlement: moneySchema, approval: moneySchema, difference: moneySchema, ignored: v.boolean(), revision: natural })),
+  discoveries: v.array(v.custom<Discovery>(value => discovery(value))),
+  history_bases: v.array(v.object({ warehouse: id, revision: natural, signature: v.string(), can_initialize: v.boolean(),
+    base_month: v.string(), category_totals: v.record(v.string(), maybeMoney), i6: maybeMoney, note: v.string() })),
+  monthly: v.record(id, breakdown), i8_diffs: v.record(id, adoption), cycle_map: mapSchema,
+});
+export type ReconciliationState = v.InferOutput<typeof reconciliationSchema>;
+export type ReconcilingItem = v.InferOutput<typeof itemSchema>;
+export type ReconciliationMode = ReconcilingItem['relation'];
+export type MonthComparison = v.InferOutput<typeof monthRow>;
+export type MonthlyBreakdown = v.InferOutput<typeof breakdown>;
+export function readReconciliationState(value: unknown): ReconciliationState {
+  if (!v.is(reconciliationSchema, value)) throw invalid();
+  const projects = new Set(value.warehouses);
+  if (projects.size !== value.warehouses.length || value.projects.length !== projects.size
+    || new Set(value.projects.map(p => p.warehouse)).size !== projects.size
+    || value.projects.some(p => !projects.has(p.warehouse) || !Object.hasOwn(value.monthly, p.warehouse))
+    || value.shown.some(wh => !projects.has(wh)) || JSON.stringify(value.shown) !== JSON.stringify(value.settings.shown_projects)
+    || value.warehouses.some(wh => ['report','internal'].some(mode => value.relations.filter(r => r.warehouse === wh && r.relation === mode).length !== 1))) throw invalid();
+  return value;
+}
+
+function itemReceipt(value: Record<string,unknown>, action: string, payload: Record<string,unknown>) {
+  if (action === 'reconciling-item-delete') return value.deleted === true && value.id === payload.id && value.revision === Number(payload.revision) + 1;
+  if (!v.is(itemSchema, value)) return false;
+  const migrated = typeof payload.id === 'string' && payload.id.startsWith('legacy-') && value.legacy_id === payload.id && value.id !== payload.id;
+  if ((payload.id && value.id !== payload.id && !migrated) || value.revision !== (migrated ? 1 : Number(payload.revision) + 1)) return false;
+  if (action === 'reconciling-item-save') {
+    return (['warehouse','relation','kind','origin_month'] as const).every(field => payload[field] === undefined || value[field] === payload[field])
+      && (payload.completed === undefined || (value.kind === 'clue' && value.completed === payload.completed))
+      && (value.kind !== 'timing' || !payload.expected_month || value.expected_month === payload.expected_month)
+      && (payload.note === undefined || value.note === String(payload.note).trim())
+      && (payload.original_amount === undefined || (payload.original_amount === null ? value.original_amount === null : detailSum([payload.original_amount]) === value.original_amount));
+  }
+  if (value.kind !== 'timing') return false;
+  if (action === 'reconciling-item-unclear') return value.clearings.some(c => c.id === payload.clearing_id && !!c.undone_at);
+  const last = value.clearings.at(-1);
+  return action === 'reconciling-item-clear' && !!last && !last.undone_at && last.mode === payload.mode && last.target_month === payload.target_month
+    && last.note === String(payload.note).trim() && last.amount.replace(/^-/, '') === detailSum([payload.amount]);
+}
+
+function mappingReceipt(value: unknown, payload: Record<string,unknown>) {
+  if (!v.is(mapSchema,value) || value.revision !== Number(payload.revision)+1) return false;
+  if (payload.bills !== undefined || payload.cycle_keys !== undefined) {
+    return (['bills','cycle_keys'] as const).every(field => {
+      const patch = payload[field];
+      return patch === undefined || (record(patch) && Object.entries(patch).every(([key,ym]) => value[field][key] === (ym || undefined)));
+    });
+  }
+  if (typeof payload.ym !== 'string') return false;
+  if ('periodKey' in payload) return value.cycle_keys[String(payload.periodKey)] === (payload.ym || undefined);
+  return !!payload.doc_id && value.bills[[payload.warehouse,payload.kind,payload.doc_id].join(':')] === (payload.ym || undefined);
+}
+
 export function readWorkResult(value: unknown, action: string, payload: Record<string,unknown>): void {
   if (!record(value) || value.ok !== true) throw receiptInvalid();
   const warehouses=value.warehouses;
-  const valid = action === 'i8-confirm' ? strings(warehouses) && strings(payload.warehouses) && payload.warehouses.every(wh => warehouses.includes(wh))
+  const valid = action.startsWith('reconciling-item-') ? itemReceipt(value, action, payload)
+    : action === 'i8-period-map' ? mappingReceipt(value,payload)
+    : action === 'i8-confirm' ? strings(warehouses) && strings(payload.warehouses) && payload.warehouses.every(wh => warehouses.includes(wh))
     : action === 'ignore' ? revision(value.revision) && amount(value.amount)
     : action === 'document-ignore' ? revision(value.revision) && value.ignored === !payload.undo
     : action === 'settings' ? revision(value.revision) && strings(value.shown_projects) && strings(value.plate_keywords)
@@ -197,7 +315,7 @@ export function companySummaryRows(data: WorkbenchPage, ym: string, projects: { 
   return [...rows, total];
 }
 export function readMechanicalReport(value: unknown, ym: string, warehouses: string[]): MechanicalReport {
-  if (!record(value) || value.ok !== true || value.ym !== ym || !Array.isArray(value.projects) || value.projects.length !== warehouses.length || value.projects.some((project: unknown, index: number) => !record(project) || project.warehouse !== warehouses[index]) || !Array.isArray(value.sheets) || value.sheets.length !== 4) throw invalid();
+  if (!record(value) || value.ok !== true || value.ym !== ym || !Array.isArray(value.projects) || value.projects.length !== warehouses.length || value.projects.some((project: unknown, index: number) => !record(project) || project.warehouse !== warehouses[index]) || !Array.isArray(value.sheets) || value.sheets.length !== sheetNames.length) throw invalid();
   const sheets = value.sheets.map((sheet: unknown, index: number): ReportSheet => {
     if (!record(sheet) || typeof sheet.name !== 'string' || sheet.name !== sheetNames[index] || !Array.isArray(sheet.rows) || !Array.isArray(sheet.project_rows) || sheet.project_rows.length !== warehouses.length) throw invalid();
     const rows = sheet.rows.map((row: unknown): ReportCell[] => {

@@ -29,7 +29,7 @@ def company_rows(data):
     """
     ym = data['ym']
     summaries = {row['warehouse']: row for row in data.get('summary', []) if row['ym'] == ym}
-    amounts = {row['warehouse']: row['values'] for row in data.get('annual_effective', data['effective']) if row['ym'] == ym}
+    amounts = {row['warehouse']: row['values'] for row in data['effective'] if row['ym'] == ym}
     result = []
     for index, project in enumerate(data['projects'], 1):
         wh = project['warehouse']

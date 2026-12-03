@@ -23,7 +23,9 @@ def session(rollback_db, monkeypatch):
         rollback_db.execute(model.__table__.delete())
     from app.mod01_projects import service as projects
     original_all, original_index = projects.all_projects, projects.warehouse_index
-    owned = lambda wh: wh in ('甲', '乙') or str(wh).startswith('隔离项目')
+    def owned(wh):
+        return wh in ('甲', '乙') or str(wh).startswith('隔离项目')
+
     # Keep unrelated committed project fixtures in place; query the real owner
     # service and restrict only this test's visible archive scope.
     monkeypatch.setattr(projects, 'all_projects', lambda s: [p for p in original_all(s) if owned(p.warehouse_name)])
@@ -150,7 +152,7 @@ def test_saved_details_and_unique_effective_source_roundtrip(session):
 
 
 def test_stale_detail_revision_never_overwrites_effective_amount(session):
-    saved = save(session)
+    save(session)
     with pytest.raises(MustReportError, match='其他操作'):
         save(session, revision=0)
     assert W.effective(session, '甲', '2026-09')['values']['mech_2'] == '103.00'
@@ -319,7 +321,7 @@ def test_ignore_negative_change_zero_and_undo_no_automatic_tolerance(session):
     assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '-99.12'
     W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 2})
     adopt_i8(session, [i8_project(usage='100.00')], 'matched')
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '0.00'
+    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.12'
 
 
 def test_same_amount_changed_document_is_discovered_but_order_is_not(session):
@@ -520,7 +522,9 @@ def test_adoption_retires_only_fully_covered_unique_original_ownership_warning(s
     if case == 'duplicate-owner':
         projects.append({**deepcopy(incoming), 'warehouse': '乙'})
     preview = W.i8_preview(session, {'request_id': 'mapped', 'projects': projects})
-    warning = lambda: next(d for d in W.state(session)['discoveries'] if d['kind'] == 'unmapped')
+    def warning():
+        return next(d for d in W.state(session)['discoveries'] if d['kind'] == 'unmapped')
+
     assert warning()['status'] == 'pending'
     W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': [p['warehouse'] for p in projects]})
     assert warning()['status'] == ('resolved' if case == 'exact' else 'pending')

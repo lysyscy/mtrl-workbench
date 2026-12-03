@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
+import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 
 const submittedDetail = {
   warehouse: '甲', ym: '2026-10', category: 'zero', revision: 4, version: 1, error: '保存已中断',
@@ -57,7 +57,7 @@ test('changed detail revision with different persisted rows requires reconciliat
 const cell=(value,column=1,colspan=1)=>({value,column,colspan,rowspan:1});
 function report(){return {ok:true,ym:'2026-10',projects:[{warehouse:'甲'}],sheets:[
   {name:'工程公司汇总表',rows:[[],[],[],[],[],[cell('甲项目')],[cell('合计',1,2)]],project_rows:[{warehouse:'甲',row:6}]},
-  ...['零租设备月报表','包月外租设备月报','年度汇总'].map(name=>({name,rows:[[cell('甲项目')]],project_rows:[{warehouse:'甲',row:1}]})),
+  ...['零租设备月报表','包月外租设备月报'].map(name=>({name,rows:[[cell('甲项目')]],project_rows:[{warehouse:'甲',row:1}]})),
 ]};}
 
 test('complete template notes stay separate from company project and total rows',()=>{
@@ -67,6 +67,44 @@ test('complete template notes stay separate from company project and total rows'
   assert.equal(result.sheets[0].rows.length,8);
   assert.equal(result.sheets[0].rows[6][0].value,'合计');
   assert.equal(result.sheets[0].rows[7][0].value,'原表说明');
+});
+
+test('only the three current sheets can be exported',()=>{
+  const old=report();
+  old.sheets.push({...old.sheets[2],name:'年度汇总'});
+  assert.throws(()=>readMechanicalReport(old,'2026-10',['甲']));
+});
+
+const cycleMap={revision:0,verified:{},bills:{},cycle_keys:{}};
+const reconciliation={ok:true,as_of_month:'2026-11',settings:{revision:0,shown_projects:[],plate_keywords:[]},
+  projects:[],shown:[],warehouses:[],relations:[],reconciling_items:[],billDifferences:[],discoveries:[],
+  history_bases:[],monthly:{},i8_diffs:{},cycle_map:cycleMap};
+test('reconciliation distinguishes empty data from missing financial evidence',()=>{
+  assert.equal(readReconciliationState(reconciliation),reconciliation);
+  for(const missing of Object.keys(reconciliation)){
+    const corrupt={...reconciliation};delete corrupt[missing];
+    assert.throws(()=>readReconciliationState(corrupt));
+  }
+  assert.throws(()=>readReconciliationState({...reconciliation,monthly:{甲:{months:[]}}}));
+  assert.throws(()=>readReconciliationState({...reconciliation,shown:['甲']}));
+});
+test('reconciliation receipts identify the exact revision, amount, clearing and mapped month',()=>{
+  const item={ok:true,id:'i',kind:'timing',relation:'report',warehouse:'甲',revision:1,origin_month:'2026-09',
+    expected_month:'2026-10',note:'核实',aging_months:2,overdue:true,original_amount:'-100.00',remaining_amount:'-100.00',status:'open',clearings:[]};
+  const save={revision:0,warehouse:'甲',relation:'report',kind:'timing',origin_month:'2026-09',original_amount:'-100',note:'核实'};
+  readWorkResult(item,'reconciling-item-save',save);
+  assert.throws(()=>readWorkResult(item,'reconciling-item-save',{...save,original_amount:'100'}));
+  const c={id:'c',amount:'-60.00',mode:'prospective',target_month:'2026-11',note:'补记',operator:'甲',created_at:'2026-11-02',undone_at:null,undone_by:null};
+  const partial={...item,revision:2,remaining_amount:'-40.00',clearings:[c]};
+  const clear={id:'i',revision:1,amount:'60',mode:c.mode,target_month:c.target_month,note:c.note};
+  readWorkResult(partial,'reconciling-item-clear',clear);
+  assert.throws(()=>readWorkResult(partial,'reconciling-item-clear',{...clear,id:'j'}));
+  assert.throws(()=>readWorkResult(partial,'reconciling-item-unclear',{id:'i',revision:1,clearing_id:'c'}));
+  readWorkResult({...item,revision:3,clearings:[{...c,undone_at:'2026-11-03',undone_by:'甲'}]},'reconciling-item-unclear',{id:'i',revision:2,clearing_id:'c'});
+  readWorkResult({ok:true,id:'i',deleted:true,revision:4},'reconciling-item-delete',{id:'i',revision:3});
+  const patch={revision:0,bills:{'甲:usage:1':'2026-09'}};
+  readWorkResult({...cycleMap,ok:true,...patch,revision:1},'i8-period-map',patch);
+  assert.throws(()=>readWorkResult({...cycleMap,ok:true,revision:1},'i8-period-map',patch));
 });
 
 test('missing total, misplaced project and unexplained extra financial row remain rejected',()=>{

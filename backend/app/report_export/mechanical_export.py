@@ -1,11 +1,10 @@
-"""Saved mechanical snapshots in the approved four-sheet layout, with cached formulas."""
+"""Saved mechanical snapshots in the three-sheet monthly layout, with cached formulas."""
 from copy import copy
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
 from openpyxl import load_workbook
-from openpyxl.styles import Border, Side
 from openpyxl.utils import get_column_letter
 
 from app.core.errors import MustReportError
@@ -53,57 +52,8 @@ def append_row(sheet, row, values, styles, numeric_cols=()):
 
 
 def amount(data, wh, ym, column):
-    return next((r['values'].get(column) for r in data.get('annual_effective', data['effective'])
+    return next((r['values'].get(column) for r in data['effective']
                  if r['warehouse'] == wh and r['ym'] == ym), None)
-
-
-def history(data, wh):
-    return next((h for h in data['histories'] if h['warehouse'] == wh), {})
-
-
-def cumulative(data, wh, column, ym):
-    """Consume the same confirmed cumulative used by the workbench."""
-    category = {'mech_0': 'company', 'mech_1': 'internal', 'mech_2': 'zero', 'mech_3': 'monthly'}.get(column)
-    summary = next((r for r in data.get('summary', []) if r['warehouse'] == wh and r['ym'] == ym), None)
-    return numeric(summary['cumulative'].get(category)) if summary else None
-
-
-def annual_values(data, wh, hist, source, category):
-    """Map historical months, then overlay effective values and explicit clears."""
-    cells = source.get('cells', {})
-    if not cells:
-        source_year = None
-    else:
-        source_year = source.get('source', {}).get('year') or str(hist.get('base_month') or '')[:4]
-        if not str(source_year).isdigit() or len(str(source_year)) != 4:
-            raise MustReportError('年度历史缺少年份依据，请补齐来源年份后再导出')
-        source_year = int(source_year)
-    values = {}
-    if source_year:
-        for month in range(1, 13):
-            values[f'{source_year - 1}-{month:02d}'] = cells.get(get_column_letter(3 + month))
-            values[f'{source_year}-{month:02d}'] = cells.get(get_column_letter(15 + month))
-        # AH:BC are explicitly dated archive columns in the original company workbook.
-        archive = [f'2023-{m:02d}' for m in range(2, 13)] + [f'2024-{m:02d}' for m in (1, 2, *range(4, 13))]
-        for col, month in enumerate(archive, 34):
-            if cells.get(get_column_letter(col)) is not None:
-                values[month] = cells[get_column_letter(col)]
-    column = CATEGORY_COLUMNS.get(category)
-    if column:
-        references = hist.get('reference_at', {}).get(data['ym'], hist.get('reference_months', {}))
-        for months in (references, hist.get('original_months', {})):
-            for month, fields in months.items():
-                if values.get(month) is None and fields.get(column) is not None:
-                    values[month] = fields[column]
-        for row in data.get('annual_effective', data['effective']):
-            if row['warehouse'] != wh:
-                continue
-            value = row['values'].get(column)
-            basis = row.get('sources', {}).get(column, {}).get('basis', {})
-            if value is not None or ('amount' in basis and basis['amount'] is None):
-                values[row['ym']] = value
-    return {month: numeric(value) for month, value in values.items()
-            if month <= data['ym'] and value is not None}
 
 
 def sum_formula(sheet, row, col, rows, *, empty_zero=False, require_complete=False):
@@ -136,9 +86,10 @@ def build(data):
         raise MustReportError('请选择报表月份和至少一个项目')
     wb = load_workbook(require_template(MECHANICAL_TEMPLATE))
 
+    wb.remove(wb.worksheets[3])
     styles = {i: {r: [copy(sheet.cell(r, c)._style) for c in range(1, width + 1)]
                   for r in rows} for i, (sheet, rows, width) in enumerate(zip(
-                      wb, ((6, 7), (5, 6, 7), (5, 6, 7), range(1, 8)), (15, 17, 15, 35), strict=False))}
+                      wb, ((6, 7), (5, 6, 7), (5, 6, 7)), (15, 17, 15), strict=True))}
     summary = wb.worksheets[0]
     notes = [([summary.cell(r, c).value for c in range(1, 16)],
               [copy(summary.cell(r, c)._style) for c in range(1, 16)],
@@ -158,8 +109,6 @@ def build(data):
     put(summary, 5, 12, '当月周材费')
     summary.row_dimensions[5].height = 33
     for i, project in enumerate(company_rows(data), 6):
-        wh = project['warehouse']
-
         append_row(summary, i, project['values'], styles[0][6], range(5, 15))
     total_row = 6 + len(data['projects'])
     append_row(summary, total_row, [None] * 15, styles[0][7])
@@ -232,107 +181,7 @@ def build(data):
         for col in (total_col, net_col):
             sum_formula(sheet, row_no, col, net_groups if col == net_col else groups,
                         require_complete=col == net_col)
-    annual = wb.worksheets[3]
-    annual.page_setup.orientation = 'landscape'
-    annual.page_setup.paperSize = '8'
-    annual.row_dimensions[1].height = 33
-    categories = [('zero', '当月零租费'), ('monthly', '当月包月费'),
-                  ('weekly', '当月周材费'), ('internal', '当月内租费')]
-    month_values = {}
-    for project in data['projects']:
-        wh, hist = project['warehouse'], history(data, project['warehouse'])
-        for category, _label in categories:
-            source = next((r for r in hist.get('annual_rows', []) if r['category'] == category), {})
-            month_values[wh, category] = annual_values(data, wh, hist, source, category)
-    months = sorted({m for values in month_values.values() for m in values}) or [ym]
-    sum_col = len(months) + 3
-    width = sum_col + 6
-    annual._cells.clear()
-    annual.row_dimensions.clear()
-    annual.column_dimensions.clear()
-    headers = ['项目', '费用'] + [f'{m[:4]}年{int(m[5:])}月' for m in months] + ['合计', '总班组使用', 'i6', 'i8', '差额', '信息化消耗结算', '班组使用-消耗结算']
-    def annual_styles(template_row):
-        old = styles[3][template_row]
-        return old[:2] + [old[2]] * len(months) + old[29:35] + [old[33]]
-    append_row(annual, 1, headers, annual_styles(1))
-    annual.row_dimensions[1].height = 30
-    for col in range(1, width + 1):
-        annual.column_dimensions[get_column_letter(col)].width = 20 if col == 1 or col >= sum_col else 15 if col == 2 else 12
-    annual.freeze_panes = 'C2'
-    row_no = 2
-    totals = []
-    for project_index, project in enumerate(data['projects']):
-        wh, hist = project['warehouse'], history(data, project['warehouse'])
-        start = row_no
-
-        for template_row, (category, label) in enumerate(categories, 2):
-            append_row(annual, row_no, [None] * width, annual_styles(template_row))
-            put(annual, row_no, 2, label)
-            for col, month in enumerate(months, 3):
-                put(annual, row_no, col, month_values[wh, category].get(month), number=True)
-            known = cumulative(data, wh, CATEGORY_COLUMNS[category], ym) if category in CATEGORY_COLUMNS else None
-            references = f'C{row_no}:{get_column_letter(sum_col - 1)}{row_no}'
-            values = list(month_values[wh, category].values())
-            result = sum(values, Decimal(0)) if values else Decimal(0) if known == 0 else None
-            set_formula(annual.cell(row_no, sum_col), Formula(
-                f'=SUM({references})' if known == 0 else f'=IF(COUNT({references})=0,"",SUM({references}))', result))
-            if known is not None and result is not None and abs(known - result) < Decimal('0.01'):
-                col = {'zero': 5, 'monthly': 6, 'internal': 8}.get(category)
-                if col:
-                    reference = f"'{annual.title}'!{get_column_letter(sum_col)}{row_no}"
-                    set_formula(summary.cell(project_index + 6, col), Formula(f'={reference}', result))
-            row_no += 1
-        append_row(annual, row_no, [None] * width, annual_styles(6))
-        put(annual, start, 1, project['name'])
-        annual.merge_cells(start_row=start, start_column=1, end_row=row_no, end_column=1)
-        put(annual, row_no, 2, '合计')
-        for col in range(3, sum_col + 1):
-            sum_formula(annual, row_no, col, range(start, row_no))
-        snapshot = next((r for r in data['i8'] if r['warehouse'] == wh), {})
-        usage, i6 = numeric(snapshot.get('totals', {}).get('usage')), numeric(hist.get('i6'))
-        put(annual, row_no, sum_col + 2, i6, number=True)
-        put(annual, row_no, sum_col + 3, usage, number=True)
-        right = i6 + usage if i6 is not None and usage is not None else None
-        right_refs = f'{get_column_letter(sum_col + 2)}{row_no}:{get_column_letter(sum_col + 3)}{row_no}'
-        set_formula(annual.cell(row_no, sum_col + 1), Formula(f'=IF(COUNT({right_refs})<2,"",SUM({right_refs}))', right))
-        left = annual.cell(row_no, sum_col).value.result
-        left_ref, right_ref = f'{get_column_letter(sum_col)}{row_no}', f'{get_column_letter(sum_col + 1)}{row_no}'
-        set_formula(annual.cell(row_no, sum_col + 4), Formula(
-            f'=IF(COUNT({left_ref},{right_ref})<2,"",{left_ref}-{right_ref})',
-            left - right if left is not None and right is not None else None))
-        parts = [numeric(snapshot.get('totals', {}).get(k)) for k in ('project', 'team')]
-        settlement = sum(parts, Decimal(0)) if all(v is not None for v in parts) else None
-        put(annual, row_no, sum_col + 5, settlement, number=True)
-        usage_ref = f'{get_column_letter(sum_col + 3)}{row_no}'
-        settlement_ref = f'{get_column_letter(sum_col + 5)}{row_no}'
-        set_formula(annual.cell(row_no, sum_col + 6), Formula(
-            f'=IF(COUNT({usage_ref},{settlement_ref})<2,"",{usage_ref}-{settlement_ref})',
-            usage - settlement if usage is not None and settlement is not None else None))
-        totals.append(row_no)
-        row_no += 1
-    append_row(annual, row_no, [None] * width, annual_styles(7))
-    put(annual, row_no, 1, '总计')
-    annual.merge_cells(start_row=row_no, start_column=1, end_row=row_no, end_column=2)
-    for col in range(3, width + 1):
-        result = sum_formula(annual, row_no, col, totals)
-        refs = f'{get_column_letter(col)}2:{get_column_letter(col)}{row_no - 1}'
-        expression = f'SUBTOTAL(9,{refs})' + ('/2' if col <= sum_col else '')
-        if result is None:
-            expression = f'IF(COUNT({refs})=0,"",{expression})'
-        set_formula(annual.cell(row_no, col), Formula(f'={expression}', result))
-    # Rebuild caches after summary rows have acquired their cross-sheet formulas.
-    for col in range(5, 15):
-        sum_formula(summary, total_row, col, range(6, total_row))
-    border = Border(**{side: Side(style='thin', color='000000') for side in ('left', 'right', 'top', 'bottom')})
-    for row in annual.iter_rows(min_col=3, max_col=width, max_row=row_no):
-        for cell in row:
-            cell.border = copy(border)
-    for total in totals:
-        for cell in annual[total - len(categories)]:
-            edge = copy(cell.border)
-            edge.top = Side(style='thick', color='000000')
-            cell.border = edge
-    for sheet, max_col in zip(wb, (15, 16, 15, width), strict=False):
+    for sheet, max_col in zip(wb, (15, 16, 15), strict=True):
         sheet.print_area = f'A1:{get_column_letter(max_col)}{sheet.max_row}'
     return wb
 

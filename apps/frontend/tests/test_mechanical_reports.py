@@ -1,4 +1,4 @@
-"""Real four-sheet workbook, independent export choices and company summary."""
+"""Real three-sheet workbook, independent export choices and current reconciliation."""
 from datetime import date, timedelta
 import json
 from io import BytesIO
@@ -30,6 +30,8 @@ def test_page_reads_current_month_without_building_excel(server,browser_page,api
     expect(page.locator('.mechanical-detail-table .business-grid')).to_have_attribute('data-layout-state','ready')
     page.get_by_role('button',name='核对工作台',exact=True).click()
     expect(page.get_by_role('button',name='i6历史数据',exact=True)).to_be_visible()
+    expect(page.get_by_label('月份',exact=True)).to_have_count(0)
+    assert any(url.endswith('/workbench/reconciliation') for url in requests)
     assert not any('/workbench/export?' in url for url in requests)
 
 
@@ -97,7 +99,7 @@ def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,
     preview_screenshot('cumulative-opening-saved')
 
 
-def test_actual_four_sheet_download_and_independent_project_preferences(server,browser_page,api,projects,disposable,tmp_path):
+def test_actual_three_sheet_download_and_independent_project_preferences(server,browser_page,api,projects,disposable,tmp_path):
     page,_=browser_page
     state=workbench_page(api)
     assert state['projects']
@@ -136,7 +138,7 @@ def test_actual_four_sheet_download_and_independent_project_preferences(server,b
     assert json.loads(params['projects'][0])==warehouses
     workbook = openpyxl.load_workbook(path, data_only=True)
     try:
-        assert workbook.sheetnames == ['工程公司汇总表', '零租设备月报表', '包月外租设备月报', '年度汇总']
+        assert workbook.sheetnames == ['工程公司汇总表', '零租设备月报表', '包月外租设备月报']
         assert all(sheet.print_area and sheet.print_title_rows for sheet in workbook)
         company = workbook.worksheets[0]
         checked = 0
@@ -152,6 +154,16 @@ def test_actual_four_sheet_download_and_independent_project_preferences(server,b
         assert checked, '真实报送项目没有金额格'
     finally:
         workbook.close()
+    formulas = openpyxl.load_workbook(path, data_only=False)
+    try:
+        for sheet in formulas:
+            for row in sheet:
+                for cell in row:
+                    assert '#REF!' not in str(cell.value)
+                    if cell.data_type == 'f':
+                        assert '年度汇总' not in cell.value
+    finally:
+        formulas.close()
     # Export choices never change the main display selection, and survive reload.
     assert workbench_page(api, ym)['settings']['shown_projects']==[project['warehouse_name']]
     page.reload()

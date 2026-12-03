@@ -10,11 +10,6 @@ from app.report_export import mechanical_export as M, process_export as P
 def data():
     return {'ym': '2026-09', 'projects': [{'warehouse': '甲', 'name': '甲项目'}],
             'effective': [{'warehouse': '甲', 'ym': '2026-09', 'values': {'mech_2': '10', 'mech_3': '0'}}],
-            'annual_effective': [
-                {'warehouse': '甲', 'ym': '2024-07', 'values': {'mech_2': '20'}},
-                {'warehouse': '甲', 'ym': '2026-09', 'values': {'mech_2': '10', 'mech_3': '0'}},
-                {'warehouse': '乙', 'ym': '2023-01', 'values': {'mech_2': '99'}},
-                {'warehouse': '甲', 'ym': '2026-10', 'values': {'mech_2': '999'}}],
             'summary': [{'warehouse': '甲', 'ym': '2026-09', 'cumulative': {'zero': '30', 'monthly': '0', 'internal': '0'}}],
             'histories': [{'warehouse': '甲', 'i6': '10', 'annual_rows': []}],
             'details': [{'warehouse': '甲', 'category': 'zero', 'totals': {'gross': '10', 'net': '10'},
@@ -27,7 +22,7 @@ def test_monthly_formulas_have_cached_results(tmp_path):
     path = M.export(data(), tmp_path)
     formulas = openpyxl.load_workbook(path)
     values = openpyxl.load_workbook(path, data_only=True)
-    summary, zero, monthly, annual = formulas.worksheets
+    summary, zero, monthly = formulas.worksheets
     assert summary['J7'].data_type == 'f' and 'SUM(J6:J6)' in summary['J7'].value
     assert values.worksheets[0]['J7'].value == 10
     assert values.worksheets[0]['E7'].value == 30
@@ -38,15 +33,12 @@ def test_monthly_formulas_have_cached_results(tmp_path):
     assert monthly['H6'].data_type == 'f'
     assert monthly['H5'].value == '=""'
     assert values.worksheets[2]['H5'].value is None
-    assert [annual.cell(1, c).value for c in range(3, 5)] == ['2024年7月', '2026年9月']
-    assert annual.max_column == 11 and 'SUM(C2:D2)' in annual['E2'].value
-    assert annual['K1'].value == '班组使用-消耗结算'
-    assert 'H6-J6' in annual['K6'].value
-    assert values.worksheets[3]['K6'].value == 0
-    assert 'E6-F6' in annual['I6'].value
-    assert values.worksheets[3]['I6'].value == 0
-    assert annual['C2'].border.left.style and annual['C2'].border.right.style
-    assert all('往年合计' != c.value for c in annual[1])
+    assert [summary[c].value for c in ('E6', 'F6', 'H6')] == [30, 0, 0]
+    assert summary['J6'].value == "='零租设备月报表'!G5"
+    assert all(sheet.print_area.endswith(f'${col}${sheet.max_row}')
+               for sheet, col in zip(formulas, ('O', 'P', 'O'), strict=True))
+    formulas.close()
+    values.close()
 
 
 @pytest.mark.parametrize('n', [0, 1, 3, 9, 12])
@@ -75,10 +67,18 @@ def test_process_formula_includes_turnover_material_after_template_column_reorde
     assert values['C6'].value == 7
 
 
-def test_generated_report_can_be_read_back_without_losing_merged_project_rows(tmp_path):
+def test_legacy_four_sheet_report_still_reads_merged_project_rows():
     from app.mod06_proc.mech_report import read_months
-    path = M.export(data(), tmp_path)
-    rows = read_months(path.read_bytes(), ['2024-07', '2026-09'])
+    from app.report_export.save import workbook_bytes
+
+    wb = M.build(data())
+    annual = wb.create_sheet('年度汇总')
+    annual.append(['项目', '费用', '2024年7月', '2026年9月'])
+    annual.append(['甲项目', '当月零租费', 20, 10])
+    annual.append([None, '当月包月费', None, 0])
+    annual.merge_cells('A2:A3')
+    rows = read_months(workbook_bytes(wb), ['2024-07', '2026-09'])
+    wb.close()
     month = next(r for r in rows if r['核算月'] == '2026-09')
     assert month['报表项目名'] == '甲项目'
     assert month['外租零租含税'] == '10.00'

@@ -24,6 +24,12 @@ def get_page_state(ym: str = ''):
         return workbench.page_state(session, ym)
 
 
+@router.get('/api/m06/workbench/reconciliation')
+def get_reconciliation(as_of: str = ''):
+    with session_scope() as session:
+        return workbench.reconciliation_state(session, as_of)
+
+
 def report_snapshot(ym, projects):
     ym = normalize_ym(ym)
     if not ym:

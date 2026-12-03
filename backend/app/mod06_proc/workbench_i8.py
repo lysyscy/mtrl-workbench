@@ -42,7 +42,9 @@ def normalize(row, kind):
             'amount': number(row.get(amount_field)), 'approval': number(row.get('u_bqspe')) if kind == 'team' else None,
             'status': row.get('app_status'), 'workflow': row.get('wf_flag'),
             'version': row.get('ng_record_ver'), 'updatedAt': row.get('ng_update_dt'),
-            'source': bus_code}
+            'source': bus_code,
+            **({'billDate': row['bill_dt']} if row.get('bill_dt') is not None else {}),
+            **({'approvedAt': row['app_dt']} if row.get('app_dt') is not None else {})}
 
 
 def fetch_lists(client, *, page_size=410):

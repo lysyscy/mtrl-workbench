@@ -839,12 +839,12 @@ test('mechanical wait keeps writes unlocked and can be closed before readiness',
     cells.index = 0;
     cells.month = null;
     return MechanicalWork({
-      me, data: {discoveries: [], warehouses: [], history_bases: []}, warehouses: [],
+      me, data: {projects: [], discoveries: [], warehouses: [], history_bases: []}, warehouses: [],
       label: String, writable: true, busy: false, paused: false,
       operate: async issue => {locks += 1; await issue();}, refresh: async () => true, added() {},
     });
   }
-  const start = walk(surface(), node => node.props?.children === '抓取i8')[0];
+  const start = walk(surface(), node => node.props?.children === '抓取 i8')[0];
   assert.equal(start.props.disabled, false);
   start.props.onClick();
   const modal = walk(surface(), node => node.type === 'mechanical-dialog')[0];

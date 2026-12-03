@@ -13,95 +13,34 @@ import json
 import re
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.core.errors import MustReportError
-from app.core.money import QUANT, to_money
+from app.core.money import to_money
 from app.mod01_projects import service as project_service
 from app.mod06_proc.domain import normalize_ym
 from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc import repository as repo
 from app.mod06_proc import workbench_view as view
+from app.mod06_proc import mech_reconciliation as recon
+from app.mod06_proc import reconciling_items as items
+from app.mod06_proc.mech_reconciliation import total, source_totals
+from app.mod06_proc.workbench_records import key, read, write, money, warehouse
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord as Record
 from app.mod06_proc.workbench_models import MechanicalWorkbenchPreview as Preview
 
 DEFAULT_KEYWORDS = ['挖机', '挖掘机', '叉车', '铲车', '压路机', '发电机', '塔吊', '履带吊', '升降', '直臂式高空作业车', '直臂车']
 CATEGORY_COLUMNS = {'zero': ('mech_2', 'mech_4'), 'monthly': ('mech_3', 'mech_5')}
-CENT = QUANT
-
-
-def money(value, *, nullable=True, nonnegative=True, precise=False):
-    if value is None or value == '':
-        if nullable:
-            return None
-        raise MustReportError('金额不能为空')
-    try:
-        if isinstance(value, bool):
-            raise InvalidOperation
-        number = Decimal(str(value))
-        if not number.is_finite() or abs(number) >= Decimal('10000000000000000'):
-            raise InvalidOperation
-        if nonnegative and number < 0:
-            raise InvalidOperation
-        if not precise and number != number.quantize(CENT):
-            raise InvalidOperation
-    except (InvalidOperation, ValueError, TypeError) as exc:
-        raise MustReportError('请输入有效金额，最多两位小数') from exc
-    return format(number, 'f') if precise else format(to_money(number), '.2f')
-
-
-def total(values):
-    values = list(values)
-    if any(v is None for v in values):
-        return None
-    return format(to_money(sum((Decimal(v) for v in values), Decimal(0))), '.2f')
 
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def key(kind, *parts):
-    return kind + ':' + json.dumps(parts, ensure_ascii=False, separators=(',', ':'))
-
-
-def read(s, record_key, *, records=None):
-    row = s.get(Record, record_key) if records is None else records.get(record_key)
-    if not row:
-        return {}, 0
-    # Only state computations pass a request-local map; writable callers keep copies.
-    return (deepcopy(row.payload) if records is None else row.payload), row.revision
-
-
-def write(s, record_key, payload, revision):
-    """CAS covers another tab/device; no stale full-document overwrite."""
-    revision = int(revision)
-    if revision == 0:
-        if s.get(Record, record_key):
-            raise MustReportError('数据已被其他操作修改，请刷新后重试')
-        s.add(Record(key=record_key, payload=deepcopy(payload), revision=1))
-    else:
-        changed = s.execute(update(Record).where(Record.key == record_key, Record.revision == revision)
-                            .values(payload=deepcopy(payload), revision=revision + 1, updated_at=datetime.now())
-                            .execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
-            raise MustReportError('数据已被其他操作修改，请刷新后重试')
-        s.expire_all()
-    s.flush()
-    return revision + 1
-
-
 def settings(s, *, records=None):
     data, revision = read(s, 'settings', records=records)
     return {'shown_projects': list(data.get('shown_projects', [])),
             'plate_keywords': list(data.get('plate_keywords', DEFAULT_KEYWORDS)), 'revision': revision}
-
-
-def warehouse(s, value):
-    value = str(value or '').strip()
-    if not value or value not in project_service.warehouse_index(s):
-        raise MustReportError('项目尚未可靠对应仓库档案，请先明确项目映射')
-    return value
 
 
 def monthly_args(s, data):
@@ -596,17 +535,6 @@ def normalize_sources(sources):
     return result
 
 
-def source_totals(sources):
-    result = {}
-    for kind in ('usage', 'project', 'team'):
-        rows = sources.get(kind, [])
-        field = 'approval' if kind == 'team' else 'amount'
-        # A known unapproved empty document remains a fact, outside approved totals.
-        applicable = [r for r in rows if not (r.get(field) is None and r.get('status') == 0 and r.get('workflow') == 0)]
-        result[kind] = total(r.get(field) for r in applicable)
-    return result
-
-
 def observe_discovery(s, scope, fact, payload, *, actionable=True):
     observed_key = key('discovery-observation', scope)
     observed, observed_revision = read(s, observed_key)
@@ -708,10 +636,15 @@ def i8_confirm(s, data):
             raise MustReportError('预览后i8已更新，请重新预览')
         if item['reduction'] and not (data.get('allow_reduction') and str(data.get('reduction_reason') or '').strip()):
             raise MustReportError('单据减少或金额降低，须核实查询范围并填写采用依据')
+    overrides = items.cycle_map(s)
     for item in projects:
+        wh = item['warehouse']
         payload = {k: deepcopy(v) for k, v in item.items() if k not in ('before', 'revision')}
         payload['reduction_reason'] = data.get('reduction_reason', '')
-        write(s, key('i8', item['warehouse']), payload, item['revision'])
+        diff = recon.adoption_diff(wh, item['before'], payload, overrides)
+        write(s, key('i8', wh), payload, item['revision'])
+        diff_key = key('i8-diff', wh)
+        write(s, diff_key, diff, read(s, diff_key)[1])
     resolve_adopted_discoveries(s)
     preview.result = {'ok': True, 'warehouses': sorted(selected | adopted)}
     s.flush()
@@ -873,7 +806,12 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None):
     return result
 
 
-def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=False):
+def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=False, grouped=None):
+    if grouped is None:
+        item_records = records if records is not None else {
+            row.key: row for row in s.scalars(select(Record).where(
+                Record.key.like('ignore:%') | Record.key.like('matter:%') | Record.key.like('reconciling-item:%')))}
+        grouped = items.grouped_items(item_records, recon.as_of_month())
     result, bill_differences = [], []
     for wh in warehouses:
         history, _ = read(s, key('history', wh), records=records)
@@ -893,7 +831,7 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
             raw = money(Decimal(left) - Decimal(right), nonnegative=False) if left is not None and right is not None else None
             ignored, ignore_revision = read(s, key('ignore', wh, relation), records=records)
             ignored_amount = ignored.get('amount', '0.00')
-            pending = ('0.00' if raw == '0.00' else money(Decimal(raw) - Decimal(ignored_amount), nonnegative=False)) if raw is not None else None
+            account = recon.account(raw, [i for i in grouped.get(wh, []) if i['relation'] == relation])
             missing = []
             if relation == 'report':
                 if report_left is None:
@@ -906,7 +844,7 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
                                'i8本次取数待采用' if check.get('source_status') == 'available' else
                                '本次i8来源未齐' if check else 'i8尚未取得')
             result.append({'warehouse': wh, 'relation': relation, 'left': left, 'right': right,
-                           'raw': raw, 'ignored': ignored_amount, 'pending': pending,
+                           'raw': raw, 'ignored': ignored_amount, 'pending': account['unexplained'], **account,
                            'revision': ignore_revision, 'i8_revision': revision,
                            'fetched_at': snapshot.get('fetched_at'), 'scope': deepcopy(snapshot.get('scope')),
                            'unknown_documents': deepcopy([view.source_row(row) for row in snapshot.get('unknown_documents', [])]
@@ -938,7 +876,7 @@ def ignore(s, data):
         raise MustReportError('核对数据已变化，请刷新后重新确认忽略')
     if row['raw'] is None:
         raise MustReportError('来源不完整，不能忽略未知差额')
-    amount = '0.00' if data.get('undo') else row['raw']
+    amount = '0.00' if data.get('undo') else total([row['ignored'], row['unexplained']])
     revision = write(s, key('ignore', wh, relation), {'warehouse': wh, 'relation': relation,
                                                     'amount': amount}, data.get('revision', -1))
     return {'amount': amount, 'revision': revision}
@@ -962,6 +900,8 @@ def matter_save(s, data):
     matter_id = str(data.get('id') or uuid4())
     record_key = key('matter', matter_id)
     old, _ = read(s, record_key)
+    if old.get('migrated_to') or old.get('withdrawn'):
+        raise MustReportError('该事项已转换或撤回，请刷新后重试')
     payload = {**old, 'id': matter_id, 'warehouse': wh, 'text': text,
                'completed': bool(data.get('completed')), 'metadata': {**old.get('metadata', {}), **(data.get('metadata') or {})}}
     revision = write(s, record_key, payload, data.get('revision', 0))
@@ -979,15 +919,21 @@ def discovery_resolve(s, data):
     return {**payload, 'revision': revision}
 
 
-def state(s, ym=''):
+def workbench_inputs(s):
     projects = [{'warehouse': p.warehouse_name, 'name': p.disp or p.warehouse_name, 'phid': p.phid}
                 for p in sorted(project_service.all_projects(s), key=lambda p: (p.ord, p.id)) if p.warehouse_name]
     records = {record.key: record for record in s.scalars(select(Record))}
     manual = list(s.scalars(select(ProcMechManual)))
-    cached_rows = {(r.warehouse_name, r.ym): r for r in manual}
     manual_rows = {}
     for row in manual:
         manual_rows.setdefault(row.warehouse_name, []).append(row)
+    return projects, records, manual_rows
+
+
+def state(s, ym=''):
+    projects, records, manual_rows = workbench_inputs(s)
+    manual = [r for rows in manual_rows.values() for r in rows]
+    cached_rows = {(r.warehouse_name, r.ym): r for r in manual}
     config = settings(s, records=records)
     details, histories, discoveries, matters, snapshots = [], [], [], [], []
     for record in records.values():
@@ -997,7 +943,7 @@ def state(s, ym=''):
             histories.append({**deepcopy(record.payload), 'revision': record.revision})
         elif record.key.startswith('discovery:'):
             discoveries.append({**deepcopy(record.payload), 'revision': record.revision})
-        elif record.key.startswith('matter:'):
+        elif record.key.startswith('matter:') and not (record.payload.get('migrated_to') or record.payload.get('withdrawn')):
             matters.append({**deepcopy(record.payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
             snapshots.append({**deepcopy(record.payload), 'revision': record.revision})
@@ -1033,14 +979,8 @@ def page_state(s, ym):
     ym = normalize_ym(ym)
     if not ym:
         raise MustReportError('请选择有效报表月份')
-    projects = [{'warehouse': p.warehouse_name, 'name': p.disp or p.warehouse_name, 'phid': p.phid}
-                for p in sorted(project_service.all_projects(s), key=lambda p: (p.ord, p.id)) if p.warehouse_name]
-    records = {record.key: record for record in s.scalars(select(Record))}
-    manual = list(s.scalars(select(ProcMechManual)))
-    cached_rows = {(row.warehouse_name, row.ym): row for row in manual}
-    manual_rows = {}
-    for row in manual:
-        manual_rows.setdefault(row.warehouse_name, []).append(row)
+    projects, records, manual_rows = workbench_inputs(s)
+    manual = [r for rows in manual_rows.values() for r in rows]
     config = settings(s, records=records)
     details, histories, discoveries, matters, snapshots = [], [], [], [], []
     months = {row.ym for row in manual}
@@ -1057,13 +997,13 @@ def page_state(s, ym):
                               'original_months': {ym: {'weekly': monthly.get('weekly')}}})
         elif record.key.startswith('discovery:'):
             discoveries.append({**deepcopy(view.source_payload(payload)), 'revision': record.revision})
-        elif record.key.startswith('matter:'):
+        elif record.key.startswith('matter:') and not (record.payload.get('migrated_to') or record.payload.get('withdrawn')):
             matters.append({**deepcopy(payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
             snapshots.append({**deepcopy(view.source_payload(payload)), 'revision': record.revision})
     amounts = [repo.mech_effective(row, row.warehouse_name, ym, compact=True) for row in manual if row.ym == ym]
     present = {row['warehouse'] for row in amounts}
-    amounts.extend(repo.mech_effective(cached_rows.get((p['warehouse'], ym)), p['warehouse'], ym, compact=True)
+    amounts.extend(repo.mech_effective(None, p['warehouse'], ym, compact=True)
                    for p in projects if p['warehouse'] not in present)
     from app.mod07_setl import service as meetings
     openings = meetings.opening_months(s, [p['warehouse'] for p in projects], [ym])
@@ -1083,16 +1023,58 @@ def page_state(s, ym):
     return result
 
 
+def reconciliation_state(s, as_of=''):
+    as_of = recon.as_of_month(as_of)
+    projects, records, manual_rows = workbench_inputs(s)
+    warehouses = [p['warehouse'] for p in projects]
+    config = settings(s, records=records)
+    grouped = items.grouped_items(records, as_of)
+    relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,
+                                       grouped=grouped, page_only=True)
+    cycle_map = items.cycle_map(s, records=records)
+    details = {}
+    discoveries = []
+    for r in records.values():
+        p = r.payload
+        if r.key.startswith('details:') and p.get('rows'):
+            fields = ('id', 'device', 'spec', 'unit', 'qty', 'used', 'plan', 'rate', 'amount', 'date',
+                      'tax', 'vendor', 'team', 'plate', 'memo')
+            rows = [{f: row[f] for f in fields if f in row} for row in p['rows']]
+            details.setdefault(p['warehouse'], {}).setdefault(p['ym'], {})[p['category']] = rows
+        elif r.key.startswith('discovery:'):
+            discoveries.append({**view.source_payload(p), 'revision': r.revision})
+    monthly, diffs = {}, {}
+    for p in projects:
+        wh = p['warehouse']
+        checks = [r for r in relations if r['warehouse'] == wh]
+        history, _ = read(s, key('history', wh), records=records)
+        snapshot, _ = read(s, key('i8', wh), records=records)
+        diff, rev = read(s, key('i8-diff', wh), records=records)
+        if rev:
+            diffs[wh] = diff
+        effective_rows = [{'ym': row.ym, 'values': {col: getattr(row, col) for col in recon.COLUMNS.values()},
+                           'sources': (row.source_batches or {}).get('__detail_sources', {})}
+                          for row in manual_rows.get(wh, [])]
+        monthly[wh] = recon.monthly_breakdown(wh, history, effective_rows, checks[0]['left'], snapshot,
+                                              details.get(wh, {}), cycle_map, diff)
+        has_data = bool(history or snapshot or wh in details or any(
+            getattr(r, col) is not None for r in manual_rows.get(wh, []) for col in repo.MECH_KEYS))
+        unignored = any(b['warehouse'] == wh and not b['ignored'] for b in bills)
+        tier, label = recon.urgency(checks, grouped.get(wh, []), unignored, has_data)
+        p.update(tier=tier, tier_label=label, has_data=has_data)
+    return {'ok': True, 'as_of_month': as_of, 'settings': config, 'projects': projects,
+            'shown': config['shown_projects'], 'warehouses': warehouses, 'relations': relations,
+            'reconciling_items': [item for wh in warehouses for item in grouped.get(wh, [])],
+            'billDifferences': bills, 'discoveries': discoveries, 'monthly': monthly,
+            'history_bases': [history_basis(s, wh, records=records, manual_rows=manual_rows) for wh in warehouses],
+            'i8_diffs': diffs, 'cycle_map': cycle_map}
+
+
 def snapshot(s, ym, warehouses):
-    result = state(s, ym)
+    result = page_state(s, ym)
     selected = set(warehouses)
-    result['projects'] = [r for r in result['projects'] if r['warehouse'] in selected]
-    result['annual_effective'] = [r for r in result['effective'] if r['warehouse'] in selected]
-    for name in ('details', 'effective'):
-        result[name] = [r for r in result[name] if r['warehouse'] in selected and r['ym'] == ym]
-    for name in ('histories', 'history_bases', 'reconciliations', 'billDifferences', 'discoveries', 'matters', 'i8', 'summary'):
-        result[name] = [r for r in result[name] if r['warehouse'] in selected]
-    return result
+    return {'ym': ym, **{field: [row for row in result[field] if row['warehouse'] in selected]
+                         for field in ('projects', 'summary', 'details', 'effective')}}
 
 
 def action(s, name, payload, operator=''):
@@ -1108,7 +1090,9 @@ def action(s, name, payload, operator=''):
         value = {'shown_projects': list(dict.fromkeys(shown)), 'plate_keywords': keywords}
         revision = write(s, 'settings', value, payload.get('revision', -1))
         return {'ok': True, **value, 'revision': revision}
-    handlers = {'details-save': save_details, 'source-manual': source_manual,
+    if name in ('reconciling-item-save', 'reconciling-item-clear', 'reconciling-item-unclear', 'reconciling-item-delete'):
+        return {'ok': True, **items.item_action(s, name, payload, operator)}
+    handlers = {'i8-period-map': items.period_map_save, 'details-save': save_details, 'source-manual': source_manual,
                 'empty-month-remove': empty_month_remove,
                 'internal-save': internal_save, 'history-initialize': initialize_history, 'i8-preview': i8_preview,
                 'i8-confirm': i8_confirm, 'ignore': ignore, 'document-ignore': document_ignore,

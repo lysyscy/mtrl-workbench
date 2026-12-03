@@ -2,7 +2,7 @@
 from decimal import Decimal
 from copy import deepcopy
 import pytest
-from tests.test_mechanical_workbench import session, row, save
+from tests.test_mechanical_workbench import session as session, row, save
 from app.mod06_proc import workbench as W
 from app.mod06_proc.models import ProcMechManual
 from app.core.errors import MustReportError
@@ -61,13 +61,12 @@ def test_zero_is_an_amount_and_clearing_it_is_not_zero(session):
 
 
 def test_last_amount_clear_suppresses_annual_history_reference(session):
-    from app.report_export.mechanical_export import annual_values
     W.write(session,W.key('history','甲'),{'warehouse':'甲','reference_months':{
         '2026-09':{'mech_2':'103'}}},0)
     saved=save(session)
     save(session,[],revision=saved['revision'])
-    snapshot=W.snapshot(session,'2026-09',['甲'])
-    assert annual_values(snapshot,'甲',snapshot['histories'][0],{},'zero')=={}
+    months = W.reconciliation_state(session)['monthly']['甲']['months']
+    assert not any(r['ym'] == '2026-09' and r['report']['zero'] is not None for r in months)
 
 
 def legacy_details(session):

@@ -179,7 +179,8 @@ def workbook_amounts(response):
     with BytesIO(response.content) as source:
         workbook = load_workbook(source, data_only=True)
         try:
-            company, zero = workbook.worksheets[:2]
+            assert workbook.sheetnames == ['工程公司汇总表', '零租设备月报表', '包月外租设备月报']
+            company, zero, _ = workbook.worksheets
             return company['J6'].value, zero['G6'].value, zero['I6'].value
         finally:
             workbook.close()
@@ -343,3 +344,50 @@ def test_complete_empty_fetch_requires_evidence_before_zeroing_old_project(api, 
         'allow_reduction': True, 'reduction_reason': '已核实查询权限与范围，全部作废'}).status_code == 200
     state = full_state(api)
     assert state['i8'][0]['totals']['usage'] == '0.00'
+
+
+def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts(api):
+    url = '/api/m06/workbench/'
+    read = api.client.get(url + 'reconciliation', params={'as_of': '2026-01', 'ym': '2024-01'})
+    assert read.status_code == 200
+    state = read.json()
+    assert set(state) == {'ok', 'as_of_month', 'settings', 'projects', 'shown', 'warehouses', 'relations',
+                          'reconciling_items', 'billDifferences', 'discoveries', 'history_bases',
+                          'monthly', 'i8_diffs', 'cycle_map'}
+    assert state['as_of_month'] == '2026-01' and state['warehouses'] == ['甲', '乙']
+    assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400
+    assert api.client.post(url + 'i8-period-map', json={'revision': 0, 'periodKey': 'x', 'ym': '2026-11'}).json()['revision'] == 1
+    item = api.client.post(url + 'reconciling-item-save', json={'warehouse': '甲', 'relation': 'internal',
+                          'kind': 'timing', 'note': '使用费跨月', 'origin_month': '2025-12',
+                          'original_amount': '-8.91', 'revision': 0}).json()
+    token = {'id': item['id'], 'revision': item['revision']}
+    paid = api.client.post(url + 'reconciling-item-clear', json={**token, 'amount': '8.91', 'mode': 'prospective',
+                           'target_month': '2026-01', 'note': '已补记', 'operator': '伪造操作人'}).json()
+    assert paid['clearings'][0]['operator'] == 'isolated-test' and paid['status'] == 'cleared'
+    assert api.client.post(url + 'reconciling-item-delete', json=token).status_code == 400
+    undone = api.client.post(url + 'reconciling-item-unclear', json={**token, 'revision': paid['revision'],
+                             'clearing_id': paid['clearings'][0]['id']}).json()
+    assert undone['remaining_amount'] == '-8.91'
+    assert api.client.post(url + 'reconciling-item-delete', json={**token, 'revision': undone['revision']}).json()['deleted']
+    assert api.client.get(url + 'reconciliation').json()['reconciling_items'] == []
+
+
+def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):
+    from app.mod06_proc import reconciling_items
+
+    url = '/api/m06/workbench/'
+    clue = api.client.post(url + 'matter-save', json={'warehouse': '甲', 'text': '跨月', 'id': 'old',
+                           'metadata': {'source': '原单'}}).json()
+    saved = reconciling_items.write
+
+    def fail_native_insert(s, record_key, payload, revision):
+        if record_key.startswith('reconciling-item:'):
+            raise MustReportError('模拟新项写入失败')
+        return saved(s, record_key, payload, revision)
+
+    monkeypatch.setattr(reconciling_items, 'write', fail_native_insert)
+    failed = api.client.post(url + 'reconciling-item-save', json={'kind': 'permanent', 'original_amount': '0.01',
+                             'id': 'legacy-matter:old', 'revision': clue['revision']})
+    assert failed.status_code == 400 and '模拟新项写入失败' in failed.json()['message']
+    rows = api.client.get(url + 'reconciliation').json()['reconciling_items']
+    assert [(r['id'], r['revision'], r['metadata']) for r in rows] == [('legacy-matter:old', 1, {'source': '原单'})]

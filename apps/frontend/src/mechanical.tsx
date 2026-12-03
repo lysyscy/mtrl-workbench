@@ -10,7 +10,7 @@ import { ApiError, readProjects, record, requestFile, requestJson, uncertainWrit
 import type { Identity, Project } from './api';
 import { pageGridGeometry, fixedWidth, gridTheme, textWidth } from './grid';
 import { EllipsisText, completeColumnWidth } from './grid-text';
-import { companySummaryRows, internalAmount, mechanicalMoney as money, readDetail, readInternalSave, readWorkbenchPage, readWorkResult, reconcileDetailDraft } from './mechanical-api';
+import { companySummaryRows, internalAmount, mechanicalMoney as money, readDetail, readInternalSave, readReconciliationState, readWorkbenchPage, readWorkResult, reconcileDetailDraft } from './mechanical-api';
 import { DetailsTable, MechanicalDialog, detailKey, mechanicalNumberWidth } from './mechanical-details';
 import { useCellSaveQueue } from './use-cell-save';
 import { TimePicker } from './time-picker';
@@ -116,7 +116,7 @@ function MechanicalExport({ owner, month, projects, defaults, unavailable, pause
   }
   return <ProjectExport kind="mechanical" owner={owner} projects={projects} project={0} defaultProjects={defaults}
     unavailable={unavailable} paused={paused} run={run} valid={valid} signal={undefined} message={message}
-    title="导出台账" description={`${month}，生成含公司汇总、零租明细、包月明细、年度汇总的一个 Excel 工作簿。`}
+    title="导出台账" description={`${month}，生成含公司汇总、零租明细、包月明细的一个 Excel 工作簿。`}
     summary={count => `已选 ${count} 个项目，按以下顺序导出。`} success="机械费台账已导出。"
     exportFile={chosen => requestFile(`/api/m06/workbench/export?${new URLSearchParams({ ym: month, projects: JSON.stringify(chosen.map(item => item.warehouse_name!)) })}`, request.current!.signal)} />;
 }
@@ -127,18 +127,22 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const [pickerIds,setPickerIds]=useState<number[]>([]); const [pickerOrder,setPickerOrder]=useState<number[]>([]);
   const [pickerBaseline,setPickerBaseline]=useState<number[]>([]),[keywordsBaseline,setKeywordsBaseline]=useState('');
   const [message, setMessage] = useState('');
+  const [tab, setTab] = useState<'summary' | 'zero' | 'monthly' | 'work'>('summary');
   const projects = useQuery({ queryKey: ['projects', 'all'], enabled: !blocked, queryFn: async ({ signal }) => readProjects(await requestJson('/api/m01/projects?status=all&keyword=', { signal })) });
-  const state = useQuery({ queryKey: ['mechanical-state',month], enabled: !blocked, queryFn: async ({ signal }) => readWorkbenchPage(await requestJson('/api/m06/workbench/page?ym='+encodeURIComponent(month), { signal }), month) });
-  const candidates = useMemo(() => projects.data?.filter(project => state.data?.warehouses.includes(project.warehouse_name ?? '')) ?? [], [projects.data, state.data]);
-  const selected = useMemo(() => ids ?? (state.data?.shown.flatMap(warehouse => candidates.filter(project => project.warehouse_name === warehouse).map(project => project.id)) ?? []), [ids, state.data, candidates]);
+  const state = useQuery({ queryKey: ['mechanical-state',month], enabled: !blocked && tab !== 'work', queryFn: async ({ signal }) => readWorkbenchPage(await requestJson('/api/m06/workbench/page?ym='+encodeURIComponent(month), { signal }), month) });
+  const reconciliation = useQuery({ queryKey: ['mechanical-reconciliation'], enabled: !blocked && tab === 'work',
+    queryFn: async ({signal}) => readReconciliationState(await requestJson('/api/m06/workbench/reconciliation', {signal})) });
+  const currentRead = tab === 'work' ? reconciliation : state;
+  const currentData = currentRead.data;
+  const candidates = useMemo(() => projects.data?.filter(project => currentData?.warehouses.includes(project.warehouse_name ?? '')) ?? [], [projects.data, currentData]);
+  const selected = useMemo(() => ids ?? (currentData?.shown.flatMap(warehouse => candidates.filter(project => project.warehouse_name === warehouse).map(project => project.id)) ?? []), [ids, currentData, candidates]);
   const warehouses = useMemo(() => selected.flatMap(id => candidates.find(project => project.id === id)?.warehouse_name ?? []), [selected, candidates]);
   const summaryProjects = useMemo(() => selected.flatMap(id => { const warehouse = candidates.find(project => project.id === id)?.warehouse_name; return warehouse ? [{ warehouse, id }] : []; }), [selected, candidates]);
   const ym = month;
   const scopeMismatch = selected.length !== warehouses.length;
-  const scopeError = scopeMismatch ? '所选项目范围已变化，请重新选择。' : projects.isError || state.isError ? '项目或月份读取失败，请先重新读取。' : '';
+  const scopeError = scopeMismatch ? '所选项目范围已变化，请重新选择。' : projects.isError || currentRead.isError ? '项目范围读取失败，请先重新读取。' : '';
   const scope = JSON.stringify([ym, warehouses]);
   useEffect(() => { setMessage(''); }, [scope, blocked, exportGuard, scopeError]);
-  const [tab, setTab] = useState<'summary' | 'zero' | 'monthly' | 'work'>('summary');
   const [temporary, setTemporary] = useState(''); const [problemsOnly, setProblemsOnly] = useState(false);
   const [detailReview, setDetailReview] = useState<{ key: string; showDraft: boolean } | null>(null);
   const [operating,setWriting] = useState(false); const writeLock = useRef(false);
@@ -191,7 +195,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     describe:draft=>`${draft.warehouse}，${draft.ym}${isInternalDraft(draft)?draft.column==='mech_0'?'，工程公司内租 ':'，租赁公司内租 ':' '}`,
   },{key:'mechanical-details',label:'机械费'});
   const writing=operating||saves.busy;
-  const writable = Boolean(me) && active && !blocked && !operating && !needsRead && !saves.uncertain && Boolean(state.data) && !state.isError;
+  const writable = Boolean(me) && active && !blocked && !operating && !needsRead && !saves.uncertain && Boolean(currentData) && !currentRead.isError && !projects.isError;
   const category: Category = tab === 'monthly' ? 'monthly' : 'zero';
   const reviewed = detailReview ? saves.drafts[detailReview.key] : undefined;
   const reviewing = reviewed && !isInternalDraft(reviewed) && reviewed.conflicted && reviewed.ym === ym && reviewed.category === category ? reviewed : undefined;
@@ -214,6 +218,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   }
   async function readForSave(draft?: MechanicalDraft): Promise<WorkbenchPage> {
     const data = await readMonth(draft?.ym ?? month);
+    await client.invalidateQueries({queryKey:['mechanical-reconciliation']}, {throwOnError:true});
     if (!draft || draft !== detailSubmitted.current) return data;
     const key = detailKey(draft.warehouse, draft.ym, draft.category);
     const saved = data.details.find(detail => detailKey(detail.warehouse, detail.ym, detail.category) === key);
@@ -236,7 +241,17 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     return data;
   }
   async function refresh() {
-    try {await readMonth(month);setNeedsRead(false);if(needsRead){setMessage('');void toast.success('已重新读取');}return true;}
+    try {
+      if (tab === 'work') {
+        await client.invalidateQueries({refetchType:'none'});
+        const result = await reconciliation.refetch({throwOnError:true});
+        if (!result.data) throw new Error();
+        await client.invalidateQueries({queryKey:['history',me ? `${me.id}:${me.account}` : 'anonymous'],exact:true},{throwOnError:true});
+      } else {
+        await readMonth(month);
+        await client.invalidateQueries({queryKey:['mechanical-reconciliation']}, {throwOnError:true});
+      }
+      setNeedsRead(false);if(needsRead){setMessage('');void toast.success('已重新读取');}return true;}
     catch {setNeedsRead(true);setMessage('修改已保存，但重新读取失败。请重新读取后再办理，未保存输入保留。');return false;}
   }
   async function operate(action: () => Promise<void>) {
@@ -246,7 +261,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   }
   async function saveSettings(values: Record<string,unknown>, saved: () => void, message: string) {
     await operate(async()=>{
-      const payload={revision:state.data?.settings.revision,...values};
+      const payload={revision:currentData?.settings.revision,...values};
       try {
         const result=await requestJson('/api/m06/workbench/settings',{method:'POST',...body(payload)});
         readWorkResult(result,'settings',payload);
@@ -262,7 +277,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   async function rereadSettings() {
     if(writing||state.isFetching)return;
     if(!await refresh()){setMessage('设置保存结果仍待核实，重新读取失败；输入已保留。');return;}
-    const latest=client.getQueryData<WorkbenchPage>(['mechanical-state',month]);
+    const latest=tab === 'work' ? client.getQueryData<ReturnType<typeof readReconciliationState>>(['mechanical-reconciliation']) : client.getQueryData<WorkbenchPage>(['mechanical-state',month]);
     if(latest&&dialog==='plate'&&JSON.stringify(plateKeywords(keywords))===JSON.stringify(latest.settings.plate_keywords))setKeywordsBaseline(JSON.stringify(plateKeywords(keywords)));
     if(latest&&dialog==='projects'&&JSON.stringify(pickerOrder.filter(id=>pickerIds.includes(id)).flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[]))===JSON.stringify(latest.shown)){const selected=pickerOrder.filter(id=>pickerIds.includes(id));setPickerBaseline(selected);setIds(selected);setTemporary('');}
     setMessage('已重新读取，请核对设置后继续。');
@@ -329,19 +344,19 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   useHistoryGuard('mechanical', () => historyGuard);
   useEffect(() => { onHistoryGuard(historyGuard); }, [onHistoryGuard, historyGuard]);
   useEffect(() => () => onHistoryGuard(''), [onHistoryGuard]);
-  const error = projects.error || state.error;
-  const monthRead = readPhase(state);
+  const error = projects.error || currentRead.error;
+  const monthRead = readPhase(currentRead);
   const readBody = <ReadPlaceholder rows={6} quiet={monthRead==='error'} />;
   return <section className="wb-surface mechanical-card page-shell page-shell--flow" data-page-layout="flow" aria-labelledby="page-title"><div data-page-chrome className="wb-toolbar mechanical-toolbar">
-    <div className="mechanical-month"><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={blocked||writing} onChange={value=>{setMonth(value);setDetailReview(null);}} /></div>
+    {tab!=='work'&&<div className="mechanical-month"><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={blocked||writing} onChange={value=>{setMonth(value);setDetailReview(null);}} /></div>}
     <div className="mechanical-tabs" role="group" aria-label="机械费报表">{([['summary','表1 公司汇总'],['zero','表2 零租明细'],['monthly','表3 包月明细'],['work','核对工作台']] as const).map(([id,name])=><Button key={id} disabled={writing} aria-pressed={tab===id} onClick={()=>{setTab(id);setTemporary('');setProblemsOnly(false);setDetailReview(null);}}>{name}</Button>)}</div>
-    <div className="mechanical-project-entry"><Button disabled={blocked||writing||state.isFetching} onClick={openPicker}>显示项目</Button></div>
+    <div className="mechanical-project-entry"><Button disabled={blocked||writing||currentRead.isFetching||!currentData} onClick={openPicker}>显示项目</Button></div>
     </div>
     {tab==='summary'&&<div data-page-chrome className="wb-toolbar mechanical-summary-tools"><strong>公司汇总</strong><span className="muted">金额单位：元</span><div className="mechanical-project-tools">{exportControl()}</div></div>}
     {needsRead && <p className="notice" role="alert">保存后需要重新读取。<Button onClick={()=>void refresh()}>重新读取</Button></p>}
     {saves.uncertain&&<p className="notice" role="alert">{saves.error||'已重读，请核对保存结果后继续。'}<Button disabled={blocked||writing||verifying||state.isFetching} onClick={()=>void rereadCells()}>{internalSubmitted.current?'重读内租':'重读明细'}</Button><Button disabled={blocked||writing||verifying||!saves.verified||state.isFetching||state.isError} onClick={confirmCellRead}>已核对，继续</Button></p>}
     <ReadStatusLane phase={monthRead} announce="正在读取机械报表…" className="mechanical-read-status">
-      {(monthRead==='error'||monthRead==='stale')&&<ReadFailure read={state}/>}
+      {(monthRead==='error'||monthRead==='stale')&&<ReadFailure read={currentRead}/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}
     </ReadStatusLane>
     {(tab==='zero'||tab==='monthly') && <div data-page-chrome className="wb-toolbar mechanical-edit-tools"><strong>{category==='zero'?'零租设备月报':'包月外租设备月报'}</strong>{temporary&&<><span>临时筛选：{label(temporary)}</span><Button onClick={()=>{setTemporary('');}}>取消筛选</Button></>}<label><Checkbox checked={problemsOnly} onChange={e=>{setProblemsOnly(e.target.checked);}} >仅看待补字段</Checkbox></label><span className="mechanical-tools-spacer" /><Button disabled={!writable||writing||state.isFetching} onClick={()=>{const text=(state.data?.settings.plate_keywords??[]).join('\n');setKeywords(text);setKeywordsBaseline(JSON.stringify(plateKeywords(text)));setMessage('');setDialog('plate');}}>车牌规则</Button>{exportControl()}</div>}
@@ -355,14 +370,14 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
         </> : <Button size="small" disabled={!writable||writing} onMouseDown={e=>e.preventDefault()} onClick={()=>saves.save(key,true)}>重试保存</Button>}
         <Button size="small" disabled={!me||!active||blocked||writing||saves.uncertain} onMouseDown={e=>e.preventDefault()} onClick={()=>cancelFailedDraft(key,draft)}>取消这项修改</Button>
       </div>)}
-    <FirstReadRegion phase={state.data && projects.data ? 'content' : (!state.data && state.isError) || (!projects.data && projects.isError) ? 'error' : 'pending'} placeholder={<div className="mechanical-read-body"><ReadPlaceholder rows={6} quiet={(!state.data && state.isError) || (!projects.data && projects.isError)} /></div>}>
+    <FirstReadRegion phase={currentData && projects.data ? 'content' : (!currentData && currentRead.isError) || (!projects.data && projects.isError) ? 'error' : 'pending'} placeholder={<div className="mechanical-read-body"><ReadPlaceholder rows={6} quiet={(!currentData && currentRead.isError) || (!projects.data && projects.isError)} /></div>}>
     {(tab==='zero'||tab==='monthly') && <>
       {state.data ? <DetailsTable scale={Number(me?.ui_scale_css)||1} groups={detailGroups} ym={ym} category={category} keywords={state.data.settings.plate_keywords} problemsOnly={problemsOnly} writable={writable} change={edit} save={warehouse=>saves.save(detailKey(warehouse,ym,category))} /> : <div className="mechanical-read-body">{readBody}</div>}
 
     </>}
-    {tab==='work'&&(state.data?<MechanicalWork me={me} data={state.data} warehouses={warehouses} label={label} writable={writable} busy={writing} paused={blocked||!active} operate={operate} refresh={refresh} added={warehouse=>{const project=candidates.find(p=>p.warehouse_name===warehouse);if(project&&!selected.includes(project.id))setIds([...selected,project.id]);}} />:<div className="mechanical-read-body">{readBody}</div>)}
+    {tab==='work'&&(reconciliation.data?<MechanicalWork me={me} data={reconciliation.data} warehouses={warehouses} label={label} writable={writable} busy={writing} paused={blocked||!active} operate={operate} refresh={refresh} added={warehouse=>{const project=candidates.find(p=>p.warehouse_name===warehouse);if(project&&!selected.includes(project.id))setIds([...selected,project.id]);}} />:<div className="mechanical-read-body">{readBody}</div>)}
     {scopeError && !error && <p className="notice" role="alert">{scopeError}</p>}
-    {!ym ? <p className="state" role="status">暂无已保存月份，请在现有工作区保存后再查看。</p> : !warehouses.length && (monthRead==='ready'||monthRead==='empty') ? <p className="state" role="status">请选择项目查看报表。</p> : null}
+    {tab !== 'work' && (!ym ? <p className="state" role="status">暂无已保存月份，请在现有工作区保存后再查看。</p> : !warehouses.length && (monthRead==='ready'||monthRead==='empty') ? <p className="state" role="status">请选择项目查看报表。</p> : null)}
     {!scopeMismatch && tab==='summary' && (state.data ? (warehouses.length > 0 && <Summary active={active} scale={Number(me?.ui_scale_css) || 1} key={ym} ym={ym} projects={summaryProjects} detail={detail} internal={internal} data={state.data} warehouses={warehouses} />) : <div className="mechanical-read-body">{readBody}</div>)}
     </FirstReadRegion>
     <DialogPresence>{dialog==='projects'&&<MechanicalDialog layout="pane" className="mechanical-project-dialog" title="选择显示项目及顺序" close={()=>setDialog(null)} busy={writing} paused={blocked||!active} dirty={settingsDirty}
