@@ -2,11 +2,11 @@
   "schema": 1,
   "module": "doc-ops",
   "source": "lysyscy/My-Skills:skills/setup-solo-workflow/scripts",
-  "revision": "9a2cb0dc16bf7924097b56cea2a78ac256c314f2",
+  "revision": "91ff295738a3880161342c2a4e998ffc92be606b",
   "files": {
     "doc_ops.py": "1ec65ce507f1334809ff538caf6340a1ae8b7bb28d154ebe752fc37e1f702c78",
     "doc_ops/__init__.py": "4d7955b5de93a97b8651ec2b6d2a0e39741a7311d2a1aff45bb26310e5f92326",
-    "doc_ops/closeout.py": "fc0c2f2cf652142dcb0a49d6d96d1ebb654a17f5e74fe00d6e549b5509b7ee4a",
+    "doc_ops/closeout.py": "3e5435ba0fdc857613cc42d2671c1cf26aa817d2be8715a1a43be5ef326f4815",
     "doc_ops/links.py": "18a3eb684c223c61920b97298696afc7b82aaf537fda4e4d72960e87aae1fefc",
     "doc_ops/processes.py": "cf342e421d178e163be1f4e78eac2eb7f4d6996c809171a3072f7c506d3da834",
     "doc_ops/releases.py": "5d1f791e1970777a7c26380144dd74aaec1c8b6cba71603f72841041200ff6d9",
