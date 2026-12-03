@@ -6,7 +6,7 @@ Register a manual amount, reconcile a lost reply, and add the invoice number to 
 
 ## How to get to it (user POV)
 
-Open **油卡管理** at `/preview/oilcard`, select **充值与发票**, and open **手动增行**.
+Open **油卡管理** at `/preview/oilcard`, select **充值与发票**, and open **手动增行** in the **发票** toolbar.
 
 ## Driving it with Playwright/pytest
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_oilcard_manual.py::test_manual_invoice_lost_reply_
 
 ## Gotchas
 
-The test selects the first active account returned by the archives API. Its project must appear in the project picker. After a lost reply, use **重读核对** and **已核对，保留输入继续** before editing the existing row.
+The test selects the first active account returned by `GET /api/m13/archives` without falling back if its project is absent from the non-shell project picker (single-account projects auto-select that account). Same-row numbering (**修改 → 修改手工登记 → 保存修改**) applies only to registered numberless manual rows and requires a real invoice date plus an 8- or 20-digit invoice number. After a lost reply, use **重读核对**; if the row exists, choose **已核对，保留输入继续** before editing, and if missing, confirm **重试原登记** with the same `manual_request_id`.

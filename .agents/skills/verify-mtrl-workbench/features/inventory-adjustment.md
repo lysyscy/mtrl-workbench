@@ -10,8 +10,8 @@ Open **库存单据与调整单** at `/preview/inventory`. Choose the inventory 
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_inventory.py::test_actual_inventory_adjustment_save_readback_and_revoke`. Find the row in `.inventory-grid`. Change quantity and both unit prices, then override the amount and check the recalculated unit price. Save and read back the adjustment alongside the original values. Choose **撤销调整单…** and **确认撤销调整单**, then check that the original row is restored and its adjustment is gone. Use `backend/tests/test_inventory_adjustment_values.py` for field and amount rules.
+Run `apps/frontend/tests/test_inventory.py::test_actual_inventory_adjustment_save_readback_and_revoke`. Select **全部**, filter the **物料** column with **仅筛选此项**, and locate the row in `.inventory-grid`. Change quantity, both unit prices, **调整后物料性质**, and the required remark, then override the amount and check the recalculated unit price. Save and read back the adjustment alongside original values and `c5` classification. Choose **撤销调整单…** and **确认撤销调整单**, then check that the original row is restored and its adjustment is gone. Use `backend/tests/test_inventory_adjustment_values.py` for field/amount rules and `backend/tests/test_invariant_counterexamples.py` for exact decimal-string money serialization.
 
 ## Gotchas
 
-The test needs an unadjusted row with positive quantity in the disposable preview. Select **全部** if the default inventory period hides it.
+The test needs an unadjusted row with positive quantity in the disposable preview; select **全部** if the default inventory period hides it. Adjustment list and save receipts serialize `before_amount` and `amount` as 2-decimal strings (`_money()`) to avoid `float` rounding loss on large `numeric(18,2)` values. Uncertain save replies require **重读核对**. Monthly fetch (**按月抓取…**) mounts `I8ReportFetch` directly (`inventory-fetch.tsx` was retired).
