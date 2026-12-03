@@ -83,10 +83,11 @@ def read_grid(content: bytes) -> list[list[str]]:
                 for c in range(mr.min_col, mr.max_col + 1):
                     fill[(r, c)] = v
         out: list[list[str]] = []
+        width = ws.max_column
         for r in range(1, ws.max_row + 1):
             out.append([
                 _norm(fill.get((r, c), ws.cell(row=r, column=c).value))
-                for c in range(1, ws.max_column + 1)
+                for c in range(1, width + 1)
             ])
         return out
     finally:

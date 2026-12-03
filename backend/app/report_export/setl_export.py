@@ -29,7 +29,6 @@ from __future__ import annotations
 import os
 import re
 import zipfile
-from copy import copy
 from html import unescape
 from xml.sax.saxutils import escape
 
@@ -154,9 +153,6 @@ def update_sheet_data(df, out_path, show_order, *, template=None):
         r = 2 + i
         for c in range(1, 18):
             cell = ws.cell(row=r, column=c)
-            if r > ws.max_row:
-                tpl = ws.cell(row=ws.max_row, column=c)
-                cell._style = copy(tpl._style)
             cell.value = data[i][c - 1]
             if isinstance(cell.value, str):
                 cell.data_type = 's'

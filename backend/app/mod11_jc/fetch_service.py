@@ -37,7 +37,7 @@ from app.core.session import current_name
 #    `NameError: name 'logger' is not defined` —— 而那句话的**本意**是"保守回落全量、并留个印子"。
 #    ⇒ 静默地把"留痕"变成"炸掉"。已补 logger（与全仓同一口径：`get_logger()`）。
 from app.core.logging import get_logger
-from app.mod01_projects.domain import norm_full_name, resolve_ownership
+from app.mod01_projects.domain import OwnershipIndex, norm_full_name, resolve_ownership
 from app.mod01_projects.pending import record_detail
 from app.mod01_projects import service as P1S
 from app.mod01_projects.sync_service import sync_and_archive
@@ -85,11 +85,12 @@ def match_projects(rows: list[dict], projects: list) -> dict:
     matched: list[dict] = []
     unmatched: list[dict] = []
     multi = 0
+    index = OwnershipIndex(projects)
     for row in rows or ():
         d = resolve_ownership(
             name_full=str(row.get("project_name") or ""),
             doc_name=str((row.get("fields") or {}).get("BillName") or ""),
-            projects=projects,
+            projects=index,
         )
         if not d.settled:
             if d.kind == "needs_choice":

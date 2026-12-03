@@ -27,6 +27,22 @@ def test_exact_amounts_and_evidence(amount, rows, prior, expected):
     assert [r['kind'] for r in result['reasons']] == ([expected] if expected else [])
 
 
+@pytest.mark.parametrize('amounts,target,positions', [
+    ([2, 3, 5, 5], 5, [2]),
+    ([3, 0, 4], 7, [0, 1, 2]),
+    ([2, 3, 4, 5, 7], 9, [0, 4]),
+    ([1, 2, 3, 5, 6], 11, [3, 4]),
+    ([1] * 12, 2, [0, 1]),
+    ([1] * 13, 2, []),
+    ([1] * 13, 13, list(range(13))),
+])
+def test_combination_priority_and_input_order(amounts, target, positions):
+    rows = [invoice(100 - i, amount) for i, amount in enumerate(amounts)]
+    result = recommend(amount=target, title='', contract_no='', trade_co='', invoices=rows, linked_notices=[])
+    evidence = [r['invoice_ids'] for r in result['reasons'] if r['kind'] == 'invoice']
+    assert evidence == ([[rows[i]['id'] for i in positions]] if positions else [])
+
+
 def test_invoice_sides_and_contract_reference():
     rows = [invoice(1, '100'), invoice(2, '60', 'trade'), invoice(3, '40', 'trade')]
     result = recommend(amount='100', title='合同CGHT2026010001，非CGHT20260100012', contract_no='CGHT2026010001',
@@ -39,14 +55,19 @@ def test_invoice_sides_and_contract_reference():
 
 def test_api_scopes_candidates_serializes_invoices_and_does_not_link(rollback_db):
     with session_scope() as s:
-        p = _project(s, '__推荐甲__'); other = _project(s, '__推荐乙__')
+        p = _project(s, '__推荐甲__')
+        other = _project(s, '__推荐乙__')
         a = _contract(s, project_id=p.id, supplier='甲供应商')
         b = _contract(s, project_id=p.id, supplier='甲供应商')
         blank = _contract(s, project_id=p.id, supplier='甲供应商')
-        a.contract_date = '2026-10-01'; b.contract_date = '2025-01-01'; blank.contract_date = ''
+        a.contract_date = '2026-10-01'
+        b.contract_date = '2025-01-01'
+        blank.contract_date = ''
         blank.contract_no = 'CGHT2026100089'
-        a.contract_amt = Decimal('150.02'); b.contract_amt = Decimal('90.00')
-        b.trade_co = '贸易公司'; b.trade_contract_amt = Decimal('200.02')
+        a.contract_amt = Decimal('150.02')
+        b.contract_amt = Decimal('90.00')
+        b.trade_co = '贸易公司'
+        b.trade_contract_amt = Decimal('200.02')
         R.insert_invoice(s, contract_id=b.id, kind='trade', invoice_date='2026-10-10', amount='100.01')
         wrong = _contract(s, project_id=other.id, supplier='甲供应商')
         wrong_supplier = _contract(s, project_id=p.id, supplier='乙供应商')
@@ -54,10 +75,15 @@ def test_api_scopes_candidates_serializes_invoices_and_does_not_link(rollback_db
             R.insert_invoice(s, contract_id=c.id, kind='supplier', invoice_date='2026-10-10', amount='100.01')
         n = _notice(s, ph='__推荐只读__', approved='100.01')
         n.fields = {'Remark': '扣除合同 CGHT2026100089 的质保金'}
-        n.ownership_id = p.id; n.jc_supplier = '甲供应商'; s.flush()
-        ids = {a.id, b.id, blank.id}; ordered = [b.id, a.id, blank.id]; nid = n.id
+        n.ownership_id = p.id
+        n.jc_supplier = '甲供应商'
+        s.flush()
+        ids = {a.id, b.id, blank.id}
+        ordered = [b.id, a.id, blank.id]
+        nid = n.id
         count = s.scalar(select(func.count()).select_from(JcPayment))
-    app = FastAPI(); app.include_router(api.router)
+    app = FastAPI()
+    app.include_router(api.router)
     data = TestClient(app).get('/api/m11/link-recommendations', params={'notice_id': nid}).json()
     assert data['ok'] and {r['id'] for r in data['rows']} == ids
     assert [r['id'] for r in data['rows']] == ordered
@@ -84,7 +110,8 @@ def test_change_link_uses_unlinked_amounts_without_mutating_relation(rollback_db
         p = _project(s, '__更改基准__')
         c = _contract(s, project_id=p.id, supplier='甲')
         if trade:
-            c.trade_co = '贸易公司'; c.trade_contract_amt = Decimal('2000')
+            c.trade_co = '贸易公司'
+            c.trade_contract_amt = Decimal('2000')
         R.insert_invoice(s, contract_id=c.id, kind='trade' if trade else 'supplier',
                          invoice_date='2026-10-01', amount='1000')
         n = _notice(s, ph='__更改当前__', approved='100', paid=stat_paid)

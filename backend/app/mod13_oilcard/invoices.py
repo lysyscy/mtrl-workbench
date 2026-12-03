@@ -1,4 +1,5 @@
 """One receipt service for uploads and delivery adapters; money comes from allocations."""
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
@@ -9,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import case, cast, select
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.core.db import any_ids
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
 from app.core.money import sum_money, to_money
@@ -56,11 +58,13 @@ def _continuation_invoice_notes(session):
     return notes
 
 
-def invoice_data(session, row, *, continuation_notes=None):
-    allocations = _allocations(session, row.id)
+def invoice_data(session, row, *, continuation_notes=None, allocations=None, originals=None):
+    if allocations is None:
+        allocations = _allocations(session, row.id)
     if row.status == 'registered' and (row.amount is None or not allocations or sum_money(a.amount for a in allocations) != row.amount):
         raise MustReportError('发票分配合计未能核对，请核对票面和分配后再继续。')
-    originals = list(session.scalars(select(OilInvoiceOriginal).where(OilInvoiceOriginal.invoice_id == row.id).order_by(_original_order())))
+    if originals is None:
+        originals = list(session.scalars(select(OilInvoiceOriginal).where(OilInvoiceOriginal.invoice_id == row.id).order_by(_original_order())))
     change_note = row.change_note
     if change_note and row.kind == 'normal' and row.status != 'voided':
         notes = _continuation_invoice_notes(session) if continuation_notes is None else continuation_notes
@@ -238,8 +242,19 @@ def invoices(session):
     from .invoice_adjustments import validate_credits
     validate_credits(session)
     notes = _continuation_invoice_notes(session)
-    rows = [invoice_data(session, row, continuation_notes=notes) for row in session.scalars(
-        select(OilInvoice).where(OilInvoice.deleted.is_(False)).order_by(OilInvoice.id))]
+    visible = list(session.scalars(select(OilInvoice).where(OilInvoice.deleted.is_(False)).order_by(OilInvoice.id)))
+    ids = [row.id for row in visible]
+    allocations = defaultdict(list)
+    originals = defaultdict(list)
+    if ids:
+        for allocation in session.scalars(select(OilInvoiceAllocation).where(
+                OilInvoiceAllocation.invoice_id == any_ids(ids)).order_by(OilInvoiceAllocation.id)):
+            allocations[allocation.invoice_id].append(allocation)
+        for original in session.scalars(select(OilInvoiceOriginal).where(
+                OilInvoiceOriginal.invoice_id == any_ids(ids)).order_by(_original_order())):
+            originals[original.invoice_id].append(original)
+    rows = [invoice_data(session, row, continuation_notes=notes,
+                         allocations=allocations[row.id], originals=originals[row.id]) for row in visible]
     return {'invoices': rows, 'total_amount': str(sum_money(a['amount'] for row in rows if row['status'] == 'registered' for a in row['allocations']))}
 
 

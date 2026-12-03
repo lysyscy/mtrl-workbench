@@ -23,7 +23,7 @@ from app.mod11_jc.fetch_service import match_projects
 from app.mod11_jc.models import JcInvoice, JcPayment
 from app.report_export import mechanical_export
 from tests import test_acc_inv_fetch as inventory
-from tests.m04_helpers import make_project
+from tests.m05_helpers import make_project
 from tests.test_audit_payment_contract import _paid, _pay, http_case as http_case
 from tests.test_inventory_adjustment_values import source_row
 from tests.test_mechanical_export import sample

@@ -100,11 +100,26 @@ class OwnershipDecision:
         return self.kind in ("normal", "small")
 
 
+class OwnershipIndex:
+    """按本批档案的原序索引普通项目、壳和壳下成员。"""
+
+    def __init__(self, projects: list[Project]) -> None:
+        self.shells: dict[str, Project] = {}
+        self.normals: dict[str, list[Project]] = {}
+        self.children: dict[int | None, list[Project]] = {}
+        for project in projects:
+            if project.project_type == TYPE_SHELL:
+                self.shells.setdefault(norm_full_name(project.name_full), project)
+            elif project.project_type == TYPE_NORMAL:
+                self.normals.setdefault(norm_full_name(project.name_full), []).append(project)
+            self.children.setdefault(project.parent_shell_id, []).append(project)
+
+
 def resolve_ownership(
     *,
     name_full: str,
     doc_name: str = "",
-    projects: list[Project],
+    projects: list[Project] | OwnershipIndex,
     small_keyword: str = DEFAULT_SMALL_KEYWORD,
 ) -> OwnershipDecision:
     """判定一行付款通知书的**归属**（§2.5.1 · 链路 C · 铁律 §9.8-6）。
@@ -113,13 +128,18 @@ def resolve_ownership(
     ⚠️ 匹配范围**只在该壳下、不跨壳**；**含已归档的小微**（001-07）。
     """
     key = norm_full_name(name_full)
+    if isinstance(projects, OwnershipIndex):
+        shell = projects.shells.get(key)
+        candidates = projects.children.get(shell.id, []) if shell is not None else projects.normals.get(key, [])
+    else:
+        shell = next((p for p in projects if p.project_type == TYPE_SHELL and norm_full_name(p.name_full) == key), None)
+        if shell is not None:
+            candidates = [p for p in projects if p.parent_shell_id == shell.id]
+        else:
+            candidates = [p for p in projects if p.project_type == TYPE_NORMAL and norm_full_name(p.name_full) == key]
 
-    # 壳（可有多个同全名行，但只有一条是壳）
-    shells = [p for p in projects if p.project_type == TYPE_SHELL and norm_full_name(p.name_full) == key]
-    if shells:
-        shell = shells[0]
-        smalls = [p for p in projects if p.parent_shell_id == shell.id]  # 含归档（001-07）
-        matched = [p for p in smalls if hit_keyword(p.match_keywords, doc_name)]
+    if shell is not None:
+        matched = [p for p in candidates if hit_keyword(p.match_keywords, doc_name)]
         if len(matched) == 1:
             return OwnershipDecision(
                 "small",
@@ -140,7 +160,7 @@ def resolve_ownership(
             reason="单据名未命中该壳下任何小微 ⇒ 需用户指定（选已有小微并补词 / 新建小微）",
         )
 
-    normal_ids = sorted({p.id for p in projects if p.project_type == TYPE_NORMAL and norm_full_name(p.name_full) == key})
+    normal_ids = sorted({p.id for p in candidates})
     if len(normal_ids) == 1:
         return OwnershipDecision("normal", target_id=normal_ids[0])
     if normal_ids:
@@ -481,7 +501,7 @@ def resolve_display(name_full: str, projects: list[Project]) -> str:
 __all__ = [
     "PLACEHOLDER_PREFIX", "TYPE_NORMAL", "TYPE_SHELL", "TYPE_SMALL",
     "strip_trailing_code", "norm_full_name", "classify_name",
-    "OwnershipDecision", "resolve_ownership", "hit_keyword", "first_hit_keyword",
+    "OwnershipDecision", "OwnershipIndex", "resolve_ownership", "hit_keyword", "first_hit_keyword",
     "validate_keyword_in_doc", "append_keyword_dedup",
     "StatusChange", "apply_status_change", "can_create_small",
     "ordered", "reorder", "Candidate", "build_candidates",
