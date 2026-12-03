@@ -26,6 +26,15 @@ export interface BoundedGridProps<T> extends ReadGridBaseProps<T> {
   onMetrics?: ((metrics: BoundedGridMetrics) => void) | undefined;
 }
 
+function verticalBorders(element: HTMLElement): number {
+  const style = getComputedStyle(element);
+  return parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+}
+
+function layoutHeight(element: HTMLElement | null): number {
+  return element?.offsetHeight ? parseFloat(getComputedStyle(element).height) : 0;
+}
+
 /**
  * Shared bounded inner-scroll data grid primitive built on AG Grid native `domLayout="normal"`.
  * - Short tables hug their actual content height (no empty interior gap).
@@ -79,9 +88,10 @@ export function BoundedGrid<T>({
   const measure = useCallback(() => {
     const wrapper = wrapperRef.current;
     const gridEl = wrapper?.querySelector<HTMLElement>('.business-grid');
+    const gridRoot = gridEl?.querySelector<HTMLElement>('.ag-root-wrapper');
     const api = apiRef.current;
     const geom = pageGridGeometry(scale);
-    if (!gridEl || !api || api.isDestroyed()) {
+    if (!wrapper || !gridEl || !gridRoot || !api || api.isDestroyed()) {
       publish({
         naturalHeight: estimateBoundedGridHeight({ rowCount: rows.length, pinnedBottomCount: totalsCount, scale }),
         minHeight: boundedGridMinHeight({ minRows, rowCount: rows.length, pinnedBottomCount: totalsCount, scale }),
@@ -91,28 +101,16 @@ export function BoundedGrid<T>({
     }
 
     const headerEl = gridEl.querySelector<HTMLElement>('.ag-header, .ag-grid-pinned-top-rows');
-    const headerH = headerEl && headerEl.getBoundingClientRect().height > 0
-      ? headerEl.getBoundingClientRect().height
-      : geom.headerHeight;
+    const headerH = layoutHeight(headerEl) || geom.headerHeight;
 
     const pinnedEl = gridEl.querySelector<HTMLElement>('.ag-grid-pinned-bottom-rows, .ag-floating-bottom');
     const pinnedH = totalsCount > 0
-      ? (pinnedEl && pinnedEl.getBoundingClientRect().height > 0
-        ? pinnedEl.getBoundingClientRect().height
-        : totalsCount * geom.rowHeight)
+      ? layoutHeight(pinnedEl) || totalsCount * geom.rowHeight
       : 0;
 
-    const hViewport = gridEl.querySelector<HTMLElement>('.ag-body-horizontal-scroll-viewport, .ag-grid-viewport');
     const hScrollEl = gridEl.querySelector<HTMLElement>('.ag-body-horizontal-scroll');
-    const hScrollVisible = Boolean(hScrollEl && !hScrollEl.classList.contains('ag-invisible') && !hScrollEl.classList.contains('ag-hidden'));
-    const needsHScroll = Boolean(
-      api.getGridOption('alwaysShowHorizontalScroll')
-      || hScrollVisible
-      || (hViewport && hViewport.scrollWidth > hViewport.clientWidth + 1),
-    );
-    const hScrollH = needsHScroll && !api.getGridOption('suppressHorizontalScroll')
-      ? (hScrollEl && hScrollVisible && hScrollEl.offsetHeight > 0 ? hScrollEl.offsetHeight : Math.ceil(15 * scale))
-      : 0;
+    const hScrollH = hScrollEl?.offsetHeight ?? 0;
+    const chromeH = headerH + pinnedH + hScrollH + verticalBorders(wrapper) + verticalBorders(gridRoot);
 
     const count = api.getDisplayedRowCount();
     let bodyH = Math.max(Math.ceil(geom.rowHeight * 1.5), 48);
@@ -124,7 +122,7 @@ export function BoundedGrid<T>({
       bodyH = measured > 0 ? measured : count * geom.rowHeight;
     }
 
-    const naturalHeight = Math.ceil(headerH + bodyH + pinnedH + hScrollH + 2);
+    const naturalHeight = Math.ceil(chromeH + bodyH);
     const effectiveMinRows = count > 0 ? Math.min(count, Math.max(1, minRows)) : 1;
     let minBodyH = count > 0 ? effectiveMinRows * geom.rowHeight : Math.max(Math.ceil(geom.rowHeight * 1.5), 48);
     if (count > 0) {
@@ -136,8 +134,8 @@ export function BoundedGrid<T>({
         }
       }
     }
-    const minHeight = Math.min(naturalHeight, Math.ceil(headerH + minBodyH + pinnedH + hScrollH + 2));
-    publish({ naturalHeight, minHeight, hasHorizontalScroll: needsHScroll });
+    const minHeight = Math.min(naturalHeight, Math.ceil(chromeH + minBodyH));
+    publish({ naturalHeight, minHeight, hasHorizontalScroll: hScrollH > 0 });
   }, [minRows, publish, rows.length, scale, totalsCount]);
 
   useLayoutEffect(() => {
