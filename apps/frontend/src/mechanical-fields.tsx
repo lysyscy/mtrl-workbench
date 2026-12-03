@@ -49,9 +49,9 @@ export function ReconField({ label, field, required, hint, action, children, cla
 }) {
   return <div className={`recon-field ${className}`}>
     <div className="recon-field-head"><label htmlFor={field.input.id}>{label}{required && <RequiredMark/>}</label>
-      {hint && <small className="recon-field-hint">{hint}</small>}{action}
+      {hint && <small className="recon-field-hint">{hint}</small>}
     </div>
-    {children}
+    {action ? <div className="recon-field-control">{children}{action}</div> : children}
     {field.error && <span id={field.input['aria-describedby']} className="recon-field-error">{field.error}</span>}
   </div>;
 }

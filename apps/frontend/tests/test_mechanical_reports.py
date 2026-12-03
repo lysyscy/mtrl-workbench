@@ -35,6 +35,99 @@ def test_page_reads_current_month_without_building_excel(server,browser_page,api
     assert not any('/workbench/export?' in url for url in requests)
 
 
+def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable):
+    page, _ = browser_page
+    open_page(page, server, 'mechanical', '机械费')
+    page.get_by_role('button', name='核对工作台', exact=True).click()
+    expect(page.get_by_role('table', name='月度对账')).to_be_visible()
+    queue = page.locator('.recon-shell > aside .recon-queue')
+    if queue.locator('.recon-project').count() < 2:
+        queue.get_by_text('全部项目', exact=True).click()
+        for tier in queue.locator('.recon-tier').all():
+            if tier.get_attribute('aria-expanded') == 'false':
+                tier.click()
+    expect(queue.locator('.recon-project').nth(1)).to_be_visible()
+    project = queue.locator('.recon-project').filter(has=page.get_by_text('兰考金不换', exact=True))
+    if not project.count():
+        queue.get_by_role('textbox', name='搜索项目').fill('兰考金不换')
+    project.click()
+    month = page.locator('.recon-month-row[data-month="2026-11"]')
+    disclose = month.locator('.recon-disclose')
+    if disclose.get_attribute('aria-expanded') == 'false':
+        disclose.click()
+    month.get_by_role('button', name='挂项', exact=True).click()
+    editor = page.get_by_role('form', name='挂项', exact=True)
+    expect(editor.get_by_role('button', name='填入当前未解释差额', exact=True)).to_be_visible()
+    labels = ['发生月份', '预计补平月', '差异金额（元）']
+    for label in labels:
+        expect(editor.get_by_role('textbox', name=label, exact=True)).to_be_visible()
+    page.evaluate('document.fonts.ready')
+
+    issues = page.evaluate('''labels => {
+      const work = document.querySelector('.mechanical-work');
+      const box = element => element.getBoundingClientRect();
+      const visible = element => element.getClientRects().length > 0;
+      const issues = [];
+      for (const button of work.querySelectorAll('.recon-project, .recon-disclose, .ant-btn')) {
+        if (!visible(button)) continue;
+        const parent = box(button);
+        for (const child of button.querySelectorAll('*')) {
+          if (!visible(child)) continue;
+          const bounds = box(child);
+          if (bounds.top < parent.top - 1.5 || bounds.bottom > parent.bottom + 1.5 ||
+              bounds.left < parent.left - 1.5 || bounds.right > parent.right + 1.5) {
+            issues.push(`${button.textContent.trim()}: ${child.tagName} outside button`);
+          }
+        }
+      }
+      const rows = Array.from(work.querySelectorAll('.recon-project')).filter(visible);
+      for (let i = 1; i < rows.length; i++) {
+        if (box(rows[i - 1]).bottom > box(rows[i]).top + 1) {
+          issues.push(`${rows[i].textContent.trim()}: overlaps previous project`);
+        }
+      }
+      const months = box(work.querySelector('.recon-months'));
+      for (const selector of ['.recon-header', '.recon-header-top', '.recon-header-equation']) {
+        const band = box(work.querySelector(selector));
+        if (Math.abs(band.left - months.left) > 2 || Math.abs(band.right - months.right) > 2) {
+          issues.push(`${selector}: edges differ from monthly table`);
+        }
+      }
+      const toolbar = box(work.querySelector('.recon-toolbar'));
+      if (Math.abs(toolbar.right - months.right) > 2) issues.push('toolbar right edge differs from monthly table');
+      for (const element of [document.documentElement, ...work.querySelectorAll('.recon-shell, .recon-main, .recon-desk')]) {
+        if (element.scrollWidth > element.clientWidth + 1) issues.push(`${element.className}: horizontal overflow`);
+      }
+      const fields = work.querySelector('.recon-item-editor .recon-fields');
+      const tops = labels.map(label => {
+        const caption = Array.from(fields.querySelectorAll('label')).find(el => el.textContent.replace('*', '') === label);
+        const input = document.getElementById(caption.htmlFor);
+        return box(input.closest('.ant-picker') ?? input).top;
+      });
+      if (Math.max(...tops) - Math.min(...tops) > 2) {
+        issues.push(`misaligned editor input tops: ${tops.join(', ')}`);
+      }
+      for (const group of [fields, ...fields.querySelectorAll('.recon-field, .recon-field-head, .recon-field-control')]) {
+        const parent = box(group);
+        const children = Array.from(group.children).filter(visible).map(box);
+        for (const [index, child] of children.entries()) {
+          if (child.top < parent.top - 1 || child.bottom > parent.bottom + 1 ||
+              child.left < parent.left - 1 || child.right > parent.right + 1) {
+            issues.push(`${group.className}: child outside field`);
+          }
+          if (children.slice(index + 1).some(other =>
+            Math.min(child.right, other.right) - Math.max(child.left, other.left) > 1 &&
+            Math.min(child.bottom, other.bottom) - Math.max(child.top, other.top) > 1
+          )) {
+            issues.push(`${group.className}: overlapping controls`);
+          }
+        }
+      }
+      return issues;
+    }''', labels)
+    assert not issues, issues
+
+
 def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,api,projects,disposable,preview_screenshot):
     state = workbench_page(api, '2026-10')
     eligible={b['warehouse'] for b in state['history_bases'] if b['can_initialize']}
