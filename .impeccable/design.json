@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-26T06:11:33Z",
+  "generatedAt": "2026-12-03T10:39:00Z",
   "title": "Design System: 材料工作台",
   "extensions": {
     "colorMeta": {
@@ -9,14 +9,14 @@
         "displayName": "主操作",
         "canonical": "var(--pri)",
         "tonalRamp": [
-          "oklch(from var(--pri, #0053d6) 15% calc(c * 0.25) h)",
-          "oklch(from var(--pri, #0053d6) 25% calc(c * 0.5) h)",
-          "oklch(from var(--pri, #0053d6) 35% calc(c * 0.75) h)",
-          "oklch(from var(--pri, #0053d6) 47% calc(c * 1) h)",
-          "oklch(from var(--pri, #0053d6) 59% calc(c * 1) h)",
-          "oklch(from var(--pri, #0053d6) 71% calc(c * 0.75) h)",
-          "oklch(from var(--pri, #0053d6) 83% calc(c * 0.45) h)",
-          "oklch(from var(--pri, #0053d6) 95% calc(c * 0.12) h)"
+          "oklch(from var(--pri, #0c6b61) 15% calc(c * 0.25) h)",
+          "oklch(from var(--pri, #0c6b61) 25% calc(c * 0.5) h)",
+          "oklch(from var(--pri, #0c6b61) 35% calc(c * 0.75) h)",
+          "oklch(from var(--pri, #0c6b61) 47% calc(c * 1) h)",
+          "oklch(from var(--pri, #0c6b61) 59% calc(c * 1) h)",
+          "oklch(from var(--pri, #0c6b61) 71% calc(c * 0.75) h)",
+          "oklch(from var(--pri, #0c6b61) 83% calc(c * 0.45) h)",
+          "oklch(from var(--pri, #0c6b61) 95% calc(c * 0.12) h)"
         ]
       },
       "primary-hover": {
@@ -24,14 +24,14 @@
         "displayName": "主操作悬停",
         "canonical": "var(--pri-d)",
         "tonalRamp": [
-          "oklch(from var(--pri-d, #0043ce) 15% calc(c * 0.25) h)",
-          "oklch(from var(--pri-d, #0043ce) 25% calc(c * 0.5) h)",
-          "oklch(from var(--pri-d, #0043ce) 35% calc(c * 0.75) h)",
-          "oklch(from var(--pri-d, #0043ce) 47% calc(c * 1) h)",
-          "oklch(from var(--pri-d, #0043ce) 59% calc(c * 1) h)",
-          "oklch(from var(--pri-d, #0043ce) 71% calc(c * 0.75) h)",
-          "oklch(from var(--pri-d, #0043ce) 83% calc(c * 0.45) h)",
-          "oklch(from var(--pri-d, #0043ce) 95% calc(c * 0.12) h)"
+          "oklch(from var(--pri-d, #09544c) 15% calc(c * 0.25) h)",
+          "oklch(from var(--pri-d, #09544c) 25% calc(c * 0.5) h)",
+          "oklch(from var(--pri-d, #09544c) 35% calc(c * 0.75) h)",
+          "oklch(from var(--pri-d, #09544c) 47% calc(c * 1) h)",
+          "oklch(from var(--pri-d, #09544c) 59% calc(c * 1) h)",
+          "oklch(from var(--pri-d, #09544c) 71% calc(c * 0.75) h)",
+          "oklch(from var(--pri-d, #09544c) 83% calc(c * 0.45) h)",
+          "oklch(from var(--pri-d, #09544c) 95% calc(c * 0.12) h)"
         ]
       },
       "primary-soft": {
@@ -39,14 +39,14 @@
         "displayName": "柔和选中底",
         "canonical": "var(--pri-l)",
         "tonalRamp": [
-          "oklch(from var(--pri-l, #edf5ff) 15% calc(c * 0.25) h)",
-          "oklch(from var(--pri-l, #edf5ff) 25% calc(c * 0.5) h)",
-          "oklch(from var(--pri-l, #edf5ff) 35% calc(c * 0.75) h)",
-          "oklch(from var(--pri-l, #edf5ff) 47% calc(c * 1) h)",
-          "oklch(from var(--pri-l, #edf5ff) 59% calc(c * 1) h)",
-          "oklch(from var(--pri-l, #edf5ff) 71% calc(c * 0.75) h)",
-          "oklch(from var(--pri-l, #edf5ff) 83% calc(c * 0.45) h)",
-          "oklch(from var(--pri-l, #edf5ff) 95% calc(c * 0.12) h)"
+          "oklch(from var(--pri-l, #e6f2ee) 15% calc(c * 0.25) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 25% calc(c * 0.5) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 35% calc(c * 0.75) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 47% calc(c * 1) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 59% calc(c * 1) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 71% calc(c * 0.75) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 83% calc(c * 0.45) h)",
+          "oklch(from var(--pri-l, #e6f2ee) 95% calc(c * 0.12) h)"
         ]
       },
       "on-primary": {
@@ -69,14 +69,14 @@
         "displayName": "页面底",
         "canonical": "var(--bg)",
         "tonalRamp": [
-          "oklch(from var(--bg, #f4f4f4) 15% calc(c * 0.25) h)",
-          "oklch(from var(--bg, #f4f4f4) 25% calc(c * 0.5) h)",
-          "oklch(from var(--bg, #f4f4f4) 35% calc(c * 0.75) h)",
-          "oklch(from var(--bg, #f4f4f4) 47% calc(c * 1) h)",
-          "oklch(from var(--bg, #f4f4f4) 59% calc(c * 1) h)",
-          "oklch(from var(--bg, #f4f4f4) 71% calc(c * 0.75) h)",
-          "oklch(from var(--bg, #f4f4f4) 83% calc(c * 0.45) h)",
-          "oklch(from var(--bg, #f4f4f4) 95% calc(c * 0.12) h)"
+          "oklch(from var(--bg, #edf3f0) 15% calc(c * 0.25) h)",
+          "oklch(from var(--bg, #edf3f0) 25% calc(c * 0.5) h)",
+          "oklch(from var(--bg, #edf3f0) 35% calc(c * 0.75) h)",
+          "oklch(from var(--bg, #edf3f0) 47% calc(c * 1) h)",
+          "oklch(from var(--bg, #edf3f0) 59% calc(c * 1) h)",
+          "oklch(from var(--bg, #edf3f0) 71% calc(c * 0.75) h)",
+          "oklch(from var(--bg, #edf3f0) 83% calc(c * 0.45) h)",
+          "oklch(from var(--bg, #edf3f0) 95% calc(c * 0.12) h)"
         ]
       },
       "surface": {
@@ -99,14 +99,14 @@
         "displayName": "内层分组底",
         "canonical": "var(--sf2)",
         "tonalRamp": [
-          "oklch(from var(--sf2, #f4f4f4) 15% calc(c * 0.25) h)",
-          "oklch(from var(--sf2, #f4f4f4) 25% calc(c * 0.5) h)",
-          "oklch(from var(--sf2, #f4f4f4) 35% calc(c * 0.75) h)",
-          "oklch(from var(--sf2, #f4f4f4) 47% calc(c * 1) h)",
-          "oklch(from var(--sf2, #f4f4f4) 59% calc(c * 1) h)",
-          "oklch(from var(--sf2, #f4f4f4) 71% calc(c * 0.75) h)",
-          "oklch(from var(--sf2, #f4f4f4) 83% calc(c * 0.45) h)",
-          "oklch(from var(--sf2, #f4f4f4) 95% calc(c * 0.12) h)"
+          "oklch(from var(--sf2, #f2f7f5) 15% calc(c * 0.25) h)",
+          "oklch(from var(--sf2, #f2f7f5) 25% calc(c * 0.5) h)",
+          "oklch(from var(--sf2, #f2f7f5) 35% calc(c * 0.75) h)",
+          "oklch(from var(--sf2, #f2f7f5) 47% calc(c * 1) h)",
+          "oklch(from var(--sf2, #f2f7f5) 59% calc(c * 1) h)",
+          "oklch(from var(--sf2, #f2f7f5) 71% calc(c * 0.75) h)",
+          "oklch(from var(--sf2, #f2f7f5) 83% calc(c * 0.45) h)",
+          "oklch(from var(--sf2, #f2f7f5) 95% calc(c * 0.12) h)"
         ]
       },
       "border": {
@@ -114,14 +114,14 @@
         "displayName": "普通边界",
         "canonical": "var(--bd)",
         "tonalRamp": [
-          "oklch(from var(--bd, #d6d6d6) 15% calc(c * 0.25) h)",
-          "oklch(from var(--bd, #d6d6d6) 25% calc(c * 0.5) h)",
-          "oklch(from var(--bd, #d6d6d6) 35% calc(c * 0.75) h)",
-          "oklch(from var(--bd, #d6d6d6) 47% calc(c * 1) h)",
-          "oklch(from var(--bd, #d6d6d6) 59% calc(c * 1) h)",
-          "oklch(from var(--bd, #d6d6d6) 71% calc(c * 0.75) h)",
-          "oklch(from var(--bd, #d6d6d6) 83% calc(c * 0.45) h)",
-          "oklch(from var(--bd, #d6d6d6) 95% calc(c * 0.12) h)"
+          "oklch(from var(--bd, #cfddd7) 15% calc(c * 0.25) h)",
+          "oklch(from var(--bd, #cfddd7) 25% calc(c * 0.5) h)",
+          "oklch(from var(--bd, #cfddd7) 35% calc(c * 0.75) h)",
+          "oklch(from var(--bd, #cfddd7) 47% calc(c * 1) h)",
+          "oklch(from var(--bd, #cfddd7) 59% calc(c * 1) h)",
+          "oklch(from var(--bd, #cfddd7) 71% calc(c * 0.75) h)",
+          "oklch(from var(--bd, #cfddd7) 83% calc(c * 0.45) h)",
+          "oklch(from var(--bd, #cfddd7) 95% calc(c * 0.12) h)"
         ]
       },
       "border-strong": {
@@ -129,14 +129,14 @@
         "displayName": "控件边界",
         "canonical": "var(--bd3)",
         "tonalRamp": [
-          "oklch(from var(--bd3, #8d8d8d) 15% calc(c * 0.25) h)",
-          "oklch(from var(--bd3, #8d8d8d) 25% calc(c * 0.5) h)",
-          "oklch(from var(--bd3, #8d8d8d) 35% calc(c * 0.75) h)",
-          "oklch(from var(--bd3, #8d8d8d) 47% calc(c * 1) h)",
-          "oklch(from var(--bd3, #8d8d8d) 59% calc(c * 1) h)",
-          "oklch(from var(--bd3, #8d8d8d) 71% calc(c * 0.75) h)",
-          "oklch(from var(--bd3, #8d8d8d) 83% calc(c * 0.45) h)",
-          "oklch(from var(--bd3, #8d8d8d) 95% calc(c * 0.12) h)"
+          "oklch(from var(--bd3, #6b8177) 15% calc(c * 0.25) h)",
+          "oklch(from var(--bd3, #6b8177) 25% calc(c * 0.5) h)",
+          "oklch(from var(--bd3, #6b8177) 35% calc(c * 0.75) h)",
+          "oklch(from var(--bd3, #6b8177) 47% calc(c * 1) h)",
+          "oklch(from var(--bd3, #6b8177) 59% calc(c * 1) h)",
+          "oklch(from var(--bd3, #6b8177) 71% calc(c * 0.75) h)",
+          "oklch(from var(--bd3, #6b8177) 83% calc(c * 0.45) h)",
+          "oklch(from var(--bd3, #6b8177) 95% calc(c * 0.12) h)"
         ]
       },
       "text": {
@@ -144,14 +144,14 @@
         "displayName": "正文",
         "canonical": "var(--tx)",
         "tonalRamp": [
-          "oklch(from var(--tx, #161616) 15% calc(c * 0.25) h)",
-          "oklch(from var(--tx, #161616) 25% calc(c * 0.5) h)",
-          "oklch(from var(--tx, #161616) 35% calc(c * 0.75) h)",
-          "oklch(from var(--tx, #161616) 47% calc(c * 1) h)",
-          "oklch(from var(--tx, #161616) 59% calc(c * 1) h)",
-          "oklch(from var(--tx, #161616) 71% calc(c * 0.75) h)",
-          "oklch(from var(--tx, #161616) 83% calc(c * 0.45) h)",
-          "oklch(from var(--tx, #161616) 95% calc(c * 0.12) h)"
+          "oklch(from var(--tx, #182c26) 15% calc(c * 0.25) h)",
+          "oklch(from var(--tx, #182c26) 25% calc(c * 0.5) h)",
+          "oklch(from var(--tx, #182c26) 35% calc(c * 0.75) h)",
+          "oklch(from var(--tx, #182c26) 47% calc(c * 1) h)",
+          "oklch(from var(--tx, #182c26) 59% calc(c * 1) h)",
+          "oklch(from var(--tx, #182c26) 71% calc(c * 0.75) h)",
+          "oklch(from var(--tx, #182c26) 83% calc(c * 0.45) h)",
+          "oklch(from var(--tx, #182c26) 95% calc(c * 0.12) h)"
         ]
       },
       "text-secondary": {
@@ -159,14 +159,14 @@
         "displayName": "辅助文字",
         "canonical": "var(--tx2)",
         "tonalRamp": [
-          "oklch(from var(--tx2, #525252) 15% calc(c * 0.25) h)",
-          "oklch(from var(--tx2, #525252) 25% calc(c * 0.5) h)",
-          "oklch(from var(--tx2, #525252) 35% calc(c * 0.75) h)",
-          "oklch(from var(--tx2, #525252) 47% calc(c * 1) h)",
-          "oklch(from var(--tx2, #525252) 59% calc(c * 1) h)",
-          "oklch(from var(--tx2, #525252) 71% calc(c * 0.75) h)",
-          "oklch(from var(--tx2, #525252) 83% calc(c * 0.45) h)",
-          "oklch(from var(--tx2, #525252) 95% calc(c * 0.12) h)"
+          "oklch(from var(--tx2, #304640) 15% calc(c * 0.25) h)",
+          "oklch(from var(--tx2, #304640) 25% calc(c * 0.5) h)",
+          "oklch(from var(--tx2, #304640) 35% calc(c * 0.75) h)",
+          "oklch(from var(--tx2, #304640) 47% calc(c * 1) h)",
+          "oklch(from var(--tx2, #304640) 59% calc(c * 1) h)",
+          "oklch(from var(--tx2, #304640) 71% calc(c * 0.75) h)",
+          "oklch(from var(--tx2, #304640) 83% calc(c * 0.45) h)",
+          "oklch(from var(--tx2, #304640) 95% calc(c * 0.12) h)"
         ]
       },
       "success": {
@@ -174,14 +174,14 @@
         "displayName": "成功文字",
         "canonical": "var(--ok-d)",
         "tonalRamp": [
-          "oklch(from var(--ok-d, #20734f) 15% calc(c * 0.25) h)",
-          "oklch(from var(--ok-d, #20734f) 25% calc(c * 0.5) h)",
-          "oklch(from var(--ok-d, #20734f) 35% calc(c * 0.75) h)",
-          "oklch(from var(--ok-d, #20734f) 47% calc(c * 1) h)",
-          "oklch(from var(--ok-d, #20734f) 59% calc(c * 1) h)",
-          "oklch(from var(--ok-d, #20734f) 71% calc(c * 0.75) h)",
-          "oklch(from var(--ok-d, #20734f) 83% calc(c * 0.45) h)",
-          "oklch(from var(--ok-d, #20734f) 95% calc(c * 0.12) h)"
+          "oklch(from var(--ok-d, #184433) 15% calc(c * 0.25) h)",
+          "oklch(from var(--ok-d, #184433) 25% calc(c * 0.5) h)",
+          "oklch(from var(--ok-d, #184433) 35% calc(c * 0.75) h)",
+          "oklch(from var(--ok-d, #184433) 47% calc(c * 1) h)",
+          "oklch(from var(--ok-d, #184433) 59% calc(c * 1) h)",
+          "oklch(from var(--ok-d, #184433) 71% calc(c * 0.75) h)",
+          "oklch(from var(--ok-d, #184433) 83% calc(c * 0.45) h)",
+          "oklch(from var(--ok-d, #184433) 95% calc(c * 0.12) h)"
         ]
       },
       "warning": {
@@ -189,14 +189,14 @@
         "displayName": "待处理文字",
         "canonical": "var(--wn-d)",
         "tonalRamp": [
-          "oklch(from var(--wn-d, #865d0f) 15% calc(c * 0.25) h)",
-          "oklch(from var(--wn-d, #865d0f) 25% calc(c * 0.5) h)",
-          "oklch(from var(--wn-d, #865d0f) 35% calc(c * 0.75) h)",
-          "oklch(from var(--wn-d, #865d0f) 47% calc(c * 1) h)",
-          "oklch(from var(--wn-d, #865d0f) 59% calc(c * 1) h)",
-          "oklch(from var(--wn-d, #865d0f) 71% calc(c * 0.75) h)",
-          "oklch(from var(--wn-d, #865d0f) 83% calc(c * 0.45) h)",
-          "oklch(from var(--wn-d, #865d0f) 95% calc(c * 0.12) h)"
+          "oklch(from var(--wn-d, #523808) 15% calc(c * 0.25) h)",
+          "oklch(from var(--wn-d, #523808) 25% calc(c * 0.5) h)",
+          "oklch(from var(--wn-d, #523808) 35% calc(c * 0.75) h)",
+          "oklch(from var(--wn-d, #523808) 47% calc(c * 1) h)",
+          "oklch(from var(--wn-d, #523808) 59% calc(c * 1) h)",
+          "oklch(from var(--wn-d, #523808) 71% calc(c * 0.75) h)",
+          "oklch(from var(--wn-d, #523808) 83% calc(c * 0.45) h)",
+          "oklch(from var(--wn-d, #523808) 95% calc(c * 0.12) h)"
         ]
       },
       "warning-soft": {
@@ -204,14 +204,14 @@
         "displayName": "待处理柔和底",
         "canonical": "var(--wn-l)",
         "tonalRamp": [
-          "oklch(from var(--wn-l, #fdf3e0) 15% calc(c * 0.25) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 25% calc(c * 0.5) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 35% calc(c * 0.75) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 47% calc(c * 1) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 59% calc(c * 1) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 71% calc(c * 0.75) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 83% calc(c * 0.45) h)",
-          "oklch(from var(--wn-l, #fdf3e0) 95% calc(c * 0.12) h)"
+          "oklch(from var(--wn-l, #fcf2db) 15% calc(c * 0.25) h)",
+          "oklch(from var(--wn-l, #fcf2db) 25% calc(c * 0.5) h)",
+          "oklch(from var(--wn-l, #fcf2db) 35% calc(c * 0.75) h)",
+          "oklch(from var(--wn-l, #fcf2db) 47% calc(c * 1) h)",
+          "oklch(from var(--wn-l, #fcf2db) 59% calc(c * 1) h)",
+          "oklch(from var(--wn-l, #fcf2db) 71% calc(c * 0.75) h)",
+          "oklch(from var(--wn-l, #fcf2db) 83% calc(c * 0.45) h)",
+          "oklch(from var(--wn-l, #fcf2db) 95% calc(c * 0.12) h)"
         ]
       },
       "danger": {
@@ -219,14 +219,14 @@
         "displayName": "危险文字",
         "canonical": "var(--dg-d)",
         "tonalRamp": [
-          "oklch(from var(--dg-d, #b72e35) 15% calc(c * 0.25) h)",
-          "oklch(from var(--dg-d, #b72e35) 25% calc(c * 0.5) h)",
-          "oklch(from var(--dg-d, #b72e35) 35% calc(c * 0.75) h)",
-          "oklch(from var(--dg-d, #b72e35) 47% calc(c * 1) h)",
-          "oklch(from var(--dg-d, #b72e35) 59% calc(c * 1) h)",
-          "oklch(from var(--dg-d, #b72e35) 71% calc(c * 0.75) h)",
-          "oklch(from var(--dg-d, #b72e35) 83% calc(c * 0.45) h)",
-          "oklch(from var(--dg-d, #b72e35) 95% calc(c * 0.12) h)"
+          "oklch(from var(--dg-d, #78222a) 15% calc(c * 0.25) h)",
+          "oklch(from var(--dg-d, #78222a) 25% calc(c * 0.5) h)",
+          "oklch(from var(--dg-d, #78222a) 35% calc(c * 0.75) h)",
+          "oklch(from var(--dg-d, #78222a) 47% calc(c * 1) h)",
+          "oklch(from var(--dg-d, #78222a) 59% calc(c * 1) h)",
+          "oklch(from var(--dg-d, #78222a) 71% calc(c * 0.75) h)",
+          "oklch(from var(--dg-d, #78222a) 83% calc(c * 0.45) h)",
+          "oklch(from var(--dg-d, #78222a) 95% calc(c * 0.12) h)"
         ]
       },
       "info": {
@@ -234,14 +234,14 @@
         "displayName": "信息文字",
         "canonical": "var(--bl-d)",
         "tonalRamp": [
-          "oklch(from var(--bl-d, #245fa6) 15% calc(c * 0.25) h)",
-          "oklch(from var(--bl-d, #245fa6) 25% calc(c * 0.5) h)",
-          "oklch(from var(--bl-d, #245fa6) 35% calc(c * 0.75) h)",
-          "oklch(from var(--bl-d, #245fa6) 47% calc(c * 1) h)",
-          "oklch(from var(--bl-d, #245fa6) 59% calc(c * 1) h)",
-          "oklch(from var(--bl-d, #245fa6) 71% calc(c * 0.75) h)",
-          "oklch(from var(--bl-d, #245fa6) 83% calc(c * 0.45) h)",
-          "oklch(from var(--bl-d, #245fa6) 95% calc(c * 0.12) h)"
+          "oklch(from var(--bl-d, #1b4358) 15% calc(c * 0.25) h)",
+          "oklch(from var(--bl-d, #1b4358) 25% calc(c * 0.5) h)",
+          "oklch(from var(--bl-d, #1b4358) 35% calc(c * 0.75) h)",
+          "oklch(from var(--bl-d, #1b4358) 47% calc(c * 1) h)",
+          "oklch(from var(--bl-d, #1b4358) 59% calc(c * 1) h)",
+          "oklch(from var(--bl-d, #1b4358) 71% calc(c * 0.75) h)",
+          "oklch(from var(--bl-d, #1b4358) 83% calc(c * 0.45) h)",
+          "oklch(from var(--bl-d, #1b4358) 95% calc(c * 0.12) h)"
         ]
       },
       "sidebar": {
@@ -249,14 +249,14 @@
         "displayName": "侧栏表面",
         "canonical": "var(--sb)",
         "tonalRamp": [
-          "oklch(from var(--sb, #ffffff) 15% calc(c * 0.25) h)",
-          "oklch(from var(--sb, #ffffff) 25% calc(c * 0.5) h)",
-          "oklch(from var(--sb, #ffffff) 35% calc(c * 0.75) h)",
-          "oklch(from var(--sb, #ffffff) 47% calc(c * 1) h)",
-          "oklch(from var(--sb, #ffffff) 59% calc(c * 1) h)",
-          "oklch(from var(--sb, #ffffff) 71% calc(c * 0.75) h)",
-          "oklch(from var(--sb, #ffffff) 83% calc(c * 0.45) h)",
-          "oklch(from var(--sb, #ffffff) 95% calc(c * 0.12) h)"
+          "oklch(from var(--sb, #0b221d) 15% calc(c * 0.25) h)",
+          "oklch(from var(--sb, #0b221d) 25% calc(c * 0.5) h)",
+          "oklch(from var(--sb, #0b221d) 35% calc(c * 0.75) h)",
+          "oklch(from var(--sb, #0b221d) 47% calc(c * 1) h)",
+          "oklch(from var(--sb, #0b221d) 59% calc(c * 1) h)",
+          "oklch(from var(--sb, #0b221d) 71% calc(c * 0.75) h)",
+          "oklch(from var(--sb, #0b221d) 83% calc(c * 0.45) h)",
+          "oklch(from var(--sb, #0b221d) 95% calc(c * 0.12) h)"
         ]
       },
       "sidebar-text": {
@@ -264,14 +264,14 @@
         "displayName": "侧栏文字",
         "canonical": "var(--sb-tx)",
         "tonalRamp": [
-          "oklch(from var(--sb-tx, #525252) 15% calc(c * 0.25) h)",
-          "oklch(from var(--sb-tx, #525252) 25% calc(c * 0.5) h)",
-          "oklch(from var(--sb-tx, #525252) 35% calc(c * 0.75) h)",
-          "oklch(from var(--sb-tx, #525252) 47% calc(c * 1) h)",
-          "oklch(from var(--sb-tx, #525252) 59% calc(c * 1) h)",
-          "oklch(from var(--sb-tx, #525252) 71% calc(c * 0.75) h)",
-          "oklch(from var(--sb-tx, #525252) 83% calc(c * 0.45) h)",
-          "oklch(from var(--sb-tx, #525252) 95% calc(c * 0.12) h)"
+          "oklch(from var(--sb-tx, #d9e9e2) 15% calc(c * 0.25) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 25% calc(c * 0.5) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 35% calc(c * 0.75) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 47% calc(c * 1) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 59% calc(c * 1) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 71% calc(c * 0.75) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 83% calc(c * 0.45) h)",
+          "oklch(from var(--sb-tx, #d9e9e2) 95% calc(c * 0.12) h)"
         ]
       },
       "sidebar-selected": {
@@ -279,14 +279,14 @@
         "displayName": "侧栏选中底",
         "canonical": "var(--sb-on)",
         "tonalRamp": [
-          "oklch(from var(--sb-on, #d0e2ff) 15% calc(c * 0.25) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 25% calc(c * 0.5) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 35% calc(c * 0.75) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 47% calc(c * 1) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 59% calc(c * 1) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 71% calc(c * 0.75) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 83% calc(c * 0.45) h)",
-          "oklch(from var(--sb-on, #d0e2ff) 95% calc(c * 0.12) h)"
+          "oklch(from var(--sb-on, #17483d) 15% calc(c * 0.25) h)",
+          "oklch(from var(--sb-on, #17483d) 25% calc(c * 0.5) h)",
+          "oklch(from var(--sb-on, #17483d) 35% calc(c * 0.75) h)",
+          "oklch(from var(--sb-on, #17483d) 47% calc(c * 1) h)",
+          "oklch(from var(--sb-on, #17483d) 59% calc(c * 1) h)",
+          "oklch(from var(--sb-on, #17483d) 71% calc(c * 0.75) h)",
+          "oklch(from var(--sb-on, #17483d) 83% calc(c * 0.45) h)",
+          "oklch(from var(--sb-on, #17483d) 95% calc(c * 0.12) h)"
         ]
       },
       "sidebar-selected-text": {
@@ -294,14 +294,14 @@
         "displayName": "侧栏选中文字",
         "canonical": "var(--sb-on-hl)",
         "tonalRamp": [
-          "oklch(from var(--sb-on-hl, #002d9c) 15% calc(c * 0.25) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 25% calc(c * 0.5) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 35% calc(c * 0.75) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 47% calc(c * 1) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 59% calc(c * 1) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 71% calc(c * 0.75) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 83% calc(c * 0.45) h)",
-          "oklch(from var(--sb-on-hl, #002d9c) 95% calc(c * 0.12) h)"
+          "oklch(from var(--sb-on-hl, #effbf6) 15% calc(c * 0.25) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 25% calc(c * 0.5) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 35% calc(c * 0.75) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 47% calc(c * 1) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 59% calc(c * 1) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 71% calc(c * 0.75) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 83% calc(c * 0.45) h)",
+          "oklch(from var(--sb-on-hl, #effbf6) 95% calc(c * 0.12) h)"
         ]
       }
     },
@@ -412,7 +412,7 @@
       "refersTo": "button-primary",
       "description": "主题实底，承担当前任务的主要动作。",
       "html": "<button type=\"button\" class=\"ds-button-primary\">导出</button>",
-      "css": ".ds-button-primary{display:inline-flex;align-items:center;justify-content:center;height:calc(32px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));font-weight:400;line-height:1;white-space:nowrap;background:var(--pri, #0053d6);color:var(--on, #ffffff);border:.5px solid var(--pri, #0053d6);border-radius:var(--radius-input, 6px);box-shadow:none;cursor:pointer;transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-button-primary:hover{background:var(--pri-d, #0043ce);border-color:var(--pri-d, #0043ce)}.ds-button-primary:focus-visible{outline:2px solid var(--pri, #0053d6);outline-offset:2px}.ds-button-primary:active{background:var(--pri-d, #0043ce)}@media(prefers-reduced-motion:reduce){.ds-button-primary{transition:none}}"
+      "css": ".ds-button-primary{display:inline-flex;align-items:center;justify-content:center;height:calc(32px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));font-weight:400;line-height:1;white-space:nowrap;background:var(--pri, #0c6b61);color:var(--on, #ffffff);border:.5px solid var(--pri, #0c6b61);border-radius:var(--radius-input, 6px);box-shadow:none;cursor:pointer;transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-button-primary:hover{background:var(--pri-d, #09544c);border-color:var(--pri-d, #09544c)}.ds-button-primary:focus-visible{outline:2px solid var(--pri, #0c6b61);outline-offset:2px}.ds-button-primary:active{background:var(--pri-d, #09544c)}@media(prefers-reduced-motion:reduce){.ds-button-primary{transition:none}}"
     },
     {
       "name": "次要操作",
@@ -420,7 +420,7 @@
       "refersTo": "button-secondary",
       "description": "表面和边界保留按钮外观。",
       "html": "<button type=\"button\" class=\"ds-button-secondary\">查看明细</button>",
-      "css": ".ds-button-secondary{display:inline-flex;align-items:center;justify-content:center;height:calc(32px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));font-weight:400;line-height:1;white-space:nowrap;background:var(--sf, #ffffff);color:var(--tx, #161616);border:.5px solid var(--bd3, #8d8d8d);border-radius:var(--radius-input, 6px);box-shadow:none;cursor:pointer;transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-button-secondary:hover{background:var(--sf2, #f4f4f4);color:var(--pri-d, #0043ce);border-color:var(--pri, #0053d6)}.ds-button-secondary:focus-visible{outline:2px solid var(--pri, #0053d6);outline-offset:2px}.ds-button-secondary:active{background:var(--pri-l, #edf5ff)}@media(prefers-reduced-motion:reduce){.ds-button-secondary{transition:none}}"
+      "css": ".ds-button-secondary{display:inline-flex;align-items:center;justify-content:center;height:calc(32px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));font-weight:400;line-height:1;white-space:nowrap;background:var(--sf, #ffffff);color:var(--tx, #182c26);border:.5px solid var(--bd3, #6b8177);border-radius:var(--radius-input, 6px);box-shadow:none;cursor:pointer;transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-button-secondary:hover{background:var(--sf2, #f2f7f5);color:var(--pri-d, #09544c);border-color:var(--pri, #0c6b61)}.ds-button-secondary:focus-visible{outline:2px solid var(--pri, #0c6b61);outline-offset:2px}.ds-button-secondary:active{background:var(--pri-l, #e6f2ee)}@media(prefers-reduced-motion:reduce){.ds-button-secondary{transition:none}}"
     },
     {
       "name": "危险行内操作",
@@ -428,7 +428,7 @@
       "refersTo": "button-danger",
       "description": "危险文字和边界，悬停用柔和危险底。",
       "html": "<button type=\"button\" class=\"ds-button-danger\">撤销</button>",
-      "css": ".ds-button-danger{display:inline-flex;align-items:center;justify-content:center;height:calc(28px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));font-weight:400;line-height:1;white-space:nowrap;background:var(--sf, #ffffff);color:var(--dg-d, #b72e35);border:.5px solid var(--dg-bd, #efbcbc);border-radius:var(--radius-input, 6px);box-shadow:none;cursor:pointer;transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-button-danger:hover{background:var(--dg-l, #fdeaea);border-color:var(--dg-d, #b72e35)}.ds-button-danger:focus-visible{outline:2px solid var(--pri, #0053d6);outline-offset:2px}.ds-button-danger:active{background:var(--dg-l, #fdeaea)}@media(prefers-reduced-motion:reduce){.ds-button-danger{transition:none}}"
+      "css": ".ds-button-danger{display:inline-flex;align-items:center;justify-content:center;height:calc(28px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));font-weight:400;line-height:1;white-space:nowrap;background:var(--sf, #ffffff);color:var(--dg-d, #78222a);border:.5px solid var(--dg-bd, #e1b6b8);border-radius:var(--radius-input, 6px);box-shadow:none;cursor:pointer;transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-button-danger:hover{background:var(--dg-l, #f9eaea);border-color:var(--dg-d, #78222a)}.ds-button-danger:focus-visible{outline:2px solid var(--pri, #0c6b61);outline-offset:2px}.ds-button-danger:active{background:var(--dg-l, #f9eaea)}@media(prefers-reduced-motion:reduce){.ds-button-danger{transition:none}}"
     },
     {
       "name": "普通文本输入",
@@ -436,7 +436,7 @@
       "refersTo": "input",
       "description": "固定标签与明确输入外观，保正常文本编辑。",
       "html": "<label class=\"ds-field\">备注<input class=\"ds-field-input\" type=\"text\" value=\"待核对\" /></label>",
-      "css": ".ds-field{display:grid;gap:6px;max-width:280px;color:var(--tx2, #525252);font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1))}.ds-field-input{min-width:0;width:100%;height:calc(32px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));color:var(--tx, #161616);background:var(--sf, #ffffff);border:.5px solid var(--bd3, #8d8d8d);border-radius:var(--radius-input, 6px);caret-color:var(--pri, #0053d6);transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms)}.ds-field-input:hover{border-color:var(--pri, #0053d6)}.ds-field-input:focus-visible{outline:2px solid var(--pri, #0053d6);outline-offset:2px}@media(prefers-reduced-motion:reduce){.ds-field-input{transition:none}}.ds-field-input:disabled{cursor:not-allowed}.ds-field-input[aria-invalid=true]{border-color:var(--dg-d, #b72e35)}"
+      "css": ".ds-field{display:grid;gap:6px;max-width:280px;color:var(--tx2, #304640);font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1))}.ds-field-input{min-width:0;width:100%;height:calc(32px * var(--fscale, 1));padding:0 8px;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));color:var(--tx, #182c26);background:var(--sf, #ffffff);border:.5px solid var(--bd3, #6b8177);border-radius:var(--radius-input, 6px);caret-color:var(--pri, #0c6b61);transition:background-color var(--motion-fast, 130ms),border-color var(--motion-fast, 130ms)}.ds-field-input:hover{border-color:var(--pri, #0c6b61)}.ds-field-input:focus-visible{outline:2px solid var(--pri, #0c6b61);outline-offset:2px}@media(prefers-reduced-motion:reduce){.ds-field-input{transition:none}}.ds-field-input:disabled{cursor:not-allowed}.ds-field-input[aria-invalid=true]{border-color:var(--dg-d, #78222a)}"
     },
     {
       "name": "业务侧栏",
@@ -444,7 +444,7 @@
       "refersTo": "navigation",
       "description": "整行悬停与当前路由，名称允许换行。",
       "html": "<nav class=\"ds-nav\" aria-label=\"业务导航\"><a class=\"ds-nav-item\" href=\"#ds-projects\">项目档案</a><a class=\"ds-nav-item\" href=\"#ds-notices\" aria-current=\"page\">付款通知书</a></nav>",
-      "css": ".ds-nav{box-sizing:border-box;width:calc(176px * var(--fscale, 1));max-width:100%;padding:calc(20px * var(--fscale, 1)) calc(14px * var(--fscale, 1));border-right:1px solid var(--sb-bd, #d6d6d6);background:var(--sb, #ffffff);color:var(--sb-tx, #525252);font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(13.5px * var(--fscale, 1))}.ds-nav-item{display:block;padding:calc(10px * var(--fscale, 1));color:inherit;text-decoration:none;overflow-wrap:anywhere;border-radius:var(--radius-input, 6px);transition:background-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-nav-item[aria-current=page]{font-weight:500;background:var(--sb-on, #d0e2ff);color:var(--sb-on-hl, #002d9c)}.ds-nav-item:hover{background:var(--sb-hover, #e8e8e8);color:var(--sb-hd, #161616)}.ds-nav-item:focus-visible{outline:2px solid var(--pri, #0053d6);outline-offset:2px}@media(prefers-reduced-motion:reduce){.ds-nav-item{transition:none}}.ds-nav-item[aria-current=page]:hover{background:var(--sb-on, #d0e2ff);color:var(--sb-on-hl, #002d9c)}@media(min-width:801px) and (max-width:2000px){.ds-nav{width:calc(128px * var(--fscale, 1))}}"
+      "css": ".ds-nav{box-sizing:border-box;width:calc(224px * var(--fscale, 1));max-width:100%;padding:calc(10px * var(--fscale, 1)) calc(8px * var(--fscale, 1)) calc(14px * var(--fscale, 1));border-right:1px solid var(--sb-bd, #28453e);background:var(--sb, #0b221d);color:var(--sb-tx, #d9e9e2);font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(13.5px * var(--fscale, 1))}.ds-nav-item{display:block;padding:calc(6px * var(--fscale, 1)) calc(8px * var(--fscale, 1));color:inherit;text-decoration:none;overflow-wrap:anywhere;border-radius:var(--radius-input, 6px);transition:background-color var(--motion-fast, 130ms),color var(--motion-fast, 130ms)}.ds-nav-item[aria-current=page]{font-weight:650;background:var(--sb-on, #17483d);color:var(--sb-on-hl, #effbf6)}.ds-nav-item:hover{background:var(--sb-hover, #15352c);color:var(--sb-hd, #f4faf7)}.ds-nav-item:focus-visible{outline:2px solid var(--sb-on-hl, #effbf6);outline-offset:2px}@media(prefers-reduced-motion:reduce){.ds-nav-item{transition:none}}.ds-nav-item[aria-current=page]:hover{background:var(--sb-on, #17483d);color:var(--sb-on-hl, #effbf6)}"
     },
     {
       "name": "待处理状态",
@@ -452,7 +452,7 @@
       "refersTo": "status-pending",
       "description": "完整文字说明状态，颜色为辅助线索。",
       "html": "<span class=\"ds-status-pending\">待处理</span>",
-      "css": ".ds-status-pending{display:inline-block;padding:.1em .5em;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));line-height:1.5;white-space:nowrap;border:.5px solid var(--status-pending-bd, var(--wn-bd, #ecd49f));border-radius:4px;color:var(--status-pending-fg, var(--wn-d, #865d0f));background:var(--status-pending-bg, var(--wn-l, #fdf3e0))}"
+      "css": ".ds-status-pending{display:inline-block;padding:.1em .5em;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(12px * var(--fscale, 1));line-height:1.5;white-space:nowrap;border:.5px solid var(--status-pending-bd, var(--wn-bd, #ddc58f));border-radius:4px;color:var(--status-pending-fg, var(--wn-d, #523808));background:var(--status-pending-bg, var(--wn-l, #fcf2db))}"
     },
     {
       "name": "业务分组容器",
@@ -460,7 +460,7 @@
       "refersTo": "container",
       "description": "表面、轻边界及内部间距分层。",
       "html": "<section class=\"ds-container\" aria-label=\"核对范围\"><h3 class=\"ds-container-title\">核对范围</h3><p class=\"ds-container-copy\">按项目和期间查看当前结果</p></section>",
-      "css": ".ds-container{max-width:360px;padding:16px;background:var(--sf, #ffffff);color:var(--tx, #161616);border:.5px solid var(--bd, #d6d6d6);border-radius:var(--radius-card, 8px);box-shadow:none;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(13.5px * var(--fscale, 1))}.ds-container-title{margin:0 0 8px;font-size:inherit;font-weight:600}.ds-container-copy{margin:0;line-height:1.5;color:var(--tx2, #525252)}"
+      "css": ".ds-container{max-width:360px;padding:16px;background:var(--sf, #ffffff);color:var(--tx, #182c26);border:.5px solid var(--bd, #cfddd7);border-radius:var(--radius-card, 8px);box-shadow:none;font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(13.5px * var(--fscale, 1))}.ds-container-title{margin:0 0 8px;font-size:inherit;font-weight:600}.ds-container-copy{margin:0;line-height:1.5;color:var(--tx2, #304640)}"
     },
     {
       "name": "业务网格合计外观",
@@ -468,7 +468,7 @@
       "refersTo": "grid-summary",
       "description": "仅展示数字、字重与底色，真实业务表使用AG Grid。",
       "html": "<div class=\"ds-grid-summary\" aria-label=\"合计外观示例\"><span class=\"ds-grid-summary-label\">合计</span><span class=\"ds-grid-summary-money\">1,234.00</span></div>",
-      "css": ".ds-grid-summary{display:grid;grid-template-columns:minmax(80px,1fr) minmax(120px,1fr);min-height:calc(36px * var(--fscale, 1));align-items:center;background:var(--sf2, #f4f4f4);color:var(--tx, #161616);font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(13.5px * var(--fscale, 1));font-weight:600;border-top:1px solid var(--bd, #d6d6d6)}.ds-grid-summary-label,.ds-grid-summary-money{padding:calc(2px * var(--fscale, 1)) calc(4px * var(--fscale, 1))}.ds-grid-summary-money{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}"
+      "css": ".ds-grid-summary{display:grid;grid-template-columns:minmax(80px,1fr) minmax(120px,1fr);min-height:calc(36px * var(--fscale, 1));align-items:center;background:var(--sf2, #f2f7f5);color:var(--tx, #182c26);font-family:var(--fs, MiSans, Microsoft YaHei, PingFang SC, system-ui, sans-serif);font-size:calc(13.5px * var(--fscale, 1));font-weight:600;border-top:1px solid var(--bd, #cfddd7)}.ds-grid-summary-label,.ds-grid-summary-money{padding:calc(2px * var(--fscale, 1)) calc(4px * var(--fscale, 1))}.ds-grid-summary-money{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}"
     }
   ],
   "narrative": {
@@ -489,7 +489,7 @@
       },
       {
         "name": "The 语义稳定 Rule",
-        "body": "更换账号主题不改变成功、警告、危险、信息和类别的含义；重要状态同时通过文字、位置或形状表达。",
+        "body": "成功、警告、危险、信息和类别各自使用专用角色。重要状态同时通过文字、位置或形状表达。",
         "section": "colors"
       },
       {
