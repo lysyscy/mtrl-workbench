@@ -14,8 +14,9 @@ const code = (id, month) => `FKTZS2026${String(month).padStart(2, '0')}${String(
 const linkBatch = ids.chain(noticeIds => fc.record({
   order: shuffle(noticeIds),
   linkedIds: fc.subarray(noticeIds.slice(3)),
+  numberlessIds: fc.subarray(noticeIds),
   contractBase: fc.integer({ min: 1, max: 10000 }),
-}).map(({ order, linkedIds, contractBase }) => {
+}).map(({ order, linkedIds, numberlessIds, contractBase }) => {
   const [accepted, skipped, otherSkip] = noticeIds
   const selections = noticeIds.map((notice_id, index) => ({
     notice_id, contract_id: contractBase + index, expected_amount: '1.00',
@@ -23,19 +24,31 @@ const linkBatch = ids.chain(noticeIds => fc.record({
   }))
   const contracts = new Map(selections.map(row => [row.notice_id, row.contract_id]))
   const successes = new Set([accepted, ...linkedIds])
+  const numberless = new Set(numberlessIds)
   const rows = order.map(notice_id => ({
     notice_id, code: code(notice_id, 1), contract_id: successes.has(notice_id) ? contracts.get(notice_id) : null,
-    contract_no: successes.has(notice_id) ? `HT-${contracts.get(notice_id)}` : '',
+    contract_no: successes.has(notice_id) && !numberless.has(notice_id) ? `HT-${contracts.get(notice_id)}` : '',
     reason: successes.has(notice_id) ? '已关联' : skipReason,
   }))
   return { selections, accepted, skipped, otherSkip, receipt: { ok: true, rows, linked: successes.size } }
 }))
 
-test('a counted link cannot also report a skipped notice with an empty contract number', () => {
-  const selection = { notice_id: 1, contract_id: 1, expected_amount: '1.00',
-    expected_jc_supplier: '供应商', expected_warehouse_key: '仓库', expected_contract_supplier: '供应商' }
-  const row = { notice_id: 1, code: code(1, 1), contract_id: 1, contract_no: '', reason: skipReason }
-  assert.throws(() => readLinkConfirmation({ ok: true, linked: 1, rows: [row] }, [selection]), invalidReceipt)
+test('a counted link accepts a numberless manual contract and rejects a skipped reason', () => {
+  const selections = [1, 2].map(id => ({
+    notice_id: id, contract_id: id, expected_amount: '1.00',
+    expected_jc_supplier: '供应商', expected_warehouse_key: '仓库', expected_contract_supplier: '供应商',
+  }))
+  const validMixed = {
+    ok: true,
+    linked: 1,
+    rows: [
+      { notice_id: 1, code: code(1, 1), contract_id: 1, contract_no: '', reason: '已关联' },
+      { notice_id: 2, code: code(2, 1), contract_id: null, contract_no: '', reason: skipReason },
+    ],
+  }
+  assert.deepEqual(readLinkConfirmation(validMixed, selections), validMixed)
+  const contradictory = { notice_id: 1, code: code(1, 1), contract_id: 1, contract_no: '', reason: skipReason }
+  assert.throws(() => readLinkConfirmation({ ok: true, linked: 1, rows: [contradictory] }, [selections[0]]), invalidReceipt)
 })
 
 test('A04 link receipts agree row by row with the submitted batch regardless of response order', () => {
@@ -56,11 +69,15 @@ test('A04 link receipts agree row by row with the submitted batch regardless of 
       ['extra duplicate', { rows: [...receipt.rows, skipRow] }],
       ['wrong target contract', { rows: receipt.rows.map(row => row.notice_id === accepted
         ? { ...row, contract_id: replacement } : row) }],
-      ...['skip reason with a contract number', 'success reason without a contract number', 'skip reason without a contract number'].map((label, index) => [label, {
+      ...['skip reason with a contract number', 'empty reason on linked row', 'skip reason without a contract number'].map((label, index) => [label, {
         linked: receipt.linked + 1,
         rows: receipt.rows.map(row => row.notice_id === skipped ? { ...row, contract_id: replacement,
-          contract_no: index === 0 ? 'HT-1' : '', reason: index === 1 ? '已关联' : skipReason } : row),
+          contract_no: index === 0 ? 'HT-1' : '', reason: index === 1 ? '' : skipReason } : row),
       }]),
+      ['skipped row claiming linked reason', { rows: receipt.rows.map(row => row.notice_id === skipped
+        ? { ...row, reason: '已关联' } : row) }],
+      ['skipped row carrying contract number', { rows: receipt.rows.map(row => row.notice_id === skipped
+        ? { ...row, contract_no: 'HT-1' } : row) }],
       ['wrong linked count', { linked: receipt.linked + 1 }],
       ['contract ID on a skipped row', { rows: receipt.rows.map(row => row.notice_id === skipped
         ? { ...row, contract_id: replacement } : row) }],
