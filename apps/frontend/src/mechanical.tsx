@@ -401,8 +401,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
 
     </>}
     {tab==='work'&&(reconciliation.data?<MechanicalWork me={me} data={reconciliation.data} warehouses={warehouses} label={label} writable={writable} busy={writing} paused={blocked||!active} operate={operate} refresh={refresh} needsRead={needsRead}
-      onDraftDirty={setWorkDirty} confirmDraftChange={confirmDraftChange} draftVersion={workDraftVersion}
-      added={warehouse=>{const project=candidates.find(p=>p.warehouse_name===warehouse);if(project&&!selected.includes(project.id))setIds([...selected,project.id]);}} />:<div className="mechanical-read-body">{readBody}</div>)}
+      onDraftDirty={setWorkDirty} confirmDraftChange={confirmDraftChange} draftVersion={workDraftVersion}/>:<div className="mechanical-read-body">{readBody}</div>)}
     {scopeError && !error && <p className="notice" role="alert">{scopeError}</p>}
     {tab !== 'work' && (!ym ? <p className="state" role="status">暂无已保存月份，请在现有工作区保存后再查看。</p> : !warehouses.length && (monthRead==='ready'||monthRead==='empty') ? <p className="state" role="status">请选择项目查看报表。</p> : null)}
     {!scopeMismatch && tab==='summary' && (state.data ? (warehouses.length > 0 && <Summary active={active} scale={Number(me?.ui_scale_css) || 1} key={ym} ym={ym} projects={summaryProjects} detail={detail} internal={internal} data={state.data} warehouses={warehouses} />) : <div className="mechanical-read-body">{readBody}</div>)}

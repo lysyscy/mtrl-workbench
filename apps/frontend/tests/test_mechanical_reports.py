@@ -40,6 +40,9 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
     open_page(page, server, 'mechanical', '机械费')
     page.get_by_role('button', name='核对工作台', exact=True).click()
     expect(page.get_by_role('table', name='月度对账')).to_be_visible()
+    for name in ('更新i8', '＋ 挂项'):
+        expect(page.get_by_role('button', name=name, exact=True)).to_have_count(0)
+    expect(page.get_by_role('button', name='来源发现')).to_have_count(0)
     queue = page.locator('.recon-shell > aside .recon-queue')
     if queue.locator('.recon-project').count() < 2:
         queue.get_by_text('全部项目', exact=True).click()
@@ -55,9 +58,10 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
     disclose = month.locator('.recon-disclose')
     if disclose.get_attribute('aria-expanded') == 'false':
         disclose.click()
-    month.get_by_role('button', name='挂项', exact=True).click()
+    hang = month.get_by_role('button', name='挂项', exact=True)
+    hang.click()
     editor = page.get_by_role('form', name='挂项', exact=True)
-    expect(editor.get_by_role('button', name='填入当前未解释差额', exact=True)).to_be_visible()
+    expect(editor.get_by_role('button', name='填入当前未解释差额', exact=True)).to_have_count(0)
     labels = ['发生月份', '预计补平月', '差异金额（元）']
     for label in labels:
         expect(editor.get_by_role('textbox', name=label, exact=True)).to_be_visible()
@@ -126,6 +130,95 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
       return issues;
     }''', labels)
     assert not issues, issues
+    note = editor.get_by_role('textbox', name='原因 / 说明')
+    expect(hang).to_have_attribute('aria-expanded', 'true')
+    note.fill('验证按月保留临时草稿')
+    hang.click()
+    expect(hang).to_have_attribute('aria-expanded', 'false')
+    expect(disclose).to_have_attribute('aria-expanded', 'false')
+    expect(month.get_by_text('草稿', exact=True)).to_be_visible()
+    expect(editor).to_have_count(0)
+    hang.click()
+    expect(note).to_have_value('验证按月保留临时草稿')
+
+    other_hang = page.locator('.recon-month-row[data-month]:not([data-month="2026-11"])').get_by_role('button', name='挂项', exact=True)
+    assert other_hang.count(), '真实副本没有第二个可挂项的月份'
+    other_hang.first.click()
+    expect(disclose).to_have_attribute('aria-expanded', 'false')
+    expect(note).to_have_value('')
+    note.fill('另一个月份的临时草稿')
+    hang.click()
+    expect(note).to_have_value('验证按月保留临时草稿')
+    expect(other_hang.first).to_have_attribute('aria-expanded', 'false')
+    expect(other_hang.first.locator('xpath=ancestor::tr').get_by_text('草稿', exact=True)).to_be_visible()
+
+    queue.locator('.recon-project:not([aria-current="true"])').first.click()
+    project.click()
+    expect(month.get_by_text('草稿', exact=True)).to_be_visible()
+    hang.click()
+    expect(note).to_have_value('验证按月保留临时草稿')
+    editor.get_by_role('button', name='取消', exact=True).click()
+    expect(month.get_by_text('草稿', exact=True)).to_have_count(0)
+    expect(editor).to_have_count(0)
+
+    colors = page.evaluate('''() => {
+      const colors = {};
+      for (const [sign, token] of [['pos', '--dg-d'], ['neg', '--bl-d']]) {
+        const sample = document.createElement('span');
+        sample.style.color = `var(${token})`;
+        document.querySelector('.mechanical-work').append(sample);
+        const expected = getComputedStyle(sample).color;
+        sample.remove();
+        colors[sign] = [...document.querySelectorAll('.mechanical-work .recon-gap-' + sign)]
+          .map(node => ({ text:node.textContent, matches:getComputedStyle(node).color === expected }));
+      }
+      return colors;
+    }''')
+    for sign, prefix in [('pos', '+'), ('neg', '-')]:
+        assert colors[sign], f'真实副本没有 {prefix} 差额'
+        assert all(item['matches'] and item['text'].startswith(prefix) for item in colors[sign]), colors[sign]
+
+
+def test_saved_month_difference_elimination_keeps_drilldown_and_ledger(server, browser_page, api, disposable):
+    state = get(api, '/api/m06/workbench/reconciliation')
+    candidates = []
+    for project in state['projects']:
+        wh = project['warehouse']
+        items = [item for item in state['reconciling_items'] if item['warehouse'] == wh and item['relation'] == 'report']
+        for month in state['monthly'][wh]['months']:
+            ym = month['ym']
+            related = any(item['origin_month'] == ym or any(
+                clearing['target_month'] == ym and not clearing['undone_at']
+                for clearing in item.get('clearings', [])) for item in items)
+            if month['has_diff'] and not related:
+                candidates.append((project['name'], ym))
+    assert candidates, '真实副本没有尚未挂项的报表差额月份'
+    name, ym = candidates[0]
+    page, _ = browser_page
+    open_page(page, server, 'mechanical', '机械费')
+    page.get_by_role('button', name='核对工作台', exact=True).click()
+    queue = page.locator('.recon-shell > aside .recon-queue')
+    queue.get_by_text('全部项目', exact=True).click()
+    queue.get_by_role('textbox', name='搜索项目').fill(name)
+    queue.locator('.recon-project').filter(has=page.get_by_text(name, exact=True)).click()
+    month = page.locator(f'.recon-month-row[data-month="{ym}"]')
+    month.get_by_role('button', name='挂项', exact=True).click()
+    editor = page.get_by_role('form', name='挂项', exact=True)
+    editor.get_by_role('radio', name='不再补平', exact=False).click()
+    note = '隔离回归核对整月差额'
+    editor.get_by_role('textbox', name='不再补平的原因', exact=False).fill(note)
+    editor.get_by_role('button', name='保存不再补平项', exact=True).click()
+    expect(month.get_by_text('已挂平', exact=True)).to_be_visible()
+    expect(month.get_by_role('button', name='挂项', exact=True)).to_have_count(0)
+    expect(month.locator('del').last).to_have_css('text-decoration-line', 'line-through')
+    expect(month.locator('.recon-gap-pos, .recon-gap-neg')).to_have_count(0)
+    month.get_by_role('button', name=ym, exact=True).click()
+    expect(page.locator('.recon-elimination-note').get_by_text(note, exact=False)).to_be_visible()
+    ledger = page.get_by_role('region',name='已挂差异与待查')
+    ledger.locator('.recon-entry').filter(has_text=note).get_by_role('button', name='撤回', exact=True).click()
+    ledger.get_by_role('button', name='确认撤回', exact=True).click()
+    expect(month.get_by_role('button', name='挂项', exact=True)).to_be_visible()
+    expect(month.locator('del')).to_have_count(0)
 
 
 def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,api,projects,disposable,preview_screenshot):

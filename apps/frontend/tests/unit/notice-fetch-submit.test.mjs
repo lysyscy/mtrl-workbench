@@ -111,6 +111,7 @@ const { AutoLinkDialog } = await import('../../src/notice-auto-link.tsx');
 const { I8ReportFetch } = await import('../../src/i8-report-fetch.tsx');
 const { ContractFetch } = await import('../../src/contract-tools.tsx');
 const { MechanicalWork } = await import('../../src/mechanical-work.tsx');
+const { I8Review } = await import('../../src/mechanical-i8-review.tsx');
 const { useI8KickConfirmation } = await import('../../src/i8-kick-confirmation.tsx');
 const { ApiError } = await import('../../src/api.ts');
 const { I8FetchActions, I8FetchStatus, useI8FetchAction } = await import('../../src/i8-fetch.tsx');
@@ -839,9 +840,9 @@ test('mechanical wait keeps writes unlocked and can be closed before readiness',
     cells.index = 0;
     cells.month = null;
     return MechanicalWork({
-      me, data: {projects: [], discoveries: [], warehouses: [], history_bases: [], relations: []}, warehouses: [],
+      me, data: {projects: [], warehouses: [], history_bases: [], relations: []}, warehouses: [],
       label: String, writable: true, busy: false, paused: false,
-      operate: async issue => {locks += 1; await issue();}, refresh: async () => true, added() {},
+      operate: async issue => {locks += 1; await issue();}, refresh: async () => true,
     });
   }
   const start = walk(surface(), node => node.props?.children === '抓取 i8')[0];
@@ -850,11 +851,66 @@ test('mechanical wait keeps writes unlocked and can be closed before readiness',
   const modal = walk(surface(), node => node.type === 'mechanical-dialog')[0];
   assert.equal(modal.props.busy, false);
   const contents = modal.props.children(modal.props.close);
-  assert.ok(walk(contents, node => node.props?.children === '取消等待').length);
+  const actions = walk(contents, node => node.type === I8FetchActions)[0];
+  assert.ok(walk(I8FetchActions(actions.props), node => node.props?.children === '取消等待').length);
   assert.equal(locks, 0);
   modal.props.close();
   assert.ok(signal.aborted);
   ready.resolve(true);
   await settle();
   assert.equal(locks, 0);
+});
+
+test('mechanical reopens its unconfirmed i8 preview across warehouse changes and only refetches on request', async () => {
+  const counts = {usage:1, project:0, team:0};
+  const totals = {usage:'10.00', project:'0.00', team:'0.00'};
+  const diff = {added:[], changed:[], removed:[], affected_months:[], unmapped_count:0, previous_fetched_at:null};
+  const relation = {delta:null, needs_clearing_review:false};
+  const project = {warehouse:'甲', complete:true, changed:true, reduction:false, source_status:'available',
+    totals, diff, before:{}, unmapped_bills:[], impact:{report:relation, internal:relation}};
+  const fetches = [], confirmations = [];
+  globalThis.fetch = async (path, options) => {
+    if (path === '/api/m06/workbench/i8-confirm') {
+      confirmations.push(JSON.parse(options.body));
+      return response({ok:true, warehouses:['甲']});
+    }
+    fetches.push(path);
+    return response({ok:true, preview_id:'preview-' + fetches.length, counts, missing_projects:[], unmapped_projects:[],
+      projects:[project, {...project,warehouse:'乙',changed:false}, {...project,warehouse:'丙',complete:false,impact:null,source_status:'incomplete'}]});
+  };
+  const work = warehouses => {
+    cells.index = 0;
+    cells.month = null;
+    return MechanicalWork({
+      me, data:{projects:[], relations:[]}, warehouses, label:String, writable:true, busy:false, paused:false,
+      operate:async issue => { await issue(); }, refresh:async () => true,
+    });
+  };
+  const open = warehouses => walk(work(warehouses), node => node.props?.children === '抓取 i8')[0].props.onClick();
+  const modal = warehouses => walk(work(warehouses), node => node.type === 'mechanical-dialog')[0]?.props;
+  const contents = warehouses => {
+    const props = modal(warehouses);
+    return props.children(props.close);
+  };
+  const review = warehouses => walk(contents(warehouses), node => node.type === I8Review)[0].props;
+  open(['甲']);
+  await settle();
+  assert.equal(review(['甲']).changedOnly, true);
+  assert.deepEqual(review(['甲']).selected, ['甲']);
+  modal(['甲']).close();
+  assert.equal(modal(['乙']), undefined);
+  open(['乙']);
+  assert.equal(review(['乙']).preview.preview_id, 'preview-1');
+  assert.deepEqual(fetches, ['/api/m06/workbench/i8-fetch']);
+  review(['乙']).refetch();
+  await settle();
+  assert.equal(review(['乙']).preview.preview_id, 'preview-2');
+  walk(contents(['乙']), node => node.props?.children === '确认所选项目')[0].props.onClick();
+  await settle();
+  assert.equal(confirmations[0].preview_id, 'preview-2');
+  assert.deepEqual(confirmations[0].warehouses, ['甲']);
+  assert.equal(modal(['乙']), undefined);
+  open(['乙']);
+  await settle();
+  assert.equal(review(['乙']).preview.preview_id, 'preview-3');
 });

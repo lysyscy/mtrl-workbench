@@ -21,14 +21,6 @@ def source_payload(payload):
     return result
 
 
-def discovery(record, *, page_only):
-    payload = source_payload(record.payload) if page_only else record.payload
-    result = {**payload, 'revision': record.revision}
-    if record.updated_at is not None:
-        result['updated_at'] = record.updated_at.isoformat()
-    return result
-
-
 def company_rows(data):
     """The original Excel company sheet's fifteen initial values, as strings/nulls.
 

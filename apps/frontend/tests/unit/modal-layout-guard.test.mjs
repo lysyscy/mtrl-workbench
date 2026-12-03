@@ -125,13 +125,6 @@ test('static guard: modal TSX files never use ReadGrid(domLayout="autoHeight") i
     }
   }
 
-  // Also check mechanical-work Sources helper which renders inside the discovery modal.
-  const mechWork = fs.readFileSync(path.join(srcDir, 'mechanical-work.tsx'), 'utf8');
-  const sourcesFn = mechWork.match(/function Sources\b[\s\S]*?\n\}/);
-  if (sourcesFn && /<ReadGrid\b[^>]*domLayout\s*=\s*["'{]\s*autoHeight/.test(sourcesFn[0])) {
-    violations.push('mechanical-work.tsx:Sources uses ReadGrid domLayout="autoHeight" inside discovery modal');
-  }
-
   assert.deepEqual(violations, [], `Found forbidden autoHeight ReadGrid inside modals:\n${violations.join('\n')}`);
 });
 

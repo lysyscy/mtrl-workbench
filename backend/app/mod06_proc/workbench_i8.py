@@ -118,16 +118,12 @@ def preview_payload(lists, projects, previous=None):
             else:
                 item = unresolved.setdefault(project_id, new_group(project_id, row['projectName']))
             item['sources'][kind].append(row)
-    # Complete permission-scoped lists can propose a missing old project as a
-    # reduction; confirmation still requires explicit evidence before zeroing.
-    if all(kind in lists and lists[kind]['total'] == len(lists[kind]['rows']) for kind in SOURCES):
+    complete_scope = all(kind in lists and lists[kind]['total'] == len(lists[kind]['rows']) for kind in SOURCES)
+    if complete_scope:
         for project in projects:
             project_id = str(project.phid or '')
-            if project.warehouse_name and project_id and (previous or {}).get(project.warehouse_name) == {project_id}:
-                item = groups.setdefault((project_id, project.warehouse_name), new_group(project_id, project.name_full))
-                item['warehouse'] = project.warehouse_name
-            elif (project.warehouse_name and project_id and project_id not in observed_ids
-                  and not (previous or {}).get(project.warehouse_name)
+            if (project.warehouse_name and project_id and project_id not in observed_ids
+                  and project.warehouse_name not in (previous or {})
                   and getattr(project, 'status', None) != STATUS_ARCHIVED
                   and project.project_type == TYPE_NORMAL and len(by_id[project_id]) == 1):
                 # A complete empty read is a checked source state, not an adopted zero.
@@ -145,7 +141,7 @@ def preview_payload(lists, projects, previous=None):
         else:
             item['candidate_warehouses'] = sorted(candidates.get(project_id, set()))
             unmapped.append(item)
-    return {'projects': known, 'unmapped_projects': unmapped, 'full_scope': True,
+    return {'projects': known, 'unmapped_projects': unmapped, 'full_scope': complete_scope,
             'scope': '第四工程公司权限内全部项目', 'counts': {k: v['total'] for k, v in lists.items()}}
 
 

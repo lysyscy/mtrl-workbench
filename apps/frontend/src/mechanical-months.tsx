@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { Button } from 'antd';
 import { detailSum, mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, MonthlyBreakdown, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, MonthlyBreakdown, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
 import { MonthPicker } from './mechanical-fields';
-import { signedMoney } from './mechanical-work-model';
+import { gapClass, monthElimination, signedMoney } from './mechanical-work-model';
 
 export type WorkWrite = (action: string, payload: Record<string,unknown>, message: string, after?: () => void) => void;
 const kinds = {usage:'班组使用', project:'项目结算', team:'班组审批'} as const;
@@ -12,8 +12,10 @@ const categories = {zero:'零租', monthly:'包月', internal:'内租'} as const
 const sourceKinds = ['usage','project','team'] as const;
 type BillSet = MonthComparison['bills'];
 type Diff = ReconciliationState['i8_diffs'][string];
-export function Amount({value, gap = false}: {value: string | null; gap?: boolean}) {
-  return <span className={'recon-money' + (gap && value != null && Number(value) !== 0 ? ' recon-gap' : '')}>{gap ? signedMoney(value) : mechanicalMoney(value)}</span>;
+export function Amount({value, gap = false, eliminated = false}: {value: string | null; gap?: boolean; eliminated?: boolean}) {
+  const text = gap ? signedMoney(value) : mechanicalMoney(value);
+  if (eliminated) return <del className="recon-money">{text}</del>;
+  return <span className={gap ? 'recon-money ' + gapClass(value) : 'recon-money'}>{text}</span>;
 }
 type BillRow = { kind: keyof BillSet; bill: BillSet[keyof BillSet][number] };
 const billAmount = ({ kind, bill }: BillRow) => (kind === 'team' ? bill.approval : bill.amount) ?? null;
@@ -73,12 +75,14 @@ function MapBill({onSave, disabled}: {onSave: (ym: string, after: () => void) =>
     <Button size="small" disabled={!ym || disabled} onClick={()=>onSave(ym,()=>setOpen(false))}>保存归月</Button><Button size="small" type="text" disabled={disabled} onClick={()=>setOpen(false)}>取消</Button></div>
     : <Button size="small" disabled={disabled} onClick={()=>setOpen(true)}>指定月份</Button>;
 }
-export function MonthlyComparison({warehouse, data, diff, mode, revision, disabled, create, write, counts, editingMonth, editor, cancelEditor}: {
+export function MonthlyComparison({warehouse, data, diff, mode, revision, disabled, create, write, counts, items, hasDraft,
+  editingMonth, editor, collapseEditor, expanded, setExpanded}: {
   warehouse:string; data:MonthlyBreakdown; diff:Diff | undefined; mode:ReconciliationMode; revision:number; disabled:boolean;
-  create:(ym:string, amount:string, expand:()=>void)=>void; write:WorkWrite;
-  counts: Map<string, number>; editingMonth: string | undefined; editor: ReactNode; cancelEditor: () => void;
+  create:(ym:string, amount:string)=>void; write:WorkWrite;
+  counts: Map<string, number>; items: ReconcilingItem[]; hasDraft: (ym: string) => boolean;
+  editingMonth: string | undefined; editor: ReactNode; collapseEditor: (ym: string) => void;
+  expanded: Set<string>; setExpanded: Dispatch<SetStateAction<Set<string>>>;
 }) {
-  const [expanded,setExpanded] = useState<Set<string>>(()=>new Set());
   function toggle(key:string) {
     setExpanded(prev=>{const next=new Set(prev); if(next.has(key)) next.delete(key); else next.add(key); return next;});
   }
@@ -90,7 +94,7 @@ export function MonthlyComparison({warehouse, data, diff, mode, revision, disabl
   const hasUnmapped = sourceKinds.some(k=>unmapped[k].length>0) || Object.keys(unmapped.undetailed_totals).length>0;
   const showing = (key: string) => expanded.has(key) || key === editingMonth;
   function disclose(key: string) {
-    if (key === editingMonth) cancelEditor();
+    if (key === editingMonth) collapseEditor(key);
     else toggle(key);
   }
   function toggleButton(key:string, label:string) {
@@ -99,12 +103,30 @@ export function MonthlyComparison({warehouse, data, diff, mode, revision, disabl
   function month(row:MonthComparison) {
     const gap = difference(row);
     const count = counts.get(row.ym) ?? 0;
-    return <Fragment key={row.ym}><tr className="recon-month-row" data-month={row.ym} onClick={()=>disclose(row.ym)}>
-      <th scope="row"><div className="recon-month-label">{toggleButton(row.ym,row.ym)}{count > 0 && <span className="status-tag status-info">已挂 {count} 项</span>}</div>{row.has_recent_change&&<small>本次抓取变动</small>}</th><td><Amount value={report ? row.report.total : row.i8.usage}/></td>
-      <td><Amount value={report ? row.i8.usage : row.i8.settlement_plus_approval}/></td>
-      <td><Amount value={gap} gap/></td><td>{gap != null && Number(gap) !== 0 &&
-        <Button size="small" disabled={disabled} onClick={e=>{e.stopPropagation();create(row.ym,gap,()=>setExpanded(previous=>new Set([...previous,row.ym])));}}>挂项</Button>}</td>
-    </tr>{showing(row.ym) && <tr><td className="recon-inset" colSpan={5}><MonthDetail row={row} diff={diff} mode={mode}/>{editingMonth === row.ym && editor}</td></tr>}</Fragment>;
+    const elimination = monthElimination(row, items, mode);
+    const eliminated = elimination !== null;
+    return <Fragment key={row.ym}><tr className={'recon-month-row' + (eliminated ? ' recon-month-eliminated' : '')} data-month={row.ym} onClick={()=>disclose(row.ym)}>
+      <th scope="row"><div className="recon-month-label">{toggleButton(row.ym,row.ym)}
+        {elimination ? <span className="status-tag status-neutral">{elimination.reason}</span>
+          : count > 0 && <span className="status-tag status-info">已挂 {count} 项</span>}
+        {!eliminated && hasDraft(row.ym) && <span className="status-tag status-neutral">草稿</span>}</div>
+        {row.has_recent_change && <small>本次抓取变动</small>}
+      </th>
+      <td><Amount value={report ? row.report.total : row.i8.usage} eliminated={eliminated}/></td>
+      <td><Amount value={report ? row.i8.usage : row.i8.settlement_plus_approval} eliminated={eliminated}/></td>
+      <td><Amount value={gap} gap eliminated={eliminated}/></td>
+      <td>{!eliminated && gap != null && gapClass(gap) !== 'recon-gap-neutral' &&
+        <Button size="small" disabled={disabled} aria-expanded={editingMonth === row.ym}
+          onClick={e=>{e.stopPropagation();create(row.ym,gap);}}>挂项</Button>}</td>
+    </tr>{showing(row.ym) && <tr><td className="recon-inset" colSpan={5}>
+      {elimination && <div className="recon-elimination-note">
+        <strong>{elimination.reason}依据</strong>
+        <ul>
+          {elimination.assigned.map(item => <li key={item.id}>{item.note} <Amount value={item.amount} gap/></li>)}
+          {elimination.clearings.map(c => <li key={c.id}>{c.itemNote}，{c.from} → {c.to}，{c.note} <Amount value={c.amount} gap/></li>)}
+        </ul>
+      </div>}
+      <MonthDetail row={row} diff={diff} mode={mode}/>{editingMonth === row.ym && editor}</td></tr>}</Fragment>;
   }
   function group(key:string, title:string, content:ReactNode, value?: string | null) {
     return <><tr className="recon-month-group" onClick={()=>disclose(key)}><th colSpan={3} scope="row">{toggleButton(key,title)}</th><td>{value !== undefined && <Amount value={value} gap/>}</td><td/></tr>

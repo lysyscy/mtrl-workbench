@@ -113,8 +113,7 @@ def adoption_diff(wh, old, new, overrides):
                 changes['changed'].append({**entry, 'before_month': previous, 'before_amount': first.get('amount'),
                                           'after_amount': last.get('amount'), 'before_approval': first.get('approval'),
                                           'after_approval': last.get('approval')})
-    return {**changes, 'adopted_at': datetime.now(BEIJING).isoformat(),
-            'previous_fetched_at': old.get('fetched_at'), 'affected_months': sorted(affected)}
+    return {**changes, 'previous_fetched_at': old.get('fetched_at'), 'affected_months': sorted(affected)}
 
 
 def annual_values(history, effective, category, *, through=None):

@@ -50,9 +50,8 @@
 .business-modal .mechanical-dialog{width:min(calc(940px * var(--fscale)),calc(100vw - 24px));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale));font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .business-modal .mechanical-project-dialog{width:min(calc(600px * var(--fscale)),calc(100vw - 24px))}
 .business-modal--pane .mechanical-project-dialog .export-project-list{flex:1 1 auto;min-height:calc(140px * var(--fscale));max-height:52dvh;overflow:auto;scroll-padding:4px}
-.business-modal .mechanical-i8-dialog{width:min(calc(1320px * var(--fscale)),calc(100vw - 24px))}
-.business-modal :is(.mechanical-i6-dialog,.mechanical-note-dialog){width:min(calc(560px * var(--fscale)),calc(100vw - 24px))}
-.business-modal .mechanical-sources-dialog{width:min(calc(960px * var(--fscale)),calc(100vw - 24px))}
+.business-modal .mechanical-i8-dialog{width:min(calc(1040px * var(--fscale)),calc(100vw - 24px))}
+.business-modal .mechanical-i6-dialog{width:min(calc(560px * var(--fscale)),calc(100vw - 24px))}
 .business-modal .mechanical-queue-dialog{width:min(calc(520px * var(--fscale)),calc(100vw - 24px))}
 .mechanical-discard-dialog{padding:calc(20px * var(--fscale))}
 .business-modal .mechanical-dialog .dialog-frame .dialog-body{padding:4px;scroll-padding:4px}
@@ -60,7 +59,7 @@
 .mechanical-dialog .ant-btn.dialog-close-button{width:calc(28px * var(--fscale));height:calc(28px * var(--fscale));min-height:0;padding:calc(5px * var(--fscale))}
 .mechanical-dialog .money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mechanical-dialog textarea{width:100%;min-height:12em;margin:calc(12px * var(--fscale)) 0;border-radius:var(--radius-input);font:inherit}
-.mechanical-note-dialog textarea,.mechanical-reduction-fields textarea{min-height:0;margin:0}
+.mechanical-reduction-fields textarea{min-height:0;margin:0}
 .mechanical-dialog .dialog-actions{justify-content:flex-end;flex-wrap:wrap;gap:calc(8px * var(--fscale))}
 .mechanical-modal-table{border:1px solid var(--bd);border-radius:var(--radius-input)}
 .mechanical-dialog p{line-height:1.6}
@@ -103,9 +102,9 @@
 .mechanical-card:has(>.first-read-region .mechanical-grid){display:flex;flex-direction:column;height:auto;min-height:0}
 .mechanical-card:has(>.first-read-region .mechanical-grid)>:not(.first-read-region){flex-shrink:0}
 
-.mechanical-work { padding: .8rem 1.1rem 1.15rem; font-variant-numeric: tabular-nums; }
+.mechanical-work { padding: .8rem 1.1rem 1.15rem; font-variant-numeric: tabular-nums; container: recon-work / inline-size; }
 .recon-toolbar, .recon-toolbar-end, .recon-actions, .recon-inline, .recon-fields,
-.recon-entry-line, .recon-missing, .recon-clearing, .recon-adoption-filters, .recon-discovery-filters { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .7rem; }
+.recon-entry-line, .recon-missing, .recon-clearing, .recon-adoption-filters { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .7rem; }
 .recon-toolbar { justify-content: space-between; padding: .25rem 0 .8rem; }
 .recon-toolbar .ant-segmented { background: var(--sf2); }
 .recon-toolbar .ant-segmented-item-selected { background: var(--pri-l); color: var(--pri-d); box-shadow: none; font-weight: 600; }
@@ -126,9 +125,7 @@
 .recon-project-line strong { font-weight: 550; }
 .recon-project small { display: block; margin-top: .15em; color: var(--mut); font-size: .88em; white-space: nowrap; }
 .recon-money { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recon-gap { color: var(--dg-d); }
 .recon-project-line .recon-money { flex: none; color: var(--mut); }
-.recon-project-line .recon-gap { color: var(--dg-d); }
 .recon-queue .recon-tier { display: flex; justify-content: start; width: 100%; color: var(--mut); font-weight: 500; }
 .recon-tier span:last-child { margin-inline-start: auto; }
 :is(.recon-queue, .recon-months) .ant-btn.recon-disclose { padding-inline: .4rem; height: auto; min-height: 1.9rem; font-size: inherit; white-space: normal; }
@@ -146,7 +143,9 @@
 .recon-allocation { border-inline-start: 1px solid var(--bd); padding-inline-start: .65em; }
 .recon-term { white-space: nowrap; color: var(--mut); }
 .recon-term .recon-money { font-weight: 550; color: var(--tx); }
-.recon-term .recon-gap { color: var(--dg-d); }
+.recon-gap-pos, :is(.recon-project-line, .recon-term) .recon-gap-pos { color: var(--dg-d); }
+.recon-gap-neg, :is(.recon-project-line, .recon-term) .recon-gap-neg { color: var(--bl-d); }
+.recon-gap-neutral, :is(.recon-project-line, .recon-term) .recon-gap-neutral { color: var(--mut); }
 .recon-header .recon-actions { margin-inline-start: auto; }
 .recon-actions { gap: .2rem .35rem; }
 :is(.mechanical-work, .mechanical-dialog) .ant-btn.ant-btn-sm:not(:where(.recon-project, .recon-disclose, .dialog-close-button, .grid-width-tools *)) { height: var(--control-sm); min-height: var(--control-sm); padding-inline: calc(8px * var(--fscale)); }
@@ -167,6 +166,10 @@
 .recon-month-group { color: var(--mut); }
 .recon-month-group th { white-space: normal; }
 .recon-month-row:hover, .recon-month-group:hover, .recon-entry:hover, .recon-doc-table tbody tr:hover { background: var(--pri-l); }
+.recon-month-eliminated .recon-money { color: var(--mut); text-decoration-color: var(--del-line, var(--mut)); }
+.recon-month-eliminated .recon-disclose { color: var(--mut); }
+.recon-elimination-note { border-bottom: 1px solid var(--bd2); margin-block-end: .7rem; padding-block-end: .5rem; overflow-wrap: anywhere; }
+.recon-elimination-note ul { margin: .25rem 0 0; padding-inline-start: 1.3rem; }
 .recon-month-label { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; }
 .recon-months > thead th:last-child { width: 5em; }
 .recon-months > tbody > tr > td.recon-inset { text-align: start; padding: .85rem 1rem; background: var(--sf2); }
@@ -185,12 +188,20 @@
 .recon-doc-table { width: 100%; }
 .recon-doc-table :is(th,td) { vertical-align: middle; overflow-wrap: anywhere; }
 .recon-doc-table :is(th,td):nth-child(n+4) { text-align: end; white-space: nowrap; }
-.recon-discovery-table .recon-discovery-group { background: var(--sf2); font-weight: 550; }
-.recon-discovery-filters, .recon-adoption-filters { padding-bottom: .65rem; }
-.recon-discovery-filters .ant-input-affix-wrapper { width: min(18rem, 100%); }
-.recon-discovery-evidence { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .8rem; margin: 0 0 .85rem; }
-.recon-discovery-evidence dt { color: var(--tx2); }
-.recon-discovery-evidence dd { margin: 0; overflow-wrap: anywhere; }
+.recon-refetch { margin-inline-start: auto; }
+.recon-review-projects, .recon-review-month ul { margin: 0; padding: 0; list-style: none; }
+.recon-review-project { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .6em; border-top: 1px solid var(--bd2); }
+.recon-review-project:last-child { border-bottom: 1px solid var(--bd2); }
+.recon-review-project > .ant-checkbox-wrapper { margin-block-start: .65em; }
+.mechanical-dialog .recon-review-project details { margin: 0; padding: 0; border: 0; }
+.recon-review-project summary { padding: .55em .35em; overflow-wrap: anywhere; }
+.recon-review-project summary:hover { background: var(--sf2); }
+.recon-review-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3em .8em; color: var(--tx2); margin-block-start: .25em; }
+.recon-review-evidence { background: var(--sf2); padding: .65em .85em; margin-block-end: .6em; border-radius: var(--radius-inner); }
+.recon-review-month { margin-block-start: .65em; overflow-wrap: anywhere; }
+.recon-review-month h4, .recon-review-month p { margin: 0 0 .25em; }
+.recon-review-month li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .15em .75em; padding-block: .25em; border-top: 1px solid var(--bd2); }
+.recon-review-month li > :last-child { margin-inline-start: auto; color: var(--tx2); }
 .recon-adoption-count { margin-inline-end: auto; color: var(--tx2); }
 .mechanical-reduction-fields .recon-warning { margin: 0; }
 .mechanical-work .recon-hint { color: var(--wn-d); }
@@ -262,7 +273,7 @@
 .recon-preview-warn { border-color: var(--wn-bd); background: var(--wn-l); color: var(--wn-d); }
 .recon-preview-values { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: .3rem; }
 .recon-clearing { padding: .4rem 0 .2rem; }
-@media (max-width: 1040px) {
+@container recon-work (width <= max(900px, 52rem)) {
   .recon-shell { grid-template-columns: minmax(0, 1fr); }
   .recon-shell > aside { display: none; }
   .recon-main { padding-inline-start: 0; }

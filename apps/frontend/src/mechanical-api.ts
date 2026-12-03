@@ -27,11 +27,8 @@ export function readInternalSave(value: unknown, warehouse: string, ym: string, 
 export interface SourceRow { id: string; bill?: string | null; title?: string | null; periodName?: string | null; periodKey?: string | null; amount?: string | null; approval?: string | null }
 export interface Relation { warehouse: string; relation: string; left: string | null; right: string | null; pending: string | null; raw: string | null; ignored: string; revision: number; i8_revision: number; i6: string | null; fetched_at?: string; recorded_total:string|null; recorded_months:string[]; i8_usage:string|null; missing_reasons:string[]; i8_checked_at?:string|null; i8_source_status?:string|null }
 export interface BillDifference extends SourceRow { warehouse: string; document_id: string; fact: string; month?: string; settlement: string; difference: string; ignored: boolean; revision: number }
-export interface Discovery { id: string; warehouse: string; kind: string; status: string; revision: number; note?: string; projectName?: string; projectId?: string; fetched_at?: string | null; updated_at?: string | null; totals?: Record<string,string | null>; sources?: Record<string,SourceRow[]> }
 export interface Matter { id: string; warehouse: string; text: string; completed: boolean; revision: number; metadata: Record<string,unknown> }
 export interface I8Snapshot { warehouse: string; sources: Record<string,SourceRow[]>; totals: Record<string,string | null>; scope?: unknown }
-export interface I8Project extends I8Snapshot { before: Partial<I8Snapshot>; complete: boolean; reduction: boolean; changed: boolean; missing: string[]; source_status?:'no-records'|'available'|'incomplete' }
-export interface I8Preview { preview_id: string; projects: I8Project[]; unmapped_projects: PreviewDiscovery[]; counts: Record<string,number> }
 export interface WorkbenchSummary { warehouse:string; ym:string; cumulative:Record<string,string|null>; note?:string }
 export interface HistoryBase { warehouse:string; revision:number; signature:string; can_initialize:boolean; base_month:string; category_totals:Record<string,string|null>; i6:string|null; note:string }
 export interface HistoryBaseDraft { base_month:string; zero:string; monthly:string; internal:string; i6:string; note:string }
@@ -40,7 +37,7 @@ export function historyInitialization(base:HistoryBase|undefined,draft:HistoryBa
   if(!base?.can_initialize||base.revision!==0||!base.signature||!/^\d{4}-(0[1-9]|1[0-2])$/.test(draft.base_month)||[zero,monthly,internal,i6].some(value=>value===null)||!draft.note.trim())return null;
   return {warehouse:base.warehouse,revision:0,effective_signature:base.signature,base_month:draft.base_month,category_totals:{zero,monthly,internal,weekly:null,company:null},i6,note:draft.note.trim()};
 }
-export interface Workbench { months: string[]; shown: string[]; warehouses: string[]; details: Detail[]; effective: Effective[]; relations: Relation[]; billDifferences: BillDifference[]; discoveries: Discovery[]; matters: Matter[]; i8: I8Snapshot[]; histories: Record<string,unknown>[]; history_bases:HistoryBase[]; summary:WorkbenchSummary[]; settings: { revision: number; plate_keywords: string[] } }
+export interface Workbench { months: string[]; shown: string[]; warehouses: string[]; details: Detail[]; effective: Effective[]; relations: Relation[]; billDifferences: BillDifference[]; matters: Matter[]; i8: I8Snapshot[]; histories: Record<string,unknown>[]; history_bases:HistoryBase[]; summary:WorkbenchSummary[]; settings: { revision: number; plate_keywords: string[] } }
 export interface CompanyRow { warehouse: string; values: (string | null)[] }
 const alertCount = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const companyRentalAlerts = v.object({
@@ -101,59 +98,18 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 const revision = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const amount = (value: unknown): value is string => typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value);
 const nullableAmount = (value: unknown): value is string | null => value === null || amount(value);
-type PreviewDiscovery = Omit<Discovery, 'revision' | 'note' | 'projectName' | 'projectId'> & {
-  note?: string | null; projectName?: string | null; projectId?: string | null;
-};
 const sourceKinds = ['usage','project','team'] as const;
 function sources(value: unknown): boolean {
   return record(value) && sourceKinds.every(kind => Array.isArray(value[kind]) && value[kind].every((row: unknown) => v.is(sourceRow, row)));
 }
 const totals = (value: unknown) => record(value) && sourceKinds.every(kind => nullableAmount(value[kind]));
 const snapshot = (value: unknown) => record(value) && typeof value.warehouse === 'string' && !!value.warehouse && sources(value.sources) && totals(value.totals);
-function discovery(value: unknown, requireRevision = true): boolean {
-  return v.is(previewDiscovery, value) && (!requireRevision || revision(value.revision))
-    && (value.sources === undefined || sources(value.sources)) && (value.totals === undefined || totals(value.totals));
-}
 const matter = (value: unknown) => record(value) && typeof value.id === 'string' && !!value.id && typeof value.warehouse === 'string' && typeof value.text === 'string' && typeof value.completed === 'boolean' && revision(value.revision) && record(value.metadata);
 const sourceRow = v.looseObject({
   id: v.pipe(v.string(), v.nonEmpty()),
   ...v.entriesFromList(['bill', 'title', 'periodName', 'periodKey'], v.exactOptional(v.nullable(v.string()))),
   ...v.entriesFromList(['amount', 'approval'], v.exactOptional(v.custom<string | null>(nullableAmount))),
 });
-const sourceRows = v.record(v.string(), v.array(sourceRow));
-const sourceTotals = v.record(v.string(), v.custom<string | null>(nullableAmount));
-const snapshotFields = {
-  warehouse: v.pipe(v.string(), v.nonEmpty()), sources: sourceRows, totals: sourceTotals,
-};
-const snapshotSchema = v.looseObject(snapshotFields);
-const previewDiscovery = v.looseObject({
-  id: v.pipe(v.string(), v.nonEmpty()), warehouse: v.string(),
-  kind: v.picklist(['first', 'changed', 'unmapped', 'missing-project']), status: v.picklist(['pending', 'resolved']),
-  ...v.entriesFromList(['note', 'projectName', 'projectId', 'fetched_at', 'updated_at'], v.exactOptional(v.nullable(v.string()))),
-  sources: v.exactOptional(sourceRows), totals: v.exactOptional(sourceTotals),
-});
-const previewSchema = v.looseObject({
-  ok: v.literal(true), preview_id: v.pipe(v.string(), v.nonEmpty()),
-  counts: v.record(v.string(), v.custom<number>(revision)),
-  projects: v.array(v.looseObject({
-    ...snapshotFields, complete: v.boolean(), reduction: v.boolean(), changed: v.boolean(),
-    missing: v.array(v.string()), source_status: v.exactOptional(v.picklist(['no-records', 'available', 'incomplete'])),
-    before: v.union([snapshotSchema, v.strictObject({})]),
-  })),
-  unmapped_projects: v.array(previewDiscovery),
-});
-export function readI8Preview(value: unknown): I8Preview {
-  if (!v.is(previewSchema, value) || !sourceKinds.every(kind => revision(value.counts[kind])) ||
-      !value.unmapped_projects.every(item => discovery(item, false))) throw invalid();
-  for (const item of value.projects) {
-    if (!snapshot(item) ||
-        (item.source_status === 'no-records' && (item.complete || sourceKinds.some(kind => item.totals[kind] !== null))) ||
-        (Object.keys(item.before).length > 0 && (!snapshot(item.before) || !('warehouse' in item.before) || item.before.warehouse !== item.warehouse))) throw invalid();
-  }
-  if (new Set(value.projects.map(item => item.warehouse)).size !== value.projects.length) throw invalid();
-  return value;
-}
-
 const ymSchema = v.pipe(v.string(), v.regex(/^\d{4}-(0[1-9]|1[0-2])$/));
 const moneySchema = v.custom<string>(amount);
 const maybeMoney = v.nullable(moneySchema);
@@ -198,9 +154,46 @@ const breakdown = v.object({
 });
 const changeFields = { kind: billKind, id, bill: v.nullable(v.string()), title: v.nullable(v.string()), month: ymOrUnknown };
 const changedBill = v.object({ ...changeFields, amount: maybeMoney, approval: maybeMoney });
-const adoption = v.object({ added: v.array(changedBill), removed: v.array(changedBill),
+const adoptionDiffFields = { added: v.array(changedBill), removed: v.array(changedBill),
   changed: v.array(v.object({ ...changeFields, before_month: ymOrUnknown, ...v.entriesFromList(['before_amount','after_amount','before_approval','after_approval'], maybeMoney) })),
-  affected_months: v.array(ymOrUnknown), adopted_at: id, previous_fetched_at: v.nullable(v.string()) });
+  affected_months: v.array(ymOrUnknown), previous_fetched_at: v.nullable(v.string()) };
+const adoption = v.object({ ...adoptionDiffFields, adopted_at: id });
+const i8Totals = v.object(v.entriesFromList(sourceKinds, maybeMoney));
+const i8Counts = v.object(v.entriesFromList(sourceKinds, natural));
+const priorSnapshot = v.object({ warehouse: id, totals: v.partial(i8Totals) });
+const impactRelation = v.object({ delta: maybeMoney, needs_clearing_review: v.boolean() });
+const previewSchema = v.object({
+  ok: v.literal(true), preview_id: id, counts: i8Counts,
+  projects: v.array(v.object({
+    warehouse: id, totals: i8Totals, complete: v.boolean(), reduction: v.boolean(), changed: v.boolean(),
+    source_status: v.picklist(['no-records', 'available', 'incomplete']),
+    before: v.union([priorSnapshot, v.strictObject({})]),
+    diff: v.object({ ...adoptionDiffFields, unmapped_count: natural }),
+    unmapped_bills: v.array(v.object({ ...bill.entries, kind: billKind, month: v.literal('unmapped') })),
+    impact: v.nullable(v.object({ report: impactRelation, internal: impactRelation })),
+  })),
+  unmapped_projects: v.array(v.object({
+    projectId: id, projectName: v.string(), totals: i8Totals,
+    sources: v.object(v.entriesFromList(sourceKinds, v.array(sourceRow))),
+    candidate_warehouses: v.array(id), counts: i8Counts,
+  })),
+  missing_projects: v.array(v.object({ ...priorSnapshot.entries, fetched_at: v.nullable(v.string()) })),
+});
+export type I8Preview = v.InferOutput<typeof previewSchema>;
+export function readI8Preview(value: unknown): I8Preview {
+  const parsed = v.safeParse(previewSchema, value);
+  if (!parsed.success) throw invalid();
+  const preview = parsed.output;
+  for (const item of preview.projects) {
+    if (item.complete !== (item.source_status === 'available') ||
+        item.complete !== (item.impact !== null) ||
+        (item.source_status === 'no-records' && (item.changed || sourceKinds.some(kind => item.totals[kind] !== null))) ||
+        ('warehouse' in item.before && item.before.warehouse !== item.warehouse) ||
+        item.diff.unmapped_count !== item.unmapped_bills.length) throw invalid();
+  }
+  if (new Set(preview.projects.map(item => item.warehouse)).size !== preview.projects.length) throw invalid();
+  return preview;
+}
 const mapSchema = v.object({ ...v.entriesFromList(['verified','cycle_keys','bills'], v.record(v.string(), ymSchema)), revision: natural });
 const reconciliationSchema = v.object({
   ok: v.literal(true), as_of_month: ymSchema,
@@ -216,7 +209,6 @@ const reconciliationSchema = v.object({
   reconciling_items: v.array(itemSchema),
   billDifferences: v.array(v.object({ ...sourceRow.entries, warehouse: id, document_id: id, fact: id, month: v.exactOptional(ymOrUnknown),
     settlement: moneySchema, approval: moneySchema, difference: moneySchema, ignored: v.boolean(), revision: natural })),
-  discoveries: v.array(v.custom<Discovery>(value => discovery(value))),
   history_bases: v.array(v.object({ warehouse: id, revision: natural, signature: v.string(), can_initialize: v.boolean(),
     base_month: v.string(), category_totals: v.record(v.string(), maybeMoney), i6: maybeMoney, note: v.string() })),
   monthly: v.record(id, breakdown), i8_diffs: v.record(id, adoption), cycle_map: mapSchema,
@@ -329,7 +321,6 @@ export function readWorkResult(value: unknown, action: string, payload: Record<s
     : action === 'document-ignore' ? revision(value.revision) && value.ignored === !payload.undo
     : action === 'settings' ? revision(value.revision) && strings(value.shown_projects) && strings(value.plate_keywords)
     : action === 'matter-save' ? matter(value) && value.warehouse === payload.warehouse && value.text === String(payload.text).trim() && value.completed === payload.completed && (!payload.id || value.id === payload.id)
-    : action === 'discovery-resolve' ? discovery(value) && value.id === payload.id && value.status === 'resolved' && value.note === String(payload.note).trim()
     : action === 'history-initialize' ? payload.revision === 0 && value.revision === 1 && value.warehouse === payload.warehouse
     : false;
   if (!valid) throw receiptInvalid();
@@ -338,13 +329,13 @@ const receiptInvalid = () => new ApiError('操作回执不完整，请重新读�
 export function readWorkbench(value: unknown): Workbench {
   if (!record(value) || value.ok !== true || !strings(value.months) || value.months.some(month => !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) || !record(value.settings) || !strings(value.settings.shown_projects) || !Array.isArray(value.projects)) throw invalid();
   const warehouses = value.projects.map((project: unknown) => { if (!record(project) || typeof project.warehouse !== 'string') throw invalid(); return project.warehouse; });
-  if (!Array.isArray(value.details) || !Array.isArray(value.effective) || !Array.isArray(value.reconciliations) || !Array.isArray(value.billDifferences) || !Array.isArray(value.discoveries) || !Array.isArray(value.matters) || !Array.isArray(value.i8) || !Array.isArray(value.histories) || !Array.isArray(value.summary) || value.summary.some((item:unknown)=>!record(item)||typeof item.warehouse!=='string'||typeof item.ym!=='string'||!record(item.cumulative)||!Object.values(item.cumulative).every(nullableAmount)||(item.note!=null&&typeof item.note!=='string')) || !revision(value.settings.revision) || !strings(value.settings.plate_keywords)) throw invalid();
+  if (!Array.isArray(value.details) || !Array.isArray(value.effective) || !Array.isArray(value.reconciliations) || !Array.isArray(value.billDifferences) || !Array.isArray(value.matters) || !Array.isArray(value.i8) || !Array.isArray(value.histories) || !Array.isArray(value.summary) || value.summary.some((item:unknown)=>!record(item)||typeof item.warehouse!=='string'||typeof item.ym!=='string'||!record(item.cumulative)||!Object.values(item.cumulative).every(nullableAmount)||(item.note!=null&&typeof item.note!=='string')) || !revision(value.settings.revision) || !strings(value.settings.plate_keywords)) throw invalid();
   if (!v.is(v.array(effective), value.effective)) throw invalid();
   const effectiveRows = value.effective;
-  if (value.reconciliations.some((r: unknown) => !record(r) || typeof r.warehouse !== 'string' || !['report','internal'].includes(String(r.relation)) || !['left','right','pending','raw','i6','recorded_total','i8_usage'].every(key => nullableAmount(r[key])) || !strings(r.recorded_months) || !strings(r.missing_reasons) || !amount(r.ignored) || !revision(r.revision) || !revision(r.i8_revision) || ['fetched_at','i8_checked_at','i8_source_status'].some(key=>r[key]!=null&&typeof r[key]!=='string')) || value.billDifferences.some((r: unknown) => !record(r) || typeof r.warehouse !== 'string' || !['id','document_id','fact'].every(key => typeof r[key] === 'string' && !!r[key]) || !['settlement','approval','difference'].every(key => amount(r[key])) || !revision(r.revision) || typeof r.ignored !== 'boolean') || !value.discoveries.every(item => discovery(item)) || !value.matters.every(matter) || !value.i8.every(snapshot) || value.histories.some((item: unknown) => !record(item) || typeof item.warehouse !== 'string')) throw invalid();
+  if (value.reconciliations.some((r: unknown) => !record(r) || typeof r.warehouse !== 'string' || !['report','internal'].includes(String(r.relation)) || !['left','right','pending','raw','i6','recorded_total','i8_usage'].every(key => nullableAmount(r[key])) || !strings(r.recorded_months) || !strings(r.missing_reasons) || !amount(r.ignored) || !revision(r.revision) || !revision(r.i8_revision) || ['fetched_at','i8_checked_at','i8_source_status'].some(key=>r[key]!=null&&typeof r[key]!=='string')) || value.billDifferences.some((r: unknown) => !record(r) || typeof r.warehouse !== 'string' || !['id','document_id','fact'].every(key => typeof r[key] === 'string' && !!r[key]) || !['settlement','approval','difference'].every(key => amount(r[key])) || !revision(r.revision) || typeof r.ignored !== 'boolean') || !value.matters.every(matter) || !value.i8.every(snapshot) || value.histories.some((item: unknown) => !record(item) || typeof item.warehouse !== 'string')) throw invalid();
   const history_bases=value.history_bases===undefined?[]:value.history_bases;
   if(!Array.isArray(history_bases)||history_bases.some(item=>!record(item)||typeof item.warehouse!=='string'||!revision(item.revision)||typeof item.signature!=='string'||typeof item.can_initialize!=='boolean'||(item.can_initialize&&!item.signature)||typeof item.base_month!=='string'||!record(item.category_totals)||!Object.values(item.category_totals).every(nullableAmount)||!nullableAmount(item.i6)||typeof item.note!=='string'))throw invalid();
-  return { months: value.months, shown: value.settings.shown_projects, warehouses, details: value.details.map(readDetail), effective: effectiveRows, relations: value.reconciliations as Relation[], billDifferences: value.billDifferences as BillDifference[], discoveries: value.discoveries as Discovery[], matters: value.matters as Matter[], i8: value.i8 as I8Snapshot[], histories: value.histories as Record<string,unknown>[], history_bases:history_bases as HistoryBase[], summary:value.summary as WorkbenchSummary[], settings: { revision: value.settings.revision as number, plate_keywords: value.settings.plate_keywords } };
+  return { months: value.months, shown: value.settings.shown_projects, warehouses, details: value.details.map(readDetail), effective: effectiveRows, relations: value.reconciliations as Relation[], billDifferences: value.billDifferences as BillDifference[], matters: value.matters as Matter[], i8: value.i8 as I8Snapshot[], histories: value.histories as Record<string,unknown>[], history_bases:history_bases as HistoryBase[], summary:value.summary as WorkbenchSummary[], settings: { revision: value.settings.revision as number, plate_keywords: value.settings.plate_keywords } };
 }
 export function readWorkbenchPage(value: unknown, ym: string): WorkbenchPage {
   const data = readWorkbench(value);

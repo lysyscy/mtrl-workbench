@@ -81,8 +81,7 @@ test('bounded page tables use BoundedGrid and keep scrolling inside the grid', (
     'i8.tsx': ['i8-records'],
     'oilcard-openings.tsx': ['oilcard-openings'],
     'oilcard.tsx': ['oilcard-assignments'],
-    'mechanical-work.tsx': ['mechanical-i8-review', 'mechanical-i6'],
-    'mechanical-discoveries.tsx': ['mechanical-discoveries'],
+    'mechanical-work.tsx': ['mechanical-i6'],
   };
   for (const [file, keys] of Object.entries(tables)) {
     const grids = [...read(file).matchAll(/<([A-Z]\w*)\b[^<>]*?\btable="([^"]+)"/g)];

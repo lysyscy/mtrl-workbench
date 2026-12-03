@@ -117,7 +117,7 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
     for result in (full, page, reconciliation):
         difference, = result['billDifferences']
         assert (difference['title'], difference['month']) == ('吊车班组审批', '2026-09')
-        assert result['discoveries'] == [{**discovery, 'revision': 1, 'updated_at': '2026-11-02T08:31:00'}]
+        assert 'discoveries' not in result
     assert page['months'] == full['months'] == ['2026-08', '2026-09', '2026-10']
     assert page['projects'] == full['projects'] and page['settings'] == full['settings']
     assert len(page['details']) == 1
@@ -243,7 +243,7 @@ def adopt_i8(s, projects, rid='i8', **options):
     return p
 
 
-def test_i8_single_project_independent_ignores_and_change_discovery(session):
+def test_i8_single_project_independent_ignores_and_missing_old_project(session):
     adopt_i8(session, [i8_project(), i8_project('乙')])
     checks, bills = W.reconciliations(session, ['甲'])
     internal = next(r for r in checks if r['relation'] == 'internal')
@@ -254,21 +254,27 @@ def test_i8_single_project_independent_ignores_and_change_discovery(session):
     assert not W.reconciliations(session, ['甲'])[1][0]['ignored']
     W.document_ignore(session, {'warehouse': '甲', 'document_id': 't', 'revision': 0})
     old_other = W.read(session, W.key('i8', '乙'))
-    adopt_i8(session, [i8_project(usage='200.12', settlement='101.00')], 'changed')
+    preview = adopt_i8(session, [i8_project(usage='200.12', settlement='101.00')], 'changed')
     checks, bills = W.reconciliations(session, ['甲'])
     assert checks[1]['pending'] == '100.00'
     assert not bills[0]['ignored']
     assert bills[0]['periodKey'] == 'unknown-old-key'
     assert W.read(session, W.key('i8', '乙')) == old_other
-    assert any(d['warehouse'] == '乙' and d['kind'] == 'missing-project' for d in W.state(session)['discoveries'])
+    assert preview['missing_projects'] == [{'warehouse': '乙', 'totals': old_other[0]['totals'],
+                                            'fetched_at': old_other[0]['fetched_at']}]
+    partial = W.i8_preview(session, {'projects': [i8_project()]})
+    assert partial['missing_projects'] == []
 
 
 def test_missing_incomplete_unknown_and_reduction_are_protected(session):
     adopt_i8(session, [i8_project(extra={'id': 'u2', 'amount': '1.00'})])
     p = W.i8_preview(session, {'request_id': 'drop', 'projects': [i8_project()]})
-    assert p['projects'][0]['missing'] == ['usage:u2']
-    with pytest.raises(MustReportError, match='采用依据'):
-        W.i8_confirm(session, {'preview_id': p['preview_id'], 'warehouses': ['甲']})
+    assert [r['id'] for r in p['projects'][0]['diff']['removed']] == ['u2']
+    for options in ({}, {'allow_reduction': 'true', 'reduction_reason': '已核实作废'},
+                    {'allow_reduction': True, 'reduction_reason': True},
+                    {'allow_reduction': True, 'reduction_reason': '   '}):
+        with pytest.raises(MustReportError, match='采用依据'):
+            W.i8_confirm(session, {'preview_id': p['preview_id'], 'warehouses': ['甲'], **options})
     W.i8_confirm(session, {'preview_id': p['preview_id'], 'warehouses': ['甲'], 'allow_reduction': True, 'reduction_reason': '已核实作废'})
     incomplete = i8_project()
     incomplete['complete']['team'] = False
@@ -337,7 +343,7 @@ def test_ignore_negative_change_zero_and_undo_no_automatic_tolerance(session):
     assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.12'
 
 
-def test_same_amount_changed_document_is_discovered_but_order_is_not(session):
+def test_i8_preview_shows_same_amount_replacement_but_ignores_order(session):
     original = i8_project(extra={'id': 'u2', 'amount': '1.00'})
     adopt_i8(session, [original])
     reordered = i8_project(extra={'id': 'u2', 'amount': '1.00'})
@@ -348,7 +354,8 @@ def test_same_amount_changed_document_is_discovered_but_order_is_not(session):
     preview = W.i8_preview(session, {'request_id': 'different-document', 'projects': [changed]})
     assert preview['projects'][0]['totals'] == same['projects'][0]['totals']
     assert preview['projects'][0]['changed']
-    assert preview['projects'][0]['missing'] == ['usage:u2']
+    assert [row['id'] for row in preview['projects'][0]['diff']['removed']] == ['u2']
+    assert [row['id'] for row in preview['projects'][0]['diff']['added']] == ['replacement']
 
 
 def test_direct_recording_two_categories_updates_one_month(session):
@@ -485,11 +492,15 @@ def test_first_empty_i8_is_checked_but_never_adopted_as_zero(session):
     assert report['i8_source_status'] == 'no-records'
     assert report['i8_checked_at'] == empty['fetched_at']
     assert '本次i8来源无记录' in report['missing_reasons']
-    assert not W.state(session)['discoveries']
+    assert 'discoveries' not in W.state(session)
     adopt_i8(session, [i8_project()], 'later-available')
     assert W.reconciliations(session, ['甲'])[0][0]['i8_source_status'] == 'available'
-    # Empty returns for an existing adopted identity remain an explicit reduction.
-    preview = W.i8_preview(session, {'request_id': 'old-empty', 'projects': [empty]})
+    preview = W.i8_preview(session, {'request_id': 'checked-empty-race', 'projects': [empty]})
+    with pytest.raises(MustReportError, match='来源无记录'):
+        W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲'],
+                              'allow_reduction': True, 'reduction_reason': '隔离验证'})
+    explicit_empty = {k: v for k, v in empty.items() if k != 'source_status'}
+    preview = W.i8_preview(session, {'request_id': 'old-empty', 'projects': [explicit_empty]})
     assert preview['projects'][0]['complete'] and preview['projects'][0]['reduction']
     assert preview['projects'][0]['totals']['usage'] == '0.00'
     W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲'],
@@ -507,45 +518,26 @@ def test_i8_one_preview_can_confirm_projects_separately(session):
     assert W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲']}) == result
 
 
-def test_unmapped_i8_project_persists_fact_without_creating_archive_or_amount(session):
-    unknown = {'projectId': 'unknown-i8-id', 'projectName': '新发现原名', 'sources': i8_project()['sources'],
-               'complete': {'usage': True, 'team': True, 'project': True}}
-    W.i8_preview(session, {'request_id': 'unmapped', 'projects': [i8_project()], 'unmapped_projects': [unknown]})
-    W.i8_preview(session, {'request_id': 'unmapped-again', 'unmapped_projects': [unknown]})
-    discovered = [r for r in W.state(session)['discoveries'] if r['kind'] == 'unmapped']
-    assert len(discovered) == 1
-    assert discovered[0]['projectId'] == 'unknown-i8-id'
-    assert discovered[0]['warehouse'] == ''
+def test_i8_preview_exceptions_preserve_old_discovery_rows_without_new_writes(session):
+    legacy_key = W.key('discovery', '甲', 'old')
+    legacy = {'kind': 'unmapped', 'status': 'pending', 'sources': i8_project()['sources']}
+    W.write(session, legacy_key, legacy, 0)
+    unknown = {'projectId': 'unknown-i8-id', 'projectName': 'i8原项目名', 'sources': i8_project()['sources'],
+               'candidate_warehouses': ['乙']}
+    preview = W.i8_preview(session, {'projects': [i8_project()], 'unmapped_projects': [unknown]})
+    unmapped, = preview['unmapped_projects']
+    assert unmapped == {**unknown, 'sources': W.normalize_sources(unknown['sources']),
+                        'totals': {'usage': '100.12', 'project': '0.00', 'team': '100.00'},
+                        'counts': {'usage': 1, 'project': 0, 'team': 1}}
+    W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲']})
+    assert W.read(session, legacy_key) == (legacy, 1)
+    keys = list(session.scalars(select(W.Record.key).where(
+        W.Record.key.like('discovery:%') | W.Record.key.like('discovery-observation:%'))))
+    assert keys == [legacy_key]
+    for state in (W.state(session), W.reconciliation_state(session), W.page_state(session, '2026-09'),
+                  W.snapshot(session, '2026-09', ['甲'])):
+        assert 'discoveries' not in state
     assert len(W.state(session)['projects']) == 2
-    assert not W.state(session)['effective']
-
-
-@pytest.mark.parametrize('case', ['exact', 'changed', 'missing', 'duplicate-owner'])
-def test_adoption_retires_only_fully_covered_unique_original_ownership_warning(session, case):
-    from copy import deepcopy
-    incoming = i8_project()
-    for rows in incoming['sources'].values():
-        for row in rows:
-            row.update(projectId='shell-id', title='大唐雷州')
-    unknown = {'projectId': 'shell-id', 'sources': deepcopy(incoming['sources'])}
-    W.i8_preview(session, {'request_id': 'unmapped', 'unmapped_projects': [unknown]})
-    if case == 'changed':
-        incoming['sources']['usage'][0]['amount'] = '200.00'
-    elif case == 'missing':
-        incoming['sources']['team'] = []
-    projects = [incoming]
-    if case == 'duplicate-owner':
-        projects.append({**deepcopy(incoming), 'warehouse': '乙'})
-    preview = W.i8_preview(session, {'request_id': 'mapped', 'projects': projects})
-    def warning():
-        return next(d for d in W.state(session)['discoveries'] if d['kind'] == 'unmapped')
-
-    assert warning()['status'] == 'pending'
-    W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': [p['warehouse'] for p in projects]})
-    assert warning()['status'] == ('resolved' if case == 'exact' else 'pending')
-    assert warning()['sources'] == W.normalize_sources(unknown['sources'])
-    if case == 'exact':
-        assert warning()['mapped_warehouses'] == ['甲']
     assert not W.state(session)['effective']
 
 
@@ -629,20 +621,6 @@ def test_project_reads_use_owner_service_and_preserve_archive_fields(session, mo
         {'warehouse': '乙', 'name': '乙', 'phid': ''},
         {'warehouse': '甲', 'name': '真实展示名', 'phid': 'i8-original-id'},
     ]
-
-
-def test_resolved_discovery_reopens_only_after_another_observed_fact(session):
-    first = adopt_i8(session, [i8_project()], 'fact-a')
-    a = next(d for d in W.state(session)['discoveries'] if d['id'] == first['projects'][0]['discovery_id'])
-    W.discovery_resolve(session, {**a, 'note': '本轮无需补报A'})
-    W.i8_preview(session, {'request_id': 'fact-a-repeat', 'projects': [i8_project()]})
-    assert not [d for d in W.state(session)['discoveries'] if d['status'] == 'pending']
-    second = adopt_i8(session, [i8_project(usage='200.12')], 'fact-b')
-    b = next(d for d in W.state(session)['discoveries'] if d['id'] == second['projects'][0]['discovery_id'])
-    W.discovery_resolve(session, {**b, 'note': '本轮无需补报B'})
-    W.i8_preview(session, {'request_id': 'fact-a-returned', 'projects': [i8_project()]})
-    pending = [d for d in W.state(session)['discoveries'] if d['status'] == 'pending']
-    assert len(pending) == 1 and pending[0]['id'] == a['id']
 
 
 def test_history_base_does_not_supply_company_rental(session):

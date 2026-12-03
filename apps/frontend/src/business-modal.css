@@ -51,8 +51,6 @@
 .business-modal.business-modal--pane .dialog-footer>.dialog-actions,
 .business-modal.business-modal--pane .dialog-footer>footer{margin-top:0;padding-top:0;padding-bottom:0;border-top:0}
 .business-modal.business-modal--pane .dialog-pane-fill{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;overflow:visible}
-.business-modal.business-modal--pane .ant-modal-body>.mechanical-i8-dialog,
-.business-modal.business-modal--pane .mechanical-i8-dialog>.dialog-frame{min-height:0}
 .business-modal.business-modal--pane .wb-native-table-scroll{max-block-size:48dvh}
 
 /* Task widths and standard dialog paddings. */

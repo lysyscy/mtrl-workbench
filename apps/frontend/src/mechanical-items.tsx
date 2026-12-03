@@ -6,7 +6,8 @@ import type { ReconcilingItem, ReconciliationMode } from './mechanical-api';
 import { Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { MonthPicker, ReconField, RequiredMark, signedAmountError, useReconValidation, validMonth } from './mechanical-fields';
-import { signedMoney } from './mechanical-work-model';
+import { isDraftModified, signedMoney } from './mechanical-work-model';
+import type { ItemDraftFields } from './mechanical-work-model';
 
 type Kind = ReconcilingItem['kind'];
 const KIND_META: Record<Kind, {
@@ -54,33 +55,29 @@ const kinds: Kind[] = ['timing', 'permanent', 'clue'];
 const modes = {retrospective:'回改原月', prospective:'后续月补报'};
 type ClearMode = keyof typeof modes;
 type TimingItem = Extract<ReconcilingItem, {kind:'timing'}>;
-type Draft = {
-  kind: Kind;
-  origin: string;
-  expected: string;
-  amount: string;
-  note: string;
+type Draft = ItemDraftFields & {
   item?: ReconcilingItem;
   sourceMonth?: string;
   sourceAmount?: string;
 };
 export type ItemSelection = { kind: 'edit'; draft: Draft } | { kind: 'clear'; item: TimingItem } | { kind: 'withdraw'; item: ReconcilingItem };
 
-export function newItem(origin = '', amount = '', fromMonth = false): Draft {
-  const draft: Draft = { kind: 'timing', origin, amount, expected: '', note: '' };
-  return fromMonth ? { ...draft, sourceMonth: origin, sourceAmount: amount } : draft;
+export function newItem(origin: string, amount: string): ItemDraftFields {
+  return { kind: 'timing', origin, amount, expected: '', note: '' };
 }
 
-function EditItem({ initial, mode, unexplained, disabled, save, cancel, onDirty }: {
+function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel, onDirty, onChange }: {
   initial: Draft;
+  restored?: ItemDraftFields | undefined;
   mode: ReconciliationMode;
   unexplained: string | null;
   disabled: boolean;
   save: (draft: Draft) => void;
   cancel: () => void;
-  onDirty: (dirty: boolean) => void;
+  onDirty?: ((dirty: boolean) => void) | undefined;
+  onChange?: ((draft: ItemDraftFields) => void) | undefined;
 }) {
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState<Draft>(() => ({ ...initial, ...restored }));
   const root = useRef<HTMLFormElement>(null);
   const fieldId = useId();
   useEffect(() => {
@@ -88,12 +85,16 @@ function EditItem({ initial, mode, unexplained, disabled, save, cancel, onDirty 
     root.current?.querySelector('h4')?.scrollIntoView({ block: 'nearest' });
   }, []);
 
-  const field = (key: 'origin' | 'expected' | 'amount' | 'note', value: string) => setDraft(old => ({ ...old, [key]: value }));
+  function change(next: Draft) {
+    setDraft(next);
+    onChange?.(next);
+  }
+  const field = (key: 'origin' | 'expected' | 'amount' | 'note', value: string) => change({ ...draft, [key]: value });
   const meta = KIND_META[draft.kind];
   const fixedKind = draft.item?.kind === 'timing' && draft.item.clearings.some(c => !c.undone_at);
   const preview = previewUnexplained(unexplained, draft.kind, draft.amount, draft.item);
-  const dirty = (['kind', 'origin', 'expected', 'amount', 'note'] as const).some(key => draft[key] !== initial[key]);
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  const dirty = isDraftModified(draft, initial);
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   const amount = parseSignedAmount(draft.amount);
   const validation = useReconValidation({
     origin: (meta.originRequired || draft.origin) && !validMonth(draft.origin) ? '请选择发生月份' : undefined,
@@ -132,7 +133,7 @@ function EditItem({ initial, mode, unexplained, disabled, save, cancel, onDirty 
         const locked = fixedKind && kind !== 'timing';
         return <button key={kind} type="button" role="radio" className="recon-kind-card" aria-checked={selected}
           tabIndex={selected ? 0 : -1} disabled={disabled || locked} title={locked ? '请先撤销有效销账' : undefined}
-          onClick={() => setDraft(old => ({ ...old, kind }))}>
+          onClick={() => change({ ...draft, kind })}>
           <span className="recon-kind-top">
             <span className="recon-kind-radio" aria-hidden="true"/>
             <strong>{option.label}</strong><small className="recon-kind-pill">{option.effectTag}</small>
@@ -150,7 +151,7 @@ function EditItem({ initial, mode, unexplained, disabled, save, cancel, onDirty 
       </ReconField>}
       {draft.kind !== 'clue' && <ReconField label="差异金额（元）" field={amountField} required
         hint={mode === 'report' ? '正数=报表多，负数=i8多' : '正数=班组使用多，负数=结算+审批多'}
-        action={unexplained !== null && Number(unexplained) !== 0 && <Button size="small" disabled={disabled} onClick={() => field('amount', unexplained)}>填入当前未解释差额</Button>}>
+        action={initial.item && unexplained !== null && Number(unexplained) !== 0 && <Button size="small" disabled={disabled} onClick={() => field('amount', unexplained)}>填入当前未解释差额</Button>}>
         <Input {...amountField.input} required inputMode="decimal" value={draft.amount} disabled={disabled} onChange={e => field('amount', e.target.value)}/>
       </ReconField>}
       <ReconField label={meta.noteLabel} field={noteField} required className="recon-note">
@@ -166,7 +167,7 @@ function EditItem({ initial, mode, unexplained, disabled, save, cancel, onDirty 
           <span className="recon-preview-values">
             <span className="recon-money">{signedMoney(unexplained)}</span> → <span className="recon-money">{signedMoney(after)}</span>
           </span>}
-      {warning && <span>挂项后剩余差额可能偏大，请核对金额和方向。若属跨月互抵，请核对是否只挂净差额。</span>}
+      {warning && <span>挂项后剩余差额可能偏大，请核对金额和方向。</span>}
     </div>
     <div className="recon-inline">
       <Button htmlType="submit" type="primary" disabled={disabled}>{meta.saveLabel}</Button>
@@ -219,11 +220,12 @@ export function ClearingForm({item, disabled, write, cancel, saved, onDirty}: {
   </form>;
 }
 
-export function ItemEditor({warehouse, mode, draft, unexplained, disabled, write, cancel, saved, onDirty}: {
+export function ItemEditor({warehouse, mode, draft, restored, unexplained, disabled, write, cancel, saved, onDirty, onChange}: {
   warehouse: string; mode: ReconciliationMode; draft: Draft; unexplained: string | null; disabled: boolean;
-  write: WorkWrite; cancel: () => void; saved: () => void; onDirty: (dirty: boolean) => void;
+  write: WorkWrite; cancel: () => void; saved: () => void; onDirty?: (dirty: boolean) => void;
+  restored?: ItemDraftFields | undefined; onChange?: (draft: ItemDraftFields) => void;
 }) {
-  return <EditItem initial={draft} mode={mode} unexplained={unexplained} disabled={disabled} cancel={cancel} onDirty={onDirty}
+  return <EditItem initial={draft} restored={restored} mode={mode} unexplained={unexplained} disabled={disabled} cancel={cancel} onDirty={onDirty} onChange={onChange}
     save={d => write('reconciling-item-save', { id: d.item?.id, revision: d.item?.revision ?? 0, warehouse, relation: mode, kind: d.kind,
       origin_month: d.origin, expected_month: d.expected, original_amount: d.kind === 'clue' ? null : d.amount, note: d.note.trim() }, '已保存。', saved)}/>;
 }

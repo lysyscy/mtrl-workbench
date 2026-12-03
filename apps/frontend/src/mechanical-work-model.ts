@@ -1,11 +1,64 @@
-import { detailSum, mechanicalMoney } from './mechanical-api';
-import type { Discovery, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import Decimal from 'decimal.js';
+import { mechanicalMoney } from './mechanical-api';
+import type { MonthComparison, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
 
 export function signedMoney(value: string | null) {
-  return (value != null && Number(value) > 0 ? '+' : '') + mechanicalMoney(value);
+  return (gapClass(value) === 'recon-gap-pos' ? '+' : '') + mechanicalMoney(value);
+}
+
+export function gapClass(value: string | null) {
+  const amount = value === null ? 0 : new Decimal(value).cmp(0);
+  return amount > 0 ? 'recon-gap-pos' : amount < 0 ? 'recon-gap-neg' : 'recon-gap-neutral';
+}
+
+export type ItemDraftFields = {
+  kind: ReconcilingItem['kind'];
+  origin: string;
+  expected: string;
+  amount: string;
+  note: string;
+};
+export type MonthItemDraft = { initial: ItemDraftFields; values: ItemDraftFields };
+
+export function monthDraftKey(warehouse: string, mode: ReconciliationMode, ym: string) {
+  return `${warehouse}\0${mode}\0${ym}`;
+}
+
+export function isDraftModified(draft: ItemDraftFields, initial: ItemDraftFields) {
+  return (['kind', 'origin', 'expected', 'amount', 'note'] as const).some(key => draft[key] !== initial[key]);
+}
+
+const MonthAmount = Decimal.clone({ precision: 32 });
+
+export function monthElimination(row: MonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {
+  const gap = mode === 'report' ? row.report_diff : row.internal_diff;
+  if (gap === null || new MonthAmount(gap).isZero()) return null;
+  let activeAssigned = new MonthAmount(0), prospectiveOrigin = new MonthAmount(0), prospectiveTarget = new MonthAmount(0);
+  const assigned: { id: string; note: string; amount: string }[] = [];
+  const clearings: { id: string; itemNote: string; note: string; amount: string; from: string; to: string }[] = [];
+  for (const item of items) {
+    const origin = item.origin_month === row.ym;
+    if (origin && (item.kind === 'permanent' || (item.kind === 'timing' && item.status === 'open'))) {
+      activeAssigned = activeAssigned.plus(item.remaining_amount);
+      assigned.push({ id: item.id, note: item.note, amount: item.remaining_amount });
+    }
+    if (item.kind !== 'timing') continue;
+    for (const clearing of item.clearings) {
+      if (clearing.undone_at || clearing.mode !== 'prospective') continue;
+      const target = clearing.target_month === row.ym;
+      if (origin) prospectiveOrigin = prospectiveOrigin.plus(clearing.amount);
+      if (target) prospectiveTarget = prospectiveTarget.plus(clearing.amount);
+      if (origin !== target) clearings.push({ id: clearing.id, note: clearing.note, itemNote: item.note,
+        amount: origin ? clearing.amount : new MonthAmount(clearing.amount).negated().toFixed(2),
+        from: item.origin_month, to: clearing.target_month });
+    }
+  }
+  if (!activeAssigned.plus(prospectiveOrigin).minus(prospectiveTarget).equals(gap)) return null;
+  return { reason: activeAssigned.isZero() && (!prospectiveOrigin.isZero() || !prospectiveTarget.isZero())
+    ? '已销账' : '已挂平', assigned, clearings };
 }
 
 export function projectRelation(data: ReconciliationState, warehouse: string, mode: ReconciliationMode) {
@@ -66,25 +119,6 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
 }
 
 export const sourceTotals = [['usage', '班组使用'], ['project', '项目结算'], ['team', '班组审批']] as const;
-export const discoveryKinds: Record<string, string> = {
-  first: '首次取数', changed: '取数变化', unmapped: '归属待确认', 'missing-project': '本次未返回',
-};
-
-export function discoverySummary(d: Discovery): string {
-  const parts = sourceTotals.flatMap(([kind, label]) => {
-    const rows = d.sources?.[kind] ?? [];
-    const amounts = rows.map(row => kind === 'team' ? row.approval : row.amount);
-    const declared = d.totals?.[kind];
-    const total = declared !== undefined ? declared : amounts.every(amount => amount != null) ? detailSum(amounts) : null;
-    return total !== null ? [`${label} ${mechanicalMoney(total)} 元${rows.length ? `（${rows.length} 笔）` : ''}`]
-      : rows.length ? [`${label} ${rows.length} 笔`] : [];
-  });
-  return parts.join('，') || (d.kind === 'missing-project' ? '本轮未返回，旧值保留' : '暂无金额摘要');
-}
-
-export function discoveryTime(d: Discovery) {
-  return d.fetched_at || d.updated_at || '';
-}
 
 const beijingTime = new Intl.DateTimeFormat('sv-SE', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',
@@ -95,20 +129,4 @@ export function workTime(iso: string) {
     if (Number.isFinite(timestamp)) return beijingTime.format(timestamp);
   }
   return iso.slice(0, 16).replace('T', ' ');
-}
-
-export function compareDiscoveries(a: Discovery, b: Discovery) {
-  return (Date.parse(discoveryTime(b)) || 0) - (Date.parse(discoveryTime(a)) || 0);
-}
-
-export function groupDiscoveriesByProject(findings: Discovery[], label: (warehouse: string) => string) {
-  const groups = new Map<string, { key: string; name: string; findings: Discovery[] }>();
-  const ordered = [...findings].sort(compareDiscoveries);
-  for (const d of ordered) {
-    const key = d.warehouse ? `warehouse:${d.warehouse}` : d.projectId ? `project:${d.projectId}` : `discovery:${d.id}`;
-    const group = groups.get(key);
-    if (group) group.findings.push(d);
-    else groups.set(key, { key, name: d.warehouse ? label(d.warehouse) : d.projectName || d.projectId || '归属待确认', findings: [d] });
-  }
-  return [...groups.values()];
 }

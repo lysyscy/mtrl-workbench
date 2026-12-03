@@ -235,7 +235,10 @@ def test_i8_network_fetch_happens_outside_database_session(api, monkeypatch):
     assert calls == ['create', 'fetch', 'close']
     assert api.tracker['active'] == 0
     state = full_state(api)
-    assert len(state['discoveries']) == 1
+    assert 'discoveries' not in state
+    assert body['projects'][0]['diff']['unmapped_count'] == 1
+    assert body['projects'][0]['diff']['added'][0]['id'] == 'u1'
+    assert body['missing_projects'] == []
     assert state['i8'] == []  # Fetch is a preview until an explicit confirmation.
 
 
@@ -316,7 +319,7 @@ def test_i8_preview_failure_rolls_back_business_but_keeps_execution_record(api, 
         assert record.status == 'failed' and record.error_message == '预览未保存'
 
 
-def test_complete_empty_fetch_requires_evidence_before_zeroing_old_project(api, monkeypatch):
+def test_complete_empty_fetch_keeps_omitted_old_project_out_of_adoption(api, monkeypatch):
     first = {'projects': [{'warehouse': '甲', 'projectId': 'i8-a',
         'sources': {'usage': [{'id': 'u', 'projectId': 'i8-a', 'amount': '100.00'}], 'project': [], 'team': []},
         'complete': {'usage': True, 'project': True, 'team': True}}]}
@@ -333,17 +336,15 @@ def test_complete_empty_fetch_requires_evidence_before_zeroing_old_project(api, 
     monkeypatch.setattr(workbench_i8, 'open_i8_client', lambda *, owner: Client())
     monkeypatch.setattr(workbench_i8, 'fetch_lists', lambda client: {
         kind: {'total': 0, 'rows': []} for kind in ('usage', 'project', 'team')})
-    reduced = api.client.post('/api/m06/workbench/i8-fetch', json={'session_mode': 'browser', 'device_id': 'test', 'request_id': 'all-empty'}).json()
-    assert reduced['projects'][0]['warehouse'] == '甲'
-    assert reduced['projects'][0]['reduction'] is True
-    request = {'preview_id': reduced['preview_id'], 'warehouses': ['甲']}
-    assert api.client.post('/api/m06/workbench/i8-confirm', json=request).status_code == 400
-    state = full_state(api)
-    assert state['i8'][0]['totals']['usage'] == '100.00'
-    assert api.client.post('/api/m06/workbench/i8-confirm', json={**request,
-        'allow_reduction': True, 'reduction_reason': '已核实查询权限与范围，全部作废'}).status_code == 200
-    state = full_state(api)
-    assert state['i8'][0]['totals']['usage'] == '0.00'
+    fetched = api.client.post('/api/m06/workbench/i8-fetch', json={
+        'session_mode': 'browser', 'device_id': 'test', 'request_id': 'all-empty'}).json()
+    assert all(project['warehouse'] != '甲' for project in fetched['projects'])
+    assert fetched['missing_projects'] == [{
+        'warehouse': '甲', 'totals': {'usage': '100.00', 'project': '0.00', 'team': '0.00'}, 'fetched_at': None}]
+    assert api.client.post('/api/m06/workbench/i8-confirm', json={
+        'preview_id': fetched['preview_id'], 'warehouses': ['甲'],
+        'allow_reduction': True, 'reduction_reason': '已核实查询权限与范围'}).status_code == 400
+    assert full_state(api)['i8'][0]['totals']['usage'] == '100.00'
 
 
 def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts(api):
@@ -352,7 +353,7 @@ def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts
     assert read.status_code == 200
     state = read.json()
     assert set(state) == {'ok', 'as_of_month', 'settings', 'projects', 'shown', 'warehouses', 'relations',
-                          'reconciling_items', 'billDifferences', 'discoveries', 'history_bases',
+                          'reconciling_items', 'billDifferences', 'history_bases',
                           'monthly', 'i8_diffs', 'cycle_map'}
     assert state['as_of_month'] == '2026-01' and state['warehouses'] == ['甲', '乙']
     assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400

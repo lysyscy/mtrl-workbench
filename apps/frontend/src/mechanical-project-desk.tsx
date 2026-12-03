@@ -8,7 +8,8 @@ import type { WorkWrite } from './mechanical-months';
 import { ClearingForm, ItemEditor, ItemLedger, newItem } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
 import { validMonth } from './mechanical-fields';
-import { projectItems, projectQueueSignals, projectRelation, projectRelationTier, workTime } from './mechanical-work-model';
+import { monthDraftKey, projectItems, projectQueueSignals, projectRelation, projectRelationTier, workTime } from './mechanical-work-model';
+import type { ItemDraftFields, MonthItemDraft } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
 export type QueueScope = 'shown' | 'all';
@@ -51,12 +52,15 @@ export function ProjectQueue({data, projects, mode, current, choose, disabled, s
   </div>;
 }
 
-export function ProjectDesk({data, project, mode, disabled, write, initialize, fetch, fetchBlocked, feedback, confirmDraftChange, onDraftDirty}: {
+export function ProjectDesk({data, project, mode, disabled, write, initialize, feedback, confirmDraftChange, onDraftDirty, drafts, updateDraft}: {
   data: ReconciliationState; project: Project; mode: ReconciliationMode; disabled: boolean; write: WorkWrite;
-  initialize: () => void; fetch: () => void; fetchBlocked: boolean; feedback: ReactNode;
+  initialize: () => void; feedback: ReactNode;
   confirmDraftChange: ConfirmDraftChange; onDraftDirty: (dirty: boolean) => void;
+  drafts: Map<string, MonthItemDraft>; updateDraft: (key: string, draft?: MonthItemDraft) => void;
 }) {
   const [editing, setEditing] = useState<{ selection: ItemSelection | null; version: number }>({ selection: null, version: 0 });
+  const [monthEditor, setMonthEditor] = useState<{ ym: string; initial: ItemDraftFields }>();
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [allMonths, setAllMonths] = useState(false);
   const wh = project.warehouse, report = mode === 'report';
   const r = projectRelation(data, wh, mode);
@@ -77,7 +81,24 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   const saved = () => select(null);
   const { selection, version } = editing;
   const draft = selection?.kind === 'edit' ? selection.draft : null;
-  const editingMonth = draft?.sourceMonth;
+  const editingMonth = monthEditor?.ym;
+  function collapseMonth(ym: string, discard = false) {
+    if (discard) updateDraft(monthDraftKey(wh, mode, ym));
+    setExpanded(previous => new Set([...previous].filter(key => key !== ym)));
+    setMonthEditor(undefined);
+  }
+  function editMonth(ym: string, gap: string) {
+    if (ym === editingMonth) { collapseMonth(ym); return; }
+    const openMonth = () => setMonthEditor({ ym, initial: drafts.get(monthDraftKey(wh, mode, ym))?.initial ?? newItem(ym, gap) });
+    if (selection) edit(null, openMonth);
+    else openMonth();
+  }
+  const monthKey = monthEditor && monthDraftKey(wh, mode, monthEditor.ym);
+  const monthForm = monthEditor && monthKey && <ItemEditor key={monthKey} warehouse={wh} mode={mode}
+    draft={{ ...monthEditor.initial, sourceMonth: monthEditor.ym, sourceAmount: monthEditor.initial.amount }}
+    restored={drafts.get(monthKey)?.values} unexplained={r.unexplained} disabled={disabled} write={write}
+    cancel={() => collapseMonth(monthEditor.ym, true)} saved={() => collapseMonth(monthEditor.ym, true)}
+    onChange={values => updateDraft(monthKey, { initial: monthEditor.initial, values })}/>;
   const editor = draft ? <ItemEditor key={version} warehouse={wh} mode={mode} draft={draft} unexplained={r.unexplained}
     disabled={disabled} write={write} cancel={cancel} saved={saved} onDirty={onDraftDirty}/>
     : selection?.kind === 'clear' ? <ClearingForm key={version} item={selection.item} disabled={disabled}
@@ -96,8 +117,6 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
           <span className="status-tag status-neutral">{recentTime ? `${r.fetched_at ? '最近取数' : '最近检查'} ${workTime(recentTime)}` : '尚未取数'}</span>
         </div>
         <div className="recon-actions">
-          <Button type={needsInitialize || needsI8 ? 'default' : 'primary'} disabled={disabled} onClick={() => edit({kind:'edit', draft:newItem()})}>＋ 挂项</Button>
-          <Button type={needsI8 && !needsInitialize ? 'primary' : 'default'} disabled={fetchBlocked} onClick={fetch}>更新i8</Button>
           {canInitialize && <Button type={needsInitialize ? 'primary' : 'default'} disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
         </div>
       </div>
@@ -119,13 +138,16 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       </>}
       {report && r.right === null && r.i8_usage !== null && <span>已采用i8 {money(r.i8_usage)}</span>}
       {needsInitialize && <Button size="small" disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
-      {needsI8 && <Button size="small" disabled={fetchBlocked} onClick={fetch}>更新i8</Button>}
+      {needsI8 && <span>请用右上角「抓取 i8」取得并核对数据。</span>}
     </div>}
     {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，仍有待补平项未销账。请核实入账月份并逐笔确认销账。</p>}
     <MonthlyComparison warehouse={wh} mode={mode} data={data.monthly[wh]!} diff={data.i8_diffs[wh]} revision={data.cycle_map.revision}
-      disabled={disabled} write={write} counts={counts} editingMonth={editingMonth} editor={editingMonth ? editor : null} cancelEditor={cancel}
-      create={(ym, amount, expand) => edit({kind:'edit', draft:newItem(ym, amount, true)}, expand)}/>
-    <ItemLedger items={items} selection={selection} editor={editingMonth ? null : editor} edit={next => edit(next)} write={write}
+      disabled={disabled} write={write} counts={counts} editingMonth={editingMonth} editor={monthForm}
+      expanded={expanded} setExpanded={setExpanded} collapseEditor={collapseMonth} create={editMonth}
+      items={items} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>
+    <ItemLedger items={items} selection={selection} editor={editor} edit={next => edit(next, () => {
+      if (editingMonth) collapseMonth(editingMonth);
+    })} write={write}
       disabled={disabled} cancel={cancel} saved={saved}/>
     {docs.length > 0 && <section className="recon-section"><h3>单据两额不同</h3>
       <div className="recon-table-scroll"><table className="wb-native-table recon-doc-table" aria-label="单据两额不同">

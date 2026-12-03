@@ -67,17 +67,12 @@ def test_shared_project_key_never_chooses_one_small_warehouse():
     assert first['unmapped_projects'][0]['candidate_warehouses'] == ['乙', '甲']
 
 
-def test_complete_empty_lists_keep_old_project_in_reduction_preview():
+def test_complete_empty_lists_offer_no_records_only_for_new_project():
     empty = {kind: {'total': 0, 'rows': []} for kind in ('usage', 'project', 'team')}
     result = preview_payload(empty, [project(1, '甲', phid='old-id'), project(2, '乙', phid='new-id')],
                              {'甲': {'old-id'}})
-    assert len(result['projects']) == 2
-    item = next(p for p in result['projects'] if p['warehouse'] == '甲')
-    assert item['warehouse'] == '甲'
-    assert item['sources'] == {'usage': [], 'project': [], 'team': []}
-    assert all(item['complete'].values())
-    assert 'source_status' not in item
-    new = next(p for p in result['projects'] if p['warehouse'] == '乙')
+    new, = result['projects']
+    assert new['warehouse'] == '乙'
     assert new['source_status'] == 'no-records'
     assert new['sources'] == {'usage': [], 'project': [], 'team': []}
     assert all(new['complete'].values())
@@ -156,13 +151,11 @@ def test_only_small_child_still_needs_keyword_and_orphan_child_never_takes_whole
     assert preview_payload(lists, family[1:])['projects'] == []
 
 
-def test_empty_complete_shell_sources_offer_separate_old_small_project_reductions():
+def test_empty_complete_shell_sources_omit_previously_adopted_small_projects():
     lists = {kind: {'total': 0, 'rows': []} for kind in ('usage', 'project', 'team')}
     result = preview_payload(lists, small_family(), {'大唐': {'p1'}, '佰利': {'p1'}})
     assert result['unmapped_projects'] == []
-    assert {p['warehouse'] for p in result['projects']} == {'大唐', '佰利'}
-    assert all(all(p['complete'].values()) for p in result['projects'])
-    assert all('source_status' not in p for p in result['projects'])
+    assert result['projects'] == []
 
 
 def test_first_empty_shell_read_does_not_claim_individual_small_ownership():

@@ -23,7 +23,7 @@ def opening(s, amount='0.00', i6='0.00', **history):
 
 def adopt(s, sources, rid='first'):
     item = {'warehouse': '甲', 'sources': sources, 'complete': dict.fromkeys(R.KINDS, True), 'fetched_at': rid}
-    adopt_i8(s, [item], rid, allow_reduction=True, reduction_reason='隔离核验')
+    return adopt_i8(s, [item], rid, allow_reduction=True, reduction_reason='隔离核验')
 
 
 def usage(s, amount, rid='first', ym='2026-01'):
@@ -148,8 +148,9 @@ def test_legacy_bridge_conversion_withdrawal_and_conflicts(session):
 def test_adoption_diff_added_changed_removed_and_moved_months(session):
     s = session
     usage(s, '100')
-    adopt(s, {'usage': [{'id': 'u', 'amount': '109.99', 'bill': 'B', 'periodName': '2026年2月', 'title': '补记'}],
-              'project': [], 'team': [{'id': 't', 'amount': '90', 'approval': '91', 'periodName': '202603'}]}, 'second')
+    sources = {'usage': [{'id': 'u', 'amount': '109.99', 'bill': 'B', 'periodName': '2026年2月', 'title': '补记'}],
+               'project': [], 'team': [{'id': 't', 'amount': '90', 'approval': '91', 'periodName': '202603'}]}
+    preview = adopt(s, sources, 'second')
     state = W.reconciliation_state(s)
     diff = state['i8_diffs']['甲']
     assert datetime.fromisoformat(diff['adopted_at']).tzinfo
@@ -164,7 +165,40 @@ def test_adoption_diff_added_changed_removed_and_moved_months(session):
                                 'amount': '100.00', 'approval': None}]
     affected = {m['ym'] for m in state['monthly']['甲']['months'] if m['has_recent_change']}
     assert affected == set(diff['affected_months'])
-    assert 'last_diff' not in W.read(s, W.key('i8', '甲'))[0]
+    for field in ('added', 'changed', 'removed', 'affected_months'):
+        assert preview['projects'][0]['diff'][field] == diff[field]
+    assert 'adopted_at' not in preview['projects'][0]['diff']
+    old, revision = W.read(s, W.key('i8', '甲'))
+    repeat = adopt(s, sources, 'same-bills-new-fetch')
+    assert repeat['projects'][0]['changed'] is False
+    assert repeat['projects'][0]['diff']['affected_months'] == []
+    assert W.read(s, W.key('i8', '甲')) == (old, revision)
+    assert W.reconciliation_state(s)['i8_diffs']['甲'] == diff
+
+
+def test_preview_shows_both_relation_impacts_and_original_unmapped_period(session):
+    s = session
+    opening(s, '120.00')
+    adopt(s, {'usage': [{'id': 'u', 'amount': '100', 'periodName': '2026-11'}],
+              'project': [{'id': 'p', 'amount': '80', 'periodName': '2026-11'}], 'team': []})
+    item(s, amount='20.00')
+    W.action(s, 'reconciling-item-save', {'warehouse': '甲', 'relation': 'internal', 'kind': 'timing',
+             'original_amount': '20.00', 'origin_month': '2026-11', 'note': '内部差额跟踪', 'revision': 0})
+    sources = {'usage': [{'id': 'u', 'amount': '109', 'periodName': '2026-12', 'periodKey': 'unverified'},
+                         {'id': 'unknown', 'amount': '1', 'periodName': '未知', 'periodKey': 'unknown'}],
+               'project': [{'id': 'p', 'amount': '95', 'periodName': '2026-11'}], 'team': []}
+    result = W.i8_preview(s, {'projects': [{'warehouse': '甲', 'sources': sources,
+                                          'complete': dict.fromkeys(R.KINDS, True)}]})
+    project, = result['projects']
+    assert project['diff']['affected_months'] == ['2026-11', '2026-12', 'unmapped']
+    assert project['diff']['unmapped_count'] == 1
+    unknown, = project['unmapped_bills']
+    assert (unknown['id'], unknown['amount'], unknown['periodName'], unknown['periodKey']) == (
+        'unknown', '1.00', '未知', 'unknown')
+    assert project['impact'] == {'report': {'delta': '-10.00', 'needs_clearing_review': True},
+                                 'internal': {'delta': '-5.00', 'needs_clearing_review': True}}
+    assert R.VERIFIED_CYCLES.get('unverified') is None
+    assert report(W.reconciliation_state(s))['raw'] == '20.00'
 
 
 def test_cycle_and_bill_overrides_preserve_monthly_identity_and_real_details(session):
