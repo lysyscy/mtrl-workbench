@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 
 export type ValueFilterKind = 'text' | 'date' | 'number';
 export type FilterValue = string | number | null | undefined;
-export interface ValueFilterModel { values: string[] }
+export interface ValueFilterModel { readonly values: readonly string[] }
 export interface ValueCandidate { key: string; label: string; count: number }
 export interface ValueFilterNode { key: string; label: string; count: number; values: string[]; search: string; children?: ValueFilterNode[] }
 
@@ -37,8 +37,16 @@ export function valueFilterKey(value: FilterValue, kind: ValueFilterKind): strin
   if (kind === 'date' && isCalendarDate(text)) return `d:${text}`;
   return `t:${text}`;
 }
+const selectedValues = new WeakMap<readonly string[], Set<string>>();
+
 export function valueFilterPasses(model: ValueFilterModel | null | undefined, value: FilterValue, kind: ValueFilterKind): boolean {
-  return !model?.values.length || model.values.includes(valueFilterKey(value, kind));
+  if (!model?.values.length) return true;
+  let selected = selectedValues.get(model.values);
+  if (!selected) {
+    selected = new Set(model.values);
+    selectedValues.set(model.values, selected);
+  }
+  return selected.has(valueFilterKey(value, kind));
 }
 export function toggleValueFilter(model: ValueFilterModel | null, values: readonly string[], checked: boolean): ValueFilterModel | null {
   const selected = new Set(model?.values ?? []);

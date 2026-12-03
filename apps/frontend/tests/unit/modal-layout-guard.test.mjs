@@ -194,3 +194,11 @@ test('surfaces leave edge focus rings visible and modal sections need no reset',
     }
   }
 });
+
+test('contract detail panes can shrink the frame while reserving the draft and footer', () => {
+  const modal = stripCssComments(fs.readFileSync(path.join(srcDir, 'business-modal.css'), 'utf8'));
+  const subtable = stripCssComments(fs.readFileSync(path.join(srcDir, 'contract-subtables.css'), 'utf8'));
+  assert.match(modal, /\.ant-modal-body>\.contract-subtable-dialog,\s*[^{}]+\.dialog-frame:not\(\[hidden\]\)\{min-height:0\}/);
+  assert.match(subtable, /\.subtable-invoices>section,\s*\.contract-subtable-dialog \.subtable-detail-scroll\{display:contents\}/);
+  assert.match(subtable, /:is\(\.subtable-entry,\.subtable-summary,\.subtable-section-head\)\{flex:none\}/);
+});

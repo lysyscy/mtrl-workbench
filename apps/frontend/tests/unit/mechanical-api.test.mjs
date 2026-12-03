@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 import { nextMonth, normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
-import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
+import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, projectQueueSignals, projectRelationTier, scopedProjects, signedMoney } from '../../src/mechanical-work-model.ts';
 
 test('回改原月须同月，后续月补报可跨年', () => {
   const origin = '2026-12';
@@ -198,6 +198,16 @@ test('queue tiers and actionable counts follow the selected relation and preserv
   assert.deepEqual(projects.map(p => projectRelationTier(data, p, 'internal')), [4,2,1,2,2,4]);
   assert.deepEqual(countPendingByMode(data, projects, 'report'), {actionable:2,unexplained:1});
   assert.deepEqual(countPendingByMode(data, projects, 'internal'), {actionable:4,unexplained:1});
+  const shown = scopedProjects(projects, ['丁','乙','甲','未纳入'], 'shown');
+  const rank = (snapshot, rows, mode) => [...rows].sort((a,b) =>
+    projectRelationTier(snapshot,a,mode) - projectRelationTier(snapshot,b,mode)).map(p => p.warehouse);
+  assert.equal(scopedProjects(projects, [], 'all'), projects);
+  assert.deepEqual(rank(data, shown, 'report'), ['甲','乙','丁']);
+  assert.deepEqual(rank(data, shown, 'internal'), ['丁','乙','甲']);
+  const refreshed = { ...data, relations: relations.map(r =>
+    r.warehouse === '丁' && r.relation === 'report' ? { ...r, unexplained:'5.00' } : r) };
+  assert.deepEqual(rank(refreshed, shown, 'report'), ['丁','甲','乙']);
+  assert.deepEqual(countPendingByMode(refreshed, shown, 'report'), { actionable:3, unexplained:2 });
 });
 
 test('queue signals deduplicate before shortening and keep the complete description', () => {

@@ -80,6 +80,12 @@ export function DebtPage(props: ComponentProps<typeof LedgerPage>) {
     </div>
   </div>;
 }
+function flowSummary(rows: Flow[]) {
+  let count = 0, sum = 0n;
+  for (const row of rows) if (row.status === 'effective') { count++; sum += cents(row.amount); }
+  return [{ doc_no: `合计（生效 ${count} 条）`, amount: decimal(sum) }];
+}
+
 export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuard: string }) {
   const [params] = useSearchParams();
   const { message } = App.useApp();
@@ -112,12 +118,9 @@ export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuar
   const find = useMemo(() => searchWithinRows(scope, (row, needle) =>
     Object.values(row).some(value => value !== null && searchKey(String(value)).includes(needle))), [scope]);
   const rows = useMemo(() => find(searchKey(filter.keyword)), [find, filter.keyword]);
-  const compareAmounts = useAmountComparator(rows);
-  const summary = useMemo(() => {
-    let count = 0, sum = 0n;
-    for (const row of rows) if (row.status === 'effective') { count++; sum += cents(row.amount); }
-    return [{ doc_no: `合计（生效 ${count} 条）`, amount: decimal(sum) }];
-  }, [rows]);
+  const compareAmounts = useAmountComparator(scope);
+  const fullSummary = useMemo(() => flowSummary(scope), [scope]);
+  const summary = useMemo(() => rows === scope ? fullSummary : flowSummary(rows), [rows, scope, fullSummary]);
   const writable=Boolean(props.me)&&enabled&&!searchPending&&!flows.isFetching&&!flows.isError&&!guard;
   const current=useRef({writable,open:setRevoke});current.current={writable,open:setRevoke};
   const scale=Number(props.me?.ui_scale_css)||1;
@@ -155,7 +158,7 @@ export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuar
     signature: (row: Flow, id: string, pinned: boolean) => JSON.stringify([pinned, flowColumnValue(row, id)]),
   }), []);
   const presentation = useGridPresentation({table: 'payment-flow', root: gridRoot, active: enabled, rows, totals: totalRows, columns, measurement, rowId: flowRowId, scale,
-    contentWidths: { rows, totals: totalRows }, scope: JSON.stringify({...filter, keyword:rows === scope ? '' : filter.keyword}), identity: `${props.me?.account ?? ''}:${[...filter.projects].sort().join(',')}`});
+    contentWidths: { rows, totals: totalRows, fullRows: scope }, scope: JSON.stringify({...filter, keyword:rows === scope ? '' : filter.keyword}), identity: `${props.me?.account ?? ''}:${[...filter.projects].sort().join(',')}`});
   useEffect(() => {
     if (props.active) api.current?.refreshCells({force:true, columns:['actions']});
   }, [props.active, writable]);

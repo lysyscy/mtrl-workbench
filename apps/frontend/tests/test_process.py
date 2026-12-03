@@ -1,6 +1,7 @@
 """Real process matrix mapping and existing manual mechanical cell save."""
 from decimal import Decimal
 import re
+import pytest
 from playwright.sync_api import expect
 from preview_select import pick_option, pick_popup_option
 from test_preview import browser_page as browser_page
@@ -503,3 +504,36 @@ def test_difference_first_visible_frame_has_final_geometry(server,browser_page,a
     frames=page.evaluate('window.__differenceFrames')
     assert len(frames[0]['widths'])==12,frames
     assert len({str(frame) for frame in frames})==1,frames
+
+
+@pytest.mark.parametrize('count', [100, 101])
+def test_difference_viewport_at_auto_height_boundary(server, browser_page, api, projects, count):
+    page, _ = browser_page
+    data = get(api, '/api/m06/matrix')
+    project = next(p for p in projects if p['warehouse_name'] in data['matrices'])
+    warehouse = project['warehouse_name']
+    data['matrices'][warehouse].update(
+        diffs=[{'id': i, 'doc_no': f'DJ{i}', 'seq': '1', 'material': '钢材', 'warehouse': warehouse,
+                'before': '1.00', 'after': '2.00', 'delta': '1.00', 'remark': '', 'operator': '', 'at': ''}
+               for i in range(1, count + 1)],
+        diff_totals={'before': str(count), 'after': str(2 * count), 'delta': str(count)},
+    )
+    page.route('**/api/m06/matrix', lambda route: route.fulfill(json=data))
+    open_page(page, server, 'process', '过程资料')
+    pick_option(page, '过程资料项目', project['disp'])
+    page.locator('.process-tabs .ant-segmented-item').nth(2).click()
+    grid = page.locator('.process-grid')
+    expect(grid).to_have_attribute('data-layout-state', 'ready')
+    links = grid.get_by_role('link', name='定位原行')
+    if count == 100:
+        expect(links).to_have_count(count)
+        expect(grid.locator('.ag-root')).to_have_class(re.compile(r'\bag-layout-auto-height\b'))
+    else:
+        assert 0 < links.count() < count
+        grid.locator('.ag-grid-viewport').evaluate('e => e.scrollTop = e.scrollHeight')
+        expect(grid.locator('.ag-row-pinned [col-id="delta"]')).to_be_in_viewport()
+    last = grid.locator(f'a[href$="/inventory?row={count}"]')
+    last.focus()
+    expect(last).to_be_in_viewport()
+    last.press('Enter')
+    expect(page).to_have_url(re.compile(rf'/inventory\?row={count}$'))

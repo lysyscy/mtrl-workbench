@@ -69,12 +69,47 @@ export function monthElimination(row: MonthComparison, items: ReconcilingItem[],
     ? '已销账' : '已挂平', assigned, clearings };
 }
 
+function groupByWarehouse<T extends { warehouse: string }>(rows: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.warehouse);
+    if (group) group.push(row);
+    else groups.set(row.warehouse, [row]);
+  }
+  return groups;
+}
+
+export function scopedProjects(projects: Project[], warehouses: string[], scope: 'shown' | 'all') {
+  if (scope === 'all') return projects;
+  const groups = groupByWarehouse(projects);
+  return warehouses.flatMap(warehouse => groups.get(warehouse) ?? []);
+}
+
+function indexQueue(data: ReconciliationState) {
+  const byMode = (mode: ReconciliationMode) => ({
+    items: groupByWarehouse(data.reconciling_items.filter(row => row.relation === mode)),
+    relations: groupByWarehouse(data.relations.filter(row => row.relation === mode)),
+  });
+  return { report: byMode('report'), internal: byMode('internal'),
+    differences: groupByWarehouse(data.billDifferences.filter(row => !row.ignored)) };
+}
+
+const queueIndexes = new WeakMap<ReconciliationState, ReturnType<typeof indexQueue>>();
+function queueIndex(data: ReconciliationState) {
+  let index = queueIndexes.get(data);
+  if (!index) {
+    index = indexQueue(data);
+    queueIndexes.set(data, index);
+  }
+  return index;
+}
+
 export function projectRelation(data: ReconciliationState, warehouse: string, mode: ReconciliationMode) {
-  return data.relations.find(row => row.warehouse === warehouse && row.relation === mode)!;
+  return (queueIndex(data)[mode].relations.get(warehouse) ?? [])[0]!;
 }
 
 export function projectItems(data: ReconciliationState, warehouse: string, mode: ReconciliationMode) {
-  return data.reconciling_items.filter(item => item.warehouse === warehouse && item.relation === mode);
+  return queueIndex(data)[mode].items.get(warehouse) ?? [];
 }
 
 export function projectRelationTier(data: ReconciliationState, project: Project, mode: ReconciliationMode): Tier {
@@ -83,7 +118,7 @@ export function projectRelationTier(data: ReconciliationState, project: Project,
 
   const items = projectItems(data, project.warehouse, mode);
   if (items.some(i => i.overdue || (i.kind === 'clue' && i.status === 'open'))
-    || (mode === 'internal' && data.billDifferences.some(d => d.warehouse === project.warehouse && !d.ignored))
+    || (mode === 'internal' && queueIndex(data).differences.has(project.warehouse))
     || (project.has_data && rel.raw === null)) return 2;
   return items.some(i => i.kind === 'timing' && i.status === 'open') ? 3 : 4;
 }
@@ -105,7 +140,7 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
   const items = projectItems(data, warehouse, mode);
   const clues = items.filter(i => i.kind === 'clue' && i.status === 'open').length;
   const months = data.monthly[warehouse]!.months.filter(m => mode === 'report' ? m.has_diff : m.has_internal_diff).length;
-  const docs = mode === 'internal' ? data.billDifferences.filter(d => d.warehouse === warehouse && !d.ignored).length : 0;
+  const docs = mode === 'internal' ? (queueIndex(data).differences.get(warehouse)?.length ?? 0) : 0;
   const signals = [...new Set([
     rel.needs_clearing_review && '待确认销账',
     items.some(i => i.overdue) && '待补平已超期',

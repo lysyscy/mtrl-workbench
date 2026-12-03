@@ -486,7 +486,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     return JSON.stringify([pinned, row.notice_id === -2, id === 'pick' ? '' : id === 'actions' ? [row.has_any_flow,cents(row.amount_paid ?? '0') > 0n,row.is_manual,Boolean(draft)] : [fixedInput ? '' : row[id as keyof NoticeRow],row.is_excluded,row.is_revoked,row.is_manual,row.has_link,row.is_overpaid,row.category]]);
   },textOnly:draft?[]:noticeTextFields}), [draft]);
   const presentation = useGridPresentation({table: 'notices', root: gridRoot, fontRoot: pageRoot, active: active && !blocked, rows: shown, totals: footer,
-    columns: baseColumns, measurement, rowId: noticeRowId, scale, contentWidths: { rows: sourceScope, totals: widthTotals, readableTextWidth: 205, retainBy: noticeRowId },
+    columns: baseColumns, measurement, rowId: noticeRowId, scale, contentWidths: { rows: sourceScope, totals: widthTotals, readableTextWidth: 205, fullRows: sourceScope },
     scope: JSON.stringify([filters,shown === scope ? '' : needle,pasteScope]), identity: `${me?.account ?? ''}:${[...filters.projects].sort().join(',')}`});
   useLayoutEffect(() => {
     if (!searchBusy || !presentation.visible) return;

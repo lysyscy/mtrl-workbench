@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { startTransition, useEffect, useState } from 'react';
 import type { ChangeEvent, CompositionEvent } from 'react';
 
 export function searchWithinRows<T>(scope: T[], matches: (row: T, needle: string) => boolean) {
@@ -14,15 +14,23 @@ export function searchWithinRows<T>(scope: T[], matches: (row: T, needle: string
   };
 }
 
+export function scheduleGridSearch(text: string, composing: boolean, apply: (text: string) => void) {
+  if (composing) return;
+  if (text === '') {
+    startTransition(() => apply(text));
+    return;
+  }
+  const timer = window.setTimeout(() => apply(text), 100);
+  return () => window.clearTimeout(timer);
+}
+
 export function useGridSearch(active: boolean) {
   const [text, setText] = useState('');
   const [applied, setApplied] = useState('');
   const [composing, setComposing] = useState(false);
   const pending = text !== applied;
   useEffect(() => {
-    if (!active || composing || !pending) return;
-    const timer = window.setTimeout(() => setApplied(text), 100);
-    return () => window.clearTimeout(timer);
+    if (active && pending) return scheduleGridSearch(text, composing, setApplied);
   }, [active, composing, pending, text]);
 
   function reset(value: string) {

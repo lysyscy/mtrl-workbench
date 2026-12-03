@@ -37,7 +37,7 @@ export function useGridWidths<T = unknown>(table: string, root: RefObject<HTMLEl
       changed: (_custom, _error, reset) => {if(reset)setLayoutRevision(n=>n+1);}});
     binding.current = controller;
     const node = root.current;
-    const fitted = node && current.current.content ? bindContentColumnWidths<T>(api, node, () => current.current,
+    const fitted = node && current.current.content ? bindContentColumnWidths<T>(api, node, () => ({...current.current, layoutKey: current.current.layoutKey + ':' + preferences.getSnapshot()}),
       id => Object.hasOwn(preferences.getWidths(), id)) : null;
     contentBinding.current = fitted;
     const capture=(event:PointerEvent)=>{

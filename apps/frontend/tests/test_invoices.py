@@ -76,3 +76,31 @@ def test_actual_lost_receipt_is_confirmed_without_second_write(server,browser_pa
     assert len(writes)==1
     after=get(api,'/api/m11/detail',id=row['id'])['data'];assert Decimal(after['pay_sum'])==Decimal(before['pay_sum'])+Decimal('2.50')
     expect(modal.get_by_label('手工付款金额（元）',exact=True)).to_have_value('')
+
+
+def test_long_supplier_invoice_pane_reaches_last_row(server, browser_page, api):
+    page, _ = browser_page
+    row, label = contract_sample(api)
+    detail = get(api, '/api/m11/detail', id=row['id'])['data']
+    invoices = [{'id': i, 'kind': 'supplier', 'date': '2026-12-01', 'amount': '1.00'} for i in range(1, 1001)]
+    page.route('**/api/m11/detail?*', lambda route: route.fulfill(json={
+        'data': {**detail, 'supplier_invoices': invoices, 'inv_sum': '1000.00'},
+    }))
+    open_page(page, server, 'contracts', '集采台账')
+    page.get_by_label('搜索', exact=True).fill(label)
+    page.get_by_role('button', name=label + ' 供应商发票子表', exact=True).click()
+    modal = page.locator('.contract-subtable-dialog')
+    grid = modal.locator('.subtable-invoice-table').get_by_role('region')
+    expect(grid).to_have_attribute('data-layout-state', 'ready')
+    viewport = grid.locator('.ag-grid-viewport')
+    for width, height in [(1440, 900), (1920, 1080)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        viewport.evaluate('e => e.scrollTop = 0')
+        expect(grid.locator('[data-row="1"]')).to_be_in_viewport()
+        assert 0 < grid.locator('[data-subtable="supplier"]').count() < 100
+        viewport.evaluate('e => e.scrollTop = e.scrollHeight')
+        expect(grid.locator('[data-row="1000"]')).to_be_in_viewport()
+        expect(grid.locator('.ag-header')).to_be_in_viewport()
+        expect(grid.locator('.ag-row-pinned [col-id="amount"]')).to_have_text('1,000.00')
+        expect(grid.locator('.ag-row-pinned [col-id="amount"]')).to_be_in_viewport()
+        expect(modal.get_by_role('button', name='关闭', exact=True).last).to_be_in_viewport()

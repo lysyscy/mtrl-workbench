@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { searchWithinRows } from '../../src/grid-search.ts';
+import { scheduleGridSearch, searchWithinRows } from '../../src/grid-search.ts';
 
 test('substring search narrows only within the current rows and searchable labels', () => {
   const rows = ['N-10', 'N-11', 'N-20'].map((bill, id) => ({id, bill}));
@@ -24,4 +24,25 @@ test('substring search narrows only within the current rows and searchable label
   assert.deepEqual(renamed('新名'), [rows[2]]);
   const replaced = [{id: 2, bill: 'N-30'}];
   assert.equal(searchWithinRows(replaced, (row, needle) => row.bill.includes(needle))('N-30'), replaced);
+});
+
+test('clearing bypasses the typing timer and IME never publishes intermediate text', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = globalThis.window;
+  globalThis.window = globalThis;
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  const published = [];
+  const apply = text => published.push(text);
+  const cancel = scheduleGridSearch('项', false, apply);
+  t.mock.timers.tick(99);
+  assert.deepEqual(published, []);
+  cancel();
+  scheduleGridSearch('', true, apply);
+  scheduleGridSearch('项目', true, apply);
+  t.mock.timers.tick(100);
+  assert.deepEqual(published, []);
+  scheduleGridSearch('项目', false, apply);
+  t.mock.timers.tick(100);
+  scheduleGridSearch('', false, apply);
+  assert.deepEqual(published, ['项目', '']);
 });

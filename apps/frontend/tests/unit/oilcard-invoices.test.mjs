@@ -275,3 +275,17 @@ test('补票号使用原行版本，丢回执时读到旧行不能当成修改�
   assert.equal(ledger.rows[0].id, existing.id);
   assert.equal(ledger.total, '3000.00');
 });
+
+test('红票可先于原票出现，逐笔核对累计红冲，并保持错误优先级', () => {
+  const credit = (id, amount) => ({ ...invoice, id, kind: 'credit', related_invoice_id: invoice.id,
+    amount, allocations: [{ ...invoice.allocations[0], amount }], originals: [] });
+  const first = credit(2, '-2000.00'), second = credit(3, '-1000.00');
+  const payload = { invoices: [first, invoice, second], total_amount: '0.00' };
+  assert.deepEqual(readOilInvoices(payload), payload);
+  const reject = (rows, message) => assert.throws(() => readOilInvoices({ ...payload, invoices: rows }), { message });
+  const extra = credit(4, '-0.01');
+  reject([...payload.invoices, extra], '累计红冲与原票金额未能核对，请重读。');
+  reject([...payload.invoices, extra, { ...extra, related_invoice_id: 99 }], '红票与原票未能核对，请重读。');
+  reject([{ ...invoice, status: 'voided' }, ...payload.invoices], '红票与原票未能核对，请重读。');
+  reject([invoice, { ...invoice, status: 'voided' }, first, second], '发票台账合计未能核对，请重读。');
+});

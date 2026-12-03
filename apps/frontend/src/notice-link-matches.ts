@@ -83,7 +83,8 @@ export function readLinkConfirmation(value: unknown, selections: ReturnType<type
   if (result.success) {
     const { rows, linked } = result.output;
     const expected = new Map(selections.map(row => [row.notice_id, row.contract_id]));
-    const matches = rows.every(row => (row.contract_id === null || row.contract_id === expected.get(row.notice_id))
+    const matches = rows.every(row => (row.contract_id === null
+      || row.contract_id === expected.get(row.notice_id) && row.contract_no.trim() !== '' && (row.reason === '已关联' || row.reason === ''))
       && expected.delete(row.notice_id));
     if (matches && !expected.size && linked === rows.filter(row => row.contract_id !== null).length) return result.output;
   }

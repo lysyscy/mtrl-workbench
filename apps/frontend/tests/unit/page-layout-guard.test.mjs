@@ -130,3 +130,12 @@ test('autoHeight business grids do not trap vertical wheel scrolling', () => {
   const layout = css('page-layout.css');
   assert.match(layout, /\.ag-layout-auto-height[^{}]*\{[^{}]*overscroll-behavior-y:\s*auto/);
 });
+
+test('length-limited differences have a virtual viewport and short reports retain natural height', () => {
+  const process = read('process.tsx');
+  assert.match(process, /autoHeightDiffLimit = 100/);
+  assert.match(process, /matrix\?\.diffs\.length \?\? 0\) <= autoHeightDiffLimit \? 'flow' : 'fill'/);
+  assert.match(process, /scroll = diffRows\.length > autoHeightDiffLimit/);
+  assert.match(process, /scroll \? 'process-grid page-fill-stage' : 'process-grid'/);
+  assert.match(process, /domLayout:scroll \? 'normal' : 'autoHeight'/);
+});

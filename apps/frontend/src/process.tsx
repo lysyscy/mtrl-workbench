@@ -25,6 +25,8 @@ import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhas
 type DifferenceSummary = Pick<Difference, 'id' | 'doc_no' | 'before' | 'after' | 'delta'>;
 type DifferenceGridRow = Difference | DifferenceSummary;
 const differenceRowId = (row: DifferenceGridRow) => String(row.id);
+const autoHeightDiffLimit = 100;
+const differenceMeasurement = { signature: (_row: DifferenceGridRow, _column: string, pinned: boolean) => pinned ? 'total' : 'locate' };
 const differenceColumns: ColDef<DifferenceGridRow>[] = [
   {field:'doc_no',headerName:'单据编号',pinned:'left',wrapText:true,autoHeight:true,...contentColumn('bounded')},
   {field:'seq',headerName:'序号',...contentColumn('bounded')},
@@ -210,7 +212,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const settled=readState==='ready'||readState==='empty';
   const regionNote=!matrix&&settled?(readState==='empty'||Boolean(warehouse)?'暂无有数据的项目。':'请选择项目查看资料。'):'';
   const regionBody=regionNote?<p className="process-read-note">{regionNote}</p>:<ReadPlaceholder rows={6} quiet={readState==='error'} />;
-  const pageLayout = tab === 2 ? 'flow' : 'fill';
+  const pageLayout = tab === 2 && (matrix?.diffs.length ?? 0) <= autoHeightDiffLimit ? 'flow' : 'fill';
   const readBodyClass = pageLayout === 'fill' ? 'process-read-body page-fill-stage read-reserve' : 'process-read-body';
   return <section className={`wb-surface process-page page-shell page-shell--${pageLayout}`} data-page-layout={pageLayout} aria-label="过程资料">
     <div data-page-chrome className="wb-toolbar process-toolbar process-filters"><span>项目</span><ProjectPicker label="过程资料项目" projects={candidates} selected={candidates.filter(p=>p.warehouse_name===warehouse).map(p=>p.id)} pick={ids=>{const p=candidates.find(p=>p.id===ids[0]);if(p?.warehouse_name){setWarehouse(p.warehouse_name);saves.clearFeedback();}}} disabled={paused||projects.isPending||projects.isError||query.isPending} />
@@ -300,9 +302,28 @@ function DifferenceGrid({matrix,warehouse,scale,active}: {
 }) {
   const root = useRef<HTMLDivElement>(null);
   const diffRows = matrix.diffs;
+  const scroll = diffRows.length > autoHeightDiffLimit;
+  const [scrollbar, setScrollbar] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!scroll) return;
+    const grid = root.current, stage = grid?.parentElement, page = grid?.closest<HTMLElement>('.page-view');
+    if (!grid || !stage || !page || !scrollbar) return;
+    // constraint: AG Grid subtracts the native vertical scrollbar from the available column width.
+    const fitScrollbar = () => {
+      const room = page.getBoundingClientRect().left + page.clientLeft + page.clientWidth - stage.getBoundingClientRect().right;
+      const width = scrollbar.matches('.ag-hidden,.ag-invisible') ? 0 : scrollbar.offsetWidth;
+      grid.style.setProperty('--difference-scrollbar', Math.min(width, Math.max(0, room)) + 'px');
+    };
+    const observer = new ResizeObserver(fitScrollbar);
+    observer.observe(stage);
+    observer.observe(scrollbar);
+    fitScrollbar();
+    return () => { observer.disconnect(); grid.style.removeProperty('--difference-scrollbar'); };
+  }, [scroll, scrollbar]);
   const diffTotals = useMemo<DifferenceSummary[]>(() => [{id:-1,doc_no:'合计',before:matrix.diff_totals.before ?? null,after:matrix.diff_totals.after ?? null,delta:matrix.diff_totals.delta ?? null}], [matrix]);
   const presentation = useGridPresentation({table:'process-differences',root,active,rows:diffRows,totals:diffTotals,columns:differenceColumns,rowId:differenceRowId,scale,
-    contentWidths:{rows:diffRows,totals:diffTotals},scope:warehouse,identity:warehouse});
-  return <PreparedGrid presentation={presentation} className="process-grid" grid={{domLayout:'autoHeight',theme:gridTheme,
+    measurement:differenceMeasurement,contentWidths:{rows:diffRows,totals:diffTotals},scope:warehouse,identity:warehouse});
+  return <PreparedGrid presentation={presentation} className={scroll ? 'process-grid page-fill-stage' : 'process-grid'} grid={{domLayout:scroll ? 'normal' : 'autoHeight',theme:gridTheme,
+    onGridReady:()=>setScrollbar(root.current?.querySelector('.ag-body-vertical-scroll') ?? null),
     getRowId:p=>String(p.data.id),defaultColDef:{resizable:true,sortable:false,suppressMovable:true,wrapHeaderText:true},suppressScrollOnNewData:true,suppressColumnVirtualisation:true,overlayNoRowsTemplate:'当前项目没有调整差异',animateRows:false}} />;
 }

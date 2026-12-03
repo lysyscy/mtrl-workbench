@@ -55,12 +55,25 @@ export function readOilInvoices(v: unknown): OilInvoices {
   if (!record(v) || !Array.isArray(v.invoices) || !amount(v.total_amount)) throw new ApiError('发票台账读取不完整，请重读核对。');
   const invoices = v.invoices.map(readOilInvoice);
   if (invoices.some(row => row.deleted)) throw new ApiError('发票台账包含已删除记录，请重读核对。');
-  for (const row of invoices.filter(r => r.status === 'registered' && r.kind === 'credit')) {
-    const parent = invoices.find(r => r.id === row.related_invoice_id);
-    if (!parent || parent.status !== 'registered' || parent.kind !== 'normal' || !parent.invoice_no || cents(row.amount!) >= 0n) throw new ApiError('红票与原票未能核对，请重读。');
+  const byId = new Map<number, OilInvoice>();
+  for (const row of invoices) {
+    if (!byId.has(row.id)) byId.set(row.id, row);
   }
-  for (const parent of invoices.filter(r => r.status === 'registered' && r.kind === 'normal')) if (invoices.filter(r => r.status === 'registered' && r.related_invoice_id === parent.id).reduce((n, r) => n - cents(r.amount!), 0n) > cents(parent.amount!)) throw new ApiError('累计红冲与原票金额未能核对，请重读。');
-  if (new Set(invoices.map(r => r.id)).size !== invoices.length || invoices.filter(r => r.status === 'registered').reduce((n, r) => n + cents(r.amount!), 0n) !== cents(v.total_amount)) throw new ApiError('发票台账合计未能核对，请重读。');
+  const credited = new Map<number, bigint>();
+  let total = 0n;
+  for (const row of invoices) {
+    if (row.status !== 'registered') continue;
+    const value = cents(row.amount!);
+    total += value;
+    if (row.kind !== 'credit') continue;
+    const parent = byId.get(row.related_invoice_id!);
+    if (!parent || parent.status !== 'registered' || parent.kind !== 'normal' || !parent.invoice_no || value >= 0n) throw new ApiError('红票与原票未能核对，请重读。');
+    credited.set(parent.id, (credited.get(parent.id) ?? 0n) - value);
+  }
+  for (const parent of invoices) {
+    if (parent.status === 'registered' && parent.kind === 'normal' && (credited.get(parent.id) ?? 0n) > cents(parent.amount!)) throw new ApiError('累计红冲与原票金额未能核对，请重读。');
+  }
+  if (byId.size !== invoices.length || total !== cents(v.total_amount)) throw new ApiError('发票台账合计未能核对，请重读。');
   return { invoices, total_amount: v.total_amount };
 }
 export async function getOilInvoices(signal?: AbortSignal) { return readOilInvoices(await requestJson('/api/m13/invoices', signal ? { signal } : {})); }
