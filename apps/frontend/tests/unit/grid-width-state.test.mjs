@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindGridWidths, gridWidthKey, gridWidthPreferences } from '../../src/grid-width-state.ts';
 import { manualGridColumns, widthModeColumns } from '../../src/grid-manual-widths.ts';
-import { allocateColumnWidths } from '../../src/grid-content-widths.ts';
+import { allocateColumnWidths, bindContentColumnWidths, contentColumn } from '../../src/grid-content-widths.ts';
 
 const width = (id, pixels) => ({ id, kind: 'bounded', width: pixels });
 const text = (id, minimum, preferred, pinned = false, typical = preferred) => ({ id, kind: 'demand', minimum, typical, preferred, pinned });
@@ -180,4 +180,71 @@ test('a divider click or cancelled resize keeps automatic sizing and saved prefe
   assert.equal(grid.width('name'),350);
   assert.equal(storage.getItem(gridWidthKey('reader','ledger')),saved);
   grid.binding.dispose();
+});
+
+test('filter clear reuses full widths; refreshed values, stale reads, scale and manual widths stay isolated', async t => {
+  let width = 0, samples = 0, manual = false, editing = false, pendingFont;
+  const full = [{id:1, text:'A'}, {id:2, text:'AAA'}];
+  const state = {active:true, scale:1, layoutKey:'1:0', content:{rows:full, fullRows:full}, dragging:null};
+  const definition = {field:'text', ...contentColumn('bounded', (row, measure) => {
+    samples++;
+    return measure.text(row.text);
+  })};
+  const column = { getColDef:() => definition, getColId:() => 'text', getActualWidth:() => width, getMinWidth:() => 10 };
+  const api = {getAllDisplayedColumns:() => [column], getEditingCells:() => editing ? [{}] : [], isDestroyed:() => false,
+    addEventListener() {}, removeEventListener() {}, setColumnWidths:changes => { width = changes[0].newWidth; }};
+  const grid = {clientWidth:300, querySelector:() => null, querySelectorAll:() => []};
+  const root = {clientWidth:300, contains:() => false, querySelector:s => s === '.ag-root' ? grid : null,
+    addEventListener() {}, removeEventListener() {}};
+  const globals = {
+    requestAnimationFrame:() => 1, cancelAnimationFrame:() => {}, ResizeObserver:class { disconnect() {} },
+    getComputedStyle:() => ({fontFamily:'test', fontSize:'14px', fontWeight:'400'}),
+    document:{activeElement:null, createElement:() => ({ getContext:() => ({measureText:text => ({width:text.length * 10})}) }),
+      fonts:{load:(_font,text) => text.includes('迟') ? new Promise(resolve => {pendingFont = resolve;}) : Promise.resolve()}},
+  };
+  let binding;
+  t.after(() => binding?.dispose());
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable:true });
+    t.after(() => { if (original) Object.defineProperty(globalThis, key, original); else delete globalThis[key]; });
+  }
+  binding = bindContentColumnWidths(api, root, () => state, () => manual);
+  await binding.fit();
+  const initial = width;
+  state.content = {rows:full.slice(0,1), fullRows:full};
+  await binding.fit();
+  state.content = {rows:full, fullRows:full};
+  const beforeClear = samples;
+  await binding.fit();
+  assert.equal(samples, beforeClear);
+  assert.equal(width, initial);
+
+  const replace = label => {
+    const rows = [{...full[0], text:label}, full[1]];
+    state.content = {rows, fullRows:rows};
+  };
+  replace('迟'.repeat(30));
+  const stale = binding.fit();
+  replace('A'.repeat(12));
+  editing = true;
+  await binding.fit();
+  assert.equal(width, initial);
+  editing = false;
+  await binding.fit();
+  assert.ok(width > initial);
+  const refreshed = width;
+  pendingFont();
+  await stale;
+  assert.equal(width, refreshed);
+  state.scale = 1.4;
+  state.layoutKey = '1.4:0';
+  const beforeScale = samples;
+  await binding.fit();
+  assert.ok(samples > beforeScale);
+  width = 141;
+  manual = true;
+  state.layoutKey = '1.4:1';
+  await binding.fit();
+  assert.equal(width, 141);
 });

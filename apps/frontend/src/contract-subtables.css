@@ -34,11 +34,14 @@
    --subtable-detail-max 是可用高度上限；正常条数按行数算自然高度铺开，超过上限才出现明细内滚动。
    弹窗内的高度跟视口与字号算：84dvh 是弹窗体上限，其余留给标题/摘要/警示/合计/录入/动作。 */
 .subtable-detail-scroll{--subtable-detail-max:calc(340px*var(--fscale));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--bd);border-radius:var(--radius-inner);background:var(--sf)}
-.contract-subtable-dialog .contract-subtables{display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
-.contract-subtable-dialog .contract-subtables>.subtable-invoices,
+/* Let the detail grid share the pane directly with the fixed draft and footer. */
+.contract-subtable-dialog .contract-subtables,
+.contract-subtable-dialog .subtable-invoices,
 .contract-subtable-dialog .contract-subtables>section,
-.contract-subtable-dialog .subtable-invoices>section{display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
-.contract-subtable-dialog .subtable-detail-scroll{flex:0 1 auto;min-height:0}
+.contract-subtable-dialog .subtable-invoices>section,
+.contract-subtable-dialog .subtable-detail-scroll{display:contents}
+.contract-subtable-dialog .subtable-detail-scroll>.bounded-grid-fill{overflow:hidden;border:1px solid var(--bd);border-radius:var(--radius-inner);background:var(--sf)}
+.contract-subtable-dialog :is(.subtable-entry,.subtable-summary,.subtable-section-head){flex:none}
 .subtable-payment-table col:nth-child(1){width:21%}
 .subtable-payment-table col:nth-child(2){width:24%}
 .subtable-payment-table col:nth-child(3){width:30%}

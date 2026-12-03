@@ -31,6 +31,13 @@ const linkBatch = ids.chain(noticeIds => fc.record({
   return { selections, accepted, skipped, otherSkip, receipt: { ok: true, rows, linked: successes.size } }
 }))
 
+test('a counted link cannot also report a skipped notice with an empty contract number', () => {
+  const selection = { notice_id: 1, contract_id: 1, expected_amount: '1.00',
+    expected_jc_supplier: '供应商', expected_warehouse_key: '仓库', expected_contract_supplier: '供应商' }
+  const row = { notice_id: 1, code: code(1, 1), contract_id: 1, contract_no: '', reason: skipReason }
+  assert.throws(() => readLinkConfirmation({ ok: true, linked: 1, rows: [row] }, [selection]), invalidReceipt)
+})
+
 test('A04 link receipts agree row by row with the submitted batch regardless of response order', () => {
   fc.assert(fc.property(linkBatch, ({ selections, accepted, skipped, otherSkip, receipt }) => {
     assert.deepEqual(readLinkConfirmation(receipt, selections), receipt)
@@ -49,6 +56,11 @@ test('A04 link receipts agree row by row with the submitted batch regardless of 
       ['extra duplicate', { rows: [...receipt.rows, skipRow] }],
       ['wrong target contract', { rows: receipt.rows.map(row => row.notice_id === accepted
         ? { ...row, contract_id: replacement } : row) }],
+      ...['skip reason with a contract number', 'success reason without a contract number', 'skip reason without a contract number'].map((label, index) => [label, {
+        linked: receipt.linked + 1,
+        rows: receipt.rows.map(row => row.notice_id === skipped ? { ...row, contract_id: replacement,
+          contract_no: index === 0 ? 'HT-1' : '', reason: index === 1 ? '已关联' : skipReason } : row),
+      }]),
       ['wrong linked count', { linked: receipt.linked + 1 }],
       ['contract ID on a skipped row', { rows: receipt.rows.map(row => row.notice_id === skipped
         ? { ...row, contract_id: replacement } : row) }],

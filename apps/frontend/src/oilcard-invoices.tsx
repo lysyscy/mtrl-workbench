@@ -53,13 +53,17 @@ function RemarkCell({ data: row, node }: ICellRendererParams<Row>) {
   return <Input aria-label={`发票备注：${row.invoice_no || `待核 #${row.id}`}`} className="record-value" value={draft?.value ?? row.remark} disabled={state.disabled} status={draft?.error ? 'error' : ''} onChange={e => state.change(row, 'remark', e.target.value)} onBlur={() => state.save(key)} onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />;
 }
 
+function canAssignInvoice(row: OilInvoice) {
+  return row.status !== 'voided' && (row.manual_request_id || row.invoice_no && row.invoice_date) && row.amount !== null && (row.kind === 'credit' || cents(row.amount) > 0n);
+}
+
 function AttributionCell({ data: row, node, colDef }: ICellRendererParams<Row>) {
   const state = useContext(InvoiceCells)!;
   if (!row || node.rowPinned) return '';
   const field = colDef?.field === 'project' ? 'project_id' : 'account_id', saved = row.allocations[0];
   if (row.allocations.length > 1) return row[field === 'project_id' ? 'project' : 'account'];
   const draft = state.drafts[`allocation:${row.id}`], project = draft?.project_id ?? saved?.project_id ?? 0, account = draft?.account_id ?? saved?.account_id ?? 0;
-  const canAssign = row.status !== 'voided' && (row.manual_request_id || row.invoice_no && row.invoice_date) && row.amount !== null && (row.kind === 'credit' || cents(row.amount) > 0n);
+  const canAssign = canAssignInvoice(row);
   const options = field === 'project_id' ? state.projects.filter(p => p.project_type !== 'shell').map(p => ({ value: p.id, label: projectLabel(p) })) : state.archives.accounts.filter(a => a.project_id === project || a.id === account).map(a => ({ value: a.id, label: `${a.name}${a.status === 'archived' ? '（归档）' : ''}` }));
   return <Select aria-label={`${field === 'project_id' ? '发票项目' : '发票账户'}：${row.invoice_no || `待核 #${row.id}`}`} value={(field === 'project_id' ? project : account) || null} disabled={state.disabled || !canAssign} placeholder={canAssign ? '请选择' : '先核对票面'} options={options} showSearch={{ optionFilterProp: 'label' }} status={draft?.error ? 'error' : ''} onChange={value => state.change(row, field, String(value))} />;
 }
@@ -185,6 +189,24 @@ export function OilInvoiceSheet({ me, archives, projects, active, blocked, scale
       valueFormatter: p => p.value?.remark || '', equals: (a: Row | undefined, b: Row | undefined) => a?.remark === b?.remark && a?.invoice_no === b?.invoice_no, cellRenderer: RemarkCell },
     { colId: 'actions', headerName: '操作', pinned: 'right', ...completeWidths.actions, cellRenderer: InvoiceActions },
   ] satisfies ColDef<Row>[]).map(column => 'field' in column ? valueFilterColumn<Row>(column, filterOptions[column.field]!) : column), [scale, completeWidths, filterOptions]);
+  const measurement = useMemo(() => {
+    const archived = new Set(archives.accounts.filter(account => account.status === 'archived').map(account => account.id));
+    return { signature: (row: Row, column: string, pinned: boolean) => {
+      if (pinned) return 'total';
+      switch (column) {
+        case 'invoice_no': return JSON.stringify([numberLabel(row), row.status, row.kind]);
+        case 'remark': return row.remark;
+        case 'actions': return JSON.stringify([row.originals.length > 0, row.status === 'voided']);
+        case 'project':
+        case 'account': {
+          if (row.allocations.length > 1) return JSON.stringify(['text', row[column]]);
+          const account = row.allocations[0]?.account_id;
+          return JSON.stringify(['select', row[column], Boolean(canAssignInvoice(row)), column === 'account' && account && archived.has(account)]);
+        }
+        default: return JSON.stringify(row);
+      }
+    } };
+  }, [archives.accounts]);
   const totals = useMemo<Row[]>(() => query.data ? [{ id: -1, invoice_no: null, invoice_date: null, amount: total, card_no: null, status: 'registered', deleted: false, kind: 'normal', related_invoice_id: null, void_date: null, change_note: '', reason: '', remark: '', version: '', manual_request_id: null, manual_date_text: null, manual_cutoff_ym: null, allocations: [], originals: [], project: '', account: '', total: true }] : [], [query.data, total]);
   function readExportSelection(api: GridApi<Row>) {
     const ids: number[] = [];
@@ -351,7 +373,7 @@ export function OilInvoiceSheet({ me, archives, projects, active, blocked, scale
     {manualPhase === 'retry' && !uncertain && <p className="notice" role="alert">本次手工登记尚未读到，可按原请求重试。<Button disabled={disabled || busy} onClick={() => void manual.retry(saves.run)}>重试原登记</Button></p>}
     </div>
     <FirstReadRegion className="oilcard-grid-slot" phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={10} quiet={readState === 'error'} /></div>}>
-    {query.data ? <InvoiceCells.Provider value={{ drafts, disabled, structuralDisabled, archives, projects, change, save: key => saves.save(key), act: (mode, target) => open(mode, null, target), preview: (invoice, id) => setPreview({ invoice, originalId: id }) }}><div className="oilcard-grid-frame" onContextMenuCapture={e => { if (e.target instanceof Element && e.target.closest('input,.ant-select')) e.stopPropagation(); }}><Dropdown trigger={['contextMenu']} menu={{ items: [{ key: 'view', label: '查看原件', disabled: !original }, { key: 'download', label: '下载原件', disabled: disabled || busy || downloading || !original }], onClick: ({ key }) => actOnInvoice(key) }}><div className="oilcard-grid-frame"><BusinessGrid table="oilcard-invoices" label="油卡发票台账" rows={rows} columns={columns} totals={totals} rowId={row => String(row.id)} scale={scale} domLayout="normal" initialScroll="bottom" grid={{
+    {query.data ? <InvoiceCells.Provider value={{ drafts, disabled, structuralDisabled, archives, projects, change, save: key => saves.save(key), act: (mode, target) => open(mode, null, target), preview: (invoice, id) => setPreview({ invoice, originalId: id }) }}><div className="oilcard-grid-frame" onContextMenuCapture={e => { if (e.target instanceof Element && e.target.closest('input,.ant-select')) e.stopPropagation(); }}><Dropdown trigger={['contextMenu']} menu={{ items: [{ key: 'view', label: '查看原件', disabled: !original }, { key: 'download', label: '下载原件', disabled: disabled || busy || downloading || !original }], onClick: ({ key }) => actOnInvoice(key) }}><div className="oilcard-grid-frame"><BusinessGrid table="oilcard-invoices" measurement={measurement} label="油卡发票台账" rows={rows} columns={columns} totals={totals} rowId={row => String(row.id)} scale={scale} domLayout="normal" initialScroll="bottom" grid={{
       enableFilterHandlers: true, popupParent: document.body, alwaysShowHorizontalScroll: true, onFilterChanged: filterChanged,
       rowSelection: { mode: 'multiRow', enableClickSelection: false, selectAll: 'filtered',
         isRowSelectable: node => Boolean(node.data?.originals.length) },

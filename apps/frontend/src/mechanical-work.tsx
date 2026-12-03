@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Checkbox, Input, Segmented } from 'antd';
 import { requestJson } from './api';
 import type { Identity } from './api';
@@ -15,7 +15,7 @@ import { MonthPicker, ReconField, RequiredMark, useReconValidation, validMonth }
 import type { WorkWrite } from './mechanical-months';
 import { ProjectDesk, ProjectQueue } from './mechanical-project-desk';
 import type { ConfirmDraftChange, QueueScope } from './mechanical-project-desk';
-import { countPendingByMode, isDraftModified, projectRelationTier } from './mechanical-work-model';
+import { countPendingByMode, isDraftModified, projectRelationTier, scopedProjects } from './mechanical-work-model';
 import type { MonthItemDraft } from './mechanical-work-model';
 import { body } from './notices-api';
 import { randomUUID } from './random-id';
@@ -76,7 +76,7 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
     });
   }
 
-  const ordered = scope === 'all' ? data.projects : warehouses.flatMap(wh => data.projects.filter(p => p.warehouse === wh));
+  const ordered = useMemo(() => scopedProjects(data.projects, warehouses, scope), [data.projects, warehouses, scope]);
   const ranked = ordered.map(project => ({ project, tier: projectRelationTier(data, project, mode) })).sort((a, b) => a.tier - b.tier).map(row => row.project);
   const visible = ranked.filter(p => (p.name+' '+p.warehouse).toLowerCase().includes(query.trim().toLowerCase()));
   const project = ranked.find(p => p.warehouse === current) ?? ranked[0];

@@ -50,6 +50,7 @@ export interface ColumnWidthData<T> {
   rows: readonly T[];
   totals?: readonly T[];
   readableTextWidth?: number;
+  fullRows?: readonly T[];
   retainBy?: (row: T) => string | number;
 }
 
@@ -190,6 +191,7 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     promise: Promise<Map<string, ColumnWidth>>;
   };
   let snapshot: Snapshot | undefined;
+  let fullSnapshot: Snapshot | undefined;
   let applied: { snapshot: Snapshot; widths: Map<string, ColumnWidth> } | undefined;
   let frame = 0;
   let disposed = false;
@@ -199,17 +201,29 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     const { active, scale, layoutKey: key, content: data, dragging } = view();
     if (disposed || !active || !data || dragging || api.isDestroyed() || !root.clientWidth || editing()) return;
     const displayed = api.getAllDisplayedColumns();
-    const columns = displayed.map(column => columnContent(column.getColDef()) ?? column.getColId());
-    if (!snapshot || snapshot.key !== key || snapshot.data.rows !== data.rows || snapshot.data.totals !== data.totals
-        || snapshot.columns.length !== columns.length || columns.some((column, index) => column !== snapshot?.columns[index])) {
-      snapshot = { data, key, columns, promise: measureColumns(api, root, scale, data) };
+    const columns = displayed.map(column => column.getColDef());
+    const matches = (entry: Snapshot | undefined) => entry && entry.key === key
+      && entry.data.rows === data.rows && entry.data.totals === data.totals
+      && entry.data.fullRows === data.fullRows && entry.data.readableTextWidth === data.readableTextWidth
+      && entry.columns.length === columns.length && columns.every((column, index) => column === entry.columns[index]);
+    if (fullSnapshot && (fullSnapshot.data.rows !== data.fullRows || fullSnapshot.key !== key)) {
+      fullSnapshot = undefined;
+    }
+    if (!snapshot || !matches(snapshot)) {
+      snapshot = fullSnapshot && matches(fullSnapshot) ? fullSnapshot : { data, key, columns, promise: measureColumns(api, root, scale, data) };
     }
     const requested = snapshot;
     const measured = await requested.promise;
     const current = view();
     if (disposed || snapshot !== requested || api.isDestroyed() || !current.active || current.dragging
-        || current.layoutKey !== key || current.content?.rows !== data.rows || current.content?.totals !== data.totals || editing()) return;
+        || current.layoutKey !== key || current.content?.rows !== data.rows || current.content?.totals !== data.totals
+        || current.content?.fullRows !== data.fullRows || current.content?.readableTextWidth !== data.readableTextWidth || editing()) return;
+    const currentColumns = api.getAllDisplayedColumns();
+    if (currentColumns.length !== columns.length || currentColumns.some((column, index) => column.getColDef() !== columns[index])) return;
 
+    if (data.rows === data.fullRows) {
+      fullSnapshot = requested;
+    }
     if (applied?.snapshot !== requested) {
       const prior = applied;
       const retain = data.retainBy;

@@ -3,8 +3,9 @@ import Button from 'antd/es/button';
 import Pagination from 'antd/es/pagination';
 import Input from 'antd/es/input';
 import Select from 'antd/es/select';
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { ColDef, GridApi } from 'ag-grid-community';
 import { useHref, useLinkClickHandler } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, requestJson } from './api';
@@ -32,6 +33,28 @@ function completeMoneyWidth(values: string[], scale: number) {
   return { ...complete, initialWidth: minWidth, minWidth };
 }
 
+const InvoiceDetails = memo(function InvoiceDetails({ kind, rows, total, history, fill, label, scale, unavailable, remove, attach }: {
+  kind: 'supplier' | 'trade'; rows: InvoiceRow[]; total: string; history: boolean; fill: boolean; label: string; scale: number;
+  attach: (kind: SubtableKind, api: GridApi<InvoiceRow>) => void;
+  unavailable: boolean; remove: (kind: SubtableKind, row: InvoiceRow) => void;
+}) {
+  const dateHeading = history ? '核对截至日' : '发票日期';
+  const totalLabel = history ? '历史未结合计' : '发票合计';
+  const fit = (width: ReturnType<typeof completeColumnWidth>, max: number, flex: number) => fill
+    ? { ...width, maxWidth: Math.max(width.minWidth, max * scale), initialFlex: flex } : width;
+  const columns: ColDef<InvoiceRow>[] = [
+    { field: 'date', headerName: dateHeading, ...fit(completeColumnWidth([...rows.map(row => row.date || '日期未填'), totalLabel], dateHeading, scale), 170, 1),
+      cellRenderer: ({ data: row, node }: { data: InvoiceRow; node: { rowPinned: unknown } }) => node.rowPinned ? row.date : <div tabIndex={-1} data-subtable={kind} data-row={row.id}>{row.date || '日期未填'}</div> },
+    { field: 'amount', headerName: '金额（元）', ...fit(completeMoneyWidth([...rows.map(row => money(row.amount)), money(total)], scale), 240, 1.5),
+      cellClass: 'money', valueFormatter: p => money(p.value) },
+    { colId: 'actions', headerName: '操作', ...fit(completeColumnWidth(['删除发票'], '操作', scale, 24), 160, 1),
+      cellRenderer: ({ data: row, node }: { data: InvoiceRow; node: { rowPinned: unknown } }) => node.rowPinned ? null : <Button htmlType="button" danger size="small" disabled={unavailable} onClick={() => remove(kind, row)}>删除发票</Button> },
+  ];
+  return <BoundedGrid singleLine fill={fill} maxHeight={fill ? undefined : 'var(--subtable-detail-max)'} minRows={3}
+    table={'contract-invoices-' + kind} className="subtable-invoice-table" label={label} rows={rows} rowId={row => String(row.id)}
+    totals={[{ id: -1, kind, date: totalLabel, amount: total }]} columns={columns} grid={{onGridReady: event => attach(kind, event.api)}}/>;
+});
+
 function NoticeButton({ id, children }: { id: number; children: ReactNode }) {
   const to = `/notices?notice=${id}`, href = useHref(to), onClick = useLinkClickHandler<HTMLAnchorElement>(to);
   return <Button size="small" href={href} onClick={onClick}>{children}</Button>;
@@ -48,6 +71,10 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
   const root = useRef<HTMLDivElement>(null), guard = useId();
   const [referencing, setReferencing] = useState(false);
   const focused = useRef<SubtableView['focus']>(null);
+  const reveal = useRef<Partial<Record<SubtableKind, (id: number) => void>>>({});
+  const attach = useCallback(<T extends { id: number },>(kind: SubtableKind, api: GridApi<T>) => {
+    reveal.current[kind] = id => { if (!api.isDestroyed()) api.ensureNodeVisible(node => node.data?.id === id, 'middle'); };
+  }, []);
   const [linkPage, setLinkPage] = useState(1);
   const linkPageSize = 8;
   const labels: Record<SubtableKind, string> = { supplier: historyDate ? '历史未结金额' : '供应商发票', trade: '贸易公司发票', payment: '手工付款' };
@@ -59,13 +86,30 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
   useEffect(() => {
     const focus = state?.focus;
     if (!focus || focus === focused.current || query.isFetching || paused) return;
-    const target = root.current?.querySelector<HTMLElement>(`[data-subtable="${focus.kind}"][data-row="${focus.id}"]`);
-    if (target && (!root.current?.contains(document.activeElement) || document.activeElement?.tagName === 'BUTTON')) {
+    const panel = root.current;
+    if (!panel || onlyKind && onlyKind !== focus.kind) return;
+    const focusRow = () => {
+      if (panel.contains(document.activeElement) && document.activeElement?.tagName !== 'BUTTON') {
+        focused.current = focus;
+        return true;
+      }
+      const target = panel.querySelector<HTMLElement>(`[data-subtable="${focus.kind}"][data-row="${focus.id}"]`);
+      if (!target) return false;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'nearest' });
-    }
-    if (target) focused.current = focus;
-  }, [state?.focus, query.data, query.isFetching, paused]);
+      focused.current = focus;
+      return true;
+    };
+    if (focusRow()) return;
+    const detail = query.data;
+    const rows = focus.kind === 'payment' ? detail?.payment_display_rows
+      : focus.kind === 'supplier' ? detail?.supplier_invoices : detail?.trade_invoices;
+    if (!rows?.some(row => row.id === focus.id)) return;
+    const observer = new MutationObserver(() => { if (focusRow()) observer.disconnect(); });
+    observer.observe(panel, { childList: true, subtree: true });
+    reveal.current[focus.kind]?.(focus.id);
+    return () => observer.disconnect();
+  }, [state?.focus, query.data, query.isFetching, paused, onlyKind]);
 
   const unavailable = !writable || paused || !state || state.busy || state.uncertain || query.isFetching || query.isError || !query.data;
   const readState = readPhase(query);
@@ -86,14 +130,13 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
       </div>
     </div>;
   }
-  function remove(kind: SubtableKind, row: { id: number; date: string; amount: string }) { workspace.selectDeletion(contractId, { kind, ...row }); }
+  const remove = useCallback((kind: SubtableKind, row: { id: number; date: string; amount: string }) => {
+    workspace.selectDeletion(contractId, { kind, ...row });
+  }, [workspace, contractId]);
   const data = query.data, scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--fscale')) || 1;
   const linkedNotices = [...new Set((data?.payments ?? []).filter(p => p.source === 'notice').map(p => p.notice_id!))];
   const currentLinkPage = Math.max(1, Math.min(linkPage, Math.ceil(linkedNotices.length / linkPageSize)));
   const invoiceRows = (kind: 'supplier' | 'trade') => data?.[kind === 'supplier' ? 'supplier_invoices' : 'trade_invoices'] ?? [];
-  const invoiceWidth = (width: ReturnType<typeof completeColumnWidth>, max: number, flex: number) => onlyKind === 'supplier' || onlyKind === 'trade'
-    ? { ...width, maxWidth: Math.max(width.minWidth, max * scale), initialFlex: flex } : width;
-
   /** 超额提醒：只看本侧已保存累计与本侧合同额；历史未结汇总不套发票提醒。 */
   function overageLine(kind: 'supplier' | 'trade') {
     if (!data || !summaryRow) return null;
@@ -133,15 +176,13 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
         <div className="subtable-section-head">{(!onlyKind || onlyKind !== 'payment') && <h4>{labels[kind]}{kind === 'trade' && data.trade_co ? `，${data.trade_co}` : kind === 'supplier' && data.supplier ? `，${data.supplier}` : ''}</h4>}<span className="subtable-count">共 {invoiceRows(kind).length} 条</span></div>
         {onlyKind === undefined && overageLine(kind)}
         <div className="subtable-detail-scroll">
-          <BoundedGrid singleLine fill={Boolean(onlyKind)} maxHeight={onlyKind ? undefined : 'var(--subtable-detail-max)'} minRows={3} table={'contract-invoices-' + kind} className="subtable-invoice-table" label={labels[kind] + '明细'} rows={invoiceRows(kind)} rowId={row => String(row.id)} totals={[{ id: -1, kind, date: kind === 'supplier' && historyDate ? '历史未结合计' : '发票合计', amount: kind === 'supplier' ? data.inv_sum : data.trade_inv_sum }]} columns={[
-            { field: 'date', headerName: kind === 'supplier' && historyDate ? '核对截至日' : '发票日期', ...invoiceWidth(completeColumnWidth([...invoiceRows(kind).map(row => row.date || '日期未填'), kind === 'supplier' && historyDate ? '历史未结合计' : '发票合计'], kind === 'supplier' && historyDate ? '核对截至日' : '发票日期', scale), 170, 1), cellRenderer: ({ data: row, node }: { data: InvoiceRow; node: { rowPinned: unknown } }) => node.rowPinned ? row.date : <div tabIndex={-1} data-subtable={kind} data-row={row.id}>{row.date || '日期未填'}</div> },
-            { field: 'amount', headerName: '金额（元）', ...invoiceWidth(completeMoneyWidth([...invoiceRows(kind).map(row => money(row.amount)), money(kind === 'supplier' ? data.inv_sum : data.trade_inv_sum)], scale), 240, 1.5), cellClass: 'money', valueFormatter: p => money(p.value) },
-            { colId: 'actions', headerName: '操作', ...invoiceWidth(completeColumnWidth(['删除发票'], '操作', scale, 24), 160, 1), cellRenderer: ({ data: row, node }: { data: InvoiceRow; node: { rowPinned: unknown } }) => node.rowPinned ? null : <Button htmlType="button" danger size="small" disabled={unavailable} onClick={() => remove(kind, row)}>删除发票</Button> },
-          ]}/>
+          <InvoiceDetails kind={kind} rows={invoiceRows(kind)} total={kind === 'supplier' ? data.inv_sum : data.trade_inv_sum}
+            history={kind === 'supplier' && Boolean(historyDate)} fill={Boolean(onlyKind)} label={labels[kind] + '明细'}
+            scale={scale} unavailable={unavailable} remove={remove} attach={attach}/>
         </div>
         {draftRow(kind)}
       </section>)}</div>
-      {(!onlyKind || onlyKind === 'payment') && <section aria-label="合同付款明细">{!onlyKind && <div className="subtable-heading"><h4>付款明细</h4><Button htmlType="button" disabled={unavailable} onClick={() => setReferencing(true)}>从付款域引用</Button></div>}<div className="subtable-section-head"><span className="subtable-count">共 {data.payment_display_rows.length} 条</span></div><div className="subtable-detail-scroll"><BoundedGrid singleLine fill={Boolean(onlyKind)} maxHeight={onlyKind ? undefined : 'var(--subtable-detail-max)'} minRows={3} table="contract-payments" className="subtable-payment-table" label="合同付款记录" rows={data.payment_display_rows} rowId={row => row.id + ':' + (row.flow_id ?? row.display_kind)} totals={[{ id: -1, date: '合同付款合计', amount: data.pay_sum, source: 'manual', notice_id: null, display_kind: 'manual' }]} columns={[
+      {(!onlyKind || onlyKind === 'payment') && <section aria-label="合同付款明细">{!onlyKind && <div className="subtable-heading"><h4>付款明细</h4><Button htmlType="button" disabled={unavailable} onClick={() => setReferencing(true)}>从付款域引用</Button></div>}<div className="subtable-section-head"><span className="subtable-count">共 {data.payment_display_rows.length} 条</span></div><div className="subtable-detail-scroll"><BoundedGrid singleLine fill={Boolean(onlyKind)} maxHeight={onlyKind ? undefined : 'var(--subtable-detail-max)'} minRows={3} table="contract-payments" className="subtable-payment-table" label="合同付款记录" grid={{onGridReady: event => attach('payment', event.api)}} rows={data.payment_display_rows} rowId={row => row.id + ':' + (row.flow_id ?? row.display_kind)} totals={[{ id: -1, date: '合同付款合计', amount: data.pay_sum, source: 'manual', notice_id: null, display_kind: 'manual' }]} columns={[
         { field: 'date', headerName: '付款日期', ...completeColumnWidth([...data.payment_display_rows.map(row => row.date || '日期未填'), '合同付款合计', '最近实际付款日'], '付款日期', scale), autoHeight: true, cellRenderer: ({ data: row, node }: { data: PaymentDisplayRow; node: { rowPinned: unknown } }) => node.rowPinned ? row.date : <div tabIndex={-1} data-subtable="payment" data-row={row.id}>{row.date || '日期未填'}{row.display_kind === 'stat' && row.date && <small>最近实际付款日</small>}</div> },
         { field: 'amount', headerName: '金额（元）', ...completeMoneyWidth([...data.payment_display_rows.map(row => money(row.amount)), money(data.pay_sum)], scale), cellClass: 'money', valueFormatter: p => money(p.value) },
         { colId: 'source', headerName: '来源与口径', ...textWidth(240, 420, scale, 1), wrapText: true, autoHeight: true, cellRenderer: ({ data: row, node }: { data: PaymentDisplayRow; node: { rowPinned: unknown } }) => node.rowPinned ? null : row.display_kind === 'manual' ? '手工录入' : <span className="subtable-payment-source"><NoticeButton id={row.notice_id!}>查看通知书</NoticeButton><small>{row.display_kind === 'flow' ? '实际付款（统计一致）' : '统计累计，与实际付款有差异'}</small></span> },

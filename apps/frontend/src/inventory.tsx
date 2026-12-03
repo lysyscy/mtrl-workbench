@@ -119,7 +119,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
       ...contentColumn('bounded',undefined,measure=>Math.max(measure.buttons(['查看 / 调整']),measure.buttons(['办理调整']))),
       cellRenderer:(p:ICellRendererParams<InventoryGridRow>) => p.data && !p.node.rowPinned && <Button size="small" disabled={controls.current.unavailable || Boolean(controls.current.pendingId !== null && controls.current.pendingId !== p.data.id)} onClick={() => { if (!controls.current.unavailable && (controls.current.pendingId === null || controls.current.pendingId === p.data!.id)) setEditing(p.data!); }}>{p.data.adjusted ? '查看 / 调整' : '办理调整'}</Button>},
   ] satisfies ColDef<InventoryGridRow>[]),[compareAmounts]);
-  const contentWidths = useMemo(() => ({rows,totals:totals as InventoryGridRow[],retainBy:inventoryRowId}),[rows,totals]);
+  const contentWidths = useMemo(() => ({rows,totals:totals as InventoryGridRow[],fullRows:gridRows}),[rows,totals,gridRows]);
   const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked, rows, totals: contentWidths.totals, columns, measurement:layoutColumns,
     contentWidths, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
   useLayoutEffect(() => {

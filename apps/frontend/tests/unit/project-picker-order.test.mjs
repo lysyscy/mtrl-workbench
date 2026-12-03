@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectPickerProjects } from '../../src/project-picker-order.ts';
+import { compareProjectText, projectPickerProjects } from '../../src/project-picker-order.ts';
 
 test('single project candidates follow archive order and preserve equal-ord input order', () => {
   const projects = [
@@ -22,4 +22,12 @@ test('multiple candidates keep caller order and shell exclusion for independent 
     { id: 3, ord: 1, status: 'active', project_type: 'normal' },
   ];
   assert.deepEqual(projectPickerProjects(projects, true).map(project => project.id), [1, 3]);
+});
+
+test('project labels retain Chinese numeric order in either direction, including empty values', () => {
+  const values = ['一标段10', '二标段3', '一标段02', '一标段2', null, '甲', '乙', 21, 3, ''];
+  for (const direction of [1, -1]) {
+    const expected = [...values].sort((a,b) => direction * String(a ?? '').localeCompare(String(b ?? ''), 'zh', {numeric:true}));
+    assert.deepEqual([...values].sort((a,b) => direction * compareProjectText(a,b)), expected);
+  }
 });

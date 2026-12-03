@@ -42,6 +42,8 @@
 .business-modal.business-modal--pane .ant-modal-body{max-height:88dvh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-color:var(--bd3) var(--sf2)}
 .business-modal.business-modal--pane .ant-modal-body>div{display:flex;flex-direction:column;max-height:88dvh;min-height:min-content;overflow:visible;padding-bottom:0}
 .business-modal.business-modal--pane .dialog-frame:not([hidden]){display:flex;flex-direction:column;flex:0 1 auto;min-height:min-content;overflow:visible}
+.business-modal.business-modal--pane .ant-modal-body>.contract-subtable-dialog,
+.business-modal.business-modal--pane .contract-subtable-dialog .dialog-frame:not([hidden]){min-height:0}
 .business-modal.business-modal--pane .dialog-close-heading,
 .business-modal.business-modal--pane .dialog-footer,
 .business-modal.business-modal--pane .dialog-frame>.dialog-actions{flex:none}

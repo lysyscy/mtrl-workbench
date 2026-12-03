@@ -9,6 +9,7 @@ import { BusinessModal } from './business-modal';
 import { DialogPresence } from './workspace-motion';
 import { BusinessGrid, ReadGrid } from './business-grid';
 import { estimateBoundedGridHeight } from './bounded-grid-layout';
+import { compareProjectText } from './project-picker-order';
 import { rowsInOrder, useGridRowDrag } from './use-grid-row-drag';
 import { readProjectPending, readProjectTrails } from './project-maintenance-reads';
 import type { Pending, Trail } from './project-maintenance-reads';
@@ -138,7 +139,7 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
   const ordered = rowsInOrder(all, drag.preview?.order, p => p.id);
   const rows = ordered.filter(p => (status === 'all' || p.status === status) && (type === 'all' || p.project_type === type) && [p.disp, p.name_full, p.warehouse_name ?? ''].some(text => text.includes(keyword.trim())));
   const cellValue = (p: ArchiveProject, key: string) => key === 'project_type' ? typeNames[p.project_type] : key === 'status' ? (p.status === 'active' ? '在建' : '归档') : key === 'parent' ? all.find(item => item.id === p.parent_shell_id)?.name_full ?? '' : key === 'keywords' ? p.match_keywords.join('、') : String(p[key as keyof ArchiveProject] ?? '');
-  if (sort) rows.sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || cellValue(a, sort.key).localeCompare(cellValue(b, sort.key), 'zh', { numeric: true }) * (sort.descending ? -1 : 1));
+  if (sort) rows.sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || compareProjectText(cellValue(a, sort.key), cellValue(b, sort.key)) * (sort.descending ? -1 : 1));
   useEffect(()=>{if(!sort&&gridApi.current&&!gridApi.current.isDestroyed())gridApi.current.applyColumnState({defaultState:{sort:null}});},[sort]);
   useHistoryGuard('projects', () => busy || lock.current || inlineSaving > 0 ? '项目档案正在保存，请稍候。' : Object.values(drafts).some(draft => draft.uncertain) ? '项目保存结果待核实，请先重读核对。' : Object.keys(drafts).length ? '请先保存或取消项目格内的修改。' : '');
   async function refresh() {
@@ -253,7 +254,7 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
         return measure.text(label || '—') + (editor && label ? measure.px(12) + 2 : 0);
       });
       return {colId:key,headerName:title,sortable:true,...sizing,valueGetter:layoutCallback(({data:p})=>p?value(p):''),
-      comparator:(a,b)=>String(a??'').localeCompare(String(b??''),'zh',{numeric:true}),
+      comparator:compareProjectText,
       cellRenderer:({data:p}:ICellRendererParams<ArchiveProject>)=>{if(!p)return null;const state=gridState.current;
         if(key==='project_type')return <Tag className={`enum-tag project-type project-type-${p.project_type}`}>{typeNames[p.project_type]}</Tag>;
         if(key==='disp')return p.project_type==='shell'?'—':state.fieldInput(p,'disp');

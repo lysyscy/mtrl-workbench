@@ -26,7 +26,7 @@ export function useGridPresentation<T>({table, columns, context, measurement, sc
   contentWidths?: ColumnWidthData<T>;
 }) {
   const widths = useGridWidths(table, layout.root, scale, layout.active, contentWidths ? { content: contentWidths } : undefined);
-  const retained = useRetainedGridColumns(columns, layout.root,`${widths.layoutKey}:${layout.scope}:${layout.rows.length ? 'content' : 'empty'}`);
+  const retained = useRetainedGridColumns(columns, layout.root, contentWidths?.fullRows ? widths.layoutKey : `${widths.layoutKey}:${layout.scope}:${layout.rows.length ? 'content' : 'empty'}`);
   const materialized=useMemo(()=>widths.columns(retained),[retained,widths.columns]);
   const widthColumns=useGridWidthColumns(materialized,widths.savedWidths);
   const definitions = useMemo(() => initialLayoutColumns(widthColumns), [widthColumns]);
