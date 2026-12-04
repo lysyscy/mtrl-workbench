@@ -23,7 +23,7 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -73,9 +73,6 @@ _export_bindings.register_all()
 #    （表在 `app/core_bindings.py`，**唯一一处**）。
 #    ⚠️ 同样放**模块顶层**：任何 `import app.main` 的路径都必须已接上（测试那条路见 `tests/conftest.py`）。
 _core_bindings.register_all()
-
-_APP_DIR = Path(__file__).resolve().parent
-
 
 def _client_ip(request: Request) -> str:
     client = request.client
@@ -363,28 +360,6 @@ def create_app() -> FastAPI:
             content=(render_react_theme(name) if request.query_params.get("surface") == "react" else render_theme(name)), media_type="text/css",
             headers={"Cache-Control": "no-cache"},
         )
-
-    @app.get("/static/fonts/{name:path}", include_in_schema=False)
-    def font_asset(request: Request, name: str) -> Response:
-        media = {
-            "misans-web.css": "text/css",
-            "MiSans-Regular.woff2": "font/woff2",
-            "MiSans-Medium.woff2": "font/woff2",
-            "MiSans-Semibold.woff2": "font/woff2",
-            "COPYRIGHT.txt": "text/plain",
-            "MiSans-License.pdf": "application/pdf",
-        }
-        if re.fullmatch(r"misans-web/(400|500|600)-[a-z0-9.]+\.woff2", name):
-            path = _APP_DIR / "web" / "fonts" / name
-            if not path.is_file():
-                raise HTTPException(status_code=404)
-            response = _static_file(request, path, "font/woff2")
-            if re.fullmatch(r"misans-web/(?:400|500|600)-(?:cs|lt)\.[0-9a-f]{16}\.[0-9]+\.woff2", name):
-                response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
-            return response
-        if name not in media:
-            raise HTTPException(status_code=404)
-        return _static_file(request, _APP_DIR / "web" / "fonts" / name, media[name])
 
     # 正式入口只挂载完整 React 发布包；空配置用于 API / 隔离预览，不恢复旧壳。
     if settings.frontend_app_dir:
