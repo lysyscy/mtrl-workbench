@@ -335,6 +335,11 @@ def get_notices_by_ids(session, ids, **kw):
     return repository.get_notices_by_ids(session, ids, **kw)
 
 
+def flow_notice_rows(session, ids):
+    from .repository import flow_notice_rows as load
+    return load(session, ids)
+
+
 def all_notice_rows(session):
     from app.mod03_notice import repository
     return repository.all_notice_rows(session)

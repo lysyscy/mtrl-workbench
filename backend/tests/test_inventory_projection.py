@@ -99,6 +99,21 @@ def test_rows_api_and_orm_consumers_keep_values_and_query_count(monkeypatch):
         s.rollback()
 
 
+def test_inventory_period_keeps_global_projects_and_scopes_adjustments(rollback_db):
+    with session_scope() as s:
+        seed(s)
+        s.add(InvDetail(ym='2026-02', warehouse_name='仅二月'))
+    full = router.api_inventory()
+    for period, first, last in [('2025', '2025-01', '2025-12'), ('2025-11..2026-01', '2025-11', '2026-01'),
+                                ('2026-01~2026-02', '2026-01', '2026-02'), ('2000-01', '2000-01', '2000-01')]:
+        data = router.api_inventory(period)
+        expected = [r for r in full['rows'] if first <= r['ym'] <= last]
+        ids = {r['id'] for r in expected}
+        assert data == {**full, 'rows': expected, 'count': len(ids),
+                        'adjustments': [a for a in full['adjustments'] if a['row_id'] in ids]}
+    assert router.api_inventory('all') == full == router.api_inventory('')
+
+
 def test_original_inbound_four_fields_excludes_outbound_adjustment_and_tax():
     with session_scope() as s:
         seed(s)

@@ -67,14 +67,12 @@ def _current_retry(session, item, source):
     return invoice.deleted and invoice.version == item.deleted_version
 
 
-def _item_data(session, item):
+def _item_data(item, link, source, invoice):
     base = {'id': item.id, 'position': item.position, 'invoice_id': None, 'original_id': None}
     if item.link_id is None:
         return {**base, 'status': 'failed', 'message': item.error, 'can_run': False}
-    link = session.get(OilDeliveryLink, item.link_id)
-    source = session.get(OilInvoiceOriginal, link.original_id) if link.original_id else None
-    if source and not _current_retry(session, item, source):
-        outcome = invoices.receipt_outcome(session, source, repeated=item.reused or link.duplicate)
+    if source and not (item.deleted_version and invoice.deleted and invoice.version == item.deleted_version):
+        outcome = invoices._receipt_outcome(invoice, source, repeated=item.reused or link.duplicate)
         return {**base, 'invoice_id': source.invoice_id, 'original_id': source.id,
             'status': outcome['receipt_status'], 'message': outcome['receipt_message'], 'can_run': False}
     if link.state == 'running':
@@ -86,9 +84,13 @@ def _item_data(session, item):
 
 
 def batch_data(session, batch):
-    items = list(session.scalars(select(OilDeliveryItem).where(OilDeliveryItem.batch_id == batch.id).order_by(OilDeliveryItem.position)))
+    stmt = (select(OilDeliveryItem, OilDeliveryLink, OilInvoiceOriginal, OilInvoice)
+            .outerjoin(OilDeliveryLink, OilDeliveryLink.id == OilDeliveryItem.link_id)
+            .outerjoin(OilInvoiceOriginal, OilInvoiceOriginal.id == OilDeliveryLink.original_id)
+            .outerjoin(OilInvoice, OilInvoice.id == OilInvoiceOriginal.invoice_id)
+            .where(OilDeliveryItem.batch_id == batch.id).order_by(OilDeliveryItem.position))
     return {'id': batch.id, 'request_id': batch.request_id, 'created_at': batch.created_at.isoformat(),
-        'items': [_item_data(session, item) for item in items]}
+            'items': [_item_data(*row) for row in session.execute(stmt)]}
 
 
 def read(session, key):

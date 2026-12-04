@@ -6,13 +6,15 @@ from datetime import date
 from decimal import Decimal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 from fastapi.encoders import jsonable_encoder
+from pydantic_core import to_json
 
 from app import export_registry as EXP
 from app.core.config import get_settings, i8_base_of
 from app.core.db import session_scope
 from app.core.session import current_name
+from app.core.report_response import report_response
 from app.mod02_i8.browser_relay import MODE_BROWSER, MODE_HTTP, open_i8_client
 from app.mod02_i8.client import I8Client
 from app.mod02_i8.session_policy import unified_i8_session
@@ -70,8 +72,7 @@ def call(fn, *args, write=False, **kwargs):
     with session_scope() as db:
         if write:
             ledger_lock(db)
-        result = fn(db, *args, **kwargs)
-        return jsonable_encoder(result, custom_encoder={Decimal: str})
+        return jsonable_encoder(fn(db, *args, **kwargs), custom_encoder={Decimal: str})
 
 
 def save_local(fn, request, field):
@@ -113,11 +114,12 @@ def create(request: S.EquipmentCreate):
 
 
 @router.get("/equipment")
-def equipment(item_category: S.ItemCategory | None = None, project: str | None = None, status: str | None = None,
+def equipment(request: Request, item_category: S.ItemCategory | None = None, project: str | None = None, status: str | None = None,
               include_scrapped: bool = False, asset_scope: S.Scope | None = None,
               in_rental: S.RentalFlag | None = None, sync_issue_only: bool = False, keyword: str | None = None):
-    return call(service.equipment, item_category, project, status, include_scrapped, asset_scope,
-                in_rental, sync_issue_only, keyword)
+    with session_scope() as db:
+        filters = item_category, project, status, include_scrapped, asset_scope, in_rental, sync_issue_only, keyword
+        return report_response(request, db, lambda: service.equipment(db, *filters), scope=filters)
 
 
 @router.get("/equipment/{id}")
@@ -177,8 +179,12 @@ def retry(request: S.Retry, session_mode: str = MODE_BROWSER, device_id: str = "
 
 
 @router.get("/rental")
-def monthly(month: S.Month, project: str | None = None):
-    return call(month_snapshot, month, project, write=True)
+def monthly(request: Request, month: S.Month, project: str | None = None):
+    with session_scope() as db:
+        ledger_lock(db)
+        if rental.has_lines(db, month):
+            return report_response(request, db, lambda: rental.stored_view(db, month, project), scope=(month, project))
+        return Response(to_json(month_snapshot(db, month, project)), media_type="application/json")
 
 
 def month_snapshot(db, month, project=None):

@@ -1,7 +1,7 @@
-"""`MOD-08` 页面 / 域自检的公共桩（**离线：不连库**）。
+"""`MOD-08` 页面与领域测试的公共数据和会话桩。
 
 `FakeSession` 让 `service.build_page_data` / `repository` 的真实代码跑到，只是数据来自内存
-⇒ 页面与组装层**端到端**可验，而不用起 Postgres。
+库存列投影交给隔离测试 PostgreSQL 对夹具求值，以覆盖真实筛选、别名和定点数聚合。
 """
 
 from __future__ import annotations
@@ -14,13 +14,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from app.mod08_inv.models import InvAdjustment, InvDetail
-
-
-class _Projection(SimpleNamespace):
-    """SQLAlchemy只读Row同时支持列属性与按投影顺序迭代。"""
-
-    def __iter__(self):
-        return iter(vars(self).values())
 
 
 class _Result:
@@ -51,6 +44,21 @@ class _Result:
         return None
 
 
+def _inventory_projection(stmt, rows):
+    """同名 CTE 遮住库存表，只查询传入的夹具行。"""
+    import json
+
+    from sqlalchemy import text
+    from app.core.db import session_scope
+
+    table = InvDetail.__table__
+    data = [{c.name: getattr(row, c.name) for c in table.columns} for row in rows]
+    fixture = text("SELECT * FROM json_populate_recordset(NULL::inv_detail, CAST(:rows AS json))").bindparams(
+        rows=json.dumps(data, default=str)).columns(*table.columns).cte(table.name)
+    with session_scope() as session:
+        return session.execute(stmt.add_cte(fixture)).freeze()()
+
+
 class FakeSession:
     """按**模型类型**分发的最小会话桩（只实现 `service` / `repository` 用到的那点 API）。"""
 
@@ -67,11 +75,7 @@ class FakeSession:
             for condition in stmt._where_criteria:
                 rows = [r for r in rows if getattr(r, condition.left.key) == condition.right.value]
         if entity is InvDetail and stmt.column_descriptions[0]["expr"] is not InvDetail:
-            # 库存只读列投影的两个等值条件；完整 ORM 桩仍保持刷新用例的既有行为。
-            for condition in stmt._where_criteria:
-                rows = [r for r in rows if getattr(r, condition.left.key) == condition.right.value]
-            rows = [_Projection(**{col["name"]: getattr(r, col["name"])
-                                       for col in stmt.column_descriptions}) for r in rows]
+            return _inventory_projection(stmt, rows)
         return _Result(rows)
 
     def get(self, model, ident, **kwargs):  # noqa: ANN001

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Row, select
+from sqlalchemy import Row, Text, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.mod08_inv.domain import adjustment_problem
@@ -73,41 +73,61 @@ def list_details(s: Session, *, ym: str | None = None, warehouse: str | None = N
     return list(s.execute(stmt.order_by(InvDetail.id)).scalars())
 
 
-def adjustments(s: Session) -> dict[int, InvAdjustment]:
+def adjustments(s: Session, month_bounds: tuple[str, str] | None = None) -> dict[int, InvAdjustment]:
     """`row_id → 调整单`（一行至多一张）。"""
-    return {a.row_id: a for a in s.execute(select(InvAdjustment)).scalars()}
+    stmt = select(InvAdjustment)
+    if month_bounds:
+        stmt = stmt.join(InvDetail).where(InvDetail.ym.between(*month_bounds))
+    return {a.row_id: a for a in s.execute(stmt).scalars()}
+
+
+def warehouses(s: Session) -> list[str]:
+    return sorted(s.scalars(select(InvDetail.warehouse_name).distinct().where(InvDetail.warehouse_name != "")))
 
 
 def load_rows(
-    s: Session, *, ym: str | None = None, adjs: dict[int, InvAdjustment] | None = None
+    s: Session, *, ym: str | None = None, adjs: dict[int, InvAdjustment] | None = None,
+    month_bounds: tuple[str, str] | None = None, numeric_text: bool = False,
 ) -> list[dict]:
     """明细行（**已叠加调整单**的规范行）。"""
     if adjs is None:
         adjs = adjustments(s)
-    # 规范行只消费这些列；ORM/raw 仍由 list_details 提供给原单与刷新调用者。
+    from app.mod08_inv.adjustment_values import NUMERIC_FIELDS
+    numeric = [getattr(InvDetail, field) for field in NUMERIC_FIELDS]
+    if numeric_text:
+        numeric = [cast(col, Text).label(col.key) for col in numeric]
     stmt = select(
-        InvDetail.id, InvDetail.ym, InvDetail.warehouse_name, InvDetail.bill_name_full,
-        InvDetail.doc_no, InvDetail.seq, InvDetail.direction, InvDetail.material_name,
-        InvDetail.material_property, InvDetail.spec, InvDetail.unit, InvDetail.qty,
-        InvDetail.price_excl, InvDetail.price_incl, InvDetail.amount, InvDetail.tax_total,
-        InvDetail.biz_type, InvDetail.vendor, InvDetail.doc_date, InvDetail.audit_date,
-        InvDetail.wbs_name, InvDetail.cbs_name,
+        InvDetail.id, InvDetail.ym, InvDetail.warehouse_name.label("warehouse"),
+        InvDetail.bill_name_full.label("project_full_name"), InvDetail.doc_no, InvDetail.seq,
+        InvDetail.direction, InvDetail.material_name.label("material"), InvDetail.material_property,
+        InvDetail.spec, InvDetail.unit, *numeric, InvDetail.biz_type, InvDetail.vendor,
+        InvDetail.doc_date, InvDetail.audit_date, InvDetail.wbs_name, InvDetail.cbs_name,
     )
     if ym:
         stmt = stmt.where(InvDetail.ym == ym)
-    return [to_row(d, adjs.get(d.id)) for d in s.execute(stmt.order_by(InvDetail.id))]
+    if month_bounds:
+        stmt = stmt.where(InvDetail.ym.between(*month_bounds))
+    result = s.execute(stmt.order_by(InvDetail.id))
+    keys = tuple(result.keys())
+    return [_with_adjustment(dict(zip(keys, values, strict=True)), adjs.get(values[0])) for values in result]
 
 
-def load_original_inbound(s: Session) -> list[dict]:
+def load_original_inbound(s: Session, *, exact=None, keywords=None) -> list[dict]:
     """原单入库的物料名、仓库、核算月及金额，供焊材/气体领域提取。"""
     stmt = select(
         InvDetail.material_name, InvDetail.warehouse_name, InvDetail.ym, InvDetail.amount
     ).where(InvDetail.direction == "入库").order_by(InvDetail.id)
-    return [dict(resource_name=d.material_name, warehouse=d.warehouse_name, ym=d.ym,
-                 **{"in": d.amount}) for d in s.execute(stmt)]
+    if exact is not None or keywords is not None:
+        material = InvDetail.material_name
+        stmt = (select(material, InvDetail.warehouse_name, InvDetail.ym, func.sum(InvDetail.amount))
+                .where(InvDetail.direction == "入库", or_(material.in_(exact or ()),
+                       *(material.contains(word, autoescape=True) for word in keywords or () if word)))
+                .group_by(material, InvDetail.warehouse_name, InvDetail.ym).order_by(func.min(InvDetail.id)))
+    return [{"resource_name": name, "warehouse": wh, "ym": ym, "in": amount}
+            for name, wh, ym, amount in s.execute(stmt)]
 
 
-def load_process_rows(s: Session) -> list[dict]:
+def load_process_rows(s: Session, *, group_unadjusted: bool = False) -> list[dict]:
     """过程资料归集与差异定位：只读所需九列，保行序、空值及原调整痕迹。"""
     adjs = adjustments(s)
     stmt = select(
@@ -115,7 +135,20 @@ def load_process_rows(s: Session) -> list[dict]:
         InvDetail.seq, InvDetail.direction, InvDetail.material_name,
         InvDetail.material_property, InvDetail.amount,
     ).order_by(InvDetail.id)
-    return [_with_adjustment({
+    grouped = []
+    if group_unadjusted:
+        detail = InvDetail
+        dimensions = (detail.ym, detail.warehouse_name, detail.direction, detail.material_property)
+        totals = select(*dimensions, func.sum(detail.amount)).group_by(*dimensions)
+        if adjs:
+            totals = totals.where(detail.id.not_in(adjs))
+        grouped = [{"ym": ym, "warehouse": wh, "direction": direction,
+                    "material_property": prop, "amount": amount}
+                   for ym, wh, direction, prop, amount in s.execute(totals)]
+        if not adjs:
+            return grouped
+        stmt = stmt.where(detail.id.in_(adjs))
+    return grouped + [_with_adjustment({
         "id": row_id, "ym": ym or "", "warehouse": warehouse or "",
         "doc_no": doc_no or "", "seq": seq or "", "direction": direction or "",
         "material": material or "", "material_property": material_property or "", "amount": amount,

@@ -33,12 +33,12 @@ def imported_category_label(label):
     return category_label("turnover" if label == "周转材料" else "equipment")
 
 
-def line_category(line, item):
-    return category_label(item.item_category) if item else imported_category_label(line.category_label)
+def line_category(line, item_category):
+    return category_label(item_category) if item_category else imported_category_label(line.category_label)
 
 
-def carry_line(db, old, month, item=None):
-    carry = meta(old)
+def carry_line(db, old, month, item=None, *, carry=None, transfers=None):
+    carry = meta(old) if carry is None else carry
     if not can_charge(month, item):
         return None
     if old.billing_status == "stopped" or carry.get("stop_next"):
@@ -46,9 +46,12 @@ def carry_line(db, old, month, item=None):
     values = record(old)
     for key in ("id", "created_at", "updated_at", "pending_meta_json"):
         values.pop(key)
-    values["category_label"] = line_category(old, item)
+    values["category_label"] = line_category(old, item.item_category if item else None)
     if "next_transfer_id" in carry:
-        transfer = require(db, EquipmentTransfer, carry["next_transfer_id"])
+        transfer_id = carry["next_transfer_id"]
+        transfer = transfers.get(transfer_id) if transfers is not None else None
+        if transfer is None:
+            transfer = require(db, EquipmentTransfer, transfer_id)
         values.update(ProjectRef.from_row(transfer, "to_project").fields("project", label="project_name"))
     elif "next_project" in carry:
         values.update(ProjectRef(carry["next_project"]).fields("project", label="project_name"))
@@ -60,13 +63,17 @@ def carry_line(db, old, month, item=None):
     return new
 
 
+def has_lines(db, month):
+    return db.scalar(select(RentalLine.id).where(RentalLine.month == month).limit(1)) is not None
+
+
 def month_row(db, month):
     row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
     if row is None:
         row = RentalMonth(month=month)
         db.add(row)
         db.flush()
-    elif db.scalar(select(RentalLine.id).where(RentalLine.month == month).limit(1)):
+    elif has_lines(db, month):
         return row
     prior = db.scalar(select(func.max(RentalMonth.month)).where(RentalMonth.month < month))
     if prior:
@@ -77,8 +84,13 @@ def month_row(db, month):
             rank, next_row = positions.get(key, (line.project_sort_order, 0))
             positions[key] = rank, max(next_row, line.row_sort_order + 1)
         next_rank = max((rank for rank, _ in positions.values()), default=-1) + 1
+        metadata = {line.id: meta(line) for line, _ in previous}
+        transfer_ids = {m["next_transfer_id"] for m in metadata.values() if "next_transfer_id" in m}
+        transfers = {r.id: r for r in db.scalars(select(EquipmentTransfer).where(
+            EquipmentTransfer.id.in_(transfer_ids)))} if transfer_ids else {}
+        carried = []
         for old, item in previous:
-            new = carry_line(db, old, month, item)
+            new = carry_line(db, old, month, item, carry=metadata[old.id], transfers=transfers)
             if new is None:
                 continue
             key = ProjectRef.from_row(new, "project").key()
@@ -88,7 +100,8 @@ def month_row(db, month):
                     next_rank += 1
                 new.project_sort_order, new.row_sort_order = positions[key]
                 positions[key] = new.project_sort_order, new.row_sort_order + 1
-            db.add(new)
+            carried.append(new)
+        db.add_all(carried)
         db.flush()
     return row
 
@@ -264,20 +277,32 @@ def action(db, item, month, kind, details, custom_price=None, *, project=None):
 
 def line_record(line, projects, item):
     return (record(line) | ProjectRef.from_row(line, "project").response("project", projects, rental=True)
-            | {"category_label": line_category(line, item)})
+            | {"category_label": line_category(line, item.item_category if item else None)})
 
 
 def view(db, month, project=None):
     month_row(db, month)
+    return stored_view(db, month, project)
+
+
+def stored_view(db, month, project=None):
     archive = project_index(db)
     groups = {}
     pending = 0
     amounts = []
-    for line, item in lines_with_equipment(db, month):
+    stmt = (select(*RentalLine.__table__.columns, EquipmentItem.item_category)
+            .outerjoin(EquipmentItem, EquipmentItem.id == RentalLine.equipment_id)
+            .where(RentalLine.month == month)
+            .order_by(RentalLine.project_sort_order, RentalLine.project_name, RentalLine.row_sort_order, RentalLine.id))
+    result = db.execute(stmt)
+    keys = tuple(result.keys())
+    for line in result:
         pending += line.pending_action_type != "none"
         ref = ProjectRef.from_row(line, "project")
         if project is None or ref.rental_name(archive) == project:
-            values = line_record(line, archive, item)
+            values = dict(zip(keys, line, strict=True))
+            values["category_label"] = line_category(line, values.pop("item_category"))
+            values.update(ref.response("project", archive, rental=True))
             group = groups.setdefault(ref.key(), {"project_id": ref.id, "project_name": values["project_name"],
                                                  "lines": []})
             group["lines"].append(values)

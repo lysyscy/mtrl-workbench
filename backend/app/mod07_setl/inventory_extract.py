@@ -8,7 +8,9 @@ from app.mod08_inv.service import load_original_inbound
 
 def load_amounts(s: Session) -> dict:
     """核算年月及原单入库金额；不读收发结存、价税合计或调整单。读取失败向上传递。"""
-    return X.extract_amounts(load_original_inbound(s))
+    rules = X.default_rules()
+    details = load_original_inbound(s, exact=rules['gas'], keywords=rules['weld'])
+    return X.extract_amounts(details, rules)
 
 
 def annual_grid(amounts, kind: str, *, warehouses, year: str, balances=None) -> dict:

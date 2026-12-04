@@ -83,9 +83,12 @@ ROUTER = (ROOT / "backend" / "app" / "mod08_inv" / "router.py").read_text(encodi
 
 
 def test_后端四个端点都在():
+    from app.mod08_inv.router import router
+
+    routes = {(r.path, method) for r in router.routes for method in r.methods}
     for path, verb in (("/api/m08/inventory", "get"), ("/api/m08/adjust", "post"),
                        ("/api/m08/adjust/clear", "post"), ("/api/m08/fetch", "post")):
-        assert f'@router.{verb}("{path}")' in ROUTER, f"后端缺端点 {verb.upper()} {path}"
+        assert (path, verb.upper()) in routes, f"后端缺端点 {verb.upper()} {path}"
 
 
 def test_抓取端点必须显式确认():

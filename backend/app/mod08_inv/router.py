@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
 from app.core.db import session_scope
+from app.core.report_response import report_response
 from app.core.errors import MustReportError
 from app.core.identity import current_operator
 from app.core.money import to_money
@@ -20,6 +21,7 @@ from app.mod08_inv.repository import (
     load_rows,
     save_adjustment,
     save_linked_adjustment,
+    warehouses,
 )
 # ⛔ **「手动 Excel 导入」已整体删除**（用户 2026-09-22 裁定：「库存单据手动导入这个模块给删掉，
 #    不要了」—— 降级通道改为：i8 不可用 ⇒ **显式报错待人处理**，⛔ 不做手动兜底入口）。
@@ -80,47 +82,65 @@ def _money(x) -> str:
     return format(to_money(x), ".2f")
 
 
-@router.get("/api/m08/inventory")
-def api_inventory() -> dict:
-    """明细行（**全量**，已叠加调整后金额）＋ 调整单清单 —— 供前端壳。
+@router.get("/api/m08/inventory", name="api_inventory", response_model=dict)
+def inventory_response(request: Request, period: str | None = None) -> Response:
+    with session_scope() as session:
+        return report_response(request, session, lambda: _inventory(session, period, numeric_text=True), scope=period)
 
-    - ★ **全量**返回、筛选由前端做（与 `/api/m03/notice-list?period=` 同款）：原型的
-      筛选 / 排序 / 合计 / 列筛选逻辑**一行不改**（`D18`）。
-    - ⛔ 不含「操作」列（按钮 HTML 只在页面上成立 —— 全站同款，见 `PAGE_ONLY_KEYS`）。
-    - `c5` = **材料 5 类别**（物料性质归集）—— 唯一出口 = `mod06_proc.domain.to_category`；
-      壳里「过程资料」的入库 / 出库 5 列聚合直接吃它（⛔ 不在前端重写归集规则）。
-    - `adjusted` = 这一行有没有调整单（壳里判 `adjOf` 用它，也用于「只看被调整行」筛选）。
-    """
+
+def api_inventory(period: str | None = None) -> dict:
+    with session_scope() as session:
+        return _inventory(session, period)
+
+
+def _month_bounds(period: str | None) -> tuple[str, str] | None:
+    from app.core.period import MODE_ALL, MODE_YEAR, parse_period
+
+    value = (period or "").strip()
+    mode, value = parse_period("" if value == "all" else value.replace("..", "~"))
+    if mode == MODE_ALL:
+        return None
+    if mode == MODE_YEAR:
+        start, end = value + "-01", value + "-12"
+    else:
+        start, _, end = value.partition("~")
+        end = end or start
+    if start > end or any(not ym.isascii() or ym[:4] == "0000" or not "01" <= ym[5:] <= "12" for ym in (start, end)):
+        raise MustReportError("库存核算期间无效")
+    return start, end
+
+
+def _inventory(s, period, *, numeric_text=False) -> dict:
+    """按核算期间返回原单、调整单与完整仓库候选。"""
     from app.mod06_proc.domain import to_category, MATERIAL_PROPERTIES
     from app.mod08_inv.adjustment_values import adjustment_values, effective_value, original_values_and_token
 
-    with session_scope() as s:
-        adjs = adjustments(s)
-        rows = load_rows(s, adjs=adjs)                       # 本请求复用调整单映射
-        # Enrich the fresh request-local rows without duplicating the full list.
-        for row in rows:
-            original, token = original_values_and_token(row, adjs.get(row["id"]))
-            row.update({
-                "c5": to_category(effective_value(row, "material_property")) or "",
-                "adjusted": row["id"] in adjs,
-                "original_values": original,
-                "edit_token": token,
-            })
-        payload = [
-            {
-                "id": a.id,
-                "row_id": a.row_id,
-                "before_amount": _money(a.before_amount),
-                "amount": _money(a.amount),
-                "values": adjustment_values(a),
-                "before_values": dict(a.before_values or {}),
-                "remark": a.remark or "",
-                "operator": a.operator or "",
-                "changed_at": a.changed_at.strftime("%Y-%m-%d %H:%M") if a.changed_at else "",
-            }
-            for a in sorted(adjs.values(), key=lambda x: x.id)
-        ]
-        projects = sorted({str(r.get("warehouse") or "") for r in rows if r.get("warehouse")})
+    bounds = _month_bounds(period)
+    adjs = adjustments(s, bounds)
+    rows = load_rows(s, adjs=adjs, month_bounds=bounds, numeric_text=numeric_text)
+    for row in rows:
+        original, token = original_values_and_token(row, adjs.get(row["id"]), numeric_text=numeric_text)
+        row.update({
+            "c5": to_category(effective_value(row, "material_property")) or "",
+            "adjusted": row["id"] in adjs,
+            "original_values": original,
+            "edit_token": token,
+        })
+    payload = [
+        {
+            "id": a.id,
+            "row_id": a.row_id,
+            "before_amount": _money(a.before_amount),
+            "amount": _money(a.amount),
+            "values": adjustment_values(a),
+            "before_values": dict(a.before_values or {}),
+            "remark": a.remark or "",
+            "operator": a.operator or "",
+            "changed_at": a.changed_at.strftime("%Y-%m-%d %H:%M") if a.changed_at else "",
+        }
+        for a in sorted(adjs.values(), key=lambda x: x.id)
+    ]
+    projects = warehouses(s) if bounds else sorted({r["warehouse"] for r in rows if r["warehouse"]})
     return {"rows": rows, "adjustments": payload, "count": len(rows), "projects": projects, "material_properties": list(MATERIAL_PROPERTIES)}
 
 

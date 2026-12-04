@@ -162,6 +162,11 @@ def project_references(session, project_id, warehouse, *, lock=False):
     return read(session, ((FeeItem, '特殊费用项'), (FeeManualItem, '特殊费用'), (FeeOilBinding, '用油接续依据'), (LegacyFeeManualItem, '特殊费用原始记录')), project_id, warehouse, lock=lock)
 
 
+def oil_linkage_statuses(session, project_ids):
+    from .oil_linkage import statuses
+    return statuses(session, project_ids)
+
+
 def oil_linkage_status(session, *, project_id):
     return O.status(session, project_id=project_id)
 

@@ -11,9 +11,11 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import re
+from typing import NamedTuple
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import JSON, Text, case, column as sql_column, func, literal, select, true
+from sqlalchemy.exc import DataError
 
 from app.core.errors import MustReportError
 from app.core.money import to_money
@@ -123,8 +125,12 @@ def row_net(row):
 
 
 def detail_view(s, payload, revision, *, keywords=None, page_only=False):
-    data = deepcopy({field: payload[field] for field in ('warehouse', 'ym', 'category', 'rows')
-                     if field in payload} if page_only else payload)
+    if page_only:
+        data = {field: payload[field] for field in ('warehouse', 'ym', 'category') if field in payload}
+        if 'rows' in payload:
+            data['rows'] = [row.copy() for row in payload['rows'] or ()]
+    else:
+        data = deepcopy(payload)
     if keywords is None:
         keywords = settings(s)['plate_keywords']
     issues = []
@@ -148,7 +154,7 @@ def detail_view(s, payload, revision, *, keywords=None, page_only=False):
         row['plateRequired'] = plate_required
     amount_rows = [row for row in data.get('rows', []) if row.get('amount') is not None]
     data.update(revision=revision, totals={'gross': total(row['amount'] for row in amount_rows) if amount_rows else None,
-                                         'net': total(row_net(row) for row in amount_rows) if amount_rows else None}, issues=issues)
+                                         'net': total(row['net'] for row in amount_rows) if amount_rows else None}, issues=issues)
     return data
 
 
@@ -227,10 +233,16 @@ def save_details(s, data, operator=''):
 def detail_signatures(s):
     """Only nonempty saved details trigger the process-page decision, across categories."""
     grouped = {}
-    for record in s.scalars(select(Record).where(Record.key.like('details:%')).execution_options(populate_existing=True)):
-        payload = record.payload
-        if payload.get('rows'):
-            grouped.setdefault((payload['warehouse'], payload['ym']), []).append([record.key, record.revision])
+    details = _detail_columns(Record.payload)
+    stmt = (select(Record.key, Record.revision, details.c.warehouse, details.c.ym)
+            .select_from(Record).join(details, true())
+            .where(Record.key.like('details:%'), func.json_array_length(details.c.rows) > 0))
+    rows = _read_detail_projection(s, stmt)
+    if rows is None:
+        records = s.scalars(select(Record).where(Record.key.like('details:%')).execution_options(populate_existing=True))
+        rows = [(r.key, r.revision, r.payload['warehouse'], r.payload['ym']) for r in records if r.payload.get('rows')]
+    for record_key, revision, wh, ym in rows:
+        grouped.setdefault((wh, ym), []).append([record_key, revision])
     result = {}
     for (wh, ym), revisions in grouped.items():
         result.setdefault(wh, {})[ym] = digest(sorted(revisions))
@@ -920,12 +932,64 @@ def matter_save(s, data):
     return {**payload, 'revision': revision}
 
 
-def workbench_inputs(s):
+class _ReportRecord(NamedTuple):
+    key: str
+    revision: int
+    payload: dict
+
+
+def _detail_columns(payload):
+    return func.json_to_record(payload).table_valued(
+        sql_column('warehouse', Text), sql_column('ym', Text), sql_column('category', Text),
+        sql_column('rows', JSON)).render_derived(with_types=True)
+
+
+def _read_detail_projection(s, stmt):
+    """SQL 提取遇到历史 JSON 中的 NUL 或孤立代理项时，改由原 JSON 解码器读取。"""
+    try:
+        with s.begin_nested():
+            return s.execute(stmt).all()
+    except DataError as exc:
+        if getattr(exc.orig, 'sqlstate', None) not in ('22P05', '22P02', '22023'):
+            raise
+    return None
+
+
+def _report_records(s, eligible, page_month):
+    is_detail = Record.key.like('details:%')
+    details = _detail_columns(case((is_detail, Record.payload), else_=literal({}, type_=JSON)))
+    rows = details.c.rows
+    if page_month:
+        rows = case((details.c.ym == page_month, rows), else_=None)
+    stmt = (select(Record.key, Record.revision, case((~is_detail, Record.payload)),
+                   details.c.warehouse, details.c.ym, details.c.category, rows)
+            .select_from(Record).join(details, true()).where(*eligible))
+    projected = _read_detail_projection(s, stmt)
+    if projected is None:
+        return {r.key: r for r in s.scalars(select(Record).where(*eligible))}
+    records = {}
+    for record_key, rev, payload, wh, ym, category, visible_rows in projected:
+        if record_key.startswith('details:'):
+            payload = {'warehouse': wh, 'ym': ym, 'category': category, 'rows': visible_rows or []}
+        records[record_key] = _ReportRecord(record_key, rev, payload)
+    return records
+
+
+def workbench_inputs(s, *, page_month=None, reconciliation=False):
     archive = [p for p in sorted(project_service.all_projects(s), key=lambda p: (p.ord, p.id)) if p.warehouse_name]
     projects = [{'warehouse': p.warehouse_name, 'name': p.disp or p.warehouse_name, 'phid': p.phid} for p in archive]
-    records = {record.key: record for record in s.scalars(select(Record).where(
-        Record.key.not_like('discovery:%'), Record.key.not_like('discovery-observation:%')))}
-    manual = list(s.scalars(select(ProcMechManual)))
+    eligible = (Record.key.not_like('discovery:%'), Record.key.not_like('discovery-observation:%'))
+    if page_month or reconciliation:
+        records = _report_records(s, eligible, page_month)
+        sources = ProcMechManual.source_batches
+        if page_month:
+            sources = case((ProcMechManual.ym == page_month, sources), else_=None)
+        manual = s.execute(select(ProcMechManual.warehouse_name, ProcMechManual.ym, ProcMechManual.updated_at,
+                                  *(getattr(ProcMechManual, col) for col in repo.MECH_KEYS),
+                                  sources.label('source_batches')))
+    else:
+        records = {r.key: r for r in s.scalars(select(Record).where(*eligible))}
+        manual = s.scalars(select(ProcMechManual))
     manual_rows = {}
     for row in manual:
         manual_rows.setdefault(row.warehouse_name, []).append(row)
@@ -984,7 +1048,7 @@ def page_state(s, ym):
     ym = normalize_ym(ym)
     if not ym:
         raise MustReportError('请选择有效报表月份')
-    projects, records, manual_rows, warehouses = workbench_inputs(s)
+    projects, records, manual_rows, warehouses = workbench_inputs(s, page_month=ym)
     company_rental = load_company_rental_projection(s, warehouses=warehouses)
     manual = [r for rows in manual_rows.values() for r in rows]
     config = settings(s, records=records)
@@ -1034,7 +1098,7 @@ def page_state(s, ym):
 
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
-    projects, records, manual_rows, _ = workbench_inputs(s)
+    projects, records, manual_rows, _ = workbench_inputs(s, reconciliation=True)
     warehouses = [p['warehouse'] for p in projects]
     config = settings(s, records=records)
     grouped = items.grouped_items(records, as_of)

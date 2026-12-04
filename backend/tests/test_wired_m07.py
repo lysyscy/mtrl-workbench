@@ -34,6 +34,9 @@ def test_后端结余端点读写都在():
 
 
 def test_后端关键端点都在():
+    from app.mod07_setl.api import router
+
+    routes = {(r.path, method) for r in router.routes for method in r.methods}
     for path, verb in (
         ("/api/m07/settlement", "get"), ("/api/m07/extract-screen", "get"), ("/api/m07/big", "get"),
         ("/api/m07/big/cell", "post"), ("/api/m07/big/selection", "post"),
@@ -41,7 +44,7 @@ def test_后端关键端点都在():
         ("/api/m07/big/export", "post"),
         ("/api/m07/fetch", "post"),
     ):
-        assert f'@router.{verb}("{path}")' in API, f"后端缺端点 {verb.upper()} {path}"
+        assert (path, verb.upper()) in routes, f"后端缺端点 {verb.upper()} {path}"
     assert "router.include_router(api_router)" in ROUTER, "`mod07_setl/router.py` 没汇总 API 路由"
 
 

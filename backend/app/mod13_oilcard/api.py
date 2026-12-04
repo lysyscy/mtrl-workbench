@@ -5,13 +5,14 @@ from uuid import UUID
 from urllib.parse import quote
 from zipfile import ZIP_STORED, ZipFile
 
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sqlalchemy.exc import IntegrityError
 from starlette.background import BackgroundTask
 
 from app.core.db import session_scope
+from app.core.report_response import report_response
 from app.core.errors import DataConflictError
 from app import export_registry
 from . import service
@@ -187,17 +188,19 @@ def read_openings():
 
 
 @router.get('/reconciliation')
-def read_reconciliation():
+def read_reconciliation(request: Request):
     with session_scope() as session:
-        return ledger.reconciliation(session)
+        return report_response(request, session, lambda: ledger.reconciliation(session))
 
 
 @router.get('/linkage')
-def read_linkage(ym: str):
+def read_linkage(request: Request, ym: str):
     reporting.month_bounds(ym)
     with session_scope() as session:
-        return {'ym': ym, 'rows': [reporting.linkage_month(session, project_id=project.id, ym=ym)
-            for project in service.projects.all_projects(session) if project.project_type != 'shell']}
+        def build():
+            projects = {p.id: p for p in service.projects.all_projects(session) if p.project_type != 'shell'}
+            return {'ym': ym, 'rows': reporting.linkage_rows(session, projects, ym)}
+        return report_response(request, session, build, scope=ym)
 
 
 class FeeCustomUpdate(BaseModel):

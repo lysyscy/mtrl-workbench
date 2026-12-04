@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Row, select
+from sqlalchemy import JSON, Row, Text, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
@@ -321,10 +321,24 @@ def notice_todo_rows(session: Session) -> list[Row]:
     return list(session.execute(_notice_list_window(stmt, NOTICE_LIST_LIMIT)))
 
 
-def notice_display_rows(session: Session, *, limit: int = NOTICE_LIST_LIMIT) -> list[Row]:
+def _bill_name_fields():
+    fields = PaymentNotice.fields
+    raw = cast(fields, Text)
+    # 外部约束: PostgreSQL json 的旧原件允许 NUL 和孤立代理项，提取时仍须交给原 JSON 解码器。
+    escapes = or_(*(func.strpos(raw, code) > 0 for code in (r'\u0000', r'\ud', r'\uD')))
+    return case((escapes, fields), else_=func.json_build_object('BillName', fields['BillName'], type_=JSON)).label('fields')
+
+
+def flow_notice_rows(session: Session, ids: list[int]):
+    n = PaymentNotice
+    stmt = select(n.id, n.bill_no, n.doc_date, _bill_name_fields(), n.payee, n.amount_approved, n.category)
+    return session.execute(stmt.where(n.id == any_ids(ids))).all() if ids else []
+
+
+def notice_display_rows(session: Session, *, limit: int = NOTICE_LIST_LIMIT, compact: bool = False) -> list[Row]:
     """列表装配的只读投影；JSON 原件仍由原解码器处理，包括历史转义值。"""
     n = PaymentNotice
-    stmt = select(n.id, n.doc_date, n.bill_no, n.fields, n.project_name, n.category,
+    stmt = select(n.id, n.doc_date, n.bill_no, _bill_name_fields() if compact else n.fields, n.project_name, n.category,
                   n.biz_type, n.payee, n.input_by, n.amount_approved, n.stat_settle, n.stat_paid,
                   n.approve_status, n.excluded, n.exclude_source, n.i8_revoked, n.is_manual,
                   n.ownership_id, n.jc_supplier, n.planned_pay_method)
