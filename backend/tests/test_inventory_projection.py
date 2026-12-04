@@ -158,3 +158,28 @@ def test_process_projection_preserves_inventory_order_amounts_and_adjustment_tra
                             "adj_operator": "测试人", "adj_at": "2026-10-12 09:08"}
         zero = next(row for row in rows if row["id"] == ids[2])
         assert zero["amount"] == D("0.00") and "adj_amount" not in zero
+
+
+def test_grouped_process_rows_bind_75000_ids_and_keep_adjusted_detail(rollback_db, monkeypatch):
+    with session_scope() as s:
+        ids = seed(s)
+        adjusted = R.adjustments(s)
+        expected = next(row for row in R.load_process_rows(s) if row["id"] == ids[0])
+        adjusted.update(dict.fromkeys(range(-74_999, 0), adjusted[ids[0]]))
+        monkeypatch.setattr(R, "adjustments", lambda _: adjusted)
+        bind_counts = []
+
+        @event.listens_for(s, "do_orm_execute")
+        def count_parameters(execution):
+            compiled = execution.statement.compile(dialect=s.get_bind().dialect,
+                                                   compile_kwargs={"render_postcompile": True})
+            bind_counts.append(len(compiled.params))
+            assert bind_counts[-1] <= 4
+
+        rows = R.load_process_rows(s, group_unadjusted=True)
+        assert len(bind_counts) == 2
+        assert [row for row in rows if row.get("id") == ids[0]] == [expected]
+        totals = [(row["ym"], row["direction"], row["material_property"], row["amount"])
+                  for row in rows if "id" not in row and row["warehouse"] == "__314__"]
+        assert sorted(totals) == [("2026-01", "入库", "辅材", D("921.16")),
+                                  ("2026-01", "出库", "辅材", D("800.01"))]

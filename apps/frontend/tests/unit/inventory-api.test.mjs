@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getInventory, readInventory } from '../../src/inventory-api.ts';
+import { QueryClient } from '@tanstack/react-query';
+import { getInventory, inventoryAdjustment, inventoryQuery, readInventory, reloadInventory } from '../../src/inventory-api.ts';
 import { ApiError } from '../../src/api.ts';
 
 const values = {qty:'1.00',price_excl:'2.00',price_incl:'2.00',amount:'2.00',tax_total:'2.00',material_property:'主材'};
@@ -16,6 +17,30 @@ const adjustment = (id, rowId) => ({
   changed_at:'2026-08-02', values:{amount:'3.00'}, before_values:null,
 });
 const payload = rows => ({ rows, adjustments: [], projects:['甲项目'], material_properties:['主材'] });
+
+test('cross-month adjustment verification refreshes both periods and only reports a missing original in its own period', async t => {
+  const client = new QueryClient(), pending = row(1, true);
+  t.after(() => client.clear());
+  let august = {...payload([pending]), adjustments: [adjustment(7, 1)]};
+  const september = payload([{...row(2), ym: '2026-09'}]);
+  const fetch = t.mock.method(globalThis, 'fetch', async path => Response.json(
+    path.endsWith('2026-08') ? august : september,
+  ));
+  const list = inventoryQuery('2026-09'), edit = inventoryQuery('2026-09', pending);
+  assert.equal(inventoryAdjustment(client.getQueryData(edit.queryKey), pending.id).missing, false);
+  const verified = await reloadInventory(client, '2026-09', pending);
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]).sort(),
+    ['/api/m08/inventory?period=2026-08', '/api/m08/inventory?period=2026-09']);
+  assert.deepEqual(client.getQueryData(list.queryKey).rows.map(r => r.id), [2]);
+  assert.equal(verified, client.getQueryData(edit.queryKey));
+  const found = inventoryAdjustment(verified, pending.id);
+  assert.equal(found.missing, false);
+  assert.equal(found.row.id, 1);
+  assert.equal(found.adjustment.id, 7);
+  august = payload([]);
+  await reloadInventory(client, '2026-09', pending);
+  assert.equal(inventoryAdjustment(client.getQueryData(edit.queryKey), pending.id).missing, true);
+});
 
 test('inventory requests scope the rows while retaining metadata for empty periods', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(payload([])));

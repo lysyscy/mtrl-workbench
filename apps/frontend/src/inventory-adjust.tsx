@@ -7,13 +7,13 @@ import type { Identity } from './api';
 import { BusinessModal } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { money } from './notices-api';
-import { adjustInventory, effectiveValues, numericFields } from './inventory-api';
+import { adjustInventory, effectiveValues, inventoryAdjustment, numericFields } from './inventory-api';
 import type { Adjustment, CalculationBasis, Inventory, InventoryRow, InventoryValues } from './inventory-api';
 import { calculateInventory, editInventory, valueLabels } from './inventory-calculation';
 
 const unchanged=():CalculationBasis=>({amount:'unchanged',tax_total:'unchanged'});
 export function InventoryAdjust({row,adjustment,properties,me,paused,close,reload,unknown,onUnknown,missing}: {
-  row:InventoryRow; adjustment:Adjustment|undefined; properties:string[]; me:Identity|null; paused:boolean; close:()=>void; reload:()=>Promise<Inventory>;
+  row:InventoryRow; adjustment:Adjustment|undefined; properties:string[]; me:Identity|null; paused:boolean; close:()=>void; reload:(row: InventoryRow)=>Promise<Inventory>;
   unknown:boolean;onUnknown:(value:boolean)=>void;missing:boolean;
 }) {
   const initial=()=>({values:effectiveValues(row,adjustment),remark:adjustment?.remark??'',token:row.edit_token});
@@ -30,9 +30,8 @@ export function InventoryAdjust({row,adjustment,properties,me,paused,close,reloa
   const closing=useDialogClose({busy,dirty,close,active:!paused});
   const disabled=busy||unknown||!me||missing;
   function readActual(data:Inventory) {
-    const source=data.rows.find(r=>r.id===row.id);
+    const {row:source, adjustment:saved}=inventoryAdjustment(data, row.id);
     if(!source) throw new Error('原单已不在当前库存，请关闭后核对。');
-    const saved=data.adjustments.find(a=>a.row_id===row.id);
     return {values:effectiveValues(source,saved),remark:saved?.remark??'',token:source.edit_token};
   }
   async function write(clear:boolean) {
@@ -42,7 +41,7 @@ export function InventoryAdjust({row,adjustment,properties,me,paused,close,reloa
       await adjustInventory(row.id,calculated??values,basis,remark,baseline.token,clear,writeAbort.current.signal);written=true;
       if(writeAbort.current.signal.aborted)return;
       setConfirmClear(false);
-      const saved=readActual(await reload());actual.current=saved;
+      const saved=readActual(await reload(row));actual.current=saved;
       setValues(saved.values);setRemark(saved.remark);setBaseline(saved);setBasis(unchanged());onUnknown(false);
       if(clear)close();else setFeedback('调整单已保存；原始数据未改，相关报表已标记重读。');
     } catch(e) {
@@ -53,7 +52,7 @@ export function InventoryAdjust({row,adjustment,properties,me,paused,close,reloa
   }
   async function reread() {
     if(lock.current||paused)return;lock.current=true;setBusy(true);
-    try {actual.current=readActual(await reload());setVerified(true);setFeedback('已重读，请核对当前调整单；输入仍保留。');}
+    try {actual.current=readActual(await reload(row));setVerified(true);setFeedback('已重读，请核对当前调整单；输入仍保留。');}
     catch(e){setError(e instanceof Error?e.message:'重读失败。');}
     finally{lock.current=false;setBusy(false);}
   }

@@ -12,6 +12,7 @@ from datetime import datetime
 from sqlalchemy import Row, Text, cast, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.db import any_ids
 from app.mod08_inv.domain import adjustment_problem
 from app.mod08_inv.models import InvAdjustment, InvDetail
 from app.core.money import to_money
@@ -141,13 +142,14 @@ def load_process_rows(s: Session, *, group_unadjusted: bool = False) -> list[dic
         dimensions = (detail.ym, detail.warehouse_name, detail.direction, detail.material_property)
         totals = select(*dimensions, func.sum(detail.amount)).group_by(*dimensions)
         if adjs:
-            totals = totals.where(detail.id.not_in(adjs))
+            is_adjusted = detail.id == any_ids(list(adjs))
+            totals = totals.where(~is_adjusted)
+            stmt = stmt.where(is_adjusted)
         grouped = [{"ym": ym, "warehouse": wh, "direction": direction,
                     "material_property": prop, "amount": amount}
                    for ym, wh, direction, prop, amount in s.execute(totals)]
         if not adjs:
             return grouped
-        stmt = stmt.where(detail.id.in_(adjs))
     return grouped + [_with_adjustment({
         "id": row_id, "ym": ym or "", "warehouse": warehouse or "",
         "doc_no": doc_no or "", "seq": seq or "", "direction": direction or "",

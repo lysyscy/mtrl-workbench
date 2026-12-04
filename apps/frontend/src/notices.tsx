@@ -84,16 +84,19 @@ function noticeElement<K extends keyof HTMLElementTagNameMap>(parent: HTMLElemen
 const NoticeText = noticeCell((gui, {value, node}) => {
   if (!node.rowPinned) syncEllipsisSpan(noticeElement(gui, 'span'), {text:String(value ?? '')});
 });
-const NoticePaid = noticeCell((gui, {data: row, node, value}) => {
-  const label = noticeElement(gui, 'span'), text = money(String(value ?? '0'));
-  if (label.firstChild instanceof Text) label.firstChild.data = text;
-  else label.prepend(text);
-  if (row?.is_overpaid && !node.rowPinned) {
-    const tag = noticeElement(label, 'span');
-    tag.className = 'notice-tag rule';
-    tag.textContent = '超付';
-  } else label.firstElementChild?.remove();
-});
+function noticePaidCell(published: () => ReadonlyMap<number, NoticeRow>) {
+  return noticeCell((gui, {data, node, value}) => {
+    const row = data && (published().get(data.notice_id) ?? data);
+    const label = noticeElement(gui, 'span'), text = money(String(row?.amount_paid ?? value ?? '0'));
+    if (label.firstChild instanceof Text) label.firstChild.data = text;
+    else label.prepend(text);
+    if (row?.is_overpaid && !node.rowPinned) {
+      const tag = noticeElement(label, 'span');
+      tag.className = 'notice-tag rule';
+      tag.textContent = '超付';
+    } else label.firstElementChild?.remove();
+  });
+}
 const NoticeStatus = (positive: string) => noticeCell((gui, {node, value}) => {
   if (!node.rowPinned) syncStatusTag(noticeElement(gui, 'span'), {
     text: String(value || '—'), className: value === positive ? 'status-positive' : 'status-pending',
@@ -564,6 +567,11 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     appliedStats.current = stats.current;
     if (!grid || grid.isDestroyed()) return;
     const {cells, published} = stats.current;
+    if (previous.published !== published) {
+      const rowNodes = grid.getRenderedNodes().filter(({data}) => data &&
+        previous.published.get(data.notice_id)?.is_overpaid !== published.get(data.notice_id)?.is_overpaid);
+      if (rowNodes.length) grid.refreshCells({columns: ['amount_paid'], rowNodes, force: true});
+    }
     if (previous.published !== published || previous.cells.disabled !== cells.disabled) {
       grid.refreshCells({columns: statFields, force: true});
     } else if (previous.cells.drafts !== cells.drafts) {
@@ -678,7 +686,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     ...moneyKeys.map((key): ColDef<NoticeRow> => {
       const column: ColDef<NoticeRow> = { field: key, headerName: amountNames[key], ...noticeAmountWidth(key),
         cellClass: 'money', comparator: compareAmounts, valueFormatter: ({value}) => value == null ? '' : money(String(value)) };
-      if (key === 'amount_paid') return {...column, cellRenderer: NoticePaid};
+      if (key === 'amount_paid') return {...column, cellRenderer: noticePaidCell(() => stats.current.published)};
       const component = key === 'pay_amount' ? noticePayCell(() => current.current) : noticeStatCell(key, () => stats.current);
       return {...column, cellRendererSelector: ({data: row, node}) => {
         if (!row || node.rowPinned || (key === 'amount_approved' && !row.is_manual)) return undefined;

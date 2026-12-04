@@ -2,13 +2,33 @@
 import json
 from uuid import uuid4
 
-from fastapi import Request
+from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import get_engine
 from app.core.report_response import report_response
 from app.mod01_projects.models import Project
+
+
+def test_gzip_quality_controls_response_and_cache_variant():
+    body = "a" * 2048
+    app = FastAPI()
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+    @app.get("/quality")
+    def report(request: Request):
+        with Session(get_engine()) as s:
+            return report_response(request, s, lambda: body)
+
+    with TestClient(app) as client:
+        for encodings, expected in [("gzip", "gzip"), ("gzip;q=0, identity;q=1", "identity"),
+                                    ("gzip;q=0, *;q=1", "identity"), ("GZip; q=0.5", "gzip")]:
+            response = client.get("/quality", headers={"Accept-Encoding": encodings})
+            assert response.headers.get("content-encoding", "identity") == expected
+            assert response.json() == body
 
 
 def test_commits_rollbacks_and_writes_during_render():

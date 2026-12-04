@@ -8,6 +8,13 @@ type DomCellRenderer<T, V, C> = {
 
 let activeControls: Set<HTMLElement> | undefined;
 
+function clearControl(control: HTMLElement) {
+  control.onclick = null;
+  control.onchange = null;
+  control.onpointerenter = null;
+  control.onpointerleave = null;
+}
+
 export function createDomCellRenderer<T, V = unknown, C = unknown>(spec: DomCellRenderer<T, V, C>) {
   return class implements ICellRendererComp<T> {
     private gui!: HTMLDivElement;
@@ -29,8 +36,14 @@ export function createDomCellRenderer<T, V = unknown, C = unknown>(spec: DomCell
     getGui() { return this.gui; }
 
     refresh(params: ICellRendererParams<T, V, C>) {
-      if (spec.update) this.run(spec.update, params);
-      else {
+      if (spec.update) {
+        this.run(spec.update, params);
+        for (const control of this.controls) {
+          if (this.gui.contains(control)) continue;
+          clearControl(control);
+          this.controls.delete(control);
+        }
+      } else {
         this.destroy();
         this.gui.replaceChildren();
         this.run(spec.render, params);
@@ -41,12 +54,7 @@ export function createDomCellRenderer<T, V = unknown, C = unknown>(spec: DomCell
     destroy() {
       this.controller?.abort();
       delete this.controller;
-      for (const control of this.controls) {
-        control.onclick = null;
-        control.onchange = null;
-        control.onpointerenter = null;
-        control.onpointerleave = null;
-      }
+      for (const control of this.controls) clearControl(control);
       this.controls.clear();
     }
 

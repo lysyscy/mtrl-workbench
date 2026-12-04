@@ -1,4 +1,5 @@
 """已提交数据库报表的进程内响应复用，按 PostgreSQL 可见性快照核对。"""
+import re
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
 from gzip import compress
@@ -38,24 +39,41 @@ def _remember(key, body, zipped):
             _size -= len(_cache.popitem(last=False)[1][0])
 
 
-def _response(body, zipped):
-    headers = {"Vary": "Accept-Encoding"}
-    if zipped:
-        headers["Content-Encoding"] = "gzip"
-    return Response(body, media_type="application/json", headers=headers)
+def _accepts_gzip(header: str) -> bool:
+    wildcard = False
+    for entry in header.lower().split(","):
+        coding, separator, weight = entry.strip().partition(";")
+        quality = re.fullmatch(r"\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*", weight)
+        accepted = not separator or (quality is not None and float(quality[1]) > 0)
+        if coding.strip() == "gzip":
+            return accepted
+        if coding.strip() == "*":
+            wildcard = accepted
+    return wildcard
 
 
 def report_response(request: Request, session: Session, build: Callable[[], object], *,
                     scope: Hashable = (), encode: Callable = to_json) -> Response:
     """仅用于完全由本会话已提交数据、请求及显式 scope 决定的无副作用报表。"""
+    header = ",".join(request.headers.getlist("accept-encoding"))
+    accepts_gzip = _accepts_gzip(header)
+
+    def response(body, zipped=False):
+        headers = {"Vary": "Accept-Encoding"}
+        if zipped:
+            headers["Content-Encoding"] = "gzip"
+        elif not accepts_gzip and "gzip" in header:
+            # 外部约束: Starlette 压缩中间件按子串识别 gzip，需显式保留未压缩响应。
+            headers["Content-Encoding"] = "identity"
+        return Response(body, media_type="application/json", headers=headers)
+
     bind = session.get_bind() if isinstance(session, Session) else None
     if (not isinstance(bind, Engine) or bind.dialect.name != "postgresql"
             or session.identity_map or session.new or session.dirty or session.deleted):
-        return Response(encode(build()), media_type="application/json")
+        return response(encode(build()))
     before = session.execute(_SNAPSHOT).one_or_none()
     if before is None:
-        return Response(encode(build()), media_type="application/json")
-    accepts_gzip = "gzip" in request.headers.get("accept-encoding", "")
+        return response(encode(build()))
     key = (bind, tuple(before), current_name(), today_cn(), request.url.path,
            scope, accepts_gzip)
     with _LOCK:
@@ -63,7 +81,7 @@ def report_response(request: Request, session: Session, build: Callable[[], obje
         if cached is not None:
             _cache.move_to_end(key)
     if cached is not None:
-        return _response(*cached)
+        return response(*cached)
     body = encode(build())
     zipped = accepts_gzip and len(body) >= 1024
     if zipped:
@@ -71,4 +89,4 @@ def report_response(request: Request, session: Session, build: Callable[[], obje
     # 外部约束: READ COMMITTED 下多条 SELECT 可跨提交，只有首尾可见性相同才能重用。
     if session.execute(_SNAPSHOT).one_or_none() == before:
         _remember(key, body, zipped)
-    return _response(body, zipped)
+    return response(body, zipped)

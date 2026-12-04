@@ -1,5 +1,6 @@
 import { ApiError, assertAmountText, body, cents, confirmWrite, decimal, record, requestJson } from './api';
 import { timeMatches } from './business-time';
+import type { QueryClient } from '@tanstack/react-query';
 
 export const fields = [
   ['doc_no','单据编号','text'],['seq','序号','text'],['material','物料','text'],['material_property','物料性质','enum'],
@@ -61,6 +62,25 @@ export function readInventory(value:unknown):Inventory {
 export async function getInventory(period?: string, signal?: AbortSignal) {
   const scope = period && period !== '全部' && period !== 'all' ? `?period=${encodeURIComponent(period)}` : '';
   return readInventory(await requestJson(`/api/m08/inventory${scope}`, signal ? {signal} : {}));
+}
+export function inventoryQuery(period: string, row?: InventoryRow | null) {
+  const scope = row && !timeMatches(period, row.ym + '-01') ? row.ym : period;
+  return {queryKey: ['inventory', scope || 'all'], queryFn: ({signal}: {signal: AbortSignal}) => getInventory(scope, signal)};
+}
+
+export async function reloadInventory(client: QueryClient, period: string, row?: InventoryRow) {
+  await client.cancelQueries({queryKey: ['inventory']});
+  await client.invalidateQueries({refetchType: 'none'});
+  const list = inventoryQuery(period), source = inventoryQuery(period, row);
+  const current = client.fetchQuery(list);
+  if (list.queryKey[1] === source.queryKey[1]) return current;
+  const [, original] = await Promise.all([current, client.fetchQuery(source)]);
+  return original;
+}
+
+export function inventoryAdjustment(data: Inventory | undefined, id: number) {
+  const row = data?.rows.find(r => r.id === id);
+  return {row, adjustment: data?.adjustments.find(a => a.row_id === id), missing: data !== undefined && !row};
 }
 export function coarseRows(rows:InventoryRow[], period:string, warehouses:string[], direction:string, adjusted:boolean) {
   if ((!period || period === '全部') && !warehouses.length && direction === '全部' && !adjusted) return rows;

@@ -206,7 +206,7 @@ function mountNotices(t, handle, selection = rows) {
     if (surface === dialog) dialog();
   }
   return {
-    page, dialog, click, checkbox,
+    page, dialog, click, checkbox, grid, query,
     check(id, checked) {
       const input = checkbox(id);
       assert.equal(input.disabled, false);
@@ -229,6 +229,40 @@ function mountNotices(t, handle, selection = rows) {
     },
   };
 }
+
+test('published approval changes refresh the paid badge in both directions with the same paid amount', t => {
+  const ui = mountNotices(t, () => null);
+  const initial = {...ui.query.data[0], amount_paid: '100.00', amount_approved: '100.00', is_overpaid: false};
+  ui.query.data = [initial];
+  class TextNode { constructor(data) { this.data = data; } }
+  globalThis.Text = TextNode;
+  t.after(() => { delete globalThis.Text; });
+  const ownerDocument = {createElement(localName) {
+    return {localName, ownerDocument, children: [], firstChild: null,
+      get firstElementChild() { return this.children[0]; },
+      prepend(text) { this.firstChild = new TextNode(text); },
+      append(child) { this.children.push(child); child.remove = () => this.children.splice(this.children.indexOf(child), 1); }};
+  }};
+  const {grid, presentation} = ui.grid();
+  const Renderer = presentation.columns.find(column => column.field === 'amount_paid').cellRenderer;
+  const renderer = new Renderer(), node = {data: initial};
+  const params = {data: initial, node, value: initial.amount_paid, eGridCell: {ownerDocument}};
+  renderer.init(params);
+  const label = renderer.getGui().firstElementChild;
+  grid.onGridReady({api: {
+    isDestroyed: () => false, getRenderedNodes: () => [node],
+    refreshCells({columns, rowNodes, force}) {
+      if (force && columns?.includes('amount_paid') && (!rowNodes || rowNodes.includes(node))) renderer.refresh(params);
+    },
+  }});
+  assert.equal(label.children.length, 0);
+  for (const [approved, overpaid] of [['90.00', true], ['100.00', false]]) {
+    ui.query.data = [{...initial, amount_approved: approved, is_overpaid: overpaid}];
+    ui.page();
+    assert.deepEqual(label.children.map(child => child.textContent), overpaid ? ['超付'] : []);
+    assert.equal(label.firstChild.data, '100.00');
+  }
+});
 
 test('Excel export downloads directly and keeps a failure at the toolbar', async t => {
   const replies = [Response.json({ ok: false, message: '合成导出错误' }, {status: 503}),

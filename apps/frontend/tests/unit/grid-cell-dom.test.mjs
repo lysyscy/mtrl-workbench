@@ -16,6 +16,7 @@ class Element extends EventTarget {
   }
   ownerDocument = { createElement: tagName => new Element(tagName) };
   get firstElementChild() { return this.children[0] ?? null; }
+  contains(node) { return this === node || this.children.some(child => child.contains(node)); }
   replaceChildren(...children) { this.children = children; }
   setAttribute(name, value) { this.attributes.set(name, value); }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
@@ -81,6 +82,32 @@ test('render-only refresh resets child state and disposes scoped event listeners
   renderer.destroy();
   gui.dispatchEvent(new Event('click'));
   assert.deepEqual(counts, ['first', 'second']);
+});
+
+test('each replaced button is released while the active button keeps working', () => {
+  const calls = [];
+  function replace(gui, {value}) {
+    gui.replaceChildren(syncNativeButton(gui.ownerDocument.createElement('button'), {
+      text: String(value), onClick: () => calls.push(value),
+    }));
+  }
+  const Renderer = createDomCellRenderer({render: replace, update: replace});
+  const renderer = new Renderer(), eGridCell = new Element('div'), detached = [];
+  renderer.init({eGridCell, value: 0});
+  const reusedHandler = () => {};
+  for (let value = 1; value <= 100; value++) {
+    const previous = renderer.getGui().firstElementChild;
+    renderer.refresh({eGridCell, value});
+    assert.equal(previous.onclick, null);
+    previous.click();
+    renderer.getGui().firstElementChild.click();
+    previous.onclick = reusedHandler;
+    detached.push(previous);
+  }
+  assert.deepEqual(calls, Array.from({length: 100}, (_, index) => index + 1));
+  renderer.destroy();
+  assert.equal(renderer.getGui().firstElementChild.onclick, null);
+  assert.ok(detached.every(button => button.onclick === reusedHandler));
 });
 
 test('checkbox uses native checked state and accessible name, and status tags update their classes', () => {
