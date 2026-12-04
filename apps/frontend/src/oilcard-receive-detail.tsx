@@ -1,6 +1,8 @@
 import Button from 'antd/es/button';
 import Select from 'antd/es/select';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
+import { TableVirtuoso } from 'react-virtuoso';
 import { cents, money, projectLabel } from './api';
 import type { Project } from './api';
 import { BusinessModal } from './business-modal';
@@ -16,7 +18,13 @@ const projectName = (projects: Project[], account: OilAccount) => {
 const cardNumber = (card: OilCard) => card.card_no || '卡号待补';
 
 function cardGroups(archives: OilArchives, cards: OilCard[]) {
-  return cards.map(card => ({ card, accounts: archives.accounts.filter(account => account.card_id === card.id) }));
+  const byCard = new Map<number, OilAccount[]>();
+  for (const account of archives.accounts) {
+    if (account.card_id === null) continue;
+    const group = byCard.get(account.card_id);
+    if (group) group.push(account); else byCard.set(account.card_id, [account]);
+  }
+  return cards.map(card => ({ card, accounts: byCard.get(card.id) ?? [] }));
 }
 
 function receiptRelations(archives: OilArchives, cardNo: string | null) {
@@ -97,6 +105,12 @@ export function OilReceiveDetails({ archives, projects, invoice, disabled, back,
 
 export type OilPdfUpload = { file: File; message: string; invoiceId: number | null; pending: boolean };
 
+function ReceiptTable(props: ComponentProps<'table'>) {
+  return <table {...props} className="wb-native-table oilcard-relations-table" aria-label="逐项收票结果" />;
+}
+const receiptComponents = { Table: ReceiptTable };
+const receiptHeaders = () => <tr><th scope="col">发票</th><th scope="col">核对事项</th><th scope="col">操作</th></tr>;
+
 export function OilPdfReceiveDialog({ mode, archives, projects, invoices, uploads, preparing, busy, disabled, uncertain, verified, error,
   receive, resume, reread, acceptRead, confirm, inspect, close }: {
   mode: 'pdf' | 'pending'; archives: OilArchives; projects: Project[]; invoices: OilInvoice[]; uploads: OilPdfUpload[];
@@ -106,16 +120,23 @@ export function OilPdfReceiveDialog({ mode, archives, projects, invoices, upload
 }) {
   const id = useId(), [selectedId, setSelectedId] = useState(0), [files, setFiles] = useState<File[]>([]);
   const closing = useDialogClose({ busy: preparing || busy || uncertain, dirty: false, close });
-  const invoice = invoices.find(row => row.id === selectedId);
-  const pending = invoices.filter(row => row.status === 'pending');
-  const list = mode === 'pending' ? pending.map(row => ({ title: row.invoice_no || '发票 #' + row.id, message: row.reason, invoice: row })) :
+  const invoiceById = useMemo(() => new Map(invoices.map(row => [row.id, row])), [invoices]);
+  const invoice = invoiceById.get(selectedId);
+  const list = useMemo(() => mode === 'pending' ? invoices.filter(row => row.status === 'pending').map(row => ({ title: row.invoice_no || '发票 #' + row.id, message: row.reason, invoice: row })) :
     uploads.map(upload => {
-      const row = invoices.find(item => item.id === upload.invoiceId);
+      const row = upload.invoiceId === null ? undefined : invoiceById.get(upload.invoiceId);
       const message = upload.pending && row?.status === 'registered' ? '归属已确认，发票已入账。' : upload.message || '等待上传';
       return { title: upload.file.name, message, invoice: row };
-    });
+    }), [invoices, mode, uploads, invoiceById]);
   const title = mode === 'pdf' ? '上传PDF收票' : '发票归属核对';
   const blocked = preparing || busy || disabled || uncertain;
+  function receiptCells(_index: number, item: (typeof list)[number]) {
+    const row = item.invoice;
+    return <><th scope="row">{item.title}</th><td className="oilcard-receipt-message">{item.message}</td>
+      <td>{row && <Button size="small" disabled={blocked} onClick={() => setSelectedId(row.id)}>
+        {row.status === 'pending' ? '确认归属' : '查看回执'}</Button>}</td></>;
+  }
+  const receiptKey = (index: number, item: (typeof list)[number]) => mode === 'pending' && item.invoice ? item.invoice.id : index;
   return <BusinessModal open layout="pane" className="oilcard-receive-dialog" titleId="oilcard-pdf-receive" requestClose={closing.requestClose}>
     <DialogContents title={title} titleId="oilcard-pdf-receive" closing={closing}>
       {error && <p role="alert" className="notice">{error}</p>}
@@ -128,14 +149,11 @@ export function OilPdfReceiveDialog({ mode, archives, projects, invoices, upload
           <Button type="primary" loading={preparing} disabled={blocked || !files.length} onClick={() => { receive(files); setFiles([]); }}>上传并入账</Button>
           {preparing && <p role="status">已处理 {uploads.filter(item => item.message).length} / {uploads.length} 份</p>}
         </>}
-        {list.length > 0 ? <div className="oilcard-relations-scroll wb-native-table-scroll"><table className="wb-native-table oilcard-relations-table" aria-label="逐项收票结果">
-          <thead><tr><th scope="col">发票</th><th scope="col">核对事项</th><th scope="col">操作</th></tr></thead>
-          <tbody>{list.map((item, index) => <tr key={mode === 'pending' && item.invoice ? item.invoice.id : index}>
-            <th scope="row">{item.title}</th><td className="oilcard-receipt-message">{item.message}</td>
-            <td>{item.invoice && <Button size="small" disabled={blocked} onClick={() => setSelectedId(item.invoice!.id)}>
-              {item.invoice.status === 'pending' ? '确认归属' : '查看回执'}</Button>}</td>
-          </tr>)}</tbody>
-        </table></div> : mode === 'pending' && <p className="state">当前没有待确认发票。</p>}
+        {list.length > 100 ? <TableVirtuoso className="oilcard-relations-scroll wb-native-table-scroll oilcard-virtual-receipts"
+          data={list} computeItemKey={receiptKey} components={receiptComponents} fixedHeaderContent={receiptHeaders} itemContent={receiptCells} />
+          : list.length > 0 ? <div className="oilcard-relations-scroll wb-native-table-scroll"><ReceiptTable>
+            <thead>{receiptHeaders()}</thead><tbody>{list.map((item, index) => <tr key={receiptKey(index, item)}>{receiptCells(index, item)}</tr>)}</tbody>
+          </ReceiptTable></div> : mode === 'pending' && <p className="state">当前没有待确认发票。</p>}
         {mode === 'pdf' && !preparing && uploads.some(item => !item.message) && <Button disabled={blocked} onClick={resume}>继续上传剩余PDF</Button>}
       </>}
       <div className="dialog-actions">

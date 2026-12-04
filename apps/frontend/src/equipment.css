@@ -159,7 +159,8 @@
 .equipment-row-actions > * {
   flex: none;
 }
-.equipment-row-actions .ant-btn {
+.equipment-row-actions .ant-btn,
+.equipment-row-actions button.grid-native-button.ant-btn-sm {
   padding-inline: 0.48em;
 }
 .equipment-toolbar,

@@ -244,6 +244,9 @@ const subtotalId = -1;
 
 function ProjectGrid({
   group,
+  first,
+  jumpTarget,
+  saving,
   month,
   only,
   context,
@@ -251,6 +254,9 @@ function ProjectGrid({
   scale,
 }: {
   group: RentGroup;
+  first: boolean;
+  jumpTarget: boolean;
+  saving: boolean;
   month: string;
   only: boolean;
   context: RentalActions;
@@ -267,6 +273,20 @@ function ProjectGrid({
       else delete next[key];
       return next;
     });
+  }, []);
+  const section = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [nearby, setNearby] = useState(first);
+  const [focused, setFocused] = useState(false);
+  const heights = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const node = section.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setNearby(entry.isIntersecting);
+    }, { root: node.closest('.equipment-rental-scroll'), rootMargin: '80px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
   }, []);
   const errorContext = useMemo(() => ({ errors, setCellError }), [errors, setCellError]);
   const measurement = useMemo(() => ({
@@ -306,10 +326,26 @@ function ProjectGrid({
       equipment_id: null, spec: null, unit: null, category_label: '', source_row: null,
     }] : [];
   }, [group.lines, group.subtotal]);
+  const mounted = nearby || jumpTarget || focused || (saving && body.current !== null) || drag.rowId !== null || Object.keys(errors).length > 0;
+  const heightKey = `${scale}:${only}:${rows.length}`;
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!mounted || !node) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.height > 0) heights.current.set(heightKey, entry.contentRect.height);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [heightKey, mounted]);
   return (
-    <section className="equipment-project" id={projectAnchor(group)}>
+    <section ref={section} className="equipment-project" id={projectAnchor(group)}
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={event => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setFocused(false);
+      }}>
       <h2>{group.project_name}</h2>
-      {rows.length ? <RentalContext.Provider value={errorContext}><BusinessGrid
+      {rows.length ? mounted ? <div ref={body}><RentalContext.Provider value={errorContext}><BusinessGrid
         table="equipment-rental"
         scope={month + groupKey(group)}
         rows={rows}
@@ -322,7 +358,7 @@ function ProjectGrid({
         grid={drag.grid}
         context={context}
         measurement={measurement}
-      /></RentalContext.Provider> : <p className="equipment-project-empty">{only ? '没有待定项' : '暂无租赁明细'}</p>}
+      /></RentalContext.Provider></div> : <div aria-hidden="true" style={{ height: heights.current.get(heightKey) ?? (34 + 36 * (rows.length + 1)) * scale }} /> : <p className="equipment-project-empty">{only ? '没有待定项' : '暂无租赁明细'}</p>}
     </section>
   );
 }
@@ -334,6 +370,7 @@ export function Rental({ target, scale, goToDistribution }: {
   const [month, setMonth] = useState(dayjs().format('YYYY-MM')),
     [only, setOnly] = useState(false),
     [jumpNotice, setJumpNotice] = useState('');
+  const [jumpProject, setJumpProject] = useState<string | null>(null);
   const [dropSpot, setDropSpot] = useState<{ key: string; after: boolean } | null>(null);
   const dragSource = useRef<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -412,21 +449,43 @@ export function Rental({ target, scale, goToDistribution }: {
     const line = group.lines.find(row => row.equipment_id === target.equipmentId);
     let flash: HTMLElement | null = null;
     let inView: IntersectionObserver | undefined;
+    let resized: ResizeObserver | undefined;
+    const gestures = new AbortController();
     let flashTimer = 0;
+    function release() {
+      resized?.disconnect();
+      inView?.disconnect();
+      gestures.abort();
+      setJumpProject(null);
+    }
+    if (line) setJumpProject(groupKey(group));
     const stop = whenEquipmentTargetReady(root, () => {
-      if (root.querySelector('.business-grid[data-layout-state="preparing"]')) return false;
       const project = document.getElementById(projectAnchor(group));
       const row = project?.querySelector<HTMLElement>(line
         ? `.ag-row[row-id="${line.id}"]`
         : 'h2');
-      if (!row || (line && row.closest('[inert]'))) return false;
+      if (!row || (line && !row.closest('.business-grid[data-layout-state="ready"]:not([inert])'))) return false;
       resolved.current = target;
+      for (const type of ['wheel', 'pointerdown', 'keydown']) {
+        document.addEventListener(type, release, { capture: true, passive: true, signal: gestures.signal });
+      }
+      const list = project?.parentElement;
+      if (list) {
+        resized = new ResizeObserver(() => {
+          const box = row.getBoundingClientRect(), viewport = root.getBoundingClientRect();
+          if (box.bottom < viewport.top || box.top > viewport.bottom) scrollToEquipmentTarget(row, line ? 'center' : 'start');
+        });
+        resized.observe(list);
+      }
       inView = new IntersectionObserver(entries => {
         if (!entries.some(entry => entry.isIntersecting)) return;
         inView?.disconnect();
         flash = row;
         row.classList.add('equipment-flash-row');
-        flashTimer = window.setTimeout(() => row.classList.remove('equipment-flash-row'), equipmentFlashDuration);
+        flashTimer = window.setTimeout(() => {
+          row.classList.remove('equipment-flash-row');
+          release();
+        }, equipmentFlashDuration);
       }, { root, threshold: 0.5 });
       inView.observe(row);
       scrollToEquipmentTarget(row, line ? 'center' : 'start');
@@ -434,7 +493,7 @@ export function Rental({ target, scale, goToDistribution }: {
     });
     return () => {
       stop();
-      inView?.disconnect();
+      release();
       window.clearTimeout(flashTimer);
       flash?.classList.remove('equipment-flash-row');
     };
@@ -527,9 +586,12 @@ export function Rental({ target, scale, goToDistribution }: {
       {data && (
         <div className="equipment-rental-scroll" ref={scroll} tabIndex={0} role="region" aria-label="月租赁明细">
           <div className="equipment-rental-grid">
-            {data.projects.map((g) => (
+            {data.projects.map((g, index) => (
               <ProjectGrid
                 key={month + groupKey(g)}
+                first={index === 0}
+                jumpTarget={jumpProject === groupKey(g)}
+                saving={savingCells}
                 group={g}
                 month={month}
                 only={only}

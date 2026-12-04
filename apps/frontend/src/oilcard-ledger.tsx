@@ -4,9 +4,10 @@ import Input from 'antd/es/input';
 import Select from 'antd/es/select';
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColDef, ICellRendererParams } from 'ag-grid-community';
+import type { ColDef, GridApi, ICellRendererParams } from 'ag-grid-community';
 import { ApiError, cents, decimal, money, projectLabel, requestJson } from './api';
 import type { Identity, Project } from './api';
+import { createDomCellRenderer, syncNativeButton } from './grid-cell-dom';
 import { BusinessGrid } from './business-grid';
 import { cacheFontMeasurement, contentWidth, fullTextWidth } from './grid';
 import { valueFilterColumn } from './grid-value-filter';
@@ -31,7 +32,15 @@ import type { OilEntryDraft as Draft } from './oilcard-ledger-edits';
 type Field = keyof EntryFields;
 type TableRow = OilEntry & { total?: boolean };
 const labels: Record<Field, string> = { date_text: '日期', kind: '类型', project_id: '项目', account_id: '用卡账户', amount: '金额', remark: '备注' };
-interface Cells { drafts: Record<string, Draft>; entries: ReadonlyMap<string, OilEntry>; archives: OilArchives; projects: Project[]; disabled: boolean; editorDisabled: boolean; busy: boolean; structuralDisabled: boolean; remove: (row: OilEntry) => void; change: (key: string, field: Field, value: string) => void; save: (key: string) => void }
+interface EntryOption { value: string; label: string }
+interface EntryOptions {
+  projects: EntryOption[];
+  projectsById: ReadonlyMap<number, EntryOption>;
+  accounts: ReadonlyMap<number, EntryOption[]>;
+  accountsById: ReadonlyMap<number, { name: string; label: string; project: number }>;
+}
+const emptyAccountOptions = [{ value: '', label: '请选择账户' }];
+interface Cells { drafts: Record<string, Draft>; entries: ReadonlyMap<string, OilEntry>; options: EntryOptions; disabled: boolean; editorDisabled: boolean; busy: boolean; structuralDisabled: boolean; remove: (row: OilEntry) => void; change: (key: string, field: Field, value: string) => void; save: (key: string) => void }
 const LedgerCells = createContext<Cells | null>(null);
 
 function EntryCell({ data: row, colDef, node }: ICellRendererParams<TableRow>) {
@@ -42,11 +51,11 @@ function EntryCell({ data: row, colDef, node }: ICellRendererParams<TableRow>) {
   const draft = state.drafts[row.request_id], current = draft ?? state.entries.get(row.request_id);
   if (!current) return null;
   return <EntryEditor current={current} field={field} draft={draft} disabled={state.editorDisabled || !current.id && state.busy}
-    projects={state.projects} archives={state.archives} change={state.change} save={state.save} />;
+    choices={state.options} change={state.change} save={state.save} />;
 }
 
-const EntryEditor = memo(function EntryEditor({ current, field, draft, disabled, projects, archives, change: changeField, save: saveRow }:
-  Pick<Cells, 'projects' | 'archives' | 'change' | 'save'> & { current: OilEntry; field: Field; draft: Draft | undefined; disabled: boolean }) {
+const EntryEditor = memo(function EntryEditor({ current, field, draft, disabled, choices, change: changeField, save: saveRow }:
+  Pick<Cells, 'change' | 'save'> & { choices: EntryOptions; current: OilEntry; field: Field; draft: Draft | undefined; disabled: boolean }) {
   const [focused, setFocused] = useState(false);
   const label = `${labels[field]}：${current.id ? `充值记录 #${current.id}` : '新增充值'}`;
   const change = (value: string) => changeField(current.request_id, field, value);
@@ -58,24 +67,36 @@ const EntryEditor = memo(function EntryEditor({ current, field, draft, disabled,
     if (current.kind === 'refund') return <span title={`关联原充值 #${current.related_entry_id}`}>退款</span>;
     options = [{ value: 'recharge', label: '充值' }, { value: 'adjustment', label: '调整' }];
   }
-  if (field === 'project_id') options = [{ value: '', label: '请选择项目' }, ...projects.filter(p => p.project_type !== 'shell').map(p => ({ value: String(p.id), label: `${projectLabel(p)}${p.status === 'archived' ? '（项目归档）' : ''}` }))];
-  if (field === 'account_id') {
-    const candidates = archives.accounts.filter(account => account.project_id === current.project_id);
-    const original = archives.accounts.find(account => account.id === current.account_id);
-    options = [{ value: '', label: '请选择账户' }, ...candidates.map(account => ({ value: String(account.id), label: `${account.name}${account.status === 'archived' ? '（归档）' : ''}` })), ...(original && !candidates.some(account => account.id === original.id) ? [{ value: String(original.id), label: `${original.name}（历史关联）` }] : [])];
+  if (field === 'project_id') {
+    if (current.kind === 'refund') return choices.projectsById.get(current.project_id)?.label || String(current.project_id);
+    options = choices.projects;
   }
-  if (current.kind === 'refund' && (field === 'project_id' || field === 'account_id')) return options?.find(option => option.value === String(current[field]))?.label || String(current[field]);
+  if (field === 'account_id') {
+    const original = choices.accountsById.get(current.account_id);
+    const historical = original && original.project !== current.project_id;
+    if (current.kind === 'refund') return historical ? original.name + '（历史关联）' : original?.label || String(current.account_id);
+    const group = choices.accounts.get(current.project_id) ?? emptyAccountOptions;
+    options = historical ? [...group, { value: String(current.account_id), label: original.name + '（历史关联）' }] : group;
+  }
   if (options) return <Select aria-label={label} value={String(current[field] || '')} disabled={disabled} options={options} status={draft?.error ? 'error' : ''} showSearch={{ optionFilterProp: 'label' }} onChange={change} />;
   return <Input aria-label={label} className={field === 'amount' ? 'oilcard-amount record-value' : 'record-value'}
     value={field === 'amount' && !draft && !focused ? money(current.amount) : String(current[field])} disabled={disabled} status={draft?.error ? 'error' : ''}
     onFocus={() => setFocused(true)} onChange={e => change(e.target.value)} onBlur={() => { setFocused(false); save(); }} onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />;
 });
 
-function EntryActions({ data: row, node }: ICellRendererParams<TableRow>) {
-  const state = useContext(LedgerCells)!;
-  return row && !node.rowPinned && <Button size="small" danger disabled={row.id ? state.structuralDisabled : state.disabled || state.busy}
-    onMouseDown={e => e.preventDefault()} onClick={() => state.remove(row)}>删除</Button>;
+type EntryActionsState = Pick<Cells, 'disabled' | 'busy' | 'structuralDisabled' | 'remove'>;
+function syncEntryActions(gui: HTMLDivElement, { data: row, node, context }: ICellRendererParams<TableRow, unknown, { current: EntryActionsState }>) {
+  if (!row || node.rowPinned) { gui.replaceChildren(); return; }
+  let button = gui.querySelector('button');
+  if (!button) {
+    button = gui.appendChild(document.createElement('button'));
+    button.onmousedown = event => event.preventDefault();
+  }
+  const state = context.current;
+  syncNativeButton(button, { text: '删除', small: true, danger: true, disabled: row.id ? state.structuralDisabled : state.disabled || state.busy,
+    onClick: () => context.current.remove(row) });
 }
+const EntryActions = createDomCellRenderer({ render: syncEntryActions, update: syncEntryActions });
 
 export function OilLedgerSheet({ me, archives, projects, active, blocked, scale, archiveLocked, onWriteLock, onUncertain }: {
   me: Identity | null; archives: OilArchives; projects: Project[]; active: boolean; blocked: boolean; scale: number; archiveLocked: boolean;
@@ -94,6 +115,21 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
   const savedRows = useRef(byRequest); savedRows.current = byRequest;
   const projectById = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects]);
   const accountById = useMemo(() => new Map(archives.accounts.map(account => [account.id, account])), [archives.accounts]);
+  const options = useMemo<EntryOptions>(() => {
+    const projectsById = new Map<number, EntryOption>();
+    for (const project of projects) if (project.project_type !== 'shell') {
+      projectsById.set(project.id, { value: String(project.id), label: projectLabel(project) + (project.status === 'archived' ? '（项目归档）' : '') });
+    }
+    const accounts = new Map<number, EntryOption[]>(), accountsById = new Map<number, { name: string; label: string; project: number }>();
+    for (const account of archives.accounts) {
+      const label = account.name + (account.status === 'archived' ? '（归档）' : '');
+      const group = accounts.get(account.project_id) ?? [...emptyAccountOptions];
+      group.push({ value: String(account.id), label });
+      accounts.set(account.project_id, group);
+      accountsById.set(account.id, { name: account.name, label, project: account.project_id });
+    }
+    return { projects: [{ value: '', label: '请选择项目' }, ...projectsById.values()], projectsById, accounts, accountsById };
+  }, [archives.accounts, projects]);
   const current = useRef(query.data); current.current = query.data;
   const draftRef = useRef<Record<string, Draft>>({});
   const ownPairWrite = useRef<{ key: string; transferId: string; beforeVersion: string; savedVersion: string } | null>(null);
@@ -218,11 +254,17 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
   const measureAmountWidth = useMemo(() => cacheFontMeasurement(() => fullTextWidth(amountTexts, scale).minWidth),
     [amountTexts, scale]);
   const amountWidth = measureAmountWidth();
+  const grid = useRef<GridApi<TableRow>>(null);
+  const actionState = useRef({ disabled, busy, structuralDisabled, remove });
+  actionState.current = { disabled, busy, structuralDisabled, remove };
+  useEffect(() => {
+    if (grid.current && !grid.current.isDestroyed()) grid.current.refreshCells({ columns: ['actions'], force: true });
+  }, [disabled, busy, structuralDisabled]);
   const measurement = useMemo(() => ({
+    fixedHeight: ['actions', 'amount', 'remark', 'kind', 'date_text'],
     signature(row: TableRow, column: string, pinned: boolean) {
       if (pinned) return column === 'amount' ? row.amount : 'footer';
       switch (column) {
-        case 'actions': return 'delete';
         case 'project_id': {
           const project = projectById.get(row.project_id);
           return JSON.stringify([row.kind === 'refund', row.project_id, project?.disp, project?.status, project?.project_type]);
@@ -262,7 +304,8 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
       {Object.entries(drafts).filter(([, draft]) => draft.error).map(([key, draft]) => <p className="oilcard-draft-error" key={key}>充值记录 {draft.id || '草稿'}：{draft.error}<Button size="small" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => saves.save(key, true)}>重试保存</Button><Button size="small" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[key]; draftRef.current = next; return next; })}>放弃本次输入</Button></p>)}
       </div>
       <FirstReadRegion className="oilcard-grid-slot" phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={10} quiet={readState === 'error'} /></div>}>
-      {query.data ? <LedgerCells.Provider value={{ drafts, entries: byRequest, archives, projects, disabled, editorDisabled, busy, structuralDisabled, remove, change, save }}><BusinessGrid table="oilcard-ledger" label="油卡充值台账" rows={rows} columns={columns} totals={totals} measurement={measurement} rowId={row => row.request_id} scale={scale} domLayout="normal" initialScroll="bottom" grid={{
+      {query.data ? <LedgerCells.Provider value={{ drafts, entries: byRequest, options, disabled, editorDisabled, busy, structuralDisabled, remove, change, save }}><BusinessGrid table="oilcard-ledger" context={actionState} label="油卡充值台账" rows={rows} columns={columns} totals={totals} measurement={measurement} rowId={row => row.request_id} scale={scale} domLayout="normal" initialScroll="bottom" grid={{
+        onGridReady: event => { grid.current = event.api; },
         enableFilterHandlers: true, popupParent: document.body, alwaysShowHorizontalScroll: true, onFilterChanged: e => setFilters(e.api.getFilterModel() as Record<string, ValueFilterModel>),
         postSortRows: ({ nodes }) => { const draft = nodes.findIndex(node => node.data?.id === 0); if (draft >= 0) nodes.push(...nodes.splice(draft, 1)); },
         onRowDataUpdated: ({ api }) => {

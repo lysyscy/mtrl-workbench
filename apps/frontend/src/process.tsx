@@ -26,7 +26,7 @@ type DifferenceSummary = Pick<Difference, 'id' | 'doc_no' | 'before' | 'after' |
 type DifferenceGridRow = Difference | DifferenceSummary;
 const differenceRowId = (row: DifferenceGridRow) => String(row.id);
 const autoHeightDiffLimit = 100;
-const differenceMeasurement = { signature: (_row: DifferenceGridRow, _column: string, pinned: boolean) => pinned ? 'total' : 'locate' };
+const differenceMeasurement = { fixedHeight: ['locate'] };
 const differenceColumns: ColDef<DifferenceGridRow>[] = [
   {field:'doc_no',headerName:'单据编号',pinned:'left',wrapText:true,autoHeight:true,...contentColumn('bounded')},
   {field:'seq',headerName:'序号',...contentColumn('bounded')},
@@ -55,6 +55,7 @@ const matrixColumns=[
   ...['in','out'].flatMap((direction,i)=>categories.map((label,j)=>({field:`${direction}_${label}`,label:`${i?'出库':'入库'}${label}`,header:label,segment:j===0}))),
   ...mechKeys.map((field,i)=>({field,label:mechLabels[i]!,header:i<4?mechLabels[i]!:i===4?'零租':'包月',segment:i===0||i===4})),
 ];
+const matrixColumnByField = new Map(matrixColumns.map(column => [column.field, column]));
 interface CellActions {
   change:(ym:string,column:string,value:string)=>void;
   save:(key:string,retry?:boolean)=>void;
@@ -105,7 +106,12 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const approvals=useRef(new Map<string,Confirmation>());
   const query=useQuery({queryKey:['process'],enabled:active&&!blocked,queryFn:({signal})=>getProcess(signal)});
   const projects=useQuery({queryKey:['projects','all'],enabled:active&&!blocked,queryFn:async({signal})=>readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
-  const candidates=useMemo(()=>query.data?.projects.map((key,index):Project=>projects.data?.find(p=>p.warehouse_name===key)??{id:-index-1,disp:`未建档项目 ${index+1}`,name_full:'',warehouse_name:key,project_type:'normal',status:'active',ord:index,phid:''})??[],[query.data,projects.data]);
+  const projectsByWarehouse=useMemo(()=>{
+    const index=new Map<string,Project>();
+    for(const project of projects.data??[]) if(project.warehouse_name && !index.has(project.warehouse_name)) index.set(project.warehouse_name,project);
+    return index;
+  },[projects.data]);
+  const candidates=useMemo(()=>query.data?.projects.map((key,index):Project=>projectsByWarehouse.get(key)??{id:-index-1,disp:`未建档项目 ${index+1}`,name_full:'',warehouse_name:key,project_type:'normal',status:'active',ord:index,phid:''})??[],[query.data,projectsByWarehouse]);
   useEffect(()=>{if(!warehouse&&query.data?.projects[0])setWarehouse(query.data.projects[0]);},[warehouse,query.data]);
   const saves=useCellSaveQueue<Draft,Awaited<ReturnType<typeof getProcess>>>({
     enabled:active&&!blocked&&Boolean(me),canWrite:!query.isError&&!projects.isError,
@@ -123,7 +129,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     },
     acknowledge:acknowledgeDraft,
     recoverInterrupted:true,
-    describe:draft=>`${name(draft.warehouse)}，${draft.ym} ${matrixColumns.find(column=>column.field===draft.column)?.label??draft.column} `,
+    describe:draft=>`${name(draft.warehouse)}，${draft.ym} ${matrixColumnByField.get(draft.column)?.label??draft.column} `,
     saved:()=>'',
   },{key:'process',label:'过程资料'});
   const {drafts,busy,uncertain,verified,error}=saves;
@@ -252,7 +258,7 @@ function MatrixCell(p:ICellRendererParams<MatrixRow>&{adjusted?:(row:MatrixRow|u
     return <span className="process-segment-total"><span>{label}</span>{' '}<span>{amount.join(' ')}</span></span>;
   }
   if(p.node.rowPinned)return show(row[field]);
-  const column=matrixColumns.find(column=>column.field===field)!;return field.startsWith('mech_')?<MechanicalCell data={row} column={field}/>:<MaterialCell data={row} column={field} label={column.label} adjusted={Boolean(p.adjusted?.(row,field))}/>;
+  const column=matrixColumnByField.get(field)!;return field.startsWith('mech_')?<MechanicalCell data={row} column={field}/>:<MaterialCell data={row} column={field} label={column.label} adjusted={Boolean(p.adjusted?.(row,field))}/>;
 }
 const matrixRowId=(row:MatrixRow)=>row.ym;
 const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sources,errors}:{
@@ -261,12 +267,15 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
 }){
   const measurement=useMemo(()=>{
     const messages=new Map<string,string>(JSON.parse(errors));
-    return {signature:(row:MatrixRow,column:string,pinned:boolean)=>{
+    const fixedHeight = matrixColumns.filter(column => !column.segment && !rows.some(row =>
+      messages.has(keyOf(warehouse,row.ym,column.field)) || sources?.[row.ym]?.[column.field]?.mode === 'detail'
+    )).map(column => column.field);
+    return {fixedHeight,signature:(row:MatrixRow,column:string,pinned:boolean)=>{
       if (pinned) return JSON.stringify(row);
       if (column === companyRentalColumn || !column.startsWith('mech_') && row.materialEditable!=='yes') return row[column]==null?'empty':'amount';
       return JSON.stringify(['input',messages.get(keyOf(warehouse,row.ym,column))??'',sources?.[row.ym]?.[column]?.mode==='detail']);
     }};
-  },[errors,warehouse,sources]);
+  },[errors,warehouse,sources,rows]);
   const totals=useMemo<MatrixRow[]>(()=>[
     {...matrix.totals[kind],ym:'合计',rowkind:'total'} as MatrixRow,
     {...Object.fromEntries(dataKeys.map(field=>[field,null])),ym:'总求和（本表）',rowkind:'segments',...Object.fromEntries([0,5,10,14].map((start,index)=>[matrixColumns[start]!.field,['入库合计','出库合计','机械合计','不含税合计'][index]+' '+show(matrix.segments[kind][index]!.total)]))} as MatrixRow,

@@ -4,9 +4,10 @@ import Input from 'antd/es/input';
 import Select from 'antd/es/select';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColDef, ColGroupDef, ICellRendererParams } from 'ag-grid-community';
+import type { ColDef, ColGroupDef, GridApi, ICellRendererParams } from 'ag-grid-community';
 import { ApiError, cents, decimal, money, projectLabel, requestJson } from './api';
 import type { Identity, Project } from './api';
+import { createDomCellRenderer, syncNativeButton } from './grid-cell-dom';
 import { BusinessGrid } from './business-grid';
 import { contentWidth, fullTextWidth } from './grid';
 import { readHistory } from './history';
@@ -29,15 +30,14 @@ function linkageMoneyWidth(rows: OilFeeMonth[], value: (row: OilFeeMonth) => str
   const { minWidth } = fullTextWidth(rows.map(row => money(value(row))), scale);
   return contentWidth(Math.max(108, minWidth / scale), 200, scale, 0.8);
 }
-interface Cells { rows: OilFeeMonth[]; projects: Project[]; drafts: Record<string, Draft>; disabled: boolean; structuralDisabled: boolean; enable: (row: OilFeeMonth, big: boolean) => void; change: (row: OilFeeMonth, field: Field, value: string) => void; save: (key: string) => void }
+interface Cells { rows: ReadonlyMap<number, OilFeeMonth>; projectNames: ReadonlyMap<number, string>; drafts: Record<string, Draft>; disabled: boolean; change: (row: OilFeeMonth, field: Field, value: string) => void; save: (key: string) => void }
 const LinkageCells = createContext<Cells | null>(null);
 function Editor({ data: rendered, colDef }: ICellRendererParams<OilFeeMonth>) {
   const state = useContext(LinkageCells)!, [focused, setFocused] = useState(false);
-  const row = state.rows.find(item => item.project_id === rendered?.project_id);
+  const row = rendered && state.rows.get(rendered.project_id);
   if (!row) return null;
   const field = (colDef?.colId ?? colDef?.field) as Field, key = keyOf(row, field), draft = state.drafts[key], original = valueOf(row, field), numeric = field === 'custom_amount' || field === 'big_amount';
-  const project = state.projects.find(project => project.id === row.project_id);
-  const label = `${row.ym} ${project ? projectLabel(project) : `项目 #${row.project_id}`} ${labels[field]}`;
+  const label = `${row.ym} ${state.projectNames.get(row.project_id) ?? `项目 #${row.project_id}`} ${labels[field]}`;
   if (!(isBig(field) ? row.big.enabled : row.enabled)) return <span className="muted">—</span>;
   return <div className="oilcard-cell"><Input aria-label={label} value={draft?.value ?? (numeric && original && !focused ? money(original) : original)}
     className={numeric ? 'record-value oilcard-amount' : 'record-value'} disabled={state.disabled} status={draft?.error ? 'error' : ''}
@@ -47,13 +47,22 @@ function Editor({ data: rendered, colDef }: ICellRendererParams<OilFeeMonth>) {
     {draft?.error && <p role="alert" className="oilcard-cell-error">{draft.error}</p>}</div>;
 }
 
-function LinkageState({ data: row, colDef }: ICellRendererParams<OilFeeMonth>) {
-  const state = useContext(LinkageCells)!;
-  if (!row) return null;
+type LinkageActions = { disabled: boolean; enable: (row: OilFeeMonth, big: boolean) => void };
+function syncLinkageState(gui: HTMLDivElement, { data: row, colDef, context }: ICellRendererParams<OilFeeMonth, unknown, LinkageActions>) {
+  if (!row) { gui.replaceChildren(); return; }
   const big = colDef?.colId === 'big_state', value = big ? row.big : row;
-  if (value.enabled) return '已启用';
-  return value.can_enable ? <Button size="small" disabled={state.structuralDisabled} onClick={() => state.enable(row, big)}>{big ? '启用大表联动' : '启用用油联动'}</Button> : <span className="muted">{big && !row.enabled ? '先核对特殊费用' : '待接续核对'}</span>;
+  gui.className = value.enabled || value.can_enable ? 'grid-dom-cell' : 'grid-dom-cell muted';
+  if (value.enabled || !value.can_enable) {
+    gui.textContent = value.enabled ? '已启用' : big && !row.enabled ? '先核对特殊费用' : '待接续核对';
+    return;
+  }
+  const child = gui.firstElementChild;
+  const button = child instanceof HTMLButtonElement ? child : document.createElement('button');
+  if (button !== child) gui.replaceChildren(button);
+  syncNativeButton(button, { text: big ? '启用大表联动' : '启用用油联动', small: true,
+    disabled: context.disabled, onClick: () => context.enable(row, big) });
 }
+const LinkageState = createDomCellRenderer({ render: syncLinkageState, update: syncLinkageState });
 
 export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale, otherLocked, onWriteLock, onUncertain }: {
   me: Identity | null; projects: Project[]; accounts: OilAccount[]; active: boolean; blocked: boolean; scale: number; otherLocked: boolean;
@@ -62,6 +71,8 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
   const [ym, setYm] = useState(reportMonth), client = useQueryClient(), queryKey = ['oilcard-linkage', ym];
   const [status, setStatus] = useState('active');
   const query = useQuery({ queryKey, enabled: active && !blocked, queryFn: ({ signal }) => getOilLinkage(ym, signal) });
+  const grid = useRef<GridApi<OilFeeMonth>>(null);
+  const projectNames = useMemo(() => new Map(projects.map(project => [project.id, projectLabel(project)])), [projects]);
   const current = useRef(query.data); current.current = query.data;
   const saves = useCellSaveQueue<Draft, OilLinkage>({ enabled: active && !blocked && Boolean(me), canWrite: Boolean(query.data && !query.isError && !otherLocked),
     read: reload, write: async (draft, signal) => {
@@ -88,6 +99,20 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
   useEffect(() => { onUncertain(uncertain); }, [uncertain, onUncertain]);
   const disabled = blocked || !active || !me || uncertain || otherLocked || !query.data || query.isError;
   const rows = useMemo(() => query.data?.rows ?? [], [query.data]);
+  const rowsByProject = useMemo(() => new Map(rows.map(row => [row.project_id, row])), [rows]);
+  const structuralDisabled = disabled || busy || dirty || query.isFetching;
+  const { run } = saves;
+  const actions = useMemo<LinkageActions>(() => ({ disabled: structuralDisabled, enable: (row, big) => {
+    void run(signal => (big ? enableOilBigLinkage : enableOilFeeLinkage)(row.project_id, signal), () => '', big ? '启用大表联动：' : '启用用油联动：');
+  } }), [run, structuralDisabled]);
+  useEffect(() => {
+    if (grid.current && !grid.current.isDestroyed()) grid.current.refreshCells({ columns: ['linkage_state', 'big_state'], force: true });
+  }, [actions, rows]);
+  const measurement = useMemo(() => {
+    const multiline = new Set(Object.values(drafts).filter(draft => draft.error).map(draft => draft.field));
+    return { fixedHeight: ['linkage_state', 'big_state', ...(['custom_amount', 'remark', 'big_remark'] as const).filter(field => !multiline.has(field))],
+      signature: (row: OilFeeMonth, column: string) => JSON.stringify([row.enabled, row.big.enabled, row.big.source_ym, drafts[keyOf(row, column as Field)]?.error]) };
+  }, [drafts]);
   const visibleRows = useMemo(() => {
     if (status === 'all') return rows;
     const withAccount = new Set(accounts.map(account => account.project_id));
@@ -95,7 +120,7 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
     return rows.filter(row => status === 'active' ? inUse.has(row.project_id) : withAccount.has(row.project_id) && !inUse.has(row.project_id));
   }, [accounts, rows, status]);
   const columns = useMemo<(ColDef<OilFeeMonth> | ColGroupDef<OilFeeMonth>)[]>(() => [
-    { colId: 'project', headerName: '项目', pinned: 'left', valueGetter: layoutCallback(p => { const project = projects.find(project => project.id === p.data?.project_id); return project ? projectLabel(project) : `项目 #${p.data?.project_id}`; }), ...contentWidth(124, 240, scale, 1) },
+    { colId: 'project', headerName: '项目', pinned: 'left', valueGetter: layoutCallback(p => p.data ? projectNames.get(p.data.project_id) ?? `项目 #${p.data.project_id}` : ''), ...contentWidth(124, 240, scale, 1) },
     { headerName: '当月特殊费用', marryChildren: true, children: [
       { colId: 'linkage_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(104, 140, scale) },
       { field: 'recharge_amount', headerName: '当月充值', cellClass: 'money', valueFormatter: p => money(p.value), ...linkageMoneyWidth(rows, row => row.recharge_amount, scale) },
@@ -111,7 +136,7 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
       { colId: 'big_remark', headerName: '独立备注', cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.remark), ...contentWidth(140, 340, scale, 1.4) },
       { colId: 'big_total', headerName: '大表工程用油', cellClass: 'money', valueGetter: layoutCallback(p => p.data?.big.amount), valueFormatter: p => p.data?.big.enabled ? money(p.value) : '待接续核对', ...linkageMoneyWidth(rows, row => row.big.amount, scale) },
     ] },
-  ], [projects, rows, scale]);
+  ], [projectNames, rows, scale]);
   const readState = readPhase(query);
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
   return <section className="oilcard-flow-sheet" aria-label="用油联动"><div data-page-chrome className="oilcard-toolbar"><label>核算月<TimePicker label="用油联动核算月" modes={['月']} value={ym} onChange={setYm} disabled={blocked || busy || dirty || uncertain} /></label>
@@ -124,9 +149,8 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
       {query.isError && <p className="notice" role="alert"><span className="read-failure-text">{query.data && '更新未成功，保留上次结果。'}{query.error.message}</span><Button disabled={blocked || busy || !active} onClick={() => void saves.reread()}>重读核对</Button></p>}
     </ReadStatusLane>
     <FirstReadRegion phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={readState === 'error'} /></div>}>
-    {query.data ? <LinkageCells.Provider value={{ rows, projects, drafts, disabled, structuralDisabled: disabled || busy || dirty || query.isFetching, save: saves.save,
-      enable: (row, big) => { void saves.run(signal => (big ? enableOilBigLinkage : enableOilFeeLinkage)(row.project_id, signal), () => '', big ? '启用大表联动：' : '启用用油联动：'); },
+    {query.data ? <LinkageCells.Provider value={{ rows: rowsByProject, projectNames, drafts, disabled, save: saves.save,
       change: (row, field, value) => { if (disabled) return; const key = keyOf(row, field); saves.update((previous, writing) => { const next = { ...previous }, original = previous[key]?.original ?? valueOf(row, field); if (value === original && !writing) delete next[key]; else next[key] = { projectId: row.project_id, ym: row.ym, field, original, value, error: '' }; return next; }); } }}>
-      {!visibleRows.length ? <p className="state">没有符合当前账户状态的项目。</p> : <BusinessGrid table="oilcard-linkage" label="用油联动项目月表" rows={visibleRows} columns={columns} rowId={row => String(row.project_id)} scale={scale} domLayout="autoHeight" />}
+      {!visibleRows.length ? <p className="state">没有符合当前账户状态的项目。</p> : <BusinessGrid table="oilcard-linkage" context={actions} measurement={measurement} grid={{ onGridReady: event => { grid.current = event.api; } }} label="用油联动项目月表" rows={visibleRows} columns={columns} rowId={row => String(row.project_id)} scale={scale} domLayout="autoHeight" />}
     </LinkageCells.Provider> : placeheld && <div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={readState === 'error'} /></div>}</FirstReadRegion></section>;
 }
