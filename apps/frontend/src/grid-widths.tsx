@@ -65,7 +65,7 @@ export function useGridWidths<T = unknown>(table: string, root: RefObject<HTMLEl
   }, [owner, table, root, resetOnContainerResize, preferences]);
   useEffect(() => () => cleanup.current?.(), []);
   useLayoutEffect(() => { binding.current?.apply(); }, [scale, active,layoutRevision]);
-  useLayoutEffect(() => { contentBinding.current?.schedule(); }, [active, scale, layoutRevision, revision, content?.rows, content?.totals]);
+  useLayoutEffect(() => { contentBinding.current?.schedule(); }, [active, scale, layoutRevision, revision, content?.rows, content?.totals, content?.fullRows, content?.readableTextWidth]);
   const fit = useCallback((includeFlex = false) => {
     binding.current?.fit(includeFlex);
     return contentBinding.current?.fit();

@@ -1,5 +1,5 @@
 import type { ColDef, ColumnResizedEvent, GridApi } from 'ag-grid-community';
-import { loadTextFonts } from './appearance-ready';
+import { collectTextFonts, textMeasurementContext } from './appearance-ready';
 
 type ColumnWidth = { id: string } & (
   | { kind: 'bounded'; width: number; expand?: boolean; pinned?: boolean }
@@ -66,44 +66,47 @@ function columnContent<T>(definition: ColDef<T>): ColumnContent<T> | undefined {
 const horizontalInsets = (css: CSSStyleDeclaration) =>
   [css.paddingLeft, css.paddingRight, css.borderLeftWidth, css.borderRightWidth].reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
 
-const loadedCharsByWeight = new Map<number, Set<string>>();
+function countSample<T>(counts: Map<T, number>, value: T) {
+  counts.set(value, (counts.get(value) ?? 0) + 1);
+}
 
-function createMeasure(scale: number, body: CSSStyleDeclaration, context: CanvasRenderingContext2D,
-  unseenChars?: Map<number, Set<string>>): WidthMeasure {
+function percentile95(samples: Map<number, number>, count: number) {
+  let rank = Math.ceil(count * .95);
+  for (const [width, frequency] of [...samples].sort(([left], [right]) => left - right)) {
+    rank -= frequency;
+    if (rank <= 0) return width;
+  }
+  return 0;
+}
+
+function createMeasure(scale: number, body: CSSStyleDeclaration, context: CanvasRenderingContext2D) {
   const px = (width: number) => width * scale;
-  const metrics = new Map<string, Map<string, number>>();
-  const digitsByFont = new Map<string, number>();
+  const fonts = collectTextFonts();
+  const family = body.fontFamily, defaultSize = body.fontSize;
+  const metrics = new Map<string, { font: string; widths: Map<unknown, number | null>; digitWidth?: number }>();
+  let collecting = true, pending = false, currentFont = '';
   const text: WidthMeasure['text'] = (value, { size, weight = 400, tabular } = {}) => {
-    const label = String(value ?? '');
-    const font = `${weight} ${size === undefined ? body.fontSize : px(size) + 'px'} ${body.fontFamily}`;
-    const key = font + (tabular ? ':tabular' : '');
-    let widths = metrics.get(key);
-    if (!widths) metrics.set(key, widths = new Map());
+    const key = `${weight}:${size ?? ''}:${tabular ? 1 : 0}`;
+    let metric = metrics.get(key);
+    if (!metric) {
+      const font = `${weight} ${size === undefined ? defaultSize : px(size) + 'px'} ${family}`;
+      metrics.set(key, metric = { font, widths: new Map() });
+    }
+    const {font, widths} = metric;
+    const label = typeof value === 'object' && value !== null || typeof value === 'function' ? String(value) : value ?? '';
     const cached = widths.get(label);
-    if (cached !== undefined) return cached;
-    if (unseenChars) {
-      const loaded = loadedCharsByWeight.get(weight);
-      let hasUnseen = false;
-      for (const char of label) {
-        if (loaded?.has(char)) continue;
-        let unseen = unseenChars.get(weight);
-        if (!unseen) unseenChars.set(weight, unseen = new Set());
-        unseen.add(char);
-        hasUnseen = true;
-      }
-      if (hasUnseen) {
-        widths.set(label, 0);
-        return 0;
-      }
+    if (typeof cached === 'number') return cached;
+    const content = String(label);
+    const digitsReady = !collecting || !tabular || fonts.add('0123456789', weight);
+    if (collecting && (cached === null || !fonts.add(content, weight) || !digitsReady)) {
+      widths.set(label, null);
+      pending = true;
+      return 0;
     }
-    context.font = font;
+    if (currentFont !== font) { context.font = font; currentFont = font; }
     let width = 0;
-    let digitWidth = digitsByFont.get(font) ?? 0;
-    if (tabular && !digitWidth) {
-      digitWidth = Math.max(...Array.from('0123456789', digit => context.measureText(digit).width));
-      digitsByFont.set(font, digitWidth);
-    }
-    for (const line of label.split(/\r?\n/)) {
+    const digitWidth = tabular ? metric.digitWidth ??= Math.max(...Array.from('0123456789', digit => context.measureText(digit).width)) : 0;
+    for (const line of content.split(/\r?\n/)) {
       const digits = tabular ? line.match(/\d/g)?.length ?? 0 : 0;
       const measured = digits
         ? context.measureText(line.replace(/\d/g, '')).width + digitWidth * digits
@@ -116,12 +119,20 @@ function createMeasure(scale: number, body: CSSStyleDeclaration, context: Canvas
   const buttons: WidthMeasure['buttons'] = (labels, { padding = 8, gap = 4, scalePadding = true, border = 2 } = {}) =>
     labels.reduce((sum, label) => sum + text(label, { size: 12 }) + (scalePadding ? px(2 * padding) : 2 * padding) + border, 0)
       + px(gap) * Math.max(0, labels.length - 1);
-  return { text, buttons, px };
+  return {
+    measure: { text, buttons, px },
+    sample(read: () => number) {
+      pending = false;
+      const width = read();
+      return pending ? undefined : width;
+    },
+    async finish() { await fonts.load(); collecting = false; currentFont = ''; },
+  };
 }
 
 async function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: number, data: ColumnWidthData<T>) {
   const grid = root.querySelector<HTMLElement>('.ag-root');
-  const context = document.createElement('canvas').getContext('2d');
+  const context = textMeasurementContext();
   if (!grid || !context) return new Map<string, ColumnWidth>();
   const body = getComputedStyle(grid);
   const sample = grid.querySelector<HTMLElement>('.ag-row:not(.ag-row-pinned) .ag-cell');
@@ -142,42 +153,57 @@ async function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: numb
       + (definition.headerComponentParams?.compactReset === false ? 28 * scale : 0);
     const label = definition.headerName ?? id;
     const headerFont = { size: parseFloat(headerCss.fontSize) / scale, weight: Number(headerCss.fontWeight) || 500 };
-    const measureCell = content.sample ?? ((row, measure, pinned) =>
-      measure.text(definition.field && Object.getOwnPropertyDescriptor(row, definition.field)?.value, { weight: pinned ? 600 : 400 }));
-    return [{ id, content, label, headerFont, headerInsets, measureCell, pinned: Boolean(definition.pinned), minWidth: column.getMinWidth() }];
+    return [{ id, content, label, headerFont, headerInsets, field: definition.field, pinned: Boolean(definition.pinned), minWidth: column.getMinWidth() }];
   });
-  const measure = (measure: WidthMeasure) => new Map<string, ColumnWidth>(columns.map(column => {
-    const { id, content, label, headerFont, headerInsets, measureCell, pinned } = column;
-    const floor = Math.max(measure.text(label, headerFont) + headerInsets, (content.minimum?.(measure) ?? 0) + cellInsets);
+  const { measure, sample: measured, finish } = createMeasure(scale, body, context);
+  const pending: (() => void)[] = [];
+  const record = (read: () => number, apply: (width: number) => void) => {
+    const width = measured(read);
+    if (width === undefined) pending.push(() => apply(read()));
+    else apply(width);
+  };
+  const results = columns.map(column => {
+    const { id, content, label, headerFont, headerInsets, field, pinned } = column;
+    let floor = 0;
+    record(() => Math.max(measure.text(label, headerFont) + headerInsets, (content.minimum?.(measure) ?? 0) + cellInsets), width => { floor = width; });
     let widest = 0;
-    const samples: number[] = [];
-    for (const row of data.rows) {
-      const width = measureCell(row, measure, false);
+    const samples = content.kind === 'demand' ? new Map<number, number>() : undefined;
+    const add = (width: number, count: number) => {
       widest = Math.max(widest, width);
-      if (content.kind === 'demand') samples.push(width);
+      if (samples && count) samples.set(width, (samples.get(width) ?? 0) + count);
+    };
+    const read = content.sample;
+    if (read) {
+      for (const row of data.rows) record(() => read(row, measure, false), width => add(width, 1));
+      for (const row of data.totals ?? []) record(() => read(row, measure, true), width => add(width, 0));
+    } else if (field) {
+      const value = (row: T): unknown => Object.getOwnPropertyDescriptor(row, field)?.value;
+      const counts = new Map<unknown, number>();
+      for (const row of data.rows) countSample(counts, value(row));
+      for (const [raw, count] of counts) record(() => measure.text(raw), width => add(width, count));
+      for (const row of data.totals ?? []) record(() => measure.text(value(row), { weight: 600 }), width => add(width, 0));
     }
-    for (const row of data.totals ?? []) widest = Math.max(widest, measureCell(row, measure, true));
-    const headerWidth = Math.max(column.minWidth, Math.ceil(floor));
-    const preferred = Math.max(headerWidth, Math.ceil(widest + cellInsets));
-    if (content.kind === 'bounded') return [id, { id, kind: 'bounded', width: preferred, expand: content.expand ?? false, pinned }];
-    samples.sort((a, b) => a - b);
-    const typical = Math.max(headerWidth, Math.ceil((samples[Math.ceil(samples.length * .95) - 1] ?? 0) + cellInsets));
-    const shortTextWidth = !content.compact && typical <= 132 * scale ? typical : headerWidth;
-    const minimum = Math.max(shortTextWidth, Math.min(typical, Math.ceil((data.readableTextWidth ?? 0) * scale)));
-    const width: ColumnWidth = { id, kind: 'demand', minimum, typical, preferred, pinned };
-    return [id, width];
+    return (): ColumnWidth => {
+      const headerWidth = Math.max(column.minWidth, Math.ceil(floor));
+      const preferred = Math.max(headerWidth, Math.ceil(widest + cellInsets));
+      if (!samples) return { id, kind: 'bounded', width: preferred, expand: content.expand ?? false, pinned };
+      const typical = Math.max(headerWidth, Math.ceil(percentile95(samples, data.rows.length) + cellInsets));
+      const shortTextWidth = !content.compact && typical <= 132 * scale ? typical : headerWidth;
+      const minimum = Math.max(shortTextWidth, Math.min(typical, Math.ceil((data.readableTextWidth ?? 0) * scale)));
+      return { id, kind: 'demand', minimum, typical, preferred, pinned };
+    };
+  });
+  if (pending.length) {
+    await finish();
+    for (const complete of pending) complete();
+  }
+  return new Map(results.map(result => {
+    const width = result();
+    return [width.id, width];
   }));
-  const unseenChars = new Map<number, Set<string>>();
-  const firstPass = measure(createMeasure(scale, body, context, unseenChars));
-  if (!unseenChars.size) return firstPass;
-  await Promise.all([...unseenChars].map(async ([weight, chars]) => {
-    await loadTextFonts([...chars].join(''), [weight]);
-    let loaded = loadedCharsByWeight.get(weight);
-    if (!loaded) loadedCharsByWeight.set(weight, loaded = new Set());
-    for (const char of chars) loaded.add(char);
-  }));
-  return measure(createMeasure(scale, body, context));
 }
+
+export const gridTextEditor = 'input:not([type=checkbox]):not([type=radio]), select, textarea';
 
 export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, view: () => {
   active: boolean;
@@ -195,11 +221,14 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
   let applied: { snapshot: Snapshot; widths: Map<string, ColumnWidth> } | undefined;
   let frame = 0;
   let disposed = false;
+  let deferred = false;
   const editing = () => api.getEditingCells().length > 0 ||
-    root.contains(document.activeElement) && document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]), select, textarea');
+    root.contains(document.activeElement) && document.activeElement?.matches(gridTextEditor);
   async function fit() {
     const { active, scale, layoutKey: key, content: data, dragging } = view();
-    if (disposed || !active || !data || dragging || api.isDestroyed() || !root.clientWidth || editing()) return;
+    if (disposed || !active || !data || dragging || api.isDestroyed() || !root.clientWidth) return;
+    if (editing()) { deferred = true; return; }
+    deferred = false;
     const displayed = api.getAllDisplayedColumns();
     const columns = displayed.map(column => column.getColDef());
     const matches = (entry: Snapshot | undefined) => entry && entry.key === key
@@ -213,17 +242,16 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
       snapshot = fullSnapshot && matches(fullSnapshot) ? fullSnapshot : { data, key, columns, promise: measureColumns(api, root, scale, data) };
     }
     const requested = snapshot;
+    if (data.rows === data.fullRows) fullSnapshot = requested;
     const measured = await requested.promise;
     const current = view();
     if (disposed || snapshot !== requested || api.isDestroyed() || !current.active || current.dragging
         || current.layoutKey !== key || current.content?.rows !== data.rows || current.content?.totals !== data.totals
-        || current.content?.fullRows !== data.fullRows || current.content?.readableTextWidth !== data.readableTextWidth || editing()) return;
+        || current.content?.fullRows !== data.fullRows || current.content?.readableTextWidth !== data.readableTextWidth) return;
+    if (editing()) { deferred = true; return; }
     const currentColumns = api.getAllDisplayedColumns();
     if (currentColumns.length !== columns.length || currentColumns.some((column, index) => column.getColDef() !== columns[index])) return;
 
-    if (data.rows === data.fullRows) {
-      fullSnapshot = requested;
-    }
     if (applied?.snapshot !== requested) {
       const prior = applied;
       const retain = data.retainBy;
@@ -261,10 +289,16 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     frame = requestAnimationFrame(() => { void fit(); });
   };
   const resized = (event: ColumnResizedEvent<T>) => { if (event.finished && event.source === 'uiColumnResized') schedule(); };
+  const afterEdit = () => { if (deferred) schedule(); };
+  const releaseEditor = (event: FocusEvent) => {
+    if (event.target instanceof Element && event.target.matches(gridTextEditor)
+        && !(event.relatedTarget instanceof Element && root.contains(event.relatedTarget) && event.relatedTarget.matches(gridTextEditor))) afterEdit();
+  };
   const events = ['firstDataRendered', 'newColumnsLoaded', 'columnVisible', 'gridSizeChanged', 'dragCancelled'] as const;
   for (const event of events) api.addEventListener(event, schedule);
   api.addEventListener('columnResized', resized);
-  root.addEventListener('focusout', schedule);
+  api.addEventListener('cellEditingStopped', afterEdit);
+  root.addEventListener('focusout', releaseEditor);
   const scrollbar = root.querySelector('.ag-body-vertical-scroll');
   const observer = new ResizeObserver(schedule);
   if (scrollbar) observer.observe(scrollbar);
@@ -273,10 +307,11 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     disposed = true;
     cancelAnimationFrame(frame);
     observer.disconnect();
-    root.removeEventListener('focusout', schedule);
+    root.removeEventListener('focusout', releaseEditor);
     if (!api.isDestroyed()) {
       for (const event of events) api.removeEventListener(event, schedule);
       api.removeEventListener('columnResized', resized);
+      api.removeEventListener('cellEditingStopped', afterEdit);
     }
   } };
 }

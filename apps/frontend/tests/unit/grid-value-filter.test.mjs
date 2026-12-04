@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { gridValueFilterNodes } from '../../src/grid-value-filter.tsx';
 import { checkedValueFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree } from '../../src/grid-value-filter-model.ts';
+
+test('repeated and equivalent raw values produce the same candidates and counts as one value per row', () => {
+  const values = [null, undefined, '', 0, '0.00', '-0', 2, '2.000', '9', '10', '原文'];
+  const rows = Array.from({length: 20_306}, (_, index) => ({value: values[index % values.length], include: index % 7 !== 0}));
+  const api = {forEachLeafNode: visit => rows.forEach(data => visit({data}))};
+  const format = value => `显示 ${value}`;
+  const visible = rows.filter(row => row.include).map(row => row.value);
+  assert.deepEqual(gridValueFilterNodes(api, {
+    kind: 'number', value: row => row.value, includeCandidate: row => row.include, format,
+  }), valueFilterTree(valueFilterCandidates(visible, 'number', format), 'number'));
+});
 
 test('inactive and last-unchecked selections show all; changing one column preserves the others',()=>{
   const first=valueFilterKey('甲','text'), second=valueFilterKey('乙','text');

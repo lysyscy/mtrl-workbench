@@ -33,6 +33,14 @@ function businessColumns<T>(columns:(ColDef<T>|ColGroupDef<T>)[],scale:number,si
       ...(singleLine?{wrapHeaderText:false,autoHeight:false,autoHeaderHeight:false}:{}),...column});
 }
 
+function fixedHeightColumns<T>(columns: (ColDef<T> | ColGroupDef<T>)[]): string[] {
+  return columns.flatMap(column => {
+    if ('children' in column) return fixedHeightColumns(column.children);
+    const id = column.colId ?? column.field;
+    return id && !column.wrapText && !column.autoHeight ? [id] : [];
+  });
+}
+
 export function BusinessGrid<T>({ table, rows, columns, rowId, totals, label, scope = table, scale: suppliedScale,
   className = '', style, domLayout, grid = {}, context, rowMinimum, gridClassName='',singleLine=false,measurement, contentWidths, initialScroll }: BusinessGridProps<T> & { initialScroll?: 'bottom' }) {
   const root = useRef<HTMLDivElement>(null);
@@ -41,8 +49,11 @@ export function BusinessGrid<T>({ table, rows, columns, rowId, totals, label, sc
   const scale = suppliedScale ?? (Number(getComputedStyle(document.documentElement).getPropertyValue('--fscale')) || 1);
   const totalRows = useMemo(() => totals ?? [], [totals]);
   const definitions = useMemo(() => businessColumns(columns,scale,singleLine), [columns, scale,singleLine]);
+  const layoutMeasurement = useMemo(() => singleLine && !Array.isArray(measurement)
+    ? { ...measurement, fixedHeight: [...measurement?.fixedHeight ?? [], ...fixedHeightColumns(definitions)] }
+    : measurement, [definitions, measurement, singleLine]);
   const presentation = useGridPresentation({table, root, active, rows, totals: totalRows, columns: definitions,
-    rowId, scale, scope, identity: scope, context,...(measurement===undefined?{}:{measurement}),...(rowMinimum===undefined?{}:{rowMinimum}),
+    rowId, scale, scope, identity: scope, context,...(layoutMeasurement===undefined?{}:{measurement:layoutMeasurement}),...(rowMinimum===undefined?{}:{rowMinimum}),
     ...(contentWidths ? { contentWidths } : {})});
   useLayoutEffect(() => {
     if (initialScroll !== 'bottom' || initialScrollApplied.current || !active || !presentation.visible || presentation.state !== 'ready' || !rows.length) return;

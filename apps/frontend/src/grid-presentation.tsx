@@ -15,6 +15,7 @@ import { useFirstReadGrid } from './read-region';
 export type GridMeasurement<T> = TextGridColumn<T>[] | {
   signature?: (row: T, column: string, pinned: boolean) => string;
   textOnly?: readonly string[];
+  fixedHeight?: readonly string[];
 };
 const details = Symbol('grid-presentation');
 
@@ -32,7 +33,9 @@ export function useGridPresentation<T>({table, columns, context, measurement, sc
   const definitions = useMemo(() => initialLayoutColumns(widthColumns), [widthColumns]);
   const prepared = useMemo(() => {
     if (Array.isArray(measurement)) return measurement;
+    const fixedHeight = new Set(measurement?.fixedHeight);
     return rendererLayoutColumns(definitions, context, measurement?.signature).map(column => {
+      if (fixedHeight.has(column.id)) return { ...column, fixedHeight: true };
       if (!measurement?.textOnly?.includes(column.id)) return column;
       const {render: _render, signature: _signature, ...text} = column;
       return text;

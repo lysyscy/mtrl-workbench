@@ -248,3 +248,125 @@ test('filter clear reuses full widths; refreshed values, stale reads, scale and 
   await binding.fit();
   assert.equal(width, 141);
 });
+
+function contentFixture(t, definitions, content, fontOverrides = {}) {
+  const widths = new Map(Object.keys(definitions).map(id => [id, 0]));
+  const columns = Object.entries(definitions).map(([id, definition]) => ({
+    getColId: () => id, getActualWidth: () => widths.get(id), getMinWidth: () => 10, getColDef: () => definition,
+  }));
+  const grid = {clientWidth: 320, querySelector: () => null, querySelectorAll: () => []};
+  const root = new EventTarget();
+  const elements = new Set();
+  Object.assign(root, {
+    clientWidth: 320,
+    querySelector: selector => selector === '.ag-root' ? grid : null,
+    contains: element => elements.has(element),
+  });
+  let scheduled = 0;
+  const measureCalls = [], loads = [];
+  const document = {
+    activeElement: null,
+    createElement: () => ({getContext: () => ({
+      measureText: text => { measureCalls.push(text); return {width: text.length * 10}; },
+    })}),
+    fonts: {load: async (font, text) => { loads.push({font, text}); }, ...fontOverrides},
+  };
+  class Element {
+    constructor(textEditor = false) { this.textEditor = textEditor; elements.add(this); }
+    matches() { return this.textEditor; }
+  }
+  const restore = [];
+  for (const [key, value] of Object.entries({
+    document, Element,
+    requestAnimationFrame: () => ++scheduled, cancelAnimationFrame: () => {},
+    ResizeObserver: class {disconnect() {}},
+    getComputedStyle: () => ({fontFamily: 'test', fontSize: '14px', fontWeight: '500'}),
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    restore.push(() => { if (original) Object.defineProperty(globalThis, key, original); else delete globalThis[key]; });
+  }
+  const api = {
+    getAllDisplayedColumns: () => columns, getEditingCells: () => [], isDestroyed: () => false,
+    addEventListener() {}, removeEventListener() {},
+    setColumnWidths: changes => changes.forEach(({key, newWidth}) => widths.set(key, newWidth)),
+  };
+  const state = {active: true, scale: 1, layoutKey: 'test', dragging: null, content};
+  const binding = bindContentColumnWidths(api, root, () => state, () => false);
+  t.after(() => { binding.dispose(); restore.forEach(reset => reset()); });
+  const focusout = (target, relatedTarget) => {
+    const event = new Event('focusout');
+    Object.defineProperties(event, {target: {value: target}, relatedTarget: {value: relatedTarget}});
+    root.dispatchEvent(event);
+  };
+  return {document, state, grid, widths, binding, measureCalls, loads, focusout, Element, scheduled: () => scheduled};
+}
+
+test('20,306 cold rows produce the exact sorted p95 without rescanning fields after loading glyphs', async t => {
+  const count = 20_306;
+  let reads = 0;
+  const rows = Array.from({length: count}, (_, index) => new Proxy({
+    material: index < 18_000 ? '材'.repeat(5) : index < 19_290 ? '材'.repeat(21) : '材'.repeat(29),
+    warehouse: index % 5 ? '库'.repeat(7) : '库'.repeat(13),
+  }, {getOwnPropertyDescriptor: (row, field) => { reads++; return Reflect.getOwnPropertyDescriptor(row, field); }}));
+  const totals = [{material: '合'.repeat(33), warehouse: '合'}];
+  const fixture = contentFixture(t, {
+    material: {field: 'material', headerName: '材', pinned: 'left', ...contentColumn('demand')},
+    warehouse: {field: 'warehouse', headerName: '库', ...contentColumn('demand')},
+  }, {rows, totals, fullRows: rows});
+  const expected = ['material', 'warehouse'].map(id => {
+    const samples = rows.map(row => row[id].length * 10).sort((a, b) => a - b);
+    const typical = samples[Math.ceil(count * .95) - 1] + 10;
+    const preferred = Math.max(samples.at(-1), totals[0][id].length * 10) + 10;
+    return text(id, typical <= 132 ? typical : 10, preferred, id === 'material', typical);
+  });
+  for (const available of [280, 410, 530]) {
+    fixture.grid.clientWidth = available;
+    await fixture.binding.fit();
+    assert.deepEqual(Object.fromEntries(fixture.widths), layout(expected, available));
+  }
+  assert.equal(reads, count * 2);
+  assert.equal(fixture.measureCalls.length, 9);
+  assert.deepEqual(fixture.loads.map(({font}) => font.split(' ')[0]).sort(), ['400', '500', '600']);
+  fixture.state.content = {rows: rows.slice(0, 500), totals, fullRows: rows};
+  await fixture.binding.fit();
+  const readsWhileFiltered = reads;
+  assert.equal(readsWhileFiltered, (count + 500) * 2);
+  fixture.state.content = {rows, totals, fullRows: rows};
+  await fixture.binding.fit();
+  assert.equal(reads, readsWhileFiltered);
+  assert.deepEqual(Object.fromEntries(fixture.widths), layout(expected, 530));
+});
+
+test('cold custom widths revisit only samples waiting for a new font', async t => {
+  const visited = [];
+  const sample = (row, measure) => { visited.push(row.label); return measure.text(row.label) + measure.px(3); };
+  const fixture = contentFixture(t, {id: {headerName: 'H', ...contentColumn('bounded', sample)}}, {rows: [{label: 'warm'}]});
+  await fixture.binding.fit();
+  visited.length = 0;
+  fixture.state.content = {rows: [{label: 'warm'}, {label: '鲜'.repeat(10)}, {label: 'warm'}]};
+  await fixture.binding.fit();
+  assert.deepEqual(visited, ['warm', '鲜'.repeat(10), 'warm', '鲜'.repeat(10)]);
+  assert.equal(fixture.widths.get('id'), 113);
+});
+
+test('only releasing a text editor with a deferred fit schedules another frame', async t => {
+  const fixture = contentFixture(t, {id: {headerName: 'H', ...contentColumn('bounded')}}, {rows: []});
+  const initial = fixture.scheduled();
+  const buttonOrCheckbox = new fixture.Element();
+  const editor = new fixture.Element(true), nextEditor = new fixture.Element(true);
+  fixture.focusout(buttonOrCheckbox, null);
+  fixture.focusout(editor, null);
+  assert.equal(fixture.scheduled(), initial);
+  fixture.document.activeElement = editor;
+  await fixture.binding.fit();
+  fixture.focusout(buttonOrCheckbox, null);
+  fixture.focusout(editor, nextEditor);
+  assert.equal(fixture.scheduled(), initial);
+  fixture.document.activeElement = null;
+  fixture.focusout(nextEditor, buttonOrCheckbox);
+  assert.equal(fixture.scheduled(), initial + 1);
+  await fixture.binding.fit();
+  fixture.focusout(editor, null);
+  assert.equal(fixture.scheduled(), initial + 1);
+});

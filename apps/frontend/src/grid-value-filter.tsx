@@ -1,11 +1,11 @@
 import Button from 'antd/es/button';
 import Input from 'antd/es/input';
 import Tree from 'antd/es/tree';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGridFilterDisplay } from 'ag-grid-react';
 import type { CustomFilterDisplayProps } from 'ag-grid-react';
 import type { ColDef, DoesFilterPassParams } from 'ag-grid-community';
-import { checkedValueFilterNodes, compareFilterValues, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterPasses, valueFilterTree } from './grid-value-filter-model';
+import { checkedValueFilterNodes, compareFilterValues, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree } from './grid-value-filter-model';
 import type { FilterValue, ValueFilterKind, ValueFilterModel, ValueFilterNode } from './grid-value-filter-model';
 
 export interface ValueFilterOptions<T> {
@@ -17,26 +17,50 @@ export interface ValueFilterOptions<T> {
 }
 type FilterProps<T> = CustomFilterDisplayProps<T, unknown, ValueFilterModel> & { valueFilter: ValueFilterOptions<T> };
 
+export function gridValueFilterNodes<T>(api: FilterProps<T>['api'], options: ValueFilterOptions<T>) {
+  const counts = new Map<FilterValue, number>();
+  let total = 0;
+  api.forEachLeafNode(node => {
+    if (!node.data || !(options.includeCandidate?.(node.data) ?? true)) return;
+    const value = options.value(node.data);
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+    total++;
+  });
+  const candidates = valueFilterCandidates([...counts.keys()], options.kind, options.format);
+  if (counts.size !== total) {
+    const repeats = new Map<string, number>();
+    for (const [value, count] of counts) if (count > 1) {
+      const key = valueFilterKey(value, options.kind);
+      repeats.set(key, (repeats.get(key) ?? 0) + count - 1);
+    }
+    for (const candidate of candidates) candidate.count += repeats.get(candidate.key) ?? 0;
+  }
+  return valueFilterTree(candidates, options.kind);
+}
+
 function ValueFilter<T>({ model, onModelChange, api, column, valueFilter: options }: FilterProps<T>) {
   const [search, setSearch] = useState(''), [revision, setRevision] = useState(0);
   const [expanded, setExpanded] = useState<string[] | null>(null);
   const close = useRef<(() => void) | undefined>(undefined);
-  useGridFilterDisplay({ afterGuiAttached: params => { close.current = params?.hidePopup; setSearch(''); setRevision(n => n + 1); },
-    onNewRowsLoaded: () => setRevision(n => n + 1), onAnyFilterChanged: () => setRevision(n => n + 1) });
-  const nodes = useMemo(() => {
-    const values: FilterValue[] = [];
-    api.forEachLeafNode(node => { if (node.data && (options.includeCandidate?.(node.data) ?? true)) values.push(options.value(node.data)); });
-    return valueFilterTree(valueFilterCandidates(values, options.kind, options.format), options.kind);
-  }, [api, options, revision]);
-  const visible = useMemo(() => searchValueFilterTree(nodes, search), [nodes, search]);
+  const invalidate = useCallback(() => setRevision(n => n + 1), []);
+  const invalidateCustomCandidates = () => { if (options.includeCandidate) invalidate(); };
+  useGridFilterDisplay({ afterGuiAttached: params => { close.current = params?.hidePopup; setSearch(''); invalidateCustomCandidates(); },
+    onNewRowsLoaded: invalidate, onAnyFilterChanged: invalidateCustomCandidates });
+  useEffect(() => {
+    api.addEventListener('cellValueChanged', invalidate);
+    return () => api.removeEventListener('cellValueChanged', invalidate);
+  }, [api, invalidate]);
+  const nodes = useMemo(() => gridValueFilterNodes(api, options), [api, options, revision]);
+  const term = search.trim().toLocaleLowerCase();
+  const visible = useMemo(() => term ? searchValueFilterTree(nodes, term) : nodes, [nodes, term]);
   const checked = useMemo(() => checkedValueFilterNodes(nodes, model), [nodes, model]);
   const expandedKeys = useMemo(() => {
-    if (!search.trim() && expanded !== null) return expanded;
+    if (!term && expanded !== null) return expanded;
     const keys: string[] = [];
     const visit = (node: ValueFilterNode) => { if (node.children?.length) { keys.push(node.key); node.children.forEach(visit); } };
-    (search.trim() ? visible : nodes).forEach(visit);
+    visible.forEach(visit);
     return keys;
-  }, [nodes, visible, search, expanded]);
+  }, [visible, term, expanded]);
   const selected = model?.values ?? [];
   function sort(direction: 'asc' | 'desc') { api.applyColumnState({ state: [{ colId: column.getColId(), sort: direction }], defaultState: { sort: null } }); }
   return <div className="grid-value-filter ag-custom-component-popup" role="group" aria-label={`${column.getColDef().headerName ?? column.getColId()}筛选`}>

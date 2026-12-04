@@ -2,12 +2,14 @@ import { createElement, Fragment, useLayoutEffect, useRef, useState } from 'reac
 import { createPortal, flushSync } from 'react-dom';
 import type { ReactNode, RefObject } from 'react';
 import type { ColDef, ColGroupDef, GridApi, IRowNode } from 'ag-grid-community';
-import { loadElementFonts, loadTextFonts } from './appearance-ready';
+import { collectTextFonts, loadElementFonts, textMeasurementContext } from './appearance-ready';
+import { gridTextEditor } from './grid-content-widths';
 
 export interface TextGridColumn<T> {
   id: string;
   text: (row: T, pinned?: boolean) => string;
   wrap: boolean;
+  fixedHeight?: boolean;
   className?: string;
   render?: (row: T, pinned: boolean) => ReactNode;
   signature?: (row: T, pinned: boolean) => string;
@@ -51,6 +53,82 @@ export function useRetainedGridColumns<T>(columns: (ColDef<T>|ColGroupDef<T>)[],
   return displayed;
 }
 
+type RowHeights = Map<string, number>;
+type HeightColumn<T> = Omit<TextGridColumn<T>, 'span'> & { width: (row: T, pinned: boolean) => number };
+const maxCachedCellHeights = 65_536;
+
+export function planGridRowHeights<T>(rows: readonly T[], columns: readonly HeightColumn<T>[], pinned: boolean,
+  rowId: (row: T) => string, minimum: number, cache: Map<string, number>) {
+  type CellJob = { key: string; text: string; column: HeightColumn<T>; width: number; row: T; ids: string[] };
+  const jobs: CellJob[] = [];
+  const heights: RowHeights = new Map();
+  const planners = columns.map(column => {
+    const byWidth = new Map<number, Map<string, number | CellJob>>();
+    return (row: T) => {
+      const width = column.width(row, pinned);
+      const text = column.render && column.signature ? undefined : column.text(row, pinned);
+      const signature = column.signature?.(row, pinned) ?? text ?? '';
+      let byValue = byWidth.get(width);
+      if (!byValue) byWidth.set(width, byValue = new Map());
+      const known = byValue.get(signature);
+      if (known !== undefined) return known;
+      const key = JSON.stringify([column.id, column.className, column.wrap, Boolean(column.render), pinned, width, signature]);
+      const cached = cache.get(key);
+      if (cached !== undefined) {
+        byValue.set(signature, cached);
+        return cached;
+      }
+      const job = { key, width, text: text ?? column.text(row, pinned), column, row, ids: [] };
+      byValue.set(signature, job);
+      jobs.push(job);
+      return job;
+    };
+  });
+  if (planners.length) for (const row of rows) {
+    let id: string | undefined, height = minimum;
+    for (const plan of planners) {
+      const cell = plan(row);
+      if (typeof cell === 'number') height = Math.max(height, cell);
+      else cell.ids.push(id ??= rowId(row));
+    }
+    if (height > minimum) heights.set(id ?? rowId(row), height);
+  }
+  return { heights, jobs, complete(job: CellJob, height: number) {
+    if (cache.size >= maxCachedCellHeights) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
+    cache.set(job.key, height);
+    if (height > minimum) for (const id of job.ids) heights.set(id, Math.max(height, heights.get(id) ?? minimum));
+  } };
+}
+
+export function plainTextFitsLine(text: string, available: number, fontSize: number, measure: (text: string) => number) {
+  if (/[\r\n]/.test(text)) return false;
+  if (text.length * fontSize * 2 <= available && /^[\x20-\x7e\u3400-\u9fff]*$/.test(text)) return true;
+  return measure(text) <= available;
+}
+
+export function applyGridRowHeights<T>(grid: GridApi<T>, rowId: (row: T) => string, minimum: number,
+  previous: { minimum: number; rows: RowHeights }, rows: RowHeights, totals: RowHeights) {
+  let changed = false;
+  const apply = (node: IRowNode<T>, sizes: RowHeights) => {
+    if (node.data) {
+      const height = sizes.get(rowId(node.data)) ?? minimum;
+      if (Math.abs((node.rowHeight ?? 0) - height) >= .1) { node.setRowHeight(height); changed = true; }
+    }
+  };
+  if (previous.minimum !== minimum || previous.rows.size !== rows.size
+      || (previous.rows !== rows && [...rows].some(([id, height]) => previous.rows.get(id) !== height))) {
+    grid.forEachNode(node => apply(node, rows));
+  }
+  for (let i = 0; i < grid.getPinnedBottomRowCount(); i++) {
+    const node = grid.getPinnedBottomRow(i);
+    if (node) apply(node, totals);
+  }
+  if (changed) grid.onRowHeightChanged();
+}
+
 export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, fontRoot, fit }: {
   root: RefObject<HTMLElement | null>; fontRoot?: RefObject<HTMLElement | null>; active: boolean; rows: T[]; totals: T[];
   scope: string; identity: string; columns: TextGridColumn<T>[]; rowId: (row: T) => string; minimum: number; headerMinimum: number;
@@ -62,25 +140,38 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
   const [error, setError] = useState(''), [retry, setRetry] = useState(0);
   const configured = useRef<GridApi<T> | null>(null), rowSize = useRef({minimum,rowId});
   rowSize.current = {minimum,rowId};
-  const ready = useRef(false), heights = useRef(new Map<string, number>());
+  const ready = useRef(false);
+  const heights = useRef({ minimum, rows: new Map<string, number>(), totals: new Map<string, number>() });
   const fitted = useRef('');
   type CellMeasurements = {
-    key: string; grid: GridApi<T>; columns: TextGridColumn<T>[];
-    fonts: Promise<FontFaceSet>; sizes: Map<string, number>;
+    key: string; grid: GridApi<T>; sizes: Map<string, number>;
+    plainRows: WeakMap<T[], { key: string; columns: TextGridColumn<T>[]; rowId: (row: T) => string; heights: RowHeights }>;
   };
   const currentSizes = useRef<CellMeasurements | null>(null);
-  const publishedTextSizes = useRef(new WeakMap<T[], CellMeasurements>());
-  const headerSize = useRef({ key: '', height: headerMinimum });
+  const headerSize = useRef({ grid: api, key: '', height: headerMinimum });
   const prepared = useRef<{ grid: GridApi<T>; rows: T[]; totals: T[]; columns: TextGridColumn<T>[]; rowId: (row: T) => string; geometry: string; scope: string; identity: string; errors:string } | null>(null);
   const appliedScope = useRef(scope), appliedIdentity = useRef(identity);
   useLayoutEffect(() => {
     const node = root.current;
     if (!api || !node || !active) return;
     const grid = api;
-    if (configured.current !== grid) { ready.current = false; setState('preparing'); grid.setGridOption('getRowHeight', p => p.data ? heights.current.get(rowSize.current.rowId(p.data)) ?? rowSize.current.minimum : rowSize.current.minimum); configured.current = grid; }
+    if (configured.current !== grid) {
+      ready.current = false;
+      heights.current = { minimum, rows: new Map(), totals: new Map() };
+      setState('preparing');
+      grid.setGridOption('getRowHeight', p => p.data
+        ? (p.node.rowPinned ? heights.current.totals : heights.current.rows).get(rowSize.current.rowId(p.data)) ?? rowSize.current.minimum
+        : rowSize.current.minimum);
+      configured.current = grid;
+    }
     let disposed = false, version = 0, frame = 0, pendingEdit = false;
     const cancelled = (run: number) => disposed || run !== version || grid.isDestroyed();
-    const editable = () => grid.getEditingCells().length > 0 || node.contains(document.activeElement) && document.activeElement?.matches('input,select,textarea');
+    const editable = () => grid.getEditingCells().length > 0 || node.contains(document.activeElement) && document.activeElement?.matches(gridTextEditor);
+    const waitForEditor = () => {
+      if (!editable()) return false;
+      pendingEdit = true;
+      return true;
+    };
     const geometryStamp = () => {
       const css = getComputedStyle(node!.querySelector('.ag-root') ?? node!);
       return `${node!.clientWidth}:${grid.getGridOption('domLayout') === 'autoHeight' ? 'natural' : node!.clientHeight}:${css.fontFamily}:${css.fontSize}:${css.fontWeight}:${css.lineHeight}:${minimum}:${headerMinimum}:${grid.getAllDisplayedColumns().map(c => `${c.getColId()}:${c.getActualWidth()}:${c.getColDef().headerName ?? ''}`).join('|')}`;
@@ -91,143 +182,184 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
       const previous = prepared.current;
       const errors=[...node!.querySelectorAll('.ag-row [role=alert],.ag-row .has-error,.ag-row .process-cell-error')].map(element=>element.textContent).join('\n');
       const layoutChanged=!previous||previous.grid!==grid||previous.scope!==scope||previous.identity!==identity||previous.geometry!==geometryStamp();
-      const sameRows=(current:T[],old:T[])=>current.length===old.length&&current.every((row,index)=>rowId(row)===rowId(old[index]!));
+      const wrapping = columns.filter(column => !column.fixedHeight && (column.wrap || column.render));
+      const priorColumns = new Map(previous?.columns.map(column => [column.id, column]));
+      const changedColumns = previous?.columns !== columns && (wrapping.some(column => {
+        const prior = priorColumns.get(column.id);
+        return !prior || prior.fixedHeight || prior.wrap !== column.wrap || Boolean(prior.render) !== Boolean(column.render) || prior.className !== column.className;
+      }) || previous?.columns.some(column => !column.fixedHeight && (column.wrap || column.render) && !wrapping.some(item => item.id === column.id)));
+      const sameRows=(current:T[],old:T[])=>current===old || current.length===old.length&&current.every((row,index)=>row===old[index] || rowId(row)===rowId(old[index]!));
       const proseChanged=(current:T[],old:T[],pinned:boolean)=>current.some((row,index)=>{
         if(row===old[index])return false;
-        return columns.filter(column=>column.wrap).some(column=>{
-          const prior=previous?.columns.find(item=>item.id===column.id);if(!prior)return true;
+        return wrapping.some(column=>{
+          if (!column.wrap) return false;
+          const prior=priorColumns.get(column.id);if(!prior)return true;
           const before=prior.text(old[index]!,pinned),after=column.text(row,pinned);
           return before!==after&&!(/^[\d\s,.%¥￥()+−+—-]*$/.test(before)&&/^[\d\s,.%¥￥()+−+—-]*$/.test(after));
         });
       });
-      if (previous&&!layoutChanged&&previous.errors===errors&&sameRows(rows,previous.rows)&&sameRows(totals,previous.totals)&&!proseChanged(rows,previous.rows,false)&&!proseChanged(totals,previous.totals,true)) {
+      if (previous&&!layoutChanged&&!changedColumns&&previous.errors===errors&&sameRows(rows,previous.rows)&&sameRows(totals,previous.totals)
+          &&(rows===previous.rows||!proseChanged(rows,previous.rows,false))&&(totals===previous.totals||!proseChanged(totals,previous.totals,true))) {
         const now = performance.now();
         node!.dataset.layoutTiming = JSON.stringify({started:now,fonts:now,applied:now,measured:0,reused:true,minimum,rows:rows.length,width:node!.clientWidth});
         prepared.current={...previous,rows,totals,columns,rowId};
         setState('ready'); setError(''); return;
       }
-      if (editable()) { pendingEdit = true; return; }
+      if (waitForEditor()) return;
       pendingEdit = false;
       const started = performance.now();
       const owner = Symbol();
       const clearMeasurement = () => setMeasurement(current => current?.owner === owner ? null : current);
       let host: HTMLDivElement | undefined;
       try {
-        const wrapping = columns.filter(c => c.wrap || c.render);
-        const texts = new Set<string>();
-        for (const column of wrapping) for (const row of rows) texts.add(column.text(row));
-        const body = [...texts].join('') + '0123456789,.-';
-        const footer = columns.flatMap(column => totals.map(row => column.text(row, true))).join('');
-        await Promise.all([fontRoot?.current ? loadElementFonts(fontRoot.current) : Promise.resolve(), loadTextFonts(body, [400]), loadTextFonts(footer, [600]),
-          loadTextFonts(grid.getAllDisplayedColumns().map(c => c.getColDef().headerName ?? '').join(''), [500])]);
-        if (cancelled(run) || !node!.clientWidth || editable()) return;
         if (layoutChanged && fitted.current !== `${scope}:${identity}:${geometryStamp()}`) {
           await fit?.();
-          if (cancelled(run) || editable()) return;
+          if (cancelled(run) || !node!.clientWidth || waitForEditor()) return;
           fitted.current = `${scope}:${identity}:${geometryStamp()}`;
         }
-        const fontsAt = performance.now();
         const displayed = grid.getAllDisplayedColumns();
+        const gridRoot = node!.querySelector<HTMLElement>('.ag-root');
         const viewport = node!.querySelector<HTMLElement>('.ag-grid-viewport,.ag-body-viewport');
-        if (!viewport) throw new Error('表格尺寸准备失败，请重试。');
-        const context = document.createElement('canvas').getContext('2d')!;
-        host = document.createElement('div'); host.className = 'ag-row grid-layout-measure'; host.ariaHidden = 'true'; host.inert = true;
-        Object.assign(host.style, { display: 'block', position: 'fixed', left: '-100000px', top: '0', height: 'auto', width: 'max-content', visibility: 'hidden', pointerEvents: 'none', contain: 'layout style' });
-        node!.querySelector('.ag-root')!.append(host);
-        const sample = document.createElement('div'); sample.className = 'ag-cell ag-cell-wrap-text'; host.append(sample);
-        const css = getComputedStyle(sample);
-        const sampleText = document.createElement('div'); sampleText.className = wrapping[0]?.className ?? ''; sampleText.textContent = '国0'; sample.append(sampleText);
-        const textCss = getComputedStyle(sampleText);
-        const bodyFont = `${textCss.fontSize} ${textCss.fontFamily}`, singleLine = Math.ceil(parseFloat(textCss.lineHeight) + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) + 2);
-        const canFitLine = textCss.letterSpacing === 'normal' && textCss.wordSpacing === '0px';
-        context.font = css.font;
-        const padding=parseFloat(css.paddingLeft)+parseFloat(css.paddingRight)||16;
-        const plannedWidths = displayed.map(col => col.getActualWidth());
-        const widthById = new Map(displayed.map((col,i) => [col.getColId(),plannedWidths[i]!]));
-        const key = `${css.font}:${css.lineHeight}:${minimum}:${displayed.map(c => `${c.getColId()}:${widthById.get(c.getColId())}`).join('|')}`;
-        const fonts = document.fonts.ready;
-        const plain = wrapping.every(column => !column.render);
-        const published = plain && document.fonts.status === 'loaded' ? publishedTextSizes.current.get(rows) : undefined;
-        const compatible = (seen: CellMeasurements | null | undefined): seen is CellMeasurements =>
-          seen?.key === key && seen.grid === grid && (!plain || (seen.columns === columns && seen.fonts === fonts));
+        if (!gridRoot || !viewport) throw new Error('表格尺寸准备失败，请重试。');
+        const getHost = () => {
+          if (host) return host;
+          host = document.createElement('div');
+          host.className = 'ag-row grid-layout-measure';
+          host.ariaHidden = 'true';
+          host.inert = true;
+          Object.assign(host.style, { display: 'block', position: 'fixed', left: '-100000px', top: '0', height: 'auto', width: 'max-content', visibility: 'hidden', pointerEvents: 'none', contain: 'layout style' });
+          gridRoot.append(host);
+          return host;
+        };
+        const plannedWidths = displayed.map(column => column.getActualWidth());
+        const widthById = new Map(displayed.map((column, index) => [column.getColId(), plannedWidths[index]!]));
+        const heightColumns = wrapping.flatMap(column => {
+          const width = widthById.get(column.id);
+          if (width === undefined) return [];
+          const start = column.span ? displayed.findIndex(item => item.getColId() === column.id) : -1;
+          return [{ ...column, width: (row: T, pinned: boolean) => {
+            const span = Math.max(1, Math.floor(column.span?.(row, pinned) ?? 1));
+            if (span === 1) return width;
+            let sum = 0;
+            for (let index = start; index < Math.min(start + span, plannedWidths.length); index++) sum += plannedWidths[index]!;
+            return sum;
+          } }];
+        });
+        const css = getComputedStyle(gridRoot);
+        const appearanceKey = JSON.stringify([identity, css.font, css.fontFamily, css.fontSize, css.lineHeight, minimum]);
         let measurements = currentSizes.current;
-        if (compatible(published)) measurements = published;
-        if (!compatible(measurements)) measurements = { key, grid, columns, fonts, sizes: new Map() };
-        currentSizes.current = measurements;
-        const sizes = measurements.sizes;
-        host.replaceChildren();
-        const rowCss = getComputedStyle(host), rowBorder = (parseFloat(rowCss.borderTopWidth) || 0) + (parseFloat(rowCss.borderBottomWidth) || 0);
-        const jobs = new Map<string, { text: string; column: TextGridColumn<T>; width: number; weight: string; row: T; pinned: boolean }>();
-        type CellSize = { key: string; height: number | undefined };
-        const plannedRows: { id: string; cells: CellSize[] }[] = [];
-        for (const [data, pinned] of [[rows, false], [totals, true]] as const) {
-          const weight = pinned ? '600' : '400';
-          const planners = wrapping.map(column => {
-            const width = widthById.get(column.id) ?? 0;
-            const values = new Map<string, CellSize>();
-            const start = column.span ? displayed.findIndex(col => col.getColId() === column.id) : -1;
-            return (row: T): CellSize => {
-              let actualWidth = width;
-              const span = Math.max(1, Math.floor(column.span?.(row, pinned) ?? 1));
-              if (span !== 1) {
-                actualWidth = plannedWidths.slice(start, start + span).reduce((sum, value) => sum + value, 0);
+        if (measurements?.key !== appearanceKey || measurements.grid !== grid) {
+          currentSizes.current = measurements = { key: appearanceKey, grid, sizes: new Map(), plainRows: new WeakMap() };
+        }
+        const widthKey = JSON.stringify([...widthById]);
+        const plain = heightColumns.every(column => !column.render);
+        const published = plain ? measurements.plainRows.get(rows) : undefined;
+        const body = published?.key === widthKey && published.columns === columns && published.rowId === rowId
+          ? undefined : planGridRowHeights(rows, heightColumns, false, rowId, minimum, measurements.sizes);
+        const footer = planGridRowHeights(totals, heightColumns, true, rowId, minimum, measurements.sizes);
+        const fonts = collectTextFonts();
+        body?.jobs.forEach(job => fonts.add(job.text, 400));
+        for (const column of columns) for (const row of totals) fonts.add(column.text(row, true), 600);
+        for (const column of displayed) fonts.add(column.getColDef().headerName ?? '', 500);
+        await Promise.all([fonts.load(), fontRoot?.current ? loadElementFonts(fontRoot.current) : undefined]);
+        if (cancelled(run) || !node!.clientWidth || waitForEditor()) return;
+        const fontsAt = performance.now();
+        let measured = 0, yieldedAt = fontsAt;
+        const plans = [[body, false], [footer, true]] as const;
+        const geometry = new Map<string, { padding: number; fontSize: number; font: string; fits: boolean }>();
+        let rowBorder = 0;
+        function readGeometry() {
+          const target = getHost();
+          const rowCss = getComputedStyle(target);
+          rowBorder = (parseFloat(rowCss.borderTopWidth) || 0) + (parseFloat(rowCss.borderBottomWidth) || 0);
+        }
+        type HeightJob = ReturnType<typeof planGridRowHeights<T>>['jobs'][number];
+        function createCell(job: HeightJob, weight: number) {
+          const cell = document.createElement('div');
+          cell.className = `ag-cell ag-cell-not-inline-editing ${job.column.wrap ? 'ag-cell-wrap-text' : ''} ${job.column.className ?? ''}`;
+          cell.setAttribute('col-id', job.column.id);
+          Object.assign(cell.style, { position: 'relative', height: 'auto', minHeight: '0', width: `${job.width}px`, fontWeight: String(weight) });
+          if (!job.column.render) {
+            const text = document.createElement('div');
+            text.className = job.column.className ?? '';
+            text.textContent = job.text;
+            cell.append(text);
+          }
+          return cell;
+        }
+        for (const [plan, pinned] of plans) {
+          if (!plan?.jobs.length) continue;
+          const target = getHost();
+          const weight = pinned ? 600 : 400;
+          readGeometry();
+          const context = textMeasurementContext();
+          const samples = new Map<string, HTMLDivElement>();
+          for (const job of plan.jobs) if (!job.column.render && !samples.has(job.column.id)) {
+            const cell = createCell(job, weight);
+            target.append(cell);
+            samples.set(job.column.id, cell);
+          }
+          for (const [id, cell] of samples) {
+            const cellCss = getComputedStyle(cell);
+            const textCss = getComputedStyle(cell.firstElementChild!);
+            const padding = (parseFloat(cellCss.paddingLeft) || 0) + (parseFloat(cellCss.paddingRight) || 0)
+              + (parseFloat(cellCss.borderLeftWidth) || 0) + (parseFloat(cellCss.borderRightWidth) || 0);
+            const lineHeight = parseFloat(textCss.lineHeight) + (parseFloat(cellCss.paddingTop) || 0) + (parseFloat(cellCss.paddingBottom) || 0)
+              + (parseFloat(cellCss.borderTopWidth) || 0) + (parseFloat(cellCss.borderBottomWidth) || 0) + rowBorder;
+            geometry.set(id, { padding, fontSize: parseFloat(textCss.fontSize),
+              font: `${textCss.fontStyle} ${textCss.fontWeight} ${textCss.fontSize} ${textCss.fontFamily}`,
+              fits: Math.ceil(lineHeight) <= minimum && textCss.letterSpacing === 'normal' && textCss.wordSpacing === '0px' });
+          }
+          target.replaceChildren();
+          const plainJobs: HeightJob[] = [], richJobs: HeightJob[] = [];
+          let currentFont = '';
+          for (const job of plan.jobs) {
+            if (job.column.render) {
+              richJobs.push(job);
+              continue;
+            }
+            const style = geometry.get(job.column.id);
+            if (context && style?.fits && plainTextFitsLine(job.text, job.width - style.padding, style.fontSize, text => {
+              if (currentFont !== style.font) { context.font = style.font; currentFont = style.font; }
+              return context.measureText(text).width;
+            })) plan.complete(job, minimum);
+            else plainJobs.push(job);
+          }
+          for (const [jobs, batchSize, rich] of [[plainJobs, 128, false], [richJobs, 16, true]] as const) {
+            for (let start = 0; start < jobs.length; start += batchSize) {
+              const batch = jobs.slice(start, start + batchSize);
+              const elements = batch.map(job => createCell(job, weight));
+              target.append(...elements);
+              if (rich) {
+                flushSync(() => setMeasurement({ owner, content: createElement(Fragment, null, ...batch.map((job, index) => createPortal(
+                  createElement('div', { className: 'ag-cell-wrapper', style: { width: '100%', height: 'auto' } },
+                    createElement('span', { className: 'ag-cell-value', style: { width: '100%' } }, job.column.render?.(job.row, pinned))),
+                  elements[index]!, job.key))) }));
+                await loadElementFonts(target);
+                if (cancelled(run)) return;
               }
-              const text = column.text(row, pinned), signature = column.signature?.(row, pinned) ?? text;
-              const lookup = column.span ? `${actualWidth}\0${signature}` : signature;
-              const existing = values.get(lookup);
-              if (existing) return existing;
-              const key = `${column.id}\0${actualWidth}\0${weight}\0${signature}`;
-              const size = { key, height: sizes.get(key) };
-              values.set(lookup, size);
-              if (size.height === undefined) jobs.set(key, { text, column, width: actualWidth, weight, row, pinned });
-              return size;
-            };
-          });
-          for (const row of data) plannedRows.push({ id: rowId(row), cells: planners.map(plan => plan(row)) });
-        }
-        if (canFitLine && singleLine <= minimum) for (const [key, job] of jobs) {
-          context.font = `${job.weight} ${bodyFont}`;
-          if (!job.column.render && !job.text.includes('\n') && context.measureText(job.text).width <= job.width - padding - 2) { sizes.set(key, minimum); jobs.delete(key); }
-        }
-        const pending = [...jobs];
-        let yieldedAt = performance.now();
-        for (let start = 0; start < pending.length; start += 128) {
-          const batch = pending.slice(start, start + 128);
-          const elements = batch.map(([, job]) => {
-            const cell = document.createElement('div'); cell.className = `ag-cell ag-cell-not-inline-editing ${job.column.wrap ? 'ag-cell-wrap-text' : ''} ${job.column.className ?? ''}`;
-            cell.setAttribute('col-id', job.column.id);
-            Object.assign(cell.style, { position: 'relative', height: 'auto', minHeight: '0', width: `${job.width}px`, fontWeight: job.weight });
-            host!.append(cell);
-            if (!job.column.render) { const text = document.createElement('div'); text.className = job.column.className ?? ''; text.textContent = job.text; cell.append(text); }
-            return cell;
-          });
-          if (batch.some(([, job]) => job.column.render)) {
-            flushSync(() => setMeasurement({owner, content: createElement(Fragment, null, ...batch.flatMap(([, job], index) => job.column.render ? [createPortal(
-              createElement('div', {className: 'ag-cell-wrapper', style: {width: '100%', height: 'auto'}}, createElement('span', {className: 'ag-cell-value', style: {width: '100%'}}, job.column.render(job.row, job.pinned))), elements[index]!, batch[index]![0])]
-              : []))}));
+              elements.forEach((cell, index) => plan.complete(batch[index]!, Math.ceil(cell.getBoundingClientRect().height + rowBorder)));
+              measured += batch.length;
+              if (rich) flushSync(clearMeasurement);
+              target.replaceChildren();
+              if (performance.now() - yieldedAt > 8 && start + batchSize < jobs.length) {
+                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+                yieldedAt = performance.now();
+              }
+              if (cancelled(run)) return;
+            }
           }
-          if (batch.some(([, job]) => job.column.render)) {
-            await loadElementFonts(host);
-            if (cancelled(run)) return;
-          }
-          elements.forEach((cell, i) => sizes.set(batch[i]![0], Math.ceil(cell.getBoundingClientRect().height + rowBorder)));
-          if (batch.some(([, job]) => job.column.render)) flushSync(clearMeasurement);
-          host.replaceChildren();
-          if (start + 128 < pending.length && performance.now() - yieldedAt > 8) { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); yieldedAt = performance.now(); }
-          if (cancelled(run)) return;
         }
-        const next = new Map<string, number>();
-        for (const row of plannedRows) {
-          let height = minimum;
-          for (const cell of row.cells) {
-            cell.height ??= sizes.get(cell.key)!;
-            height = Math.max(height, cell.height);
-          }
-          next.set(row.id, height);
-        }
-        const headerKey = `${key}:${headerMinimum}:${displayed.map(c => c.getColDef().headerName ?? '').join('|')}`;
-        let header = headerSize.current.key === headerKey ? headerSize.current.height : headerMinimum;
-        if (headerSize.current.key !== headerKey) {
+        const nextRows = body?.heights ?? published!.heights;
+        const headerKey = JSON.stringify([css.font, css.fontSize, css.fontFamily, css.lineHeight, headerMinimum,
+          displayed.map(column => {
+            const definition = column.getColDef();
+            return [column.getColId(), widthById.get(column.getColId()), definition.headerName, definition.wrapHeaderText];
+          })]);
+        const cachedHeader = headerSize.current.grid === grid && headerSize.current.key === headerKey;
+        let header = cachedHeader ? headerSize.current.height : headerMinimum;
+        if (!cachedHeader && displayed.some(column => column.getColDef().wrapHeaderText !== false)) {
+          const target = getHost();
           const headers = [...node!.querySelectorAll<HTMLElement>('.ag-header-cell')].map(element => ({
             element, width: widthById.get(element.getAttribute('col-id')!) ?? element.offsetWidth,
           }));
@@ -235,20 +367,18 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
             const clone = element.cloneNode(true) as HTMLElement;
             Object.assign(clone.style, { position: 'relative', height: 'auto', minHeight: '0', width: `${width}px` });
             for (const label of clone.querySelectorAll<HTMLElement>('.ag-header-cell-label,.ag-header-cell-comp-wrapper')) Object.assign(label.style, { height: 'auto', minHeight: '0' });
-            host!.append(clone);
             return clone;
           });
+          target.append(...clones);
           for (const clone of clones) header = Math.max(header, Math.ceil(clone.getBoundingClientRect().height));
-          host.replaceChildren();
+          target.replaceChildren();
         }
-        headerSize.current = { key: headerKey, height: header };
-        if (cancelled(run) || editable()) return;
-        heights.current = next;
+        headerSize.current = { grid, key: headerKey, height: header };
+        if (cancelled(run) || waitForEditor()) return;
+        const previousHeights = heights.current;
+        heights.current = { minimum, rows: nextRows, totals: footer.heights };
         if (Math.abs((grid.getGridOption('headerHeight') ?? headerMinimum) - header) >= .5) grid.setGridOption('headerHeight', header);
-        let changed = false;
-        const applyHeight = (n: IRowNode<T>) => { if (n.data) { const height = next.get(rowId(n.data)) ?? minimum; if (Math.abs((n.rowHeight ?? 0) - height) >= .1) { n.setRowHeight(height); changed = true; } } };
-        grid.forEachNode(applyHeight); for (let i = 0; i < grid.getPinnedBottomRowCount(); i++) { const node = grid.getPinnedBottomRow<T>(i); if (node) applyHeight(node); }
-        if (changed) grid.onRowHeightChanged();
+        applyGridRowHeights(grid, rowId, minimum, previousHeights, nextRows, footer.heights);
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
         if (cancelled(run)) return;
         if (grid.getGridOption('domLayout') === 'autoHeight') {
@@ -272,11 +402,11 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
           prepared.current = null;
           schedule(); return;
         }
-        if (plain && document.fonts.status === 'loaded' && fonts === document.fonts.ready) {
-          publishedTextSizes.current.set(rows, measurements);
+        if (plain && document.fonts.status === 'loaded') {
+          measurements.plainRows.set(rows, { key: widthKey, columns, rowId, heights: nextRows });
         }
         appliedScope.current = scope; appliedIdentity.current = identity;
-        node!.dataset.layoutTiming = JSON.stringify({ started, fonts: fontsAt, applied: performance.now(), measured: jobs.size, reused: false, minimum, rows: rows.length, width: node!.clientWidth });
+        node!.dataset.layoutTiming = JSON.stringify({ started, fonts: fontsAt, applied: performance.now(), measured, reused: false, minimum, rows: rows.length, width: node!.clientWidth });
         prepared.current = { grid, rows, totals, columns, rowId, geometry: geometryStamp(), scope, identity, errors };
         ready.current = true; setState('ready'); setError('');
       } catch (failure) {
@@ -291,9 +421,10 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     const resized = (event: { finished?: boolean }) => { if (event.finished) schedule(); };
     grid.addEventListener('columnResized', resized);
     const afterEdit = () => { if (pendingEdit) schedule(); };
+    grid.addEventListener('cellEditingStopped', afterEdit);
     node.addEventListener('focusout', afterEdit);
     schedule();
-    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); appearance.disconnect(); grid.removeEventListener('columnResized', resized); node.removeEventListener('focusout', afterEdit); };
+    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); appearance.disconnect(); grid.removeEventListener('columnResized', resized); grid.removeEventListener('cellEditingStopped', afterEdit); node.removeEventListener('focusout', afterEdit); };
   }, [api, active, root, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, fontRoot, retry,fit]);
   return { attach, state, error, measurement: measurement?.content ?? null, concealed: ready.current && appliedIdentity.current !== identity, retry: () => setRetry(n => n + 1) };
 }
