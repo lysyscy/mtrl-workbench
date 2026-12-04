@@ -399,7 +399,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const monthRead = readPhase(currentRead);
   const readBody = <ReadPlaceholder rows={6} quiet={monthRead==='error'} />;
   return <section className="wb-surface mechanical-card page-shell page-shell--flow" data-page-layout="flow" aria-labelledby="page-title"><div data-page-chrome className="wb-toolbar mechanical-toolbar">
-    {tab!=='work'&&<div className="mechanical-month"><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={blocked||writing} onChange={value=>{setMonth(value);setProblemsOnly(false);setDetailReview(null);}} /></div>}
+    <div className={`mechanical-month${tab === 'work' ? ' mechanical-month--inactive' : ''}`}><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={tab==='work'||blocked||writing} onChange={value=>{setMonth(value);setProblemsOnly(false);setDetailReview(null);}} /></div>
     <div className="mechanical-tabs" role="group" aria-label="机械费报表">{([['summary','表1 公司汇总'],['zero','表2 零租明细'],['monthly','表3 包月明细'],['work','核对工作台']] as const).map(([id,name])=><Button key={id} disabled={writing} aria-pressed={tab===id} onClick={()=>{
       if (tab !== id) confirmDraftChange(() => { setTab(id);setProblemsOnly(false);setDetailReview(null); });
     }}>{name}</Button>)}</div>

@@ -41,7 +41,8 @@ def test_page_reads_current_month_without_building_excel(server,browser_page,api
         expect(grid).to_have_attribute('data-layout-state','ready')
     page.get_by_role('button',name='核对工作台',exact=True).click()
     expect(page.get_by_role('button',name='i6历史数据',exact=True)).to_be_visible()
-    expect(page.get_by_label('月份',exact=True)).to_have_count(0)
+    expect(page.get_by_label('月份',exact=True)).to_be_visible()
+    expect(page.get_by_label('月份',exact=True)).to_be_disabled()
     assert any(url.endswith('/workbench/reconciliation') for url in requests)
     assert not any('/workbench/export?' in url for url in requests)
 
