@@ -97,6 +97,7 @@
 .oilcard-relations-table small { display: block; color: var(--tx2); font-size: inherit; white-space: normal; }
 .oilcard-relations-table .oilcard-receipt-message { white-space: normal; min-inline-size: 12rem; }
 .oilcard-receive-dialog .oilcard-relations-scroll { flex: 0 1 auto; min-height: min(100%, calc(140px * var(--fscale))); max-block-size: none; margin-block-start: 8px; border: 1px solid var(--bd); border-radius: var(--radius-input); }
+.oilcard-receive-dialog .oilcard-virtual-receipts { flex: 1 1 100dvh; }
 .oilcard-receive-dialog .oilcard-delivery-grid { flex: 1 1 auto; min-height: calc(200px * var(--fscale)); height: 36dvh; display: flex; flex-direction: column; margin-block-start: 8px; }
 .oilcard-receive-dialog .oilcard-delivery-grid .business-grid { flex: 1 1 auto; min-height: 0; height: 100%; display: flex; flex-direction: column; }
 .oilcard-receive-dialog .oilcard-delivery-grid .business-grid > div { flex: 1 1 auto; min-height: 0; height: 100%; }

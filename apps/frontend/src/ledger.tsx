@@ -15,6 +15,7 @@ import type { Identity } from './api';
 import { addLedgerRow, amount, deleteLedgerRow, editable, loadLedger, same, saveLedgerCell, sum } from './ledger-api';
 import type { Field, Ledger, LedgerRow, LedgerSide } from './ledger-api';
 
+import { createDomCellRenderer, syncNativeButton } from './grid-cell-dom';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import { FirstReadRegion, ReadPlaceholder } from './read-region';
 const ledgerRowId = (row: LedgerRow) => row.key;
@@ -69,9 +70,21 @@ function Cell(props: ICellRendererParams<LedgerRow, string, GridContext>) {
     onKeyDown={keyDown} onCompositionStart={() => { composing.current = true; }}
     onCompositionEnd={event => { composing.current = false; change(event.currentTarget.value); if (document.activeElement !== event.currentTarget) context.actions.current.commit(context.scope, row, field); }} />;
 }
-function DeleteCell({ data: row, context, node }: ICellRendererParams<LedgerRow, string, GridContext>) {
-  return row?.row_kind === 'manual' && context.actions.current.writable() ? <Button htmlType="submit" className="ledger-delete" disabled={context.actions.current.busy()} title="删除历史行，可撤销" onClick={() => context.actions.current.remove(context.scope, row)}>删除</Button> : node.rowPinned ? null : <span className="muted">—</span>;
+function syncDeleteCell(gui: HTMLDivElement, { data: row, context, node }: ICellRendererParams<LedgerRow, string, GridContext>) {
+  if (row?.row_kind !== 'manual' || !context.actions.current.writable()) {
+    gui.className = 'grid-dom-cell muted';
+    gui.textContent = node.rowPinned ? '' : '—';
+    return;
+  }
+  gui.className = 'grid-dom-cell';
+  const child = gui.firstElementChild;
+  const button = child instanceof HTMLButtonElement ? child : document.createElement('button');
+  if (button !== child) gui.replaceChildren(button);
+  syncNativeButton(button, { text: '删除', className: 'ledger-delete', disabled: context.actions.current.busy(),
+    title: '删除历史行，可撤销', onClick: () => context.actions.current.remove(context.scope, row) });
+  button.type = 'submit';
 }
+const DeleteCell = createDomCellRenderer({ render: syncDeleteCell, update: syncDeleteCell });
 function Side({ active, scale, side, scope, actions, grids, writable, busy, add, focusRecord, focused }: { active: boolean; scale: number; side: LedgerSide; scope: Scope; actions: React.RefObject<Actions>; grids: SideGrids; writable: boolean; busy: boolean; add: () => void; focusRecord: number | null; focused: () => void }) {
   const api = useRef<GridApi<LedgerRow> | null>(null); const root = useRef<HTMLDivElement>(null), summaryRoot = useRef<HTMLDivElement>(null);
   const [tableHeight, setTableHeight] = useState(200 * scale);
@@ -93,7 +106,7 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
     });
   }
   const context = useMemo(() => ({ scope, actions }), [scope, actions]);
-  useEffect(() => { if (writable) api.current?.refreshCells({ force: true }); }, [writable, busy]);
+  useEffect(() => { if (api.current && !api.current.isDestroyed()) api.current.refreshCells({ force: true }); }, [writable, busy]);
   const visible = useMemo(() => side.rows.filter(row => row.row_kind !== 'month' || row.editable || row.other_expense !== '0.00' || row.payment !== '0.00' || row.remark).map((row, index) => ({ ...row, seq: index + 1 })), [side.rows]);
   const months = visible.filter(row => row.row_kind === 'month'); const latest = months.at(-1);
   const upto = latest?.month || side.rows.at(-1)?.month || '—';
@@ -108,7 +121,7 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
       }), cellRenderer: Cell },
     { field: 'other_expense', headerName: side.category === 'mechanical' ? '机械结算金额' : '其他支出金额', ...ledgerAmountWidth('other_expense'), comparator: compareMoney, cellRenderer: Cell, cellClass: 'money' },
     { field: 'payment', headerName: '付款', ...ledgerAmountWidth('payment'), comparator: compareMoney, cellRenderer: Cell, cellClass: 'money' },
-    { field: 'debt', headerName: '欠款', ...ledgerAmountWidth('debt'), comparator: compareMoney, cellRenderer: (p: ICellRendererParams<LedgerRow, string>) => <span>{typeof p.value === 'string' ? amount(p.value) : '—'}</span>, cellClass: 'money' },
+    { field: 'debt', headerName: '欠款', ...ledgerAmountWidth('debt'), comparator: compareMoney, valueFormatter: p => typeof p.value === 'string' ? amount(p.value) : '—', cellClass: 'money' },
     { field: 'remark', headerName: '备注',
       ...contentColumn<LedgerRow>('demand', (row, measure, pinned) => pinned ? 0 : measure.text(row.remark) + (row.remark && editable(row, 'remark') ? measure.px(10) + 2 : 0)),
       wrapText: true, cellRenderer: Cell },
@@ -116,7 +129,7 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
       ...contentColumn<LedgerRow>('bounded', (row, measure, pinned) => pinned ? 0 : row.row_kind === 'manual' ? measure.buttons(['删除']) : measure.text('—')),
       cellRenderer: DeleteCell },
   ], [side.category, upto]);
-  const measurement = useMemo(() => ({signature:(row:LedgerRow,id:string,pinned:boolean)=>JSON.stringify([pinned,row[id as keyof LedgerRow],row.row_kind,row.editable,writable])}), [writable]);
+  const measurement = useMemo(() => ({fixedHeight:['month','other_expense','payment','debt','actions'],signature:(row:LedgerRow,id:string,pinned:boolean)=>JSON.stringify([pinned,row[id as keyof LedgerRow],row.row_kind,row.editable,writable])}), [writable]);
   const presentation = useGridPresentation({table: `ledger-${side.category}`, root, fontRoot: summaryRoot, active, rows: visible, totals: total, columns, context, measurement, rowId: ledgerRowId, scale,
     contentWidths: { rows: visible, totals: total }, scope: scope.key, identity: scope.key});
   useLayoutEffect(() => { if (presentation.state === 'ready') sizeTable(); }, [presentation.state, visible, total, scale]);

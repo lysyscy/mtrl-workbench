@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import { ApiError, projectLabel, readProjects, requestJson } from './api';
-import type { Identity, Project } from './api';
+import type { Identity } from './api';
 import { BusinessGrid } from './business-grid';
 import { BoundedGrid } from './bounded-grid';
 import { contentWidth, fullTextWidth } from './grid';
@@ -45,7 +45,8 @@ const fieldValues: Record<Field, (row: OilCard | OilAccount) => string | number 
 const cardLabel = (card: OilCard) => `${card.card_no || `卡号待补 #${card.id}`}${card.status === 'archived' ? '（归档）' : ''}`;
 const fieldLabels: Record<Field, string> = { card_no: '完整卡号更正', kind: '主卡/副卡', remark: '备注', name: '账户名称', project_id: '项目', card_id: '关联卡片', status: '账户状态' };
 interface Cells {
-  drafts: Record<string, Draft>; disabled: boolean; busy: boolean; projects: Project[]; cards: OilCard[]; accounts: OilAccount[]; pending: PendingAccount | null;
+  drafts: Record<string, Draft>; disabled: boolean; busy: boolean; projectOptions: { value: string; label: string }[]; cardOptions: (selected: string) => { value: string; label: string }[];
+  cardsByRequest: ReadonlyMap<string, OilCard>; accountsByRequest: ReadonlyMap<string, OilAccount>; accountsById: ReadonlyMap<number, OilAccount>;
   change: (kind: ArchiveKind, row: OilCard | OilAccount, field: Field, value: string) => void;
   save: (kind: ArchiveKind, row: OilCard | OilAccount, field: Field) => void;
   showHistory: (row: OilAccount) => void;
@@ -60,7 +61,7 @@ interface Cells {
 const ArchiveCells = createContext<Cells | null>(null);
 function ArchiveEditor({ kind, row: rendered, field }: { kind: ArchiveKind; row: OilCard | OilAccount; field: Field }) {
   const state = useContext(ArchiveCells)!;
-  const row = kind === 'card' ? state.cards.find(item => item.request_id === rendered.request_id) : state.accounts.find(item => item.request_id === rendered.request_id) ?? (state.pending?.request_id === rendered.request_id ? state.pending : null);
+  const row = kind === 'card' ? state.cardsByRequest.get(rendered.request_id) : state.accountsByRequest.get(rendered.request_id);
   if (!row) return null;
   const key = keyOf(kind, row.id, field), draft = state.drafts[key];
   const original = text(fieldValues[field](row)), value = draft?.value ?? original;
@@ -70,8 +71,8 @@ function ArchiveEditor({ kind, row: rendered, field }: { kind: ArchiveKind; row:
   let options: { value: string; label: string }[] | undefined;
   if (field === 'kind') options = [{ value: 'primary', label: '主卡' }, { value: 'secondary', label: '副卡' }];
   if (field === 'status') options = [{ value: 'active', label: '在用' }, { value: 'archived', label: '归档' }];
-  if (field === 'project_id') options = [{ value: '', label: '请选择项目' }, ...state.projects.filter(p => p.project_type !== 'shell').map(p => ({ value: String(p.id), label: `${projectLabel(p)}${p.status === 'archived' ? '（项目归档）' : ''}` }))];
-  if (field === 'card_id') options = [{ value: '', label: '未关联卡片' }, ...state.cards.filter(c => c.kind === 'secondary' && (c.status === 'active' || String(c.id) === value)).map(c => ({ value: String(c.id), label: cardLabel(c) }))];
+  if (field === 'project_id') options = state.projectOptions;
+  if (field === 'card_id') options = state.cardOptions(value);
   return <div className="oilcard-cell">{options ? <Select aria-label={label} value={field === 'project_id' && value === '0' ? '' : value} disabled={disabled} status={draft?.error ? 'error' : ''}
     showSearch={{ optionFilterProp: 'label' }} options={options} onChange={next => change(next)} /> : <Input aria-label={label} value={value} disabled={disabled} status={draft?.error ? 'error' : ''}
     className="record-value" placeholder={field === 'card_no' ? '未知可留空' : undefined} onChange={e => change(e.target.value)}
@@ -84,7 +85,7 @@ const accountFields = (row: OilAccount): AccountFields => ({ name: row.name, pro
 function AccountActions({ data: row }: ICellRendererParams<OilAccount>) {
   const state = useContext(ArchiveCells)!;
   if (!row) return null;
-  const current = state.accounts.find(item => item.id === row.id);
+  const current = state.accountsById.get(row.id);
   const viewing = current?.id === state.historyAccount;
   return <div className="oilcard-row-actions">
     {current && <Button size="small" disabled={state.busy} aria-label={`查看${current.name}的用卡记录`}
@@ -295,12 +296,31 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
     { field: 'remark', headerName: '备注', ...contentWidth(130, 280, scale, 1), cellRenderer: ({ data: row }: ICellRendererParams<OilAccount>) => row && <ArchiveEditor kind="account" row={row} field="remark" /> },
     { colId: 'actions', headerName: '操作', pinned: 'right', ...contentWidth(180, 210, scale), cellRenderer: AccountActions },
   ], [scale]);
-  const state: Cells = { drafts, disabled, busy, projects: projects.data ?? [], cards, accounts: data?.accounts ?? [], pending, change, save, showHistory: row => setHistoryAccount(row.id),
+  const projectOptions = useMemo(() => [{ value: '', label: '请选择项目' }, ...(projects.data ?? []).filter(project => project.project_type !== 'shell')
+    .map(project => ({ value: String(project.id), label: projectLabel(project) + (project.status === 'archived' ? '（项目归档）' : '') }))], [projects.data]);
+  const cardOptions = useMemo(() => {
+    const none = { value: '', label: '未关联卡片' };
+    const secondary = cards.filter(card => card.kind === 'secondary').map(card => ({
+      active: card.status === 'active', value: String(card.id), label: cardLabel(card),
+    }));
+    const active = [none, ...secondary.filter(card => card.active)];
+    const archived = new Set(secondary.filter(card => !card.active).map(card => card.value));
+    return (selected: string) => archived.has(selected) ? [none, ...secondary.filter(card => card.active || card.value === selected)] : active;
+  }, [cards]);
+  const cardsByRequest = useMemo(() => new Map(cards.map(card => [card.request_id, card])), [cards]);
+  const accountsByRequest = useMemo(() => {
+    const byRequest = new Map(data?.accounts.map(account => [account.request_id, account]));
+    if (pending && !byRequest.has(pending.request_id)) byRequest.set(pending.request_id, pending);
+    return byRequest;
+  }, [data?.accounts, pending]);
+  const accountsById = useMemo(() => new Map(data?.accounts.map(account => [account.id, account])), [data?.accounts]);
+  const state: Cells = { drafts, disabled, busy, projectOptions, cardOptions, accountsByRequest, cardsByRequest, accountsById, change, save, showHistory: row => setHistoryAccount(row.id),
     structuralDisabled, remove, addSecondary: row => void addCard(row), collapsed, visibleParents, historyAccount,
     toggleGroup: id => setCollapsed(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next; }) };
   const readState = readPhase(query);
   const projectsWait = projects.isPending && !projects.data;
   const dependencyPhase = data && (projects.data || projects.isError) ? 'content' : !data && query.isError ? 'error' : 'pending';
+  const remarkError = useCallback((kind: ArchiveKind, id: number) => drafts[keyOf(kind, id, 'remark')]?.error ?? '', [drafts]);
   const renderRemark = useCallback((kind: ArchiveKind, row: OilCard | OilAccount) => <ArchiveEditor kind={kind} row={row} field="remark" />, []);
   function chooseTab(value: typeof tab) {
     setVisited(previous => previous.has(value) ? previous : new Set(previous).add(value));
@@ -321,7 +341,7 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
     <ArchiveCells.Provider value={state}>
       <div className="workspace-panels page-split-panels">
       {(tab === 'ledger' || tab === 'linkage') && (!data || projectsWait) && <div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={dependencyPhase === 'error'} /></div>}
-      <WorkspacePanel id="oilcard-panel-overview" labelledBy="oilcard-tab-overview" active={tab === 'overview'}><PageActivity.Provider value={active && tab === 'overview'}><OilReconciliationSheet archives={data} dependencyPhase={dependencyPhase} projects={projects.data ?? []} active={active && tab === 'overview'} blocked={blocked} scale={scale} remark={renderRemark} sortDisabled={structuralDisabled} movePrimary={(previous, order) => reorder('primary', null, previous, order)} /></PageActivity.Provider></WorkspacePanel>
+      <WorkspacePanel id="oilcard-panel-overview" labelledBy="oilcard-tab-overview" active={tab === 'overview'}><PageActivity.Provider value={active && tab === 'overview'}><OilReconciliationSheet archives={data} dependencyPhase={dependencyPhase} projects={projects.data ?? []} active={active && tab === 'overview'} blocked={blocked} scale={scale} remark={renderRemark} remarkError={remarkError} sortDisabled={structuralDisabled} movePrimary={(previous, order) => reorder('primary', null, previous, order)} /></PageActivity.Provider></WorkspacePanel>
       <WorkspacePanel id="oilcard-panel-ledger" labelledBy="oilcard-tab-ledger" active={tab === 'ledger'}>{visited.has('ledger') && data && !projectsWait && <PageActivity.Provider value={active && tab === 'ledger'}><OilLedgerSheet me={me} archives={data} projects={projects.data ?? []} active={active && tab === 'ledger'} blocked={blocked} scale={scale} archiveLocked={busy || uncertain || linkageLocked || query.isError || projects.isError} onWriteLock={setLedgerLocked} onUncertain={setLedgerUncertain} /></PageActivity.Provider>}</WorkspacePanel>
       <WorkspacePanel id="oilcard-panel-linkage" labelledBy="oilcard-tab-linkage" active={tab === 'linkage'}>{visited.has('linkage') && data && !projectsWait && <PageActivity.Provider value={active && tab === 'linkage'}><OilLinkageSheet me={me} projects={projects.data ?? []} accounts={data.accounts} active={active && tab === 'linkage'} blocked={blocked} scale={scale} otherLocked={busy || uncertain || ledgerLocked || query.isError || projects.isError} onWriteLock={setLinkageLocked} onUncertain={setLinkageUncertain} /></PageActivity.Provider>}</WorkspacePanel>
       <WorkspacePanel id="oilcard-panel-archives" labelledBy="oilcard-tab-archives" active={tab === 'archives'}>{visited.has('archives') && <PageActivity.Provider value={active && tab === 'archives'}>

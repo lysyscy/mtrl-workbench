@@ -3,7 +3,7 @@ import App from 'antd/es/app';
 import Button from 'antd/es/button';
 import Input from 'antd/es/input';
 import Tag from 'antd/es/tag';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ColGroupDef, ICellRendererParams } from 'ag-grid-community';
 import { readProjects, requestJson } from './api';
@@ -15,6 +15,7 @@ import { TimePicker } from './time-picker';
 import { BusinessModal } from './business-modal';
 import { DialogPresence } from './workspace-motion';
 import { DialogContents, useDialogClose } from './dialog-close';
+import { useReloadProtection } from './history';
 import { useCellSaveQueue } from './use-cell-save';
 import { money } from './notices-api';
 import { SettlementExport } from './settlement-export';
@@ -28,6 +29,7 @@ type BigGridRow = BigRow | BigSummaryRow;
 const bigRowId = (row: BigGridRow) => row.warehouse;
 const emptyBig: BigRow[] = [];
 
+type MonthWork = { editing: Set<string>; exports: Set<string> };
 type Props = { me: Identity | null; blocked: boolean; active: boolean };
 const labels: Record<ManualKey,string> = {open_ym:'开工时间',mech_est:'机械费测算',contract:'合同（预估）价',output_cum:'产值累计（含税）',oil:'工程用油',note:'备注'};
 const oilPendingLabel = '待接续核对';
@@ -62,15 +64,22 @@ function ManualInput({data,node,colDef}: ICellRendererParams<BigGridRow>) {
 
 export function BigPage(props: Props) {
   const [ym,setYm] = useState(reportMonth), [visited,setVisited] = useState(() => [ym]);
+  const protectedWork = useReloadProtection();
+  const [work] = useState<MonthWork>(() => ({ editing: new Set(), exports: new Set() }));
   const projects = useQuery({queryKey:['projects','all'],enabled:props.active && !props.blocked,queryFn:async({signal}) => readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
-  function choose(value: string) {setYm(value);setVisited(old => old.includes(value) ? old : [...old,value]);}
+  function choose(value: string) {
+    const keepExports = Boolean(protectedWork());
+    setVisited(old => [value, ...old.filter(month => month !== value)].filter((month, index) =>
+      index < 3 || work.editing.has(month) || (keepExports && work.exports.has(month))));
+    setYm(value);
+  }
   return <section className="wb-surface big-page page-shell page-shell--flow" data-page-layout="flow" aria-label="月度会大表">
     <div data-page-chrome className="wb-toolbar big-period"><label>核算月<TimePicker label="大表核算月" value={ym} onChange={choose} modes={['月']} disabled={props.blocked} /></label></div>
-    {visited.map(month => <div className="big-month" key={month} hidden={month !== ym} inert={month !== ym}><BigMonth {...props} ym={month} active={props.active && month === ym} projects={projects.data ?? []} projectsRead={projects} /></div>)}
+    {visited.map((month, index) => <div className="big-month" key={month} hidden={month !== ym} inert={month !== ym}><BigMonth {...props} work={work} keepGrid={index < 3} ym={month} active={props.active && month === ym} projects={projects.data ?? []} projectsRead={projects} /></div>)}
   </section>;
 }
 
-function BigMonth({ym,me,blocked,active,projects,projectsRead}: Props & {ym:string;projects:Project[];projectsRead:ReadLike<Project[]>}) {
+function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work}: Props & {work:MonthWork;keepGrid:boolean;ym:string;projects:Project[];projectsRead:ReadLike<Project[]>}) {
   const projectsError = projectsRead.error?.message ?? '';
   const root = useRef<HTMLDivElement>(null), client = useQueryClient();
   const {message}=App.useApp();
@@ -87,6 +96,16 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead}: Props & {ym:stri
   },{key:`big:${ym}`,label:'大表',pending:picking});
   const {drafts,busy,uncertain,verified,error}=saves;
   const dirty = Object.keys(drafts).length > 0;
+  const retain = picking || dirty || busy || uncertain;
+  useLayoutEffect(() => {
+    if (retain) work.editing.add(ym);
+    return () => { work.editing.delete(ym); };
+  }, [work, ym, retain]);
+  // constraint: a POST export may outlive its paused dialog until its readback settles.
+  const markExportDialog = useCallback((list: HTMLOListElement | null) => {
+    if (list) work.exports.add(ym);
+  }, [work, ym]);
+  useLayoutEffect(() => () => { work.exports.delete(ym); }, [work, ym]);
   const disabled = blocked || !active || !me || uncertain || query.isPending || query.isError;
   const controlsDisabled = disabled || busy || dirty || query.isFetching;
   const readState = readPhase(query);
@@ -104,7 +123,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead}: Props & {ym:stri
     if(saved)void message.success('项目与顺序已保存。');
     return saved;
   }
-  const reconcileExport=()=>saves.reconcile('导出结果待核实，请重读核对本月名单。');
+  const reconcileExport=()=>saves.reconcile('导出结果待核实，请重读核对本月名单。').finally(() => { work.exports.delete(ym); });
   const scale=Number(me?.ui_scale_css ?? 1);
   const columns=useMemo<(ColDef<BigGridRow>|ColGroupDef<BigGridRow>)[]>(() => {
     function value(key: AutoKey|DerivedKey|ManualKey,row: BigGridRow|undefined) {
@@ -170,7 +189,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead}: Props & {ym:stri
     <div data-page-chrome className="wb-toolbar big-toolbar"><div className="big-project-state"><span className="big-count">{query.data ? `${query.data.rows.length} 个项目` : readState === 'error' ? '项目数尚未读取' : readState === 'reading' ? '正在读取项目数…' : '尚未读取项目数'}</span>{query.data && <span className="big-selection-source">{query.data.selection.fixed ? `${ym} 名单已固定` : query.data.selection.source === 'legacy' ? '沿用原项目名单，待固定' : query.data.selection.source === 'default' ? '默认项目名单，待固定' : `名单沿用 ${query.data.selection.source}，待固定`}</span>}</div><div className="big-export-actions">
       <Button disabled={controlsDisabled || !!projectsError || !query.data} onClick={()=>setPicking(true)}>选择项目与排序…</Button>
       <SettlementExport method="POST" onSettled={reconcileExport} scope={`${ym} 月度会大表`} url={`/api/m07/big/export?${new URLSearchParams({period:ym})}`} paused={!active || blocked} disabled={controlsDisabled || !query.data?.rows.length}>
-        <p>{ym}，{query.data?.rows.length} 个项目，原模板 Excel</p><ol className="big-export-list">{query.data?.rows.map(r=><li key={r.warehouse}>{r.display}</li>)}</ol>
+        <p>{ym}，{query.data?.rows.length} 个项目，原模板 Excel</p><ol className="big-export-list" ref={markExportDialog}>{query.data?.rows.map(r=><li key={r.warehouse}>{r.display}</li>)}</ol>
       </SettlementExport>
     </div></div>
     {error && <p className="notice" role="alert">{error}<Button disabled={busy || blocked} onClick={()=>{
@@ -184,7 +203,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead}: Props & {ym:stri
     {Object.entries(drafts).filter(([,d])=>d.error).map(([id,d])=><div className="big-draft" key={id}><span>{d.display}，{labels[d.key]}：{d.value || '清空，恢复带入'}<span role="alert">，{d.error}</span></span>
       <Button size="small" disabled={disabled || busy} onMouseDown={e=>e.preventDefault()} onClick={()=>save(id,true)}>保存这项</Button>
       <Button size="small" disabled={blocked||busy||uncertain} onMouseDown={e=>e.preventDefault()} onClick={()=>{saves.update(drafts=>{const next={...drafts};delete next[id];return next;});}}>取消修改</Button></div>)}
-    <FirstReadRegion phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="big-grid big-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={readState === 'error'} /></div>}>
+    {keepGrid && <FirstReadRegion phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="big-grid big-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={readState === 'error'} /></div>}>
     {placeheld ? <div className="big-grid big-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={readState === 'error'} /></div> : query.data && <BigCells.Provider value={{drafts,disabled,save,
       change:(row,key,value)=>{const id=keyOf(row.warehouse,key);saves.update((drafts,writing)=>{const old=drafts[id],next={...drafts,[id]:{warehouse:row.warehouse,display:row.display,key,value,original:old?.original??row.manual[key].value??'',error:'',revision:++revision.current}};if(!writing&&value===next[id]!.original)delete next[id];return next;});},
       cancel:id=>saves.update((drafts,writing)=>{if(writing)return drafts;const next={...drafts};delete next[id];return next;})}}>
@@ -195,7 +214,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead}: Props & {ym:stri
         overlayNoRowsTemplate:`<span>${query.data.candidates.length ? '未选择项目，请使用“选择项目与排序”。' : '当前没有在建非壳项目，请核对项目档案。'}</span>`,
 }} />
     </BigCells.Provider>}
-    </FirstReadRegion>
+    </FirstReadRegion>}
     <DialogPresence>{picking && query.data && <ProjectOrder data={query.data} projects={projects} busy={busy} disabled={controlsDisabled} paused={!active || blocked} save={selection} close={()=>setPicking(false)} />}</DialogPresence>
   </>;
 }

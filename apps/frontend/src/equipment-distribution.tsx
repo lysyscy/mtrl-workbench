@@ -1,10 +1,12 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import type { Ref, RefObject } from 'react';
 import Button from 'antd/es/button';
 import Checkbox from 'antd/es/checkbox';
 import Dropdown from 'antd/es/dropdown';
 import Segmented from 'antd/es/segmented';
 import type { ColDef, GridApi, ICellRendererParams } from 'ag-grid-community';
+import { createDomCellRenderer, syncNativeButton, syncStatusTag } from './grid-cell-dom';
+import { layoutCallback } from './grid-layout-callback';
 import { BusinessGrid, ReadGrid } from './business-grid';
 import { equipmentApi as api, exportEquipment } from './equipment-api';
 import type { EquipmentItem, ItemCategory, ScrapRow, TransferRow } from './equipment-api';
@@ -28,7 +30,6 @@ import {
   statusLabels,
   syncLabels,
   syncReceipt,
-  SyncTag,
   useAccess,
   useLedgerAction,
   useLedgerQuery,
@@ -45,27 +46,50 @@ const moreActions = [
 const headerFilters = { enableFilterHandlers: true, popupParent: document.body, enableBrowserTooltips: true };
 const previewColumn = { cellClass: 'equipment-preview-cell', suppressAutoSize: true };
 
-function TransferActions({ transfer, writable, openSync, remove }: {
-  transfer: TransferRow;
-  writable: boolean;
-  openSync: (id: number) => void;
-  remove: (row: TransferRow) => void;
-}) {
-  const reason = !transfer.is_latest_for_equipment ? '仅可删除该设备的最新一条调拨记录'
-    : transfer.i8_sync_status === 'synced' ? '已同步 i8 的调拨不可直接删除'
-    : !writable ? '当前没有删除权限' : undefined;
-  return (
-    <div className="equipment-row-actions">
-      <Button size="small" onClick={() => openSync(transfer.equipment_id)}>i8 同步与来源</Button>
-      <span title={reason}>
-        <Button size="small" danger disabled={!!reason} onClick={() => remove(transfer)}>删除</Button>
-      </span>
-    </div>
-  );
+const distributionMeasurement = { fixedHeight: ['sync', 'actions'] };
+
+function syncIssueTag(gui: HTMLDivElement, { data }: ICellRendererParams<Pick<EquipmentItem, 'i8_sync_status'>>) {
+  if (!data || !issue(data.i8_sync_status)) {
+    if (gui.firstChild) gui.replaceChildren();
+    return;
+  }
+  const child = gui.firstElementChild;
+  const tag = child instanceof HTMLSpanElement ? child : gui.appendChild(document.createElement('span'));
+  syncStatusTag(tag, { text: syncLabels[data.i8_sync_status],
+    className: data.i8_sync_status === 'pending' ? 'status-pending' : 'status-negative' });
+}
+
+const IssueTag = createDomCellRenderer({ render: syncIssueTag, update: syncIssueTag });
+
+type RowButton = Parameters<typeof syncNativeButton>[1] & { menu?: boolean; reason?: string };
+function rowActions<T>(actions: (row: T, lifetime: { readonly signal: AbortSignal }) => RowButton[]) {
+  function sync(gui: HTMLDivElement, { data }: ICellRendererParams<T>, lifetime: { readonly signal: AbortSignal }) {
+    gui.className = 'equipment-row-actions';
+    if (!data) { gui.replaceChildren(); return; }
+    actions(data, lifetime).forEach((action, index) => {
+      let parent: HTMLElement = gui;
+      if (action.reason !== undefined) {
+        const wrapper = gui.children[index];
+        parent = wrapper instanceof HTMLSpanElement ? wrapper : gui.appendChild(document.createElement('span'));
+        if (action.reason) parent.title = action.reason; else parent.removeAttribute('title');
+      }
+      const child = parent === gui ? gui.children[index] : parent.firstElementChild;
+      const button = child instanceof HTMLButtonElement ? child : parent.appendChild(document.createElement('button'));
+      syncNativeButton(button, { ...action, small: true });
+      if (action.menu) button.setAttribute('aria-haspopup', 'menu');
+    });
+  }
+  return createDomCellRenderer<T>({ render: sync, update: sync });
+}
+
+// constraint: Ant Dropdown aligns its popup and restores focus using the live AG Grid trigger.
+function MenuAnchor({ anchor, ref }: { anchor: HTMLButtonElement; ref?: Ref<HTMLButtonElement> }) {
+  useImperativeHandle(ref, () => anchor, [anchor]);
+  return null;
 }
 
 function useHistoryColumns(
-  scale: number, writable: boolean, openSync: (id: number) => void, remove: (row: TransferRow) => void
+  scale: number, writable: RefObject<boolean>, openSync: (id: number) => void, remove: (row: TransferRow) => void
 ) {
   const transferColumns = useMemo<ColDef<TransferRow>[]>(() => [
     ledgerColumn({ colId: 'item_category', headerName: '类别', ...contentWidth(72, 90, scale) }, r => categoryLabels[r.item_category]),
@@ -85,12 +109,20 @@ function useHistoryColumns(
     ledgerColumn({ field: 'remark', headerName: '调拨备注', ...contentWidth(180, 440, scale, 2) }, r => r.remark),
     ledgerColumn({
       colId: 'sync', headerName: '同步状态', ...contentWidth(80, 98, scale),
-      cellRenderer: ({ data }: ICellRendererParams<TransferRow>) => data && <SyncTag status={data.i8_sync_status} />,
+      cellRenderer: IssueTag,
     }, r => issue(r.i8_sync_status) ? syncLabels[r.i8_sync_status] : null),
     {
       colId: 'actions', headerName: '操作', ...contentWidth(156, 180, scale),
-      cellRenderer: ({ data }: ICellRendererParams<TransferRow>) =>
-        data && <TransferActions transfer={data} writable={writable} openSync={openSync} remove={remove} />,
+      valueGetter: p => p.data, valueFormatter: () => '',
+      cellRenderer: rowActions<TransferRow>(row => {
+        const reason = !row.is_latest_for_equipment ? '仅可删除该设备的最新一条调拨记录'
+          : row.i8_sync_status === 'synced' ? '已同步 i8 的调拨不可直接删除'
+          : !writable.current ? '当前没有删除权限' : '';
+        return [
+          { text: 'i8 同步与来源', onClick: () => openSync(row.equipment_id) },
+          { text: '删除', danger: true, disabled: Boolean(reason), reason, onClick: () => remove(row) },
+        ];
+      }),
     },
   ], [openSync, remove, scale, writable]);
   const scrapColumns = useMemo<ColDef<ScrapRow>[]>(() => [
@@ -107,8 +139,7 @@ function useHistoryColumns(
     ledgerColumn({ field: 'reason', headerName: '报废原因', ...contentWidth(180, 440, scale, 2) }, r => r.reason),
     {
       colId: 'actions', headerName: '操作', ...contentWidth(108, 126, scale),
-      cellRenderer: ({ data }: ICellRendererParams<ScrapRow>) =>
-        data && <Button size="small" onClick={() => openSync(data.equipment_id)}>i8 同步与来源</Button>,
+      cellRenderer: rowActions<ScrapRow>(row => [{ text: 'i8 同步与来源', onClick: () => openSync(row.equipment_id) }]),
     },
   ], [openSync, scale]);
   return { transferColumns, scrapColumns };
@@ -257,6 +288,18 @@ export function Distribution({ goToRental, targetIds, scale }: {
   const [only, setOnly] = useState(false);
   const [selected, setSelected] = useState<EquipmentItem[]>([]);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [menu, setMenu] = useState<{ id: number; anchor: HTMLButtonElement; signal: AbortSignal } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    menu.anchor.setAttribute('aria-expanded', 'true');
+    if (menu.signal.aborted) close();
+    else menu.signal.addEventListener('abort', close);
+    return () => {
+      menu.anchor.removeAttribute('aria-expanded');
+      menu.signal.removeEventListener('abort', close);
+    };
+  }, [menu]);
   const [receipt, setReceipt] = useState('');
   const [destination, setDestination] = useState<DistributionTarget | null>(null);
   const [readyGrid, setReadyGrid] = useState<{ category: ItemCategory; api: GridApi<EquipmentItem> } | null>(null);
@@ -265,6 +308,13 @@ export function Distribution({ goToRental, targetIds, scale }: {
   const highlighted = useRef<DistributionTarget | null>(null);
   const flashIds = useRef<ReadonlySet<number>>(new Set());
   const { enabled, writable } = useAccess();
+  const writableRef = useRef(writable);
+  writableRef.current = writable;
+  const transferGrid = useRef<GridApi<TransferRow>>(null);
+  useEffect(() => {
+    if (readyGrid && !readyGrid.api.isDestroyed()) readyGrid.api.refreshCells({ columns: ['actions'], force: true });
+    if (transferGrid.current && !transferGrid.current.isDestroyed()) transferGrid.current.refreshCells({ columns: ['actions'], force: true });
+  }, [readyGrid, writable]);
   const visible = useContext(MotionAccess);
   const action = useLedgerAction();
   const { waiting, cancelWaiting, runWhenReady } = useI8ActionWait(tab);
@@ -344,7 +394,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
 
   const openSync = useCallback((id: number) => setDialog({ kind: 'sync', id }), []);
   const removeTransfer = useCallback((transfer: TransferRow) => setDialog({ kind: 'delete-transfer', transfer }), []);
-  const { transferColumns, scrapColumns } = useHistoryColumns(scale, writable, openSync, removeTransfer);
+  const { transferColumns, scrapColumns } = useHistoryColumns(scale, writableRef, openSync, removeTransfer);
   function updateSelection(grid: GridApi<EquipmentItem>) {
     const visible: EquipmentItem[] = [];
     grid.forEachNodeAfterFilter(node => {
@@ -377,36 +427,26 @@ export function Distribution({ goToRental, targetIds, scale }: {
     ledgerColumn({ field: 'in_rental', headerName: '列租赁表', ...contentWidth(72, 86, scale) }, r => flagLabels[r.in_rental]),
     ledgerColumn({
       colId: 'sync', headerName: '同步/待办', ...contentWidth(80, 98, scale),
-      cellRenderer: ({ data }: ICellRendererParams<EquipmentItem>) => data && <SyncTag status={data.i8_sync_status} />,
+      cellRenderer: IssueTag,
     }, r => issue(r.i8_sync_status) ? syncLabels[r.i8_sync_status] : null),
     ledgerColumn({ field: 'remark', headerName: '备注', ...contentWidth(180, 440, scale, 2), ...previewColumn }, r => r.remark),
     {
       colId: 'actions', headerName: '操作', ...contentWidth(188, 210, scale), pinned: 'right',
-      cellRenderer: ({ data }: ICellRendererParams<EquipmentItem>) => data && (
-        <div className="equipment-row-actions">
-          <Button size="small" disabled={!writable || data.status === 'scrapped'} onClick={() => setDialog({ kind: 'transfer', items: [data] })}>调拨</Button>
-          <Button size="small" disabled={!writable || data.status === 'scrapped'} onClick={() => setDialog({ kind: 'edit', item: data })}>编辑</Button>
-          <Button size="small" danger disabled={!writable || data.status === 'scrapped'} onClick={() => setDialog({ kind: 'scrap', item: data })}>报废</Button>
-          <Dropdown trigger={['click']} menu={{
-            items: moreActions,
-            onClick: ({ key }) => {
-              if (key === 'rental') goToRental({
-                equipmentId: data.id, projectId: data.current_project_id, projectName: data.current_project,
-              });
-              if (key === 'sync') openSync(data.id);
-              if (key === 'transfers') {
-                setTab('transfers');
-                setHistoryItem(data);
-                setSelected([]);
-              }
-            },
-          }}>
-            <Button size="small" aria-haspopup="menu">更多</Button>
-          </Dropdown>
-        </div>
-      ),
+      valueGetter: layoutCallback(p => p.data), valueFormatter: () => '',
+      cellRenderer: rowActions<EquipmentItem>((row, lifetime) => {
+        const disabled = !writableRef.current || row.status === 'scrapped';
+        return [
+          { text: '调拨', disabled, onClick: () => setDialog({ kind: 'transfer', items: [row] }) },
+          { text: '编辑', disabled, onClick: () => setDialog({ kind: 'edit', item: row }) },
+          { text: '报废', disabled, danger: true, onClick: () => setDialog({ kind: 'scrap', item: row }) },
+          { text: '更多', menu: true, onClick: event => {
+            const anchor = event.currentTarget;
+            if (anchor instanceof HTMLButtonElement) setMenu(previous => previous?.anchor === anchor ? null : { id: row.id, anchor, signal: lifetime.signal });
+          } },
+        ];
+      }),
     },
-  ], [writable, goToRental, openSync, items, scale]);
+  ], [items, scale]);
 
   const pending = problems.data;
   const retryable = pending && pending.equipment.length + pending.transfers.length > 0;
@@ -478,11 +518,13 @@ export function Distribution({ goToRental, targetIds, scale }: {
             rowId={rowId}
             domLayout="normal"
             scale={scale}
+            measurement={distributionMeasurement}
             singleLine
             className="equipment-grid-slot"
             gridClassName="equipment-distribution-grid"
             grid={{
               ...headerFilters,
+              rowBuffer: 3,
               suppressCellFocus: false,
               rowSelection: {
                 mode: 'multiRow', enableClickSelection: false, selectAll: 'filtered',
@@ -501,7 +543,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
         <LoadState query={transfers} />
         {transfers.data && (
           <ReadGrid table="equipment-transfers" label="调拨记录" rows={transferRows} columns={transferColumns}
-            rowId={rowId} domLayout="normal" scale={scale} className="equipment-grid-slot" grid={headerFilters} />
+            rowId={rowId} domLayout="normal" scale={scale} className="equipment-grid-slot" grid={{ ...headerFilters, onGridReady: event => { transferGrid.current = event.api; } }} />
         )}
       </>}
       {tab === 'scraps' && <>
@@ -511,6 +553,15 @@ export function Distribution({ goToRental, targetIds, scale }: {
             rowId={rowId} domLayout="normal" scale={scale} className="equipment-grid-slot" grid={headerFilters} />
         )}
       </>}
+      {menu && listTab && visible && enabled && <Dropdown open trigger={['click']} onOpenChange={open => { if (!open) setMenu(null); }}
+        menu={{ items: moreActions, onClick: ({ key }) => {
+          const row = readyGrid && !readyGrid.api.isDestroyed() ? readyGrid.api.getRowNode(String(menu.id))?.data : undefined;
+          if (!row) { setMenu(null); return; }
+          if (key === 'rental') goToRental({ equipmentId: row.id, projectId: row.current_project_id, projectName: row.current_project });
+          if (key === 'sync') openSync(row.id);
+          if (key === 'transfers') { setTab('transfers'); setHistoryItem(row); setSelected([]); }
+          setMenu(null);
+        } }}><MenuAnchor anchor={menu.anchor} /></Dropdown>}
       {dialog && (
         <EquipmentDialog key={dialog.kind} state={dialog} close={() => setDialog(null)}
           done={msg => { setReceipt(msg); setDialog(null); }} />
