@@ -1,6 +1,7 @@
-"""Independent real project scopes and actual ledger workbook download."""
+"""Remembered project scopes and actual workbook downloads."""
 import openpyxl
 from urllib.parse import parse_qs,urlparse
+from zipfile import ZipFile
 from playwright.sync_api import expect
 from test_preview import server,browser_page
 from live_data import get, ledger_sample, open_page
@@ -22,6 +23,46 @@ def test_real_ledger_export_scope_is_independent_and_downloads(server,browser_pa
     dialog.get_by_role('button',name='全不选',exact=True).click();expect(dialog.get_by_role('button',name='保存到本地',exact=True)).to_be_disabled();dialog.get_by_role('button',name='关闭',exact=True).click()
     page.get_by_role('button',name='逐月台账导出…',exact=True).click();expect(dialog.get_by_role('checkbox',name=project['disp'],exact=True)).to_be_checked()
     dialog.get_by_role('button',name='关闭',exact=True).click()
+
+
+def test_real_process_export_remembers_selection_and_order(server, browser_page, api, projects):
+    page, _ = browser_page
+    by_warehouse = {project['warehouse_name']: project for project in reversed(projects) if project['warehouse_name']}
+    candidates = [by_warehouse[key] for key in get(api, '/api/m06/matrix')['projects'] if key in by_warehouse]
+    assert len(candidates) >= 2, '真实副本缺少两个已建档且有过程资料的项目'
+    first, second = candidates[:2]
+    open_page(page, server, 'process', '过程资料')
+    trigger = page.get_by_role('button', name='批量导出（先选项目）…', exact=True)
+    trigger.click()
+    dialog = page.get_by_role('dialog', name='批量导出，表② 调整后表', exact=True)
+    dialog.get_by_role('button', name='全选', exact=True).click()
+    dialog.get_by_role('button', name='全不选', exact=True).click()
+    expect(dialog.get_by_role('button', name='保存到本地', exact=True)).to_be_disabled()
+    for project in (first, second):
+        dialog.get_by_role('checkbox', name=project['disp'], exact=True).check()
+    dialog.get_by_role('button', name=f"下移{first['disp']}", exact=True).click()
+    dialog.get_by_role('button', name='关闭', exact=True).click()
+
+    page.reload()
+    page.get_by_text('差异表', exact=True).click()
+    trigger.click()
+    dialog = page.get_by_role('dialog', name='批量导出，差异表', exact=True)
+    expect(dialog.get_by_text('已选 2 个项目', exact=True)).to_be_visible()
+    checkboxes = dialog.get_by_role('checkbox')
+    for index, project in enumerate((second, first)):
+        expect(checkboxes.nth(index)).to_have_accessible_name(project['disp'])
+        expect(checkboxes.nth(index)).to_be_checked()
+
+    with page.expect_request('**/api/m06/export?*') as request, page.expect_download() as download:
+        dialog.get_by_role('button', name='保存到本地', exact=True).click()
+    assert parse_qs(urlparse(request.value.url).query) == {
+        'projects': [f"{second['warehouse_name']},{first['warehouse_name']}"], 'tab': ['2'],
+    }
+    with ZipFile(download.value.path()) as archive:
+        names = archive.namelist()
+    assert len(names) == 2
+    assert all(name.startswith(project['disp'] + '_') and name.endswith('.xlsx')
+               for name, project in zip(names, (second, first)))
 
 
 def test_notice_excel_downloads_the_filtered_rows_with_one_click(server,browser_page,api,tmp_path):

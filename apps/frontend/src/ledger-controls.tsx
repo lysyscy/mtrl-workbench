@@ -2,7 +2,7 @@ import { layoutCallback } from './grid-layout-callback';
 import { BusinessModal } from './business-modal';
 import { DialogPresence } from './workspace-motion';
 import { BoundedGrid } from './bounded-grid';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import Button from 'antd/es/button';
 import Checkbox from 'antd/es/checkbox';
@@ -89,7 +89,7 @@ export function reportMonth() {
 interface ExportScopeProps {
   kind: string; owner: string; projects: Project[]; project: number; defaultProjects?: number[]; unavailable: string;
   run: (action: () => Promise<void>, projects: number[]) => Promise<string | null>;
-  message: (text: string) => void; valid: () => boolean; signal: AbortSignal | undefined; paused: boolean;
+  message?: (text: string) => void; valid: () => boolean; signal: AbortSignal | undefined; paused: boolean;
 }
 
 export function LedgerExport(props: ExportScopeProps & { kind: 'ledger' | 'debt' }) {
@@ -119,12 +119,13 @@ export function ProjectSelectionOrder({ projects, selected, choose, move, disabl
   </>;
 }
 
-export function ProjectExport({ kind, owner, projects, project, defaultProjects, unavailable, run, message, valid, signal, paused, title, description, summary, success, exportFile }: ExportScopeProps & {
-  title: string; description: string; summary: (count: number) => string; success: string;
+export function ProjectExport({ kind, owner, projects, project, defaultProjects, unavailable, run, message, valid, signal, paused, title, description, summary, success, exportFile, renderTrigger }: ExportScopeProps & {
+  title: string; description: string; summary?: (count: number) => string; success?: string;
   exportFile: (projects: Project[], signal?: AbortSignal) => Promise<{ blob: Blob; filename: string }>;
+  renderTrigger?: (ref: RefObject<HTMLButtonElement | null>, open: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false); const [ids, setIds] = useState<number[] | null>(null);
-  const singleList = kind === 'ledger' || kind === 'debt' || kind === 'mechanical';
+  const singleList = kind === 'ledger' || kind === 'debt' || kind === 'mechanical' || kind === 'process';
   const [order, setOrder] = useState<number[]>([]);
   const [confirm, setConfirm] = useState(false);
   const [feedback, setFeedback] = useState(''); const [busy, setBusy] = useState(false);
@@ -170,29 +171,31 @@ export function ProjectExport({ kind, owner, projects, project, defaultProjects,
       const failure = await run(async () => {
         const result = await exportFile(snapshot, signal);
         if (!valid() || signal?.aborted) return;
-        saveBlob(result.blob, result.filename); close(); message(success);
+        saveBlob(result.blob, result.filename); close();
+        if (success !== undefined) message?.(success);
       }, snapshot.map(item => item.id));
       if (valid() && failure) setFeedback(failure);
     } finally { setBusy(false); }
   }
+  function openDialog() {
+    if (unavailable) return;
+    restore();
+    setFeedback(''); setConfirm(false); setOpen(true);
+  }
   return <>
-    <Button htmlType="submit" ref={trigger} className="ledger-export-toggle" aria-haspopup="dialog" aria-disabled={Boolean(unavailable)} title={unavailable || title} onClick={() => {
-      if (unavailable) return;
-      restore();
-      setFeedback(''); setConfirm(false); setOpen(true);
-    }}>{title}…</Button>
+    {renderTrigger ? renderTrigger(trigger, openDialog) : <Button htmlType="submit" ref={trigger} className="ledger-export-toggle" aria-haspopup="dialog" aria-disabled={Boolean(unavailable)} title={unavailable || title} onClick={openDialog}>{title}…</Button>}
     {createPortal(<DialogPresence>{open && <BusinessModal open={open && !paused} layout="pane" className={`ledger-export-dialog${singleList ? ' ledger-project-export' : kind === 'contracts-print' ? ' contract-work-dialog' : ''}`} titleId={`${kind}-export-title`} requestClose={closing.requestClose}><DialogContents title={title} titleId={`${kind}-export-title`} closing={closing}>
       <p>{description}</p>
       <p className="muted">项目与顺序自动记在本机，关闭不撤销选择；清除浏览器数据或换设备需重选。</p>
       {preferenceError && <p className="notice" role="alert">{preferenceError}</p>}
       {singleList ? <>
         <ProjectSelectionOrder projects={ordered} selected={selected} choose={choose} move={moveProject} disabled={busy} />
-        <p className="muted">{summary(chosen.length)}</p>
+        {summary && <p className="muted">{summary(chosen.length)}</p>}
       </> : !confirm ? <>
         <ProjectPicker projects={projects} selected={selected} pick={choose} multiple initiallyOpen label="导出项目" emptyLabel="请选择项目" disabled={busy} />
         <p>已选 {chosen.length} 个项目</p>
       </> : <>
-        <p>{summary(chosen.length)}</p>
+        {summary && <p>{summary(chosen.length)}</p>}
         <><Button disabled={busy} onClick={()=>choose([...chosen].sort((a,b)=>projectLabel(a).localeCompare(projectLabel(b),'zh')).map(item=>item.id))}>项目排序</Button><BoundedGrid fill minRows={4} table={'export-project-order-'+kind} className="export-table" label="导出项目顺序" rows={chosen} rowId={item=>String(item.id)} columns={[
           {colId:'sequence',headerName:'顺序',valueGetter:layoutCallback(p=>chosen.findIndex(item=>item.id===p.data!.id)+1)},
           {colId:'project',headerName:'项目',valueGetter:layoutCallback(p=>projectLabel(p.data!))},
