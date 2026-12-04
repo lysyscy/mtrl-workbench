@@ -112,8 +112,15 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     for(const project of projects.data??[]) if(project.warehouse_name && !index.has(project.warehouse_name)) index.set(project.warehouse_name,project);
     return index;
   },[projects.data]);
-  const candidates=useMemo(()=>query.data?.projects.map((key,index):Project=>projectsByWarehouse.get(key)??{id:-index-1,disp:`未建档项目 ${index+1}`,name_full:'',warehouse_name:key,project_type:'normal',status:'active',ord:index,phid:''})??[],[query.data,projectsByWarehouse]);
-  useEffect(()=>{if(!warehouse&&query.data?.projects[0])setWarehouse(query.data.projects[0]);},[warehouse,query.data]);
+  const candidates=useMemo(()=>{
+    const order=new Map((projects.data??[]).map((project,index)=>[project.warehouse_name,index]));
+    const rank=(key:string)=>order.get(key)??Number.MAX_SAFE_INTEGER;
+    return [...query.data?.projects??[]].sort((a,b)=>rank(a)-rank(b)).map((key,index):Project=>projectsByWarehouse.get(key)??{id:-index-1,disp:`未建档项目 ${index+1}`,name_full:'',warehouse_name:key,project_type:'normal',status:'active',ord:index,phid:''});
+  },[query.data,projects.data,projectsByWarehouse]);
+  useEffect(()=>{
+    if(warehouse||!candidates.length||!(projects.data||projects.isError))return;
+    setWarehouse((candidates.find(project=>project.status==='active')??candidates[0])?.warehouse_name??'');
+  },[warehouse,candidates,projects.data,projects.isError]);
   const saves=useCellSaveQueue<Draft,Awaited<ReturnType<typeof getProcess>>>({
     enabled:active&&!blocked&&Boolean(me),canWrite:!query.isError&&!projects.isError,
     read:reload,write:(draft,signal)=>{
