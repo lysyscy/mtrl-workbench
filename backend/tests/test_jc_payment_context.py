@@ -1,5 +1,4 @@
 """付款前上下文的真实API/PG回归；复用已有隔离事务夹具。"""
-from decimal import Decimal
 import pytest
 from sqlalchemy import select
 from app.core import db
@@ -7,7 +6,7 @@ from app.mod03_notice.models import PaymentNotice
 from app.mod05_flow.models import PaymentFlow
 from app.mod11_jc.models import JcContract, JcInvoice, JcPayment
 from app.mod11_jc import service as contracts
-from tests.test_audit_payment_contract import http_case, _pay  # noqa: F401
+from tests.test_audit_payment_contract import http_case as http_case
 
 
 @pytest.fixture
@@ -15,7 +14,8 @@ def context_case(http_case):
     client, ids, pid, key = http_case
     with db.session_scope() as s:
         c = JcContract(project_id=pid, contract_no='TERMS-CONTEXT', payment_term='90±10天', payment_method='承兑')
-        s.add(c);s.flush()
+        s.add(c)
+        s.flush()
         s.add_all([JcInvoice(contract_id=c.id, kind='supplier', invoice_date='2026-01-01', amount=200),
                    JcInvoice(contract_id=c.id, kind='supplier', invoice_date='2025-01-01', amount=100)])
         for nid in ids:
@@ -68,6 +68,21 @@ def test_paid_contract_or_paid_notice_no_warning(context_case):
     with db.session_scope() as s:
         s.add(JcPayment(contract_id=cid, pay_date='2026-01-02', amount=300, source='manual'))
     assert _context(client, ids)[0]['term_warning'] is None
+
+
+def test_long_term_keeps_each_dated_invoice_while_contract_has_debt(context_case):
+    client, ids, cid = context_case
+    with db.session_scope() as s:
+        s.get(JcContract, cid).payment_term = '999999999999±0天'
+        invoices = s.scalars(select(JcInvoice).where(JcInvoice.contract_id == cid).order_by(JcInvoice.id))
+        expected = [{'invoice_id': invoice.id, 'invoice_date': invoice.invoice_date, 'remind_through': None}
+                    for invoice in invoices]
+        s.add(JcInvoice(contract_id=cid, kind='supplier', invoice_date='未知', amount=1))
+        s.add(JcPayment(contract_id=cid, pay_date='2026-04-10', amount=300, source='manual'))
+
+    warning = _context(client, ids)[0]['term_warning']
+    assert warning['max_days'] == 999999999999
+    assert warning['invoices'] == expected
 
 
 def test_reminder_does_not_block_payment_and_history_keeps_actual_method(context_case):

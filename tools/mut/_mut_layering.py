@@ -20,10 +20,12 @@ IMPORT_CASES = (
     ("core/frontend.py", "from app.mod01_projects import models as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
     ("core/app_settings.py", "from app.mod14_config.models import AppSetting as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
     ("core/projects.py", "from app.mod01_projects import repository as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
+    ("core/projects.py", "from .. import mod01_projects as ghost", "test_A_core_不得反向依赖业务包_除放行名单", "反向依赖会成环"),
     ("mod09_fee/models.py", "from app.report_export import service as ghost", "test_B_业务包不得直接_import_导出层_除放行名单", "改一侧牵动另一侧"),
     ("export_registry.py", "from app.report_export import service as ghost", "test_B2_注册表必须是叶子件", "叶子件"),
     ("mod03_notice/merge.py", "from app.mod05_flow import repository as ghost", "test_C_包间不得直查对方表_只许经包间出口", "直查了对方表"),
     ("mod05_flow/domain.py", "from app.mod03_notice import repository as ghost", "test_C_包间不得直查对方表_只许经包间出口", "直查了对方表"),
+    ("mod05_flow/domain.py", "from ..mod03_notice import repository as ghost", "test_C_包间不得直查对方表_只许经包间出口", "直查了对方表"),
     ("mod09_fee/models.py", "from app.mod07_setl import repository as ghost", "test_C_包间不得直查对方表_只许经包间出口", "直查了对方表"),
     ("report_export/ledger_export.py", "from app.mod06_proc import repository as ghost", "test_D_导出层不得直查业务包的表", "直查了业务包的表"),
 )

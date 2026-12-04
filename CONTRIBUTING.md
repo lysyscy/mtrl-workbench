@@ -24,7 +24,7 @@ backend/.venv/Scripts/python.exe -X utf8 tools/oneoff/_list_tails.py
 
 在 Windows 上从仓根运行 `uv run --directory backend --locked --managed-python --isolated ty check`。uv 在独立的临时环境中使用 `backend/.python-version` 和 `backend/uv.lock` 指定的版本。工作台运行中的虚拟环境可以继续使用。
 
-ty 检查 `backend/app` 的源码，无需连接数据库。后端应用、Python 版本、依赖或检查配置变化时，[GitHub Actions](.github/workflows/backend-checks.yml) 在 push 和 pull request 上运行同一命令。
+类型检查无需连接数据库。自动运行条件见[后端 CI](.github/workflows/backend-checks.yml)。
 
 `backend/ty-baseline.json` 记录存量诊断，未匹配基线的类型错误会使检查失败。修复存量问题或重命名相关文件后，先核对检查结果。需要更新基线时，在命令末尾添加 `--update-baseline`，查看差异后复跑检查。ty 的基线格式仍处于预览阶段，升级 ty 时核对基线兼容性。
 
@@ -37,7 +37,7 @@ ty 检查 `backend/app` 的源码，无需连接数据库。后端应用、Pytho
 - 实现细节、源码形状、纯文案/布局及低概率理论边界不默认成为永久回归或交付阻塞；已修 bug 也按当前风险取舍，混合测试只裁多余断言并清无消费者专用夹具。
 - 选择足以验证本次改动的最小检查集合，项目明确规定的必跑检查仍执行，复用输入和预期仍有效的证据；相关检查通过、实质发现关闭即结束验证。只有新改动、新失败或明确未覆盖的风险才能扩大或重复检查，并说明新增检查要回答的问题；不得仅为更放心、更完整或增加通过数量而加码。
 
-未执行、失败、空选择、超时和未知都不报通过。文档变动核语义、当前引用、实际工具读取及接手路径；不为此运行应用或业务测试。真实 pre-commit 检查暂存文件的顶层目录、根文件白名单、语法、字节和凭据文件名，前端push/PR检查由现有CI按受影响路径触发。
+未执行、失败、空选择、超时和未知都不报通过。文档变动核语义、当前引用、实际工具读取及接手路径；不为此运行应用或业务测试。
 
 ## 审查与完成
 

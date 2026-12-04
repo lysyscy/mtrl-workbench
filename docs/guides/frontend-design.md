@@ -103,7 +103,7 @@ MOD05 欠款页上方集采、辅材、机械三块展开全部非零项目，�
 - 尺寸展开优先用浏览器`::details-content`与`interpolate-size`，旧浏览器保原生即时开合；不测量或排队每一行，不让长列表等待逐行动画。网格内控件的颜色/禁用反馈即时更新，页面和portal浮层承担运动，避免保活切页时数百控件逐个过渡并触发重复尺寸准备；表格内保存和数据重读保持安静，局部反馈继续消费真实状态。
 - 减少动态效果由稳定Provider、CSS与共用动效上下文协调，关闭空间运动；运行中切换设置不重建账号树、弹窗或草稿。原生输入、焦点归还、鼠标继续操作始终保持。
 
-选型采用Motion 14.10.0（MIT）与既有AntD 6.6.7 / rc-motion 1.3.3，精确版本和间接依赖以组件锁文件为准。原生CSS候选已用于实际页面、弹窗和展开对照；Motion的收益是可中断弹簧、共享位置指示及卸载前退出的成熟实现。没有引入自制动画引擎或改变路由、查询和保存体系。View Transitions的快照和串行中断方式不适合当前高频保活工作区，未接入路由。退出Motion时，先恢复保活节点的即时显隐与条件卸载，移除位置指示组件和对应依赖；原业务状态、AntD弹窗与原生展开可独立保留。
+动效采用 Motion（MIT）和既有 Ant Design 动效组件，版本见[前端锁文件](../../apps/frontend/pnpm-lock.yaml)。原生CSS候选已用于实际页面、弹窗和展开对照；Motion的收益是可中断弹簧、共享位置指示及卸载前退出的成熟实现。没有引入自制动画引擎或改变路由、查询和保存体系。View Transitions的快照和串行中断方式不适合当前高频保活工作区，未接入路由。退出Motion时，先恢复保活节点的即时显隐与条件卸载，移除位置指示组件和对应依赖；原业务状态、AntD弹窗与原生展开可独立保留。
 
 实现与判断参考：[Motion布局与中断](https://motion.dev/docs/react-layout-animations)、[Presence退出](https://motion.dev/docs/react-animate-presence)、[减少动态效果](https://motion.dev/docs/react-accessibility)、[Ant Design动效](https://ant.design/docs/spec/motion/)、[IBM Carbon动效实践](https://www.carbondesignsystem.com/building-blocks/foundations/motion/overview)、[原生details内容过渡](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/::details-content)。验收以同条件生产构建录屏、必要的浏览器性能记录和连续操作为准，静态画面及类型检查不单独证明自然或流畅。
 

@@ -217,16 +217,18 @@ def _import_targets(path: Path) -> list[tuple[int, tuple[str, ...]]]:
        `from app.mod05_flow import repository as flow_repo` 的 `node.module` 只是 `app.mod05_flow`，
        只按 `node.module` 判会**漏掉那条"直查对方表"**（本判据第一版就是这么漏的）。
     ⚠️ 认 `Import` 与 `ImportFrom`（`level == 0`）；`ast.walk` 全树扫 ⇒ **函数内延迟 import 也收**。
-    ⛔ 不看相对 import（本仓 `app/` 里没有那种写法）。
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     out: list[tuple[int, tuple[str, ...]]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             out.append((node.lineno, tuple(a.name for a in node.names)))
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            out.append((node.lineno, (node.module,)
-                        + tuple(f"{node.module}.{a.name}" for a in node.names)))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                package = ".".join(path.parent.relative_to(APP.parent).parts)
+                module = importlib.util.resolve_name("." * node.level + module, package)
+            out.append((node.lineno, (module, *(f"{module}.{a.name}" for a in node.names))))
     return out
 
 
@@ -539,7 +541,7 @@ def test_包间出口必须真转发_打得着桩():
         orig = getattr(repo, fn_name, None)
         assert orig is not None, f"`{repo_name}.{fn_name}` 不在 ⇒ 出口没有对标的仓储函数"
         sentinel = object()
-        setattr(repo, fn_name, lambda *a, **kw: sentinel)
+        setattr(repo, fn_name, lambda *args, result=sentinel, **kwargs: result)
         try:
             got = getattr(svc, fn_name)(None)
         except Exception as exc:                      # 绑死的那种会把真函数跑起来 ⇒ 在这儿炸

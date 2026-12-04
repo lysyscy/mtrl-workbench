@@ -8,7 +8,7 @@ React 账号工作区由 `apps/frontend/src/main.tsx` 的 `pages` 注册表统�
 
 欠款页与流水页共享同一账号 QueryClient，但分别保活。台账编辑/保存仍由 LedgerPage 持有，跨页导出与历史操作继续消费账号工作区的台账 guard；不能因拆导航而卸载草稿或绕过在途/未知结果保护。通知书定位流水不依赖欠款项目或欠款查询就绪。
 
-`styles.css` 在 `ui.css` 之后引入 `page-layout.css`。每个路由的页面根节点显式声明 `data-page-layout` 与对应的 `page-shell--*`。page-flow 由 `.page-view` 承接自然文档流，page-fill 用 `.page-fill-card` 和 `.page-fill-stage` 分配剩余高度，page-split 用 `.page-split-panels` 把剩余高度交给活动面板。页面持有业务间距和可读高度下限，读态条保留原位置。限高表格的 flex 高度链和网格视口滚动样式也归 `page-layout.css`，供弹窗和页面内的 `BoundedGrid` 共用。
+page-flow 由 `.page-view` 承接自然文档流，page-fill 用 `.page-fill-card` 和 `.page-fill-stage` 分配剩余高度，page-split 用 `.page-split-panels` 把剩余高度交给活动面板。页面持有业务间距和可读高度下限，读态条保留原位置。限高表格的 flex 高度链和网格视口滚动样式也归 `page-layout.css`，供弹窗和页面内的 `BoundedGrid` 共用。
 
 ## i8 抓取动作
 
