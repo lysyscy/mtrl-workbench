@@ -18,11 +18,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.db import session_scope
+from app.core.report_response import report_response
 from app.core.errors import MustReportError
 from app.core.period import default_period
 from app.mod03_notice import repository as repo
@@ -434,7 +435,7 @@ def api_jc_supplier(req: JcSupplierIn, session: Session = DBSession) -> dict:
                         if row.jc_supplier else "已清空集采实际供应商")}
 
 
-def _api_item(rec: dict) -> dict:
+def _api_item(rec: dict, *, consume=False) -> dict:
     """一行 → API 载荷 = **显示值**（`list_data._row_dict` 产的）
     ＋ **状态字段**（前端壳要靠它判"能不能勾选 / 是否剔除 / 是否手动行"）。
 
@@ -444,13 +445,16 @@ def _api_item(rec: dict) -> dict:
     ⚠️ 金额一律 **str**（Decimal 直接 JSON 化会变 float ⇒ 金额精度不可控；
        前端只拿它显示与求和，**落库的值一律由后端判定**）。
     """
-    row = rec.get("_row")
-    out = {k: v for k, v in rec.items() if k != "_row" and k not in PAGE_ONLY_KEYS}
+    out = rec if consume else rec.copy()
+    row = out.pop("_row", None)
+    for key in PAGE_ONLY_KEYS:
+        out.pop(key, None)
     if row is None:
         return out
     from app.mod03_notice.domain import PayRow
+    pay_amount = row.pay_amount
     reason = ("已剔除" if row.excluded else "i8 已撤单" if row.i8_revoked else
-              PayRow(row.notice_id, row.approve_status, row.pay_amount, row.category, bool(row.has_link)).label)
+              PayRow(row.notice_id, row.approve_status, pay_amount, row.category, bool(row.has_link)).label)
     out.update({
         "pay_block_reason": reason,
         "category": row.category,
@@ -464,7 +468,7 @@ def _api_item(rec: dict) -> dict:
         "edited_fields": list(row.edited_fields or ()),
         "amount_approved": str(row.amount_approved),
         "amount_paid": str(row.amount_paid),
-        "pay_amount": str(row.pay_amount),
+        "pay_amount": str(pay_amount),
         "stat_settle": str(row.stat_settle),
         "stat_paid": str(row.stat_paid),
         "has_effective_flow": bool(row.effective_flows),
@@ -482,8 +486,9 @@ def get_home_todos(session: Session = DBSession) -> dict[str, int]:
     return home_todo_counts(session)
 
 
-@api_router.get("/api/m03/notice-list")
-def get_notice_list(
+@api_router.get("/api/m03/notice-list", name="get_notice_list", response_model=dict)
+def notice_list_response(
+    request: Request,
     period: str | None = Query(None),
     project: list[str] = ProjectQuery,
     category: str = Query(""),
@@ -492,7 +497,13 @@ def get_notice_list(
     sort: str = Query(""),
     dir: int = Query(SORT_NONE),
     session: Session = DBSession,
-) -> dict:
+) -> Response:
+    return report_response(request, session, lambda: get_notice_list(
+        period, project, category, approve_status, pay_status, sort, dir, session),
+        scope=(period, tuple(project), category, approve_status, pay_status, sort, dir))
+
+
+def get_notice_list(period, project, category, approve_status, pay_status, sort, dir, session) -> dict:
     """付款通知书列表的数据源（含筛选与计数）—— 四金额 / 分类 / 剔除 / 付款状态 / 计数都在这里。
 
     ⚠️ 与页面件无关：数据组装在 `list_data.build_page_data`（唯一出口），本端点只做**形状转换**。
@@ -514,7 +525,7 @@ def get_notice_list(
         },
         # ⚠️ **页面专用**的列（「操作」列是按钮 / 表单 HTML）**不进 API** —— 本端点只吐纯数据
         "payment_methods": list(PAY_METHODS),
-        "items": [_api_item(rec) for rec in data["rows"]],
+        "items": [_api_item(rec, consume=True) for rec in data["rows"]],
     }
 
 

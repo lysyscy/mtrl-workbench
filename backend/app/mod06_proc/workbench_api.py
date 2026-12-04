@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 
 from app import export_registry
 from app.core.db import session_scope
+from app.core.report_response import report_response
 from app.core.errors import MustReportError
 from app.core.identity import current_operator
 from app.mod06_proc import workbench
@@ -19,15 +20,15 @@ router = APIRouter(tags=['mechanical-workbench'])
 
 
 @router.get('/api/m06/workbench/page')
-def get_page_state(ym: str = ''):
+def get_page_state(request: Request, ym: str = ''):
     with session_scope() as session:
-        return workbench.page_state(session, ym)
+        return report_response(request, session, lambda: workbench.page_state(session, ym), scope=ym)
 
 
 @router.get('/api/m06/workbench/reconciliation')
-def get_reconciliation(as_of: str = ''):
+def get_reconciliation(request: Request, as_of: str = ''):
     with session_scope() as session:
-        return workbench.reconciliation_state(session, as_of)
+        return report_response(request, session, lambda: workbench.reconciliation_state(session, as_of), scope=as_of)
 
 
 def report_snapshot(ym, projects):

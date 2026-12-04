@@ -28,6 +28,12 @@ def all_projects(session, **kw):
     return R.all_projects(session, **kw)
 
 
+def display_index(session, ids=None):
+    from app.mod01_projects import repository as R
+
+    return R.display_index(session, ids)
+
+
 def get_project(session, project_id, **kw):
     """历史数据核对在同一事务内读取并按需锁定所属项目。"""
     from app.mod01_projects import repository as R

@@ -33,6 +33,18 @@ def review(session, *, project_id):
         for row in _old_rows(session, project)]
 
 
+def statuses(session, projects_by_id, fee_states):
+    bound = set(session.scalars(select(BigOilBinding.project_id).where(
+        BigOilBinding.project_id.in_(projects_by_id))))
+    candidates = {pid: project.warehouse_name for pid, project in projects_by_id.items()
+                  if pid not in bound and fee_states[pid]['enabled'] and project
+                  and project.project_type != 'shell' and project.warehouse_name}
+    occupied = set(session.scalars(select(AnalysisBigManual.warehouse_name).distinct().where(
+        AnalysisBigManual.warehouse_name.in_(candidates.values()), AnalysisBigManual.oil.is_not(None)))) if candidates else set()
+    return {pid: {'enabled': pid in bound, 'can_enable': pid in candidates and candidates[pid] not in occupied}
+            for pid in projects_by_id}
+
+
 def status(session, *, project_id):
     binding = session.scalar(select(BigOilBinding).where(BigOilBinding.project_id == project_id))
     if binding:
@@ -68,12 +80,14 @@ def bind(session, *, project_id, reviewed_rows, converted_customs, source_note):
 
 
 def apply_rows(session, rows, *, ym):
-    bindings = {row.project_id for row in session.execute(select(BigOilBinding)).scalars()}
+    bindings = set(session.execute(select(BigOilBinding.project_id)).scalars())
     by_warehouse = projects.warehouse_index(session)
+    ids = {by_warehouse[r['warehouse']].id for r in rows if r['warehouse'] in by_warehouse} & bindings
+    amounts = oilcards.big_oil_amounts(session, project_ids=ids, ym=ym) if ids else {}
     for row in rows:
         project = by_warehouse.get(row['warehouse'])
         row['oil_linked'] = bool(project and project.id in bindings)
         if row['oil_linked']:
-            value = oilcards.big_oil_amount(session, project_id=project.id, ym=ym)
+            value = amounts[project.id]
             row['manual']['oil'] = {'value': value, 'from': ''}
             row['carry_n'] = sum(bool(cell['from']) for cell in row['manual'].values())

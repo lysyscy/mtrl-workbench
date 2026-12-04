@@ -218,7 +218,10 @@ def receipt(session, digest):
 
 def receipt_outcome(session, source, *, repeated=False):
     """A receipt is durable; its processing result follows the current invoice."""
-    invoice = session.get(OilInvoice, source.invoice_id)
+    return _receipt_outcome(session.get(OilInvoice, source.invoice_id), source, repeated=repeated)
+
+
+def _receipt_outcome(invoice, source, *, repeated):
     review = json.loads(invoice.review_json).get(source.sha256)
     duplicate = repeated or source.outcome == 'duplicate'
     if invoice.deleted:
@@ -277,11 +280,15 @@ def save_remark(session, invoice_id, values):
 def registered_allocations(session):
     # Validate whole invoices before exposing any money to reconciliation.
     from .invoice_adjustments import validate_credits
-    validate_credits(session)
-    rows = list(session.scalars(select(OilInvoice).where(OilInvoice.status == 'registered', OilInvoice.deleted.is_(False))))
+    rows = validate_credits(session)
+    by_invoice = defaultdict(list)
+    if rows:
+        for allocation in session.scalars(select(OilInvoiceAllocation).where(
+                OilInvoiceAllocation.invoice_id == any_ids([r.id for r in rows])).order_by(OilInvoiceAllocation.id)):
+            by_invoice[allocation.invoice_id].append(allocation)
     result = []
     for invoice in rows:
-        allocations = _allocations(session, invoice.id)
+        allocations = by_invoice[invoice.id]
         if invoice.amount is None or not allocations or sum_money(a.amount for a in allocations) != invoice.amount:
             raise MustReportError('发票分配合计未能核对，请核对后再继续。')
         result.extend(allocations)

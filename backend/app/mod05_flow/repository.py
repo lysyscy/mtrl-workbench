@@ -35,11 +35,30 @@ from app.mod05_flow.models import (
 # ---------------------------------------------------------------- 付款流水
 
 
-def list_flows(s: Session, ids: list[int] | None = None) -> list[PaymentFlow]:
+def list_flows(s: Session, ids: list[int] | None = None, *, year_month: str = "",
+               status: str | None = None, pay_method: str | None = None,
+               project_id: int | None = None, keyword: str = "") -> list[PaymentFlow]:
     """流水按付款日期、ID 倒序；导出可限定为屏幕选中的 ID。"""
     if ids == []:
         return []
     stmt = select(PaymentFlow).order_by(PaymentFlow.pay_date.desc(), PaymentFlow.id.desc())
+    if year_month:
+        if len(year_month) == 7:
+            stmt = stmt.where(PaymentFlow.pay_date.startswith(year_month, autoescape=True))
+        elif len(year_month) < 7:
+            stmt = stmt.where(PaymentFlow.pay_date == year_month)
+        else:
+            return []
+    if status:
+        stmt = stmt.where(PaymentFlow.status == status)
+    if pay_method:
+        stmt = stmt.where(PaymentFlow.pay_method == pay_method)
+    if project_id is not None:
+        stmt = stmt.where(PaymentFlow.project_id == int(project_id))
+    term = (keyword or "").strip()
+    if term:
+        stmt = stmt.where(PaymentFlow.flow_no.contains(term, autoescape=True) |
+                          PaymentFlow.pay_date.contains(term, autoescape=True))
     if ids is not None:
         stmt = stmt.where(PaymentFlow.id == any_ids(ids))
     return list(s.execute(stmt).scalars().all())
@@ -275,14 +294,13 @@ def get_opening(s: Session, opening_id: int) -> OpeningBalance | None:
 # ---------------------------------------------------------------- 台账备注
 
 
-def remarks_map(s: Session, *, category: str, project_id: int) -> dict[str, str]:
-    """台账备注 `{月: 备注}`（键 = 口径 + 项目 + 月，§4.5.4）。"""
-    rows = s.execute(
-        select(LedgerRemark).where(
-            LedgerRemark.category == category, LedgerRemark.project_id == int(project_id)
-        )
-    ).scalars().all()
-    return {str(r.ym): str(r.remark or "") for r in rows}
+def ledger_remarks(s: Session, project_id: int) -> dict[str, dict[str, str]]:
+    stmt = select(LedgerRemark.category, LedgerRemark.ym, LedgerRemark.remark).where(
+        LedgerRemark.project_id == project_id)
+    result: dict[str, dict[str, str]] = {}
+    for category, ym, remark in s.execute(stmt):
+        result.setdefault(category, {})[ym] = remark or ""
+    return result
 
 
 def set_remark(s: Session, *, category: str, project_id: int, ym: str, remark: str) -> str:
@@ -314,13 +332,13 @@ def notice_rows(s: Session) -> list[PaymentNotice]:
     return notices.all_notice_rows(s)
 
 
-def notice_ids_rows(s: Session, notice_ids: list[int]) -> list[PaymentNotice]:
+def notice_ids_rows(s: Session, notice_ids: list[int]):
     """**指定 id** 的通知书行（单对象装配用，经 `mod03` 出口）。
 
     ⚠️ 只读装配用：`notice_ids=[]` ⇒ `[]`（空选 = 空，不查库）。
     """
     from app.mod03_notice import service as notices
-    return notices.get_notices_by_ids(s, notice_ids)
+    return notices.flow_notice_rows(s, notice_ids)
 
 
 def debt_notice_rows(s: Session, *, project_id: int | None = None):
@@ -336,7 +354,7 @@ __all__ = [
 
     "FLOW_SOURCE_MANUAL", "FLOW_SOURCE_IMPORTED", "FLOW_EFFECTIVE", "FLOW_REVOKED",
     "list_openings", "get_opening",
-    "remarks_map", "set_remark", "notice_rows", "debt_notice_rows",
+    "ledger_remarks", "set_remark", "notice_rows", "debt_notice_rows",
 ]
 
 

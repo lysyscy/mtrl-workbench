@@ -15,6 +15,15 @@ OIL_NAME = '工程用油（油卡联动）'
 READONLY_MESSAGE = '工程用油由油卡管理维护，请在用油联动中修改自定义额及备注。'
 
 
+def statuses(session, project_ids):
+    bindings = dict(session.execute(select(FeeOilBinding.project_id, FeeOilBinding.fee_item_id)
+                    .where(FeeOilBinding.project_id.in_(project_ids))).all())
+    occupied = set(session.scalars(select(FeeItem.project_id).where(FeeItem.project_id.in_(project_ids))
+        .union(select(LegacyFeeManualItem.project_id).where(LegacyFeeManualItem.project_id.in_(project_ids)))))
+    return {pid: {'enabled': pid in bindings, 'can_enable': pid not in bindings and pid not in occupied,
+                  'fee_item_id': bindings.get(pid)} for pid in project_ids}
+
+
 def status(session, *, project_id):
     row = session.execute(select(FeeOilBinding).where(FeeOilBinding.project_id == project_id)).scalar_one_or_none()
     empty = row is None and session.execute(select(FeeItem.id).where(

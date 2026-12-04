@@ -33,16 +33,16 @@ def load_original_details(session, **kw):
     return R.list_details(session, **kw)
 
 
-def load_original_inbound(session):
+def load_original_inbound(session, **kw):
     """包间只读出口：原单入库的物料名、仓库、核算月及金额。"""
     from app.mod08_inv import repository as R
-    return R.load_original_inbound(session)
+    return R.load_original_inbound(session, **kw)
 
 
-def load_process_rows(session):
+def load_process_rows(session, **kw):
     """过程资料所需的库存金额与差异定位字段，叠加同一份调整单。"""
     from app.mod08_inv import repository as R
-    return R.load_process_rows(session)
+    return R.load_process_rows(session, **kw)
 
 
 def process_months(session):

@@ -30,7 +30,7 @@ def load_inv_rows(s: Session) -> list[dict]:
     """
     from app.mod08_inv import service as P8S
 
-    return P8S.load_process_rows(s)
+    return P8S.load_process_rows(s, group_unadjusted=True)
 
 
 def mech_sources(row):

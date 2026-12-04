@@ -353,6 +353,6 @@ def fee_facts(session, *, project_id, end_ym):
     return read(session, project_id=project_id, end_ym=end_ym)
 
 
-def big_oil_amount(session, *, project_id, ym):
-    from .reporting import big_amount
-    return big_amount(session, project_id=project_id, ym=ym)
+def big_oil_amounts(session, *, project_ids, ym):
+    from .reporting import big_amounts
+    return big_amounts(session, project_ids=project_ids, ym=ym)

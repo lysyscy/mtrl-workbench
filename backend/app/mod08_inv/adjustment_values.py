@@ -76,8 +76,9 @@ def effective_value(row: Mapping, field: str):
     return row.get(field)
 
 
-def original_values_and_token(row: Mapping, adjustment) -> tuple[dict[str, str], str]:
-    original = original_values(row)
+def original_values_and_token(row: Mapping, adjustment, *, numeric_text=False) -> tuple[dict[str, str], str]:
+    # 外部约束: PostgreSQL NUMERIC(18,2)::text 已含两位小数，可同时用作原值与令牌输入。
+    original = {key: row[key] for key in VALUE_FIELDS} if numeric_text else original_values(row)
     source = {**{key: str(row.get(key) or '') for key in ('id', 'ym', 'warehouse', 'doc_no', 'seq')},
               **original}
     current = None if adjustment is None else {

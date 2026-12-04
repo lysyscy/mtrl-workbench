@@ -219,6 +219,11 @@ def opening_months(session, warehouses, months):
                  for ym in months} for wh in warehouses}
 
 
+def big_oil_statuses(session, projects_by_id, fee_states):
+    from .oil_linkage import statuses
+    return statuses(session, projects_by_id, fee_states)
+
+
 def big_oil_status(session, *, project_id):
     from .oil_linkage import status
     return status(session, project_id=project_id)

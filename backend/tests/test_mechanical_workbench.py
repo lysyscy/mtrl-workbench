@@ -98,6 +98,10 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
         def scalars(self, statement):
             return records if statement.column_descriptions[0]['entity'] is W.Record else manual
 
+        def execute(self, statement):
+            return manual
+
+    monkeypatch.setattr(W, '_report_records', lambda *_: {r.key: r for r in records})
     captured = CapturedSession()
     full = W.state(captured, '2026-09')
     reconciliation = W.reconciliation_state(captured, as_of='2026-11')
@@ -661,3 +665,24 @@ def test_start_date_uses_big_table_as_of_month_read_only(session):
     assert (row['start_year'], row['start_month']) == (2025,6)
     assert big.load_manual(session)['2026-08']['甲']['open_ym']=='2024-03'
     assert W.read(session,W.key('history','甲'))[0]['meta_at']['2026-09']['year']==1999
+
+
+def test_detail_projection_reads_legacy_json_with_escaped_nul(rollback_db):
+    from app.core.db import session_scope
+
+    key = W.key('details', '核算仓', '2026-09', 'zero')
+    payload = {'warehouse': '核算仓', 'ym': '2026-09', 'category': 'zero',
+               'rows': [row()], 'source': {'original': chr(0)}}
+    with session_scope() as session:
+        session.add(W.Record(key=key, payload=payload))
+        session.flush()
+        assert W._report_records(session, (W.Record.key == key,), '2026-09')[key].payload['rows'] == payload['rows']
+        assert W.detail_signatures(session)['核算仓']['2026-09']
+
+
+def test_matrix_json_preserves_large_amount_as_numeric_cents():
+    import json
+    from app.mod06_proc.router import _matrix_json
+
+    amount = Decimal('9999999999999999.99')
+    assert json.loads(_matrix_json({'amounts': [amount, None]}), parse_float=Decimal) == {'amounts': [amount, None]}

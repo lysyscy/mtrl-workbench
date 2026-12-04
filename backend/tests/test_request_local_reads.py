@@ -33,7 +33,7 @@ def test_m05_reads_ledger_openings_once_and_keeps_missing_side_none(monkeypatch)
     monkeypatch.setattr(M5, "notice_debt_views", lambda _s, *, project_id: [])
     monkeypatch.setattr(M5.repo, 'list_openings', lambda _s, project_id=None: calls.append(project_id) or openings)
     monkeypatch.setattr(M5, "project_index", lambda _s: {})
-    monkeypatch.setattr(M5.repo, "remarks_map", lambda *args, **kwargs: {})
+    monkeypatch.setattr(M5.repo, "ledger_remarks", lambda *args, **kwargs: {})
 
     ledger = M5.build_ledger(None, project_id=7, end_ym="2026-02")
 

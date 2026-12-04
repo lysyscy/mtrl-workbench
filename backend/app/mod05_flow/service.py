@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -24,6 +25,7 @@ from app.core.errors import MustReportError
 from app.core.money import sum_money, to_money
 from app.core.projects import project_index, project_key, project_label
 from app.mod01_projects.models import Project
+from app.mod01_projects import service as project_archive
 from app.mod05_flow import domain as dom
 from app.mod05_flow import repository as repo
 from app.mod05_flow import history
@@ -102,7 +104,7 @@ def project_options(s: Session, projects: dict[int, Project] | None = None) -> l
 # ---------------------------------------------------------------- ① 付款流水列表
 
 
-def _flow_dict(f: PaymentFlow, notices: dict[int, object], projects: dict[int, Project]) -> dict:
+def _flow_dict(f: PaymentFlow, notices: Mapping[int, object], projects: dict[int, Project]) -> dict:
     n = notices.get(f.notice_id) if f.notice_id else None
     return {
         "id": f.id,
@@ -158,25 +160,17 @@ def build_flows(
 
     ⚠️ 默认月 = **北京时间当月**（`domain.default_flow_period`）；列表**不分页**（`FLOW_PAGINATED=False`）。
     """
-    flows = repo.list_flows(s, flow_ids)
-    notice_rows = repo.notice_rows(s) if flow_ids is None else repo.notice_ids_rows(
-        s, list({f.notice_id for f in flows if f.notice_id is not None})
-    )
-    notices = {int(n.id): n for n in notice_rows}
-    projects = project_index(s)
-    raw = [_flow_dict(f, notices, projects) for f in flows]
-
-    # ⚠️ 约定：`None` = 用默认（北京时间当月）；`""` = **全部月份**（与路由同一语义）
     ym = dom.default_flow_period() if year_month is None else year_month
-    rows = [r for r in raw if not ym or str(r["pay_date"] or "")[:7] == ym]
-    rows = dom.filter_flows(
-        rows, status=status, pay_method=pay_method, project_id=None, keyword=keyword
-    )
-    if project_id is not None:
-        rows = [r for r in rows if r["project_id"] == int(project_id)]
+    flows = repo.list_flows(s, flow_ids, year_month=ym, status=status, pay_method=pay_method,
+                            project_id=project_id, keyword=keyword)
+    notice_ids = list({f.notice_id for f in flows if f.notice_id is not None})
+    notices = {int(n.id): n for n in repo.notice_ids_rows(s, notice_ids)}
+    projects = project_archive.display_index(s)
+    rows = [_flow_dict(f, notices, projects) for f in flows]
 
     live = [r for r in rows if r["status"] == FLOW_EFFECTIVE]
     dead = [r for r in rows if r["status"] == FLOW_REVOKED]
+    live_total = f"{sum((Decimal(r['amount']) for r in live), Decimal('0')):.2f}"
     return {
         "year_month": ym,
         "status": status or "",
@@ -186,13 +180,13 @@ def build_flows(
         "rows": rows,
         "kpis": [
             {"k": "生效流水", "v": len(live), "s": "笔"},
-            {"k": "生效金额", "v": f"{sum((Decimal(r['amount']) for r in live), Decimal('0')):.2f}", "s": "元"},
+            {"k": "生效金额", "v": live_total, "s": "元"},
             {"k": "已撤销", "v": len(dead), "s": "笔"},
             {"k": "已撤销金额", "v": f"{sum((Decimal(r['amount']) for r in dead), Decimal('0')):.2f}", "s": "元"},
         ],
         "summary": {
             "flow_no": "合计（生效）",
-            "amount": f"{sum((Decimal(r['amount']) for r in live), Decimal('0')):.2f}",
+            "amount": live_total,
         },
         "pay_methods": list(PAY_METHODS),
         "project_options": project_options(s, projects),
@@ -209,9 +203,9 @@ def build_notice_flows(s: Session, notice_id: int) -> dict:
     ⚠️ 这是**只读展示**口径；付款前的核对仍走 `payment-context` 权威重读（⛔ 不得拿这里的旧缓存放行付款）。
     """
     notices = {int(n.id): n for n in repo.notice_ids_rows(s, [int(notice_id)])}
-    projects = project_index(s)
-    return {"rows": [_flow_dict(f, notices, projects)
-                     for f in repo.flows_of_notices(s, [int(notice_id)], descending=True)]}
+    flows = repo.flows_of_notices(s, [int(notice_id)], descending=True)
+    projects = project_archive.display_index(s, {f.project_id for f in flows if f.project_id is not None})
+    return {"rows": [_flow_dict(f, notices, projects) for f in flows]}
 
 
 # ---------------------------------------------------------------- ② 欠款（三类 + 按项目）
@@ -501,6 +495,7 @@ def build_ledger(
     records = repo.list_openings(s, project_id=project_id)
     projects = project_index(s)
     mech_settle = mechanical_settlements(s, project_id=project_id, projects=projects).get(project_id, {})
+    remarks_by_category = repo.ledger_remarks(s, project_id)
     sides = []
     for cat in dom.LEDGER_SIDES:
         monthly = dom.monthly_aggregate(rows, cat, int(project_id))
@@ -512,7 +507,7 @@ def build_ledger(
         overrides = {r.cutoff_ym: r for r in records if r.category == cat and history.kind(r) == "month"}
         for ym, record in overrides.items():
             monthly[ym] = {"settle": to_money(record.settle_amount), "pay": to_money(record.paid_amount)}
-        remarks = repo.remarks_map(s, category=cat, project_id=int(project_id))
+        remarks = remarks_by_category.get(cat, {})
         ledger = dom.build_ledger(category=cat, monthly=monthly,
                     mech_settle_by_month=mech_settle if cat == CATEGORY_MECH else None,
                     end_ym=end_ym or None, remarks=remarks,

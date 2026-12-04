@@ -281,21 +281,31 @@ def equipment_records(db, items, projects, *, include_transfer_status=True):
     inventory_ids = {item.inventory_item_id for item in items if item.inventory_item_id is not None}
     inventories = {row.id: row for row in db.scalars(select(InventoryItem).where(InventoryItem.id.in_(inventory_ids)))} if inventory_ids else {}
     values = {item.id: equipment_record(item, projects, inventories.get(item.inventory_item_id)) for item in items}
-    if values and include_transfer_status:
-        pending = db.scalars(select(EquipmentTransfer).where(
-            EquipmentTransfer.equipment_id.in_(values), EquipmentTransfer.i8_sync_status.in_(ISSUES)
-        ).order_by(EquipmentTransfer.transfer_date, EquipmentTransfer.id))
-        for transfer in pending:
-            item = values[transfer.equipment_id]
-            if item["i8_sync_status"] not in ISSUES:
-                item["i8_sync_status"] = transfer.i8_sync_status
-                item["i8_sync_message"] = transfer.i8_sync_message
+    if include_transfer_status:
+        _apply_transfer_status(db, values)
     return list(values.values())
+
+
+def _apply_transfer_status(db, values):
+    if not values:
+        return
+    pending = db.execute(select(EquipmentTransfer.equipment_id, EquipmentTransfer.i8_sync_status,
+                                EquipmentTransfer.i8_sync_message).where(
+        EquipmentTransfer.equipment_id.in_(values), EquipmentTransfer.i8_sync_status.in_(ISSUES)
+    ).order_by(EquipmentTransfer.transfer_date, EquipmentTransfer.id))
+    for transfer in pending:
+        item = values[transfer.equipment_id]
+        if item["i8_sync_status"] not in ISSUES:
+            item["i8_sync_status"] = transfer.i8_sync_status
+            item["i8_sync_message"] = transfer.i8_sync_message
 
 
 def equipment(db, item_category=None, project=None, status=None, include_scrapped=False,
               asset_scope=None, in_rental=None, sync_issue_only=False, keyword=None):
-    query = select(EquipmentItem)
+    query = select(*EquipmentItem.__table__.columns,
+                   InventoryItem.name.label("inventory_name"), InventoryItem.book_qty.label("inventory_book_qty"),
+                   InventoryItem.count_qty.label("inventory_count_qty")).outerjoin(
+                       InventoryItem, InventoryItem.id == EquipmentItem.inventory_item_id)
     for col, value in ((EquipmentItem.item_category, item_category),
                        (EquipmentItem.status, status), (EquipmentItem.asset_scope, asset_scope),
                        (EquipmentItem.in_rental, in_rental)):
@@ -307,15 +317,28 @@ def equipment(db, item_category=None, project=None, status=None, include_scrappe
         query = query.where(i8_scope(EquipmentItem), or_(EquipmentItem.i8_sync_status.in_(ISSUES), EquipmentItem.id.in_(
             select(EquipmentTransfer.equipment_id).where(EquipmentTransfer.i8_sync_status.in_(ISSUES)))))
     projects = project_index(db)
-    rows = db.scalars(query.order_by(EquipmentItem.id)).all()
-    if project is not None or keyword:
-        rows = [item for item in rows if matches_equipment(item, projects, project, keyword)]
+    if project is not None:
+        named = [pid for pid, p in projects.items() if p.disp == project]
+        query = query.where(or_(EquipmentItem.current_project_id.in_(named),
+                                EquipmentItem.current_project == project, EquipmentItem.current_project_custom.is_not(None)))
+    result = db.execute(query.order_by(EquipmentItem.id))
+    item_keys = tuple(EquipmentItem.__table__.columns.keys())
+    inventory_keys = tuple(result.keys())[len(item_keys):]
+    records = {}
+    for row in result:
+        if (project is not None or keyword) and not matches_equipment(row, projects, project, keyword):
+            continue
+        value = dict(zip(item_keys, row[:len(item_keys)], strict=True))
+        for prefix in PROJECT_FIELDS[EquipmentItem]:
+            value.update(ProjectRef.from_row(row, prefix).response(prefix, projects))
+        value.update(zip(inventory_keys, row[len(item_keys):], strict=True))
+        records[row.id] = value
+    _apply_transfer_status(db, records)
     pending = db.scalar(select(func.count()).select_from(RentalLine).where(
-        RentalLine.equipment_id.in_([item.id for item in rows]),
-        RentalLine.pending_action_type != "none"))
-    values = equipment_records(db, rows, projects)
+        RentalLine.equipment_id.in_(records), RentalLine.pending_action_type != "none"))
+    values = list(records.values())
     return {"items": values, "summary": {
-        "active_count": sum(r.status != "scrapped" for r in rows),
+        "active_count": sum(r["status"] != "scrapped" for r in values),
         "pending_sync_count": sum(r["i8_sync_status"] in ("pending", "failed") for r in values),
         "conflict_count": sum(r["i8_sync_status"] == "conflict" for r in values), "pending_rental_count": pending}}
 

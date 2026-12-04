@@ -50,6 +50,15 @@ def all_projects(session: Session) -> list[Project]:
     return list(session.execute(select(Project)).scalars().all())
 
 
+def display_index(session: Session, ids=None):
+    stmt = select(Project.id, Project.disp, Project.warehouse_name, Project.name_full)
+    if ids is not None:
+        if not ids:
+            return {}
+        stmt = stmt.where(Project.id.in_(ids))
+    return {row.id: row for row in session.execute(stmt)}
+
+
 def warehouse_index(session: Session) -> dict[str, Project]:
     """仓库名→档案行；批量翻译仓库名/id共用，空仓库不入索引。"""
     return {str(p.warehouse_name): p for p in all_projects(session) if p.warehouse_name}

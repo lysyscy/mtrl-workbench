@@ -17,10 +17,12 @@ from .service import _check_version, _get, _lock
 
 def validate_credits(session):
     rows = {r.id: r for r in session.scalars(select(OilInvoice).where(OilInvoice.deleted.is_(False)))}
+    registered = []
     credited = {}
     for row in rows.values():
         if row.status != 'registered':
             continue
+        registered.append(row)
         if row.kind == 'normal':
             if row.amount is None or row.amount <= ZERO or row.related_invoice_id is not None:
                 raise MustReportError('原票金额或关联未能核对，请先核对发票。')
@@ -32,6 +34,7 @@ def validate_credits(session):
     for key, amounts in credited.items():
         if sum_money(amounts) > rows[key].amount:
             raise MustReportError('本台账累计红冲金额超过原票金额，请一起核对原票和红票。')
+    return registered
 
 
 def _touch(row):

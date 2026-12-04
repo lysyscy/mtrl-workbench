@@ -4,7 +4,7 @@ from datetime import date
 import re
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, tuple_
 
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
@@ -45,13 +45,7 @@ def fee_custom_data(row):
         'remark': row.remark, 'version': row.version}
 
 
-def fee_month(session, *, project_id, ym):
-    start, end = month_bounds(ym)
-    recharge = sum_money(session.scalars(select(OilEntry.amount).where(OilEntry.project_id == project_id,
-        OilEntry.entry_date >= start, OilEntry.entry_date <= end, OilEntry.deleted.is_(False))))
-    row = session.scalar(select(OilFeeCustom).where(OilFeeCustom.project_id == project_id, OilFeeCustom.ym == ym))
-    from app.mod09_fee import service as fees
-    state = fees.oil_linkage_status(session, project_id=project_id)
+def _fee_month(project_id, ym, recharge, row, state):
     return {**(fee_custom_data(row) if row else {'project_id': project_id, 'ym': ym,
         'custom_amount': None, 'remark': '', 'version': None}),
         'enabled': state['enabled'], 'can_enable': state['can_enable'], 'recharge_amount': str(recharge),
@@ -83,16 +77,26 @@ def save_fee_custom(session, *, project_id, ym, amount, remark, version):
     return row
 
 
-def _big_parts(session, *, project_id, ym):
-    _, end = month_bounds(ym)
-    recharge = sum_money(session.scalars(select(OilEntry.amount).where(
-        OilEntry.project_id == project_id, OilEntry.entry_date <= end, OilEntry.deleted.is_(False))))
-    opening = sum_money(session.scalars(select(OilOpeningBalance.amount).where(
-        OilOpeningBalance.project_id == project_id, OilOpeningBalance.confirmed.is_(True),
-        OilOpeningBalance.cutoff_ym <= ym)))
-    custom = sum_money(value for value in session.scalars(select(OilFeeCustom.amount).where(
-        OilFeeCustom.project_id == project_id, OilFeeCustom.ym <= ym)) if value is not None)
-    return sum_money([recharge, opening]), custom
+def _monthly_amounts(session, project_ids, ym):
+    start, end = month_bounds(ym)
+    entries = {pid: (total, monthly or ZERO) for pid, total, monthly in session.execute(
+        select(OilEntry.project_id, func.sum(OilEntry.amount),
+               func.sum(OilEntry.amount).filter(OilEntry.entry_date >= start))
+        .where(OilEntry.project_id.in_(project_ids), OilEntry.entry_date <= end, OilEntry.deleted.is_(False))
+        .group_by(OilEntry.project_id))}
+    openings = dict(session.execute(select(OilOpeningBalance.project_id, func.sum(OilOpeningBalance.amount))
+        .where(OilOpeningBalance.project_id.in_(project_ids), OilOpeningBalance.confirmed.is_(True),
+               OilOpeningBalance.cutoff_ym <= ym).group_by(OilOpeningBalance.project_id)).all())
+    customs = dict(session.execute(select(OilFeeCustom.project_id, func.sum(OilFeeCustom.amount))
+        .where(OilFeeCustom.project_id.in_(project_ids), OilFeeCustom.ym <= ym)
+        .group_by(OilFeeCustom.project_id)).all())
+    latest = select(OilBigCustom.project_id, func.max(OilBigCustom.ym)).where(
+        OilBigCustom.project_id.in_(project_ids), OilBigCustom.ym <= ym).group_by(OilBigCustom.project_id)
+    sources = {row.project_id: row for row in session.scalars(select(OilBigCustom).where(
+        tuple_(OilBigCustom.project_id, OilBigCustom.ym).in_(latest)))}
+    return {pid: (sum_money([entries.get(pid, (ZERO, ZERO))[0], openings.get(pid, ZERO)]),
+                  customs.get(pid) or ZERO, sources.get(pid), entries.get(pid, (ZERO, ZERO))[1])
+            for pid in project_ids}
 
 
 def _big_source(session, *, project_id, ym):
@@ -100,12 +104,9 @@ def _big_source(session, *, project_id, ym):
         OilBigCustom.ym <= ym).order_by(OilBigCustom.ym.desc()).limit(1))
 
 
-def big_month(session, *, project_id, ym):
-    recharge, custom = _big_parts(session, project_id=project_id, ym=ym)
-    source = _big_source(session, project_id=project_id, ym=ym)
+def _big_month(ym, recharge, custom, source, state):
     own = source if source is not None and source.ym == ym else None
-    from app.mod07_setl import service as big
-    return {**big.big_oil_status(session, project_id=project_id),
+    return {**state,
         'recharge_amount': str(recharge), 'fee_custom_amount': str(custom),
         'own_amount': str(own.amount) if own else None, 'version': own.version if own else None,
         'extra_amount': str(source.amount) if source else None, 'remark': source.remark if source else '',
@@ -113,15 +114,48 @@ def big_month(session, *, project_id, ym):
         'amount': str(sum_money([recharge, custom, source.amount if source else ZERO]))}
 
 
+def big_amounts(session, *, project_ids, ym):
+    return {pid: sum_money([recharge, custom, source.amount if source else ZERO])
+            for pid, (recharge, custom, source, _) in _monthly_amounts(session, project_ids, ym).items()}
+
+
 def big_amount(session, *, project_id, ym):
-    recharge, custom = _big_parts(session, project_id=project_id, ym=ym)
-    source = _big_source(session, project_id=project_id, ym=ym)
-    return sum_money([recharge, custom, source.amount if source else ZERO])
+    return big_amounts(session, project_ids=[project_id], ym=ym)[project_id]
+
+
+def fee_month(session, *, project_id, ym):
+    from app.mod09_fee import service as fees
+    start, end = month_bounds(ym)
+    recharge = session.scalar(select(func.sum(OilEntry.amount)).where(OilEntry.project_id == project_id,
+        OilEntry.entry_date.between(start, end), OilEntry.deleted.is_(False))) or ZERO
+    row = session.scalar(select(OilFeeCustom).where(OilFeeCustom.project_id == project_id, OilFeeCustom.ym == ym))
+    return _fee_month(project_id, ym, recharge, row, fees.oil_linkage_status(session, project_id=project_id))
+
+
+def linkage_rows(session, projects_by_id, ym):
+    from app.mod07_setl import service as big
+    from app.mod09_fee import service as fees
+
+    amounts = _monthly_amounts(session, projects_by_id, ym)
+    current = {row.project_id: row for row in session.scalars(select(OilFeeCustom).where(
+        OilFeeCustom.project_id.in_(projects_by_id), OilFeeCustom.ym == ym))}
+    fee_states = fees.oil_linkage_statuses(session, projects_by_id)
+    big_states = big.big_oil_statuses(session, projects_by_id, fee_states)
+    rows = []
+    for pid, (recharge, custom, source, monthly) in amounts.items():
+        fee = _fee_month(pid, ym, monthly, current.get(pid), fee_states[pid])
+        rows.append({**fee, 'big': _big_month(ym, recharge, custom, source, big_states[pid])})
+    return rows
 
 
 def linkage_month(session, *, project_id, ym):
-    return {**fee_month(session, project_id=project_id, ym=ym),
-        'big': big_month(session, project_id=project_id, ym=ym)}
+    return linkage_rows(session, {project_id: projects.get_project(session, project_id)}, ym)[0]
+
+
+def big_month(session, *, project_id, ym):
+    from app.mod07_setl import service as big
+    recharge, custom, source, _ = _monthly_amounts(session, [project_id], ym)[project_id]
+    return _big_month(ym, recharge, custom, source, big.big_oil_status(session, project_id=project_id))
 
 
 def save_big_custom(session, *, project_id, ym, amount, remark, version, source_ym, source_version):

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import json
 from decimal import Decimal, DecimalException
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
-from fastapi.encoders import decimal_encoder, jsonable_encoder
+from pydantic_core import to_json
 from pydantic import BaseModel
 
 from app.core.db import session_scope
+from app.core.report_response import report_response
 from app.core.errors import MustReportError
 from app.core.identity import current_operator
 from app.mod06_proc import domain as D
@@ -67,43 +67,64 @@ def api_proc_export(request: Request):
                         headers={"X-Export-Filename": quote(path.name)})
 
 
-def _matrix_json_value(value: Any) -> Any:
-    # Most non-native matrix values are Decimal amounts. Use the same FastAPI
-    # converter as the default response, including its integer/float rule.
-    return decimal_encoder(value) if isinstance(value, Decimal) else jsonable_encoder(value)
+def _matrix_json(value) -> bytes:
+    """矩阵协议以 JSON 数字表示金额，直接写 Decimal 的十进制数字。"""
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("矩阵金额必须为有限值")
+        number = format(value, "f")
+        if "." in number:
+            number = number.rstrip("0")
+            if number.endswith("."):
+                number += "0"
+        elif not value:
+            number = "0"
+        return number.encode("ascii")
+    if isinstance(value, dict):
+        return b"{" + b",".join(to_json(str(k)) + b":" + _matrix_json(v) for k, v in value.items()) + b"}"
+    if isinstance(value, (list, tuple)):
+        return b"[" + b",".join(_matrix_json(item) for item in value) + b"]"
+    return to_json(value)
 
 
 @router.get("/api/m06/matrix")
-def api_proc_matrix():
+def api_proc_matrix(request: Request, warehouse: str | None = None):
     """过程资料所有项目、核算月与汇总的唯一读取出口。"""
     from app.mod06_proc.service import build_matrices
     from app.core.errors import human_reason
 
     try:
         with session_scope() as s:
-            data = {"ok": True, **build_matrices(s)}
-    except Exception as exc:  # noqa: BLE001
+            def build():
+                matrices = build_matrices(s, warehouses=[warehouse]) if warehouse else build_matrices(s)
+                return {"ok": True, **matrices}
+            return report_response(request, s, build, scope=warehouse, encode=_matrix_json)
+    except Exception as exc:
         return {"ok": False, "message": human_reason("读取过程资料失败", exc)}
 
-    # The matrix already has JSON keys and containers. Keep FastAPI's encoding
-    # for Decimal leaves without copying every project, month and cell first.
-    payload = json.dumps(data, default=_matrix_json_value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    return Response(payload, media_type="application/json")
+
+@router.get("/api/m06/mech-screen", name="api_mech_screen", response_model=dict)
+def mech_screen_response(request: Request) -> Response:
+    with session_scope() as session:
+        return report_response(request, session, lambda: _mech_screen(session))
 
 
-@router.get("/api/m06/mech-screen")
 def api_mech_screen() -> dict:
+    with session_scope() as s:
+        return _mech_screen(s)
+
+
+def _mech_screen(s) -> dict:
     """屏幕保完整金额、月份与来源敏感签名，仅投影来源模式。"""
     from app.mod06_proc import workbench
     from app.mod08_inv import service as inventory
 
-    with session_scope() as s:
-        months = inventory.process_months(s)
-        months.update((row['warehouse'], row['ym']) for row in repo.load_history(s))
-        cutoffs = repo.load_cutoffs(s)
-        details = workbench.detail_signatures(s)
-        months.update((wh, ym) for wh, periods in details.items() for ym in periods)
-        rows = repo.load_mech_screen(s, months=months)
+    months = inventory.process_months(s)
+    months.update((row['warehouse'], row['ym']) for row in repo.load_history(s))
+    cutoffs = repo.load_cutoffs(s)
+    details = workbench.detail_signatures(s)
+    months.update((wh, ym) for wh, periods in details.items() for ym in periods)
+    rows = repo.load_mech_screen(s, months=months)
 
     return _mech_payload(rows, cutoffs, details)
 

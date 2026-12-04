@@ -15,9 +15,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
+from app.core.report_response import report_response
 from app.core.query import flatten_query
 from app.core.db import session_scope
 from app.core.errors import MustReportError
@@ -111,14 +112,22 @@ def api_settlement(request: Request) -> dict:
     }
 
 
-@router.get("/api/m07/extract-screen")
-def api_extract_screen(year: str = "", status: str = "全部") -> dict:
-    """焊材与气体的年度网格和历史结余。"""
+@router.get("/api/m07/extract-screen", name="api_extract_screen", response_model=dict)
+def extract_response(request: Request, year: str = "", status: str = "全部") -> Response:
     with session_scope() as s:
-        amounts = I.load_amounts(s)
-        balances = load_balances(s)
-        annual = S.annual_grids(s, amounts, S.parse_extract_state({"ext_period":year, "status":status}),
-                                balances=balances)
+        return report_response(request, s, lambda: _extract_screen(s, year, status), scope=(year, status))
+
+
+def api_extract_screen(year: str = "", status: str = "全部") -> dict:
+    with session_scope() as s:
+        return _extract_screen(s, year, status)
+
+
+def _extract_screen(s, year, status):
+    amounts = I.load_amounts(s)
+    balances = load_balances(s)
+    annual = S.annual_grids(s, amounts, S.parse_extract_state({"ext_period": year, "status": status}),
+                            balances=balances)
     return {"annual": _annual_out(annual), "balances": _balances_out(balances)}
 
 
@@ -155,29 +164,21 @@ def api_big_export_save(period: str):
         filename=path.name, headers={"X-Export-Filename": quote(path.name)})
 
 
-@router.get("/api/m07/big")
-def api_big(request: Request) -> dict:
-    """**经济活动分析大表**（§5.7）—— 行装配 ＋ 手填值 ＋ 候选 ＋ 选题顺序。
-
-    - `selected` = **大表自己的顺序**（未选题时 = 全部候选，与原型同款）。
-    - `manual` = `{核算月: {仓库: {列 key: 值}}}` —— ⚠️ **全量**（不只当月）：
-      壳的「上次值带入」（`OPEN-05`）要**向更早月份取最近一次录入值**，只给当月就带不进来。
-    - `manual_keys` / `manual_fmts` = 兼容读取槽的顺序与格式，含只读oil（**唯一主人 = `big_domain.BIG_MANUAL`**）——
-      壳适配层据它把对象转成与原型同序的数组（并据此判断哪几列是金额、要转数字），
-      ⛔ 前端**不硬编码**列序或列型。
-    - `mat_available` = 「主材累计（含税）」的取数口**是否已接入**（集采台账属 `M5`）——
-      `False` 时该列给 `None`（**不可得，绝不写 0**，`TAIL-25`）。
-    - `empty_text` = 大表**空态**那句「为什么是空的」（主人 = `big_domain.empty_text`）——
-      ⚠️ 壳的空态行**直接用这一句**，⛔ 壳里不许自己编第二份（那是第二份口径）。
-      ⭐ `A5`（2026-09-29 逐页）：这条此前是**死代码**（全仓没人调用），而壳那边 `rows` 为 0 时
-      只 `return ''` ⇒ 用户看到的是一张**只剩三级表头的大空表**（且当天正值"空态"这条主线）。
-    """
-    st = BS.parse_state(flatten_query(request.query_params))
+@router.get("/api/m07/big", name="api_big", response_model=dict)
+def big_response(request: Request) -> Response:
+    state = BS.parse_state(flatten_query(request.query_params))
     with session_scope() as s:
-        data = BS.build_big_data(s, st)
-        # ⭐ 手填历史与行装配**同一份**（`build_big_data` 已读），这里不再全表取第二遍；
-        #    只给没带这份数据的桩/旧调用留回退，真实路径恒走已装配的那一份。
-        manual = data["manual"] if "manual" in data else load_manual(s)
+        return report_response(request, s, lambda: _big_data(s, state), scope=tuple(state.items()))
+
+
+def api_big(request: Request) -> dict:
+    with session_scope() as s:
+        return _big_data(s, BS.parse_state(flatten_query(request.query_params)))
+
+
+def _big_data(s, state):
+    data = BS.build_big_data(s, state)
+    manual = data["manual"] if "manual" in data else load_manual(s)
     return {
         "month": data["month"],
         "selected": list(data["selected"]),
