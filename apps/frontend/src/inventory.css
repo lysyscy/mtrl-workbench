@@ -11,7 +11,7 @@
 .inventory-count{margin-inline-start:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .inventory-dialog .business-time-picker .ant-picker{height:var(--control-h);min-height:var(--control-h)}
 .inventory-page .ant-btn,.inventory-dialog .ant-btn{height:var(--control-h);min-height:var(--control-h);font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
-.inventory-grid .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
+.inventory-grid .ant-btn,.inventory-grid button.grid-native-button.ant-btn-sm{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
 .inventory-grid{width:100%;scrollbar-color:var(--bd3) var(--sf2)}
 .business-modal .inventory-dialog{width:min(calc(620px * var(--fscale)),calc(100vw - 24px));font-size:calc(var(--font-ui-size) * 1px * var(--fscale));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale))}
 .business-modal .inventory-dialog .dialog-frame .dialog-body{padding:4px;scroll-padding:4px}

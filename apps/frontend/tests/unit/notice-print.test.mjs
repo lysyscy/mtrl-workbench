@@ -44,7 +44,7 @@ registerHooks({
       'export const cacheFontMeasurement = fn => fn; export const cachedNumberColumnWidths = () => () => ({minWidth: 40});' +
       'export const contentWidth = numberColumnWidth, fixedWidth = numberColumnWidth, textWidth = numberColumnWidth, gridTheme = {};');
     if (specifier === './dialog-close') return data('export const DialogContents = props => props.children; export const useDialogClose = ({close}) => ({requestClose: close});');
-    if (specifier === 'react-router') return data('export const Link = "link"; export const useSearchParams = () => [new URLSearchParams()];');
+    if (specifier === 'react-router') return data('export const Link = "link"; export const useHref = path => path; export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams()];');
     if (specifier === 'antd/es/app') return data('export default {useApp: () => ({message: {info() {}, error() {}, success() {}}})};');
     if (specifier.startsWith('antd/es/')) return data(placeholder);
     if (specifier === '@tanstack/react-query') return data('export const useQueryClient = () => ({});');
@@ -187,8 +187,16 @@ function mountNotices(t, handle, selection = rows) {
   function grid() { return walk(page()).find(node => node.type === 'prepared-grid').props; }
   function checkbox(id) {
     const {presentation} = grid();
-    const control = presentation.columns.find(column => column.colId === 'pick');
-    return control.cellRenderer({node: {}, data: query.data.find(row => row.notice_id === id)}).props;
+    const {cellRenderer: Renderer} = presentation.columns.find(column => column.colId === 'pick');
+    const ownerDocument = {createElement(localName) {
+      const attributes = new Map(), children = [];
+      return {localName, ownerDocument, children, append: element => children.push(element),
+        getAttribute: name => attributes.get(name) ?? null,
+        setAttribute: (name, value) => attributes.set(name, value), removeAttribute: name => attributes.delete(name)};
+    }};
+    const renderer = new Renderer();
+    renderer.init({eGridCell: {ownerDocument}, node: {}, data: query.data.find(row => row.notice_id === id)});
+    return renderer.getGui().children[0];
   }
   function click(label, surface = page) {
     const button = walk(surface()).find(node => node.props.onClick && text(node) === label);
@@ -199,7 +207,12 @@ function mountNotices(t, handle, selection = rows) {
   }
   return {
     page, dialog, click, checkbox,
-    check: (id, checked) => checkbox(id).onChange({target: {checked}}),
+    check(id, checked) {
+      const input = checkbox(id);
+      assert.equal(input.disabled, false);
+      input.checked = checked;
+      input.onchange({});
+    },
     count: () => text(walk(page()).find(node => node.props.className === 'notice-selection').props.children[0]),
     paste(ids) {
       click('粘贴单据号勾选');

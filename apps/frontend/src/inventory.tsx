@@ -13,6 +13,7 @@ import { ProjectPicker, reportMonth } from './ledger-controls';
 import { TimePicker } from './time-picker';
 import { gridTheme } from './grid';
 import { contentColumn } from './grid-content-widths';
+import { createDomCellRenderer, syncNativeButton } from './grid-cell-dom';
 import { money } from './notices-api';
 import { coarseRows, effectiveValues, fields, getInventory, sumRows } from './inventory-api';
 import type { Field, InventoryRow } from './inventory-api';
@@ -42,10 +43,11 @@ const filterColumns = fields.map(([field, headerName, type]) => ({
   field, type,
   definition: valueFilterColumn<InventoryGridRow>({
     field, headerName,
-    ...contentColumn<InventoryGridRow>(demandFields.has(field)?'demand':'bounded',(row,measure,pinned)=>{
+    ...contentColumn<InventoryGridRow>(demandFields.has(field)?'demand':'bounded',type === 'num' ? (row,measure,pinned) => {
       const value = row[field];
-      return measure.text(type==='num' && value ? formatFilterAmount(value):value,{tabular:type==='num',weight:pinned?600:400});
-    },measure=>measure.text(headerName,{size:12,weight:500})+measure.px(26),{compact:true}),
+      const formatted = value ? formatFilterAmount(value) : '';
+      return measure.text(formatted.replace(/\d/g, '0'),{tabular:true,weight:pinned?600:400});
+    } : undefined,measure=>measure.text(headerName,{size:12,weight:500})+measure.px(26),{compact:true}),
     ...(field === 'doc_date' ? { comparator: (a, b) => compareFilterValues(a, b, 'date') } : {}),
   }, {
     kind: field === 'doc_date' ? 'date' : type === 'num' ? 'number' : 'text',
@@ -54,7 +56,14 @@ const filterColumns = fields.map(([field, headerName, type]) => ({
     ...(type === 'num' ? { format: formatFilterAmount } : {}),
   }),
 }));
-const layoutColumns = fields.map(([id,,type]) => ({ id, text: (row: InventoryRow) => type === 'num' ? row[id] ? money(row[id]) : '' : row[id] ?? '', wrap: type !== 'num' && !['doc_no','doc_date','biz_type'].includes(id), className: 'inventory-cell-text' }));
+const layoutColumns = [
+  ...fields.map(([id,,type]) => ({ id, text: (row: InventoryRow) => type === 'num' ? row[id] ? money(row[id]) : '' : row[id] ?? '', wrap: type !== 'num' && !['doc_no','doc_date','biz_type'].includes(id), className: 'inventory-cell-text' })),
+  { id: 'actions', text: () => '', wrap: false, fixedHeight: true },
+];
+type AdjustmentControls = { unavailable: boolean; pendingId: number | null };
+function canAdjust(row: InventoryRow, {unavailable, pendingId}: AdjustmentControls) {
+  return !unavailable && (pendingId === null || pendingId === row.id);
+}
 const totalsOf = (rows: InventoryRow[]) => rows.length ? [{id:-1,doc_no:'合计',qty:sumRows(rows,'qty'),amount:sumRows(rows,'amount'),adj_amount:sumRows(rows,'adj_amount'),tax_total:sumRows(rows,'tax_total')}] : [];
 
 export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:boolean;active:boolean}) {
@@ -105,27 +114,40 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
     lastFiltered.current = next;
     setFiltered(next);
   }, []);
-  const controls = useRef({ unavailable: false, pendingId: null as number | null });
+  const controls = useRef<AdjustmentControls>({ unavailable: true, pendingId: null });
+  const unavailable = paused || query.isError || query.isFetching;
+  const pendingId = pending?.id ?? null;
   const coarseTotals = useMemo(() => totalsOf(coarse), [coarse]);
   const totals = useMemo(() => rows === coarse ? coarseTotals : totalsOf(rows), [rows, coarse, coarseTotals]);
   const compareAmounts = useAmountComparator(displayedRows);
-  const columns = useMemo<ColDef<InventoryGridRow>[]>(() => ([
-    ...filterColumns.map(({field,type,definition}):ColDef<InventoryGridRow> => ({...definition,wrapText:type !== 'num' && !['doc_no','doc_date','biz_type'].includes(field),
-      ...(type === 'num' ? {cellClass:'money',valueFormatter:(p:{value:unknown}) => p.value === '' || p.value == null ? '' : formatFilterAmount(p.value),comparator:compareAmounts} : {}),
-      ...(field === 'doc_no' ? {pinned:'left' as const} : {}),
-      ...(['doc_no','doc_date','biz_type'].includes(field)?{cellClass:'inventory-identifier',suppressAutoSize:true}:{}),
-    })),
-    {colId:'actions',headerName:'调整单',pinned:'right',sortable:false,
-      ...contentColumn('bounded',undefined,measure=>Math.max(measure.buttons(['查看 / 调整']),measure.buttons(['办理调整']))),
-      cellRenderer:(p:ICellRendererParams<InventoryGridRow>) => p.data && !p.node.rowPinned && <Button size="small" disabled={controls.current.unavailable || Boolean(controls.current.pendingId !== null && controls.current.pendingId !== p.data.id)} onClick={() => { if (!controls.current.unavailable && (controls.current.pendingId === null || controls.current.pendingId === p.data!.id)) setEditing(p.data!); }}>{p.data.adjusted ? '查看 / 调整' : '办理调整'}</Button>},
-  ] satisfies ColDef<InventoryGridRow>[]),[compareAmounts]);
+  const columns = useMemo<ColDef<InventoryGridRow>[]>(() => {
+    function syncAdjustment(gui: HTMLDivElement, {data: row, node}: ICellRendererParams<InventoryGridRow>) {
+      if (!row || node.rowPinned) return;
+      const button = gui.firstElementChild instanceof HTMLButtonElement ? gui.firstElementChild : gui.appendChild(gui.ownerDocument.createElement('button'));
+      syncNativeButton(button, {
+        text: row.adjusted ? '查看 / 调整' : '办理调整', small: true, disabled: !canAdjust(row, controls.current),
+        onClick: () => { if (canAdjust(row, controls.current)) setEditing(row); },
+      });
+    }
+    return [
+      ...filterColumns.map(({field,type,definition}):ColDef<InventoryGridRow> => ({...definition,wrapText:type !== 'num' && !['doc_no','doc_date','biz_type'].includes(field),
+        ...(type === 'num' ? {cellClass:'money',valueFormatter:(p:{value:unknown}) => p.value === '' || p.value == null ? '' : formatFilterAmount(p.value),comparator:compareAmounts} : {}),
+        ...(field === 'doc_no' ? {pinned:'left' as const} : {}),
+        ...(['doc_no','doc_date','biz_type'].includes(field)?{cellClass:'inventory-identifier',suppressAutoSize:true}:{}),
+      })),
+      {colId:'actions',headerName:'调整单',pinned:'right',sortable:false,
+        ...contentColumn('bounded',undefined,measure=>Math.max(measure.buttons(['查看 / 调整']),measure.buttons(['办理调整']))),
+        cellRenderer:createDomCellRenderer<InventoryGridRow>({render: syncAdjustment, update: syncAdjustment})},
+    ];
+  },[compareAmounts]);
   const contentWidths = useMemo(() => ({rows,totals:totals as InventoryGridRow[],fullRows:gridRows}),[rows,totals,gridRows]);
   const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked, rows, totals: contentWidths.totals, columns, measurement:layoutColumns,
     contentWidths, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
   useLayoutEffect(() => {
-    controls.current = { unavailable: paused || query.isError || query.isFetching || presentation.state === 'updating', pendingId: pending?.id ?? null };
-    if (active) grid.current?.refreshCells({ force: true, columns: ['actions'] });
-  }, [active, paused, query.isError, query.isFetching, pending, presentation.state]);
+    if (controls.current.unavailable === unavailable && controls.current.pendingId === pendingId) return;
+    controls.current = { unavailable, pendingId };
+    if (!grid.current?.isDestroyed()) grid.current?.refreshCells({ force: true, columns: ['actions'] });
+  }, [unavailable, pendingId]);
   const editRow = editing && (query.data?.rows.find(r => r.id === editing.id) ?? editing);
   const editMissing = Boolean(editing && query.data && !query.data.rows.some(r => r.id === editing.id));
   const readState = readPhase(query, query.data !== undefined && query.data.rows.length === 0);
