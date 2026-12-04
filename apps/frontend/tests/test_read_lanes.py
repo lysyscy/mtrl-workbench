@@ -106,7 +106,7 @@ def test_notice_list_failure_reports_in_place_and_is_not_an_empty_list(server, b
 def test_inventory_first_read_failure_is_reported_in_place(server, browser_page):
     page, _ = browser_page
     login(page, server)
-    page.route('**/api/m08/inventory', lambda route: route.fulfill(status=503, content_type='application/json', body='{"detail": "库存读取暂时失败"}'))
+    page.route('**/api/m08/inventory*', lambda route: route.fulfill(status=503, content_type='application/json', body='{"detail": "库存读取暂时失败"}'))
     page.goto(server + '/preview/inventory', wait_until='domcontentloaded')
     expect(page.locator('#page-title')).to_have_text('库存单据与调整单')
 
@@ -121,7 +121,7 @@ def test_inventory_first_read_failure_is_reported_in_place(server, browser_page)
     expect(page.locator('.inventory-grid.inventory-read-reserve')).to_have_count(1)
     before = page.locator('.inventory-grid').bounding_box()
 
-    page.unroute('**/api/m08/inventory')
+    page.unroute('**/api/m08/inventory*')
     failure.get_by_role('button', name='重试读取').click()
     expect(page.locator('.inventory-grid')).to_have_attribute('aria-busy', 'false', timeout=30000)
     expect(page.locator('.inventory-read-reserve')).to_have_count(0)

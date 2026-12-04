@@ -431,7 +431,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
     }, r => issue(r.i8_sync_status) ? syncLabels[r.i8_sync_status] : null),
     ledgerColumn({ field: 'remark', headerName: '备注', ...contentWidth(180, 440, scale, 2), ...previewColumn }, r => r.remark),
     {
-      colId: 'actions', headerName: '操作', ...contentWidth(188, 210, scale), pinned: 'right',
+      colId: 'actions', headerName: '操作', ...contentWidth(196, 218, scale), pinned: 'right',
       valueGetter: layoutCallback(p => p.data), valueFormatter: () => '',
       cellRenderer: rowActions<EquipmentItem>((row, lifetime) => {
         const disabled = !writableRef.current || row.status === 'scrapped';

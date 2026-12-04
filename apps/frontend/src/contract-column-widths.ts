@@ -61,8 +61,8 @@ export function contractColumnWidth(key: string, options: {
   }
   if (key === 'tag' || key === 'arch' || key === 'approve_status') {
     return contentColumn<ContractRow>('bounded', (row, measure, pinned) => pinned ? 0
-      : measure.text(row[key] || (key === 'approve_status' ? '—' : '未存档'), { size: 12 }) + measure.px(15) + 2,
-      key === 'approve_status' ? measure => Math.max(...contractApprovalStatuses.map(label => measure.text(label, { size: 12 }))) + measure.px(15) + 2 : undefined);
+      : measure.text(row[key] || (key === 'approve_status' ? '—' : '未存档'), { size: 12 }) + measure.px(20) + 4,
+      key === 'approve_status' ? measure => Math.max(...contractApprovalStatuses.map(label => measure.text(label, { size: 12 }))) + measure.px(20) + 4 : undefined);
   }
   if (key === 'supplier' || key === 'trade_co' || key === 'project') {
     return contentColumn<ContractRow>('demand', (row, measure, pinned) => pinned ? 0 : measure.text(key === 'project' ? options.projectName(row) : row[key]));

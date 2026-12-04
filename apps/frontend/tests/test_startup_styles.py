@@ -158,7 +158,7 @@ def test_inventory_does_not_wait_for_retained_i8_read(server,browser_page):
     try:
         with page.expect_request('**/api/m02/fetch/records*'):
             page.get_by_role('link',name='i8 接入层',exact=True).click()
-        with page.expect_response('**/api/m08/inventory') as inventory:
+        with page.expect_response('**/api/m08/inventory*') as inventory:
             page.get_by_role('link',name='库存单据与调整单',exact=True).click()
         assert inventory.value.ok
         assert held, 'The unrelated local records read was not held'
@@ -171,9 +171,9 @@ def test_inventory_does_not_wait_for_retained_i8_read(server,browser_page):
 
 def test_inventory_tools_publish_while_its_own_first_read_is_pending(server,browser_page):
     page,_=browser_page;login(page,server);held=[]
-    page.route('**/api/m08/inventory',lambda route:held.append(route))
+    page.route('**/api/m08/inventory*',lambda route:held.append(route))
     try:
-        with page.expect_request('**/api/m08/inventory'):
+        with page.expect_request('**/api/m08/inventory*'):
             page.get_by_role('link',name='库存单据与调整单',exact=True).click()
         expect(page.locator('.inventory-read-status')).to_have_attribute('data-read-phase','reading')
         assert held
@@ -192,7 +192,7 @@ def test_inventory_tools_publish_while_its_own_first_read_is_pending(server,brow
         expect(page.locator('.inventory-read-status [role="status"]')).to_have_count(1)
     finally:
         for route in held:route.continue_()
-        page.unroute('**/api/m08/inventory')
+        page.unroute('**/api/m08/inventory*')
     expect(page.locator('.inventory-read-status [role="status"]')).to_have_count(0)
     expect(page.locator('.inventory-read-reserve')).to_have_count(0)
     expect(page.locator('.inventory-grid')).to_have_attribute('aria-busy','false',timeout=30000)
