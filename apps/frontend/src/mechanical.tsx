@@ -98,7 +98,8 @@ function Summary({ scale, ym, projects, detail, internal, data, warehouses, acti
         event.api.addEventListener('gridPreDestroyed', () => { observer.disconnect(); visibility.disconnect(); });
       }}} />;
 }
-function CompanyRentalWarning({ alerts }: { alerts: WorkbenchPage['company_rental_alerts'] }) {
+function CompanyRentalWarning({ alerts, month }: { alerts: WorkbenchPage['company_rental_alerts']; month: string }) {
+  if (month >= '2026-12' && !alerts.rental_confirmed) return <p className="mechanical-rental-warning" role="status">本月租赁费未确认</p>;
   const { pending_count, unlinked_positive } = alerts;
   if (!pending_count && !unlinked_positive.length) return null;
   const locations = unlinked_positive.map(({ name, amount }) => `${name} ${money(amount)} 元`).join('、');
@@ -377,7 +378,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     })}>管理显示名单</Button></div>
     </div>
     {tab==='summary'&&<div data-page-chrome className="wb-toolbar mechanical-summary-tools"><strong>公司汇总</strong><span className="muted">金额单位：元</span><div className="mechanical-project-tools">{exportControl()}</div></div>}
-    {tab==='summary' && !scopeMismatch && state.data && <CompanyRentalWarning alerts={state.data.company_rental_alerts} />}
+    {tab==='summary' && !scopeMismatch && state.data && <CompanyRentalWarning alerts={state.data.company_rental_alerts} month={ym} />}
     {needsRead && tab !== 'work' && <p className="notice" role="alert">保存后需要重新读取。<Button onClick={()=>void refresh()}>重新读取</Button></p>}
     {saves.uncertain&&<p className="notice" role="alert">{saves.error||'已重读，请核对保存结果后继续。'}<Button disabled={blocked||writing||verifying||state.isFetching} onClick={()=>void rereadCells()}>{internalSubmitted.current?'重读内租':'重读明细'}</Button><Button disabled={blocked||writing||verifying||!saves.verified||state.isFetching||state.isError} onClick={confirmCellRead}>已核对，继续</Button></p>}
     <ReadStatusLane phase={monthRead} announce="正在读取机械报表…" className="mechanical-read-status">

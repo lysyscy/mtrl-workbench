@@ -42,6 +42,8 @@ export interface CompanyRow { warehouse: string; values: (string | null)[] }
 const alertCount = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const companyRentalAlerts = v.object({
   month_opened: v.boolean(),
+  rental_confirmed: v.boolean(),
+  has_draft_rental: v.boolean(),
   pending_count: alertCount,
   pending_by_warehouse: v.record(v.string(), alertCount),
   unlinked_positive: v.array(v.object({

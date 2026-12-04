@@ -87,8 +87,9 @@ const AmountInput = memo(function AmountInput({cellKey,ym,column,label,amount,dr
     onKeyDown={e=>{e.stopPropagation();if(e.nativeEvent.isComposing)return;if(e.key==='Enter'){e.preventDefault();actions.current.save(cellKey,true);e.currentTarget.blur();}}} />
     {draft?.error?<div className="process-cell-error" role="alert"><span>{draft.error}</span><div><Button size="small" disabled={disabled} onClick={()=>actions.current.save(cellKey,true)}>重试</Button><Button size="small" disabled={disabled} onClick={()=>actions.current.cancel(cellKey)}>取消修改</Button></div></div>:detail&&<small>明细确认</small>}</div>;
 });
+const unconfirmedRentalHint = '租赁费未确认';
 function MechanicalCell({data,column}:{data:ProcessRow;column:string}) {
-  if (column === companyRentalColumn) return show(data[column]);
+  if (column === companyRentalColumn) return data.mech_0_source === 'unconfirmed' ? unconfirmedRentalHint : show(data[column]);
   return <ProcessAmountCell data={data} column={column} label={mechLabels[mechKeys.indexOf(column)]!} mechanical/>;
 }
 function MaterialCell({data,column,label,adjusted}:{data:ProcessRow;column:string;label:string;adjusted:boolean}) {
@@ -203,7 +204,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const matrix=query.data?.matrices[warehouse],kind=tab===0?'raw':'adjusted',scale=Number(me?.ui_scale_css??1);
   const displayRows=useMemo(()=>{
     const rows=matrix?.[kind]??[];
-    const added=(extraMonths[warehouse]??[]).filter(ym=>!rows.some(row=>row.ym===ym)).map(ym=>({...Object.fromEntries(dataKeys.map(key=>[key,null])),ym,materialEditable:'yes'}) as ProcessRow);
+    const added=(extraMonths[warehouse]??[]).filter(ym=>!rows.some(row=>row.ym===ym)).map((ym):ProcessRow=>({...Object.fromEntries(dataKeys.map(key=>[key,null])),ym,materialEditable:'yes',mech_0_source:null}));
     return [...rows,...added].sort((a,b)=>a.ym.localeCompare(b.ym));
   },[matrix,kind,extraMonths,warehouse]);
   const dirty=Object.keys(drafts).length>0,reason=uncertain?'先重读核对保存结果':busy?'正在保存':dirty?'先处理未保存输入':query.isError||projects.isError?'先重读资料':query.isFetching?'正在重读':'';
@@ -272,6 +273,7 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
     )).map(column => column.field);
     return {fixedHeight,signature:(row:MatrixRow,column:string,pinned:boolean)=>{
       if (pinned) return JSON.stringify(row);
+      if (column === companyRentalColumn && row.mech_0_source === 'unconfirmed') return unconfirmedRentalHint;
       if (column === companyRentalColumn || !column.startsWith('mech_') && row.materialEditable!=='yes') return row[column]==null?'empty':'amount';
       return JSON.stringify(['input',messages.get(keyOf(warehouse,row.ym,column))??'',sources?.[row.ym]?.[column]?.mode==='detail']);
     }};
@@ -294,7 +296,8 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
         children:matrixColumns.slice(start,end).map((column,index):ColDef<MatrixRow>=>({
           field:column.field,headerName:column.header,headerTooltip:column.label,headerClass:column.segment?'process-segment':'',
           headerComponentParams:{innerHeaderComponent:MatrixHeader},
-          ...numberColumnWidth([...rows.map(row=>show(row[column.field])),show(matrix.totals[kind][column.field])],scale,column.field!==companyRentalColumn,1),
+          ...numberColumnWidth([...rows.map(row=>column.field===companyRentalColumn && row.mech_0_source==='unconfirmed'
+            ? unconfirmedRentalHint : show(row[column.field])),show(matrix.totals[kind][column.field])],scale,column.field!==companyRentalColumn,1),
           wrapText:false,
           cellClass:p=>'money'+(column.segment?' process-segment':'')+(isAdjusted(p.data,column.field)?' process-adjusted':''),
           colSpan:layoutCallback(p=>p.data?.rowkind==='segments'&&index===0?end-start:1),

@@ -281,7 +281,7 @@ test('history initialization acknowledges only the submitted project and first r
 function workbench(){return {ok:true,months:['2026-10'],settings:{shown_projects:['甲'],plate_keywords:[],revision:0},projects:[{warehouse:'甲'}],details:[],effective:[],reconciliations:[{warehouse:'甲',relation:'report',left:null,right:null,pending:null,raw:null,ignored:'0.00',revision:0,i8_revision:0,i6:null,recorded_total:'9600.00',recorded_months:['2026-10'],i8_usage:'9599.00',missing_reasons:['累计起点待补','固定i6待补'],i8_checked_at:'2026-11-02T00:00:00Z',i8_source_status:'no-records'}],billDifferences:[],matters:[],i8:[],histories:[],summary:[],history_bases:[base]};}
 function page(){return {...workbench(),
   company_rows:[{warehouse:'甲',values:['1','甲项目','2025','06',...Array(10).fill(null),'原备注']}],
-  company_rental_alerts:{month_opened:true,pending_count:1,pending_by_warehouse:{甲:1},
+  company_rental_alerts:{month_opened:true,rental_confirmed:true,has_draft_rental:false,pending_count:1,pending_by_warehouse:{甲:1},
     unlinked_positive:[{name:'待关联位置',amount:'20.00',line_count:1}]},
 };}
 test('page reads require one complete company row per project and only the requested financial month',()=>{

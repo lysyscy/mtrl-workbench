@@ -15,11 +15,14 @@ from .projects import ProjectRef, project_index, requested_project
 from .sync import ISSUES, UNAVAILABLE, i8_scope, transfer_awaiting_readback
 
 
+RENTAL_CONFIRMATION_CUTOFF = rental.RENTAL_CONFIRMATION_CUTOFF
+
+
 def lock_ledger(db):
     ledger_lock(db)
 
 
-def load_company_rental_facts(db, *, since: str, through: str | None = None):
+def load_company_rental_facts(db, *, since: str, through: str | None = None) -> rental.CompanyRentalFacts:
     return rental.load_company_rental_facts(db, since=since, through=through)
 
 

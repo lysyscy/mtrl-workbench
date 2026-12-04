@@ -298,7 +298,8 @@ def build_matrix(
         has_mat = bool(bucket) and any(k in bucket for k in MATERIAL_KEYS)
         overrides = material_manual.get(ym, {}) if source != SOURCE_INV else {}
         row: dict = {YM_KEY: ym, "section": section, "material_empty": not has_mat and not any(v is not None for v in overrides.values()),
-                     "material_editable": ym <= '2025-11' and ym not in inv_months}
+                     "material_editable": ym <= '2025-11' and ym not in inv_months,
+                     "mech_0_source": company_rental.source(warehouse, ym)}
         for key in DATA_KEYS:
             if key == COMPANY_RENTAL_COLUMN:
                 row[key] = company_rental.monthly(warehouse, ym)

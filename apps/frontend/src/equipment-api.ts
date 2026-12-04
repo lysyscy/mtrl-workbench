@@ -227,9 +227,19 @@ const location = schema.object({
 });
 export type EquipmentLocation = schema.InferOutput<typeof location>;
 export type LocationValues = Pick<EquipmentLocation, 'name' | 'default_project_id' | 'is_active'>;
-const monthly = schema.object({
+const rentalConfirmation = schema.object({
   month: text,
+  status: schema.picklist(['draft', 'confirmed']),
+  confirmed_at: nullableText,
+  confirmed_by: nullableText,
+});
+const monthly = schema.object({
+  ...rentalConfirmation.entries,
+  confirmation_available: schema.boolean(),
+  line_count: count,
+  linked_project_count: count,
   pending_count: count,
+  unlinked_positive: schema.array(schema.object({ name: text, amount: text, line_count: count })),
   projects: schema.array(rentGroup),
   grand_total: nullableText,
   printable_project_count: count,
@@ -386,6 +396,8 @@ export const equipmentApi = {
     );
   },
   rental: (month: string, project?: string) => get(monthly, '/rental', { month, project }),
+  confirmRental: (month: string, action: 'confirm' | 'unconfirm') =>
+    write(rentalConfirmation, '/rental/' + encodeURIComponent(month) + '/' + action, 'POST', {}),
   patchLine: (id: number, v: RentPatch) => write(rentalLine, '/rental/lines/' + id, 'PATCH', v),
   resolve: (id: number, choice: Choice) =>
     write(rentalLine, '/rental/lines/' + id + '/resolve', 'POST', { choice }),

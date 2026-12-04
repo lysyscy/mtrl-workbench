@@ -4,13 +4,19 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import func, select
 
 from app.core.errors import DataConflictError
+from app.core.timing import now_cn
 from .common import encoded, product, record, require, total
 from .models import EquipmentItem, EquipmentScrap, EquipmentTransfer, RentalLine, RentalMonth
 from .projects import ProjectRef, project_index
+
+
+RENTAL_CONFIRMATION_CUTOFF = '2026-12'
+RentalStatus = Literal['draft', 'confirmed']
 
 
 def meta(line):
@@ -70,7 +76,9 @@ def has_lines(db, month):
 def month_row(db, month):
     row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
     if row is None:
-        row = RentalMonth(month=month)
+        legacy = month < RENTAL_CONFIRMATION_CUTOFF
+        row = RentalMonth(month=month, status='confirmed' if legacy else 'draft',
+                          confirmed_at=now_cn().replace(tzinfo=None) if legacy else None)
         db.add(row)
         db.flush()
     elif has_lines(db, month):
@@ -285,11 +293,34 @@ def view(db, month, project=None):
     return stored_view(db, month, project)
 
 
+def confirmation_state(row: RentalMonth | None, month: str):
+    return {'month': month, 'status': row.status if row else 'draft',
+            'confirmed_at': row.confirmed_at if row else None, 'confirmed_by': row.confirmed_by if row else None}
+
+
+def set_confirmation(db, month: str, *, status: RentalStatus, operator: str):
+    """Set the publication state under the caller's equipment ledger lock."""
+    if month < RENTAL_CONFIRMATION_CUTOFF:
+        raise DataConflictError('2026-12 以前的租赁费已按历史口径发布。')
+    row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
+    if status == 'confirmed' and (row is None or not has_lines(db, month)):
+        raise DataConflictError('本月没有租赁明细，不能确认。')
+    changed = row is not None and row.status != status
+    if row is not None and changed:
+        row.status = status
+        row.confirmed_at = now_cn().replace(tzinfo=None) if status == 'confirmed' else None
+        row.confirmed_by = operator if status == 'confirmed' else None
+    return confirmation_state(row, month), changed
+
+
 def stored_view(db, month, project=None):
+    row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
     archive = project_index(db)
     groups = {}
+    linked_projects: set[int] = set()
+    unlinked_amounts: dict[str, list[Decimal | None]] = defaultdict(list)
     pending = 0
-    amounts = []
+    line_count = 0
     stmt = (select(*RentalLine.__table__.columns, EquipmentItem.item_category)
             .outerjoin(EquipmentItem, EquipmentItem.id == RentalLine.equipment_id)
             .where(RentalLine.month == month)
@@ -297,22 +328,38 @@ def stored_view(db, month, project=None):
     result = db.execute(stmt)
     keys = tuple(result.keys())
     for line in result:
+        line_count += 1
         pending += line.pending_action_type != "none"
         ref = ProjectRef.from_row(line, "project")
-        if project is None or ref.rental_name(archive) == project:
-            values = dict(zip(keys, line, strict=True))
-            values["category_label"] = line_category(line, values.pop("item_category"))
-            values.update(ref.response("project", archive, rental=True))
-            group = groups.setdefault(ref.key(), {"project_id": ref.id, "project_name": values["project_name"],
-                                                 "lines": []})
-            group["lines"].append(values)
-            amounts.append(line.amount)
+        key = ref.key()
+        if isinstance(key, int):
+            linked_projects.add(key)
+        else:
+            unlinked_amounts[key].append(line.amount)
+        if project is not None and ref.rental_name(archive) != project:
+            continue
+        values = dict(zip(keys, line, strict=True))
+        values["category_label"] = line_category(line, values.pop("item_category"))
+        values.update(ref.response("project", archive, rental=True))
+        group = groups.setdefault(key, {"project_id": ref.id, "project_name": values["project_name"], "lines": []})
+        group["lines"].append(values)
     projects = list(groups.values())
     for group in projects:
         group["lines"].sort(key=lambda line: (line["row_sort_order"], line["id"]))
         group["subtotal"] = total(line["amount"] for line in group["lines"])
-    return {"month": month, "status": "draft", "pending_count": pending, "projects": projects,
-            "grand_total": total(amounts), "printable_project_count": sum((g["subtotal"] or 0) != 0 for g in projects)}
+    unlinked = [{'name': name, 'amount': amount, 'line_count': len(amounts)}
+                for name, amounts in sorted(unlinked_amounts.items())
+                if (amount := total(amounts)) is not None and amount > 0]
+    return confirmation_state(row, month) | {
+        'confirmation_available': month >= RENTAL_CONFIRMATION_CUTOFF and line_count > 0,
+        'line_count': line_count,
+        'linked_project_count': len(linked_projects),
+        'pending_count': pending,
+        'unlinked_positive': unlinked,
+        'projects': projects,
+        'grand_total': total(g['subtotal'] for g in projects),
+        'printable_project_count': sum((g['subtotal'] or 0) != 0 for g in projects),
+    }
 
 
 @dataclass(frozen=True)
@@ -324,24 +371,36 @@ class RentalChargeGroup:
     pending_count: int
 
 
-def load_company_rental_facts(db, *, since: str, through: str | None = None) -> tuple[set[str], list[RentalChargeGroup]]:
-    """Read opened months and their current line amounts without carrying forward rent."""
-    stmt = select(RentalMonth.month, RentalLine.id, RentalLine.project_id, RentalLine.project_name,
+@dataclass(frozen=True)
+class CompanyRentalFacts:
+    confirmed_months: set[str]
+    draft_months: set[str]
+    groups: list[RentalChargeGroup]
+
+
+def load_company_rental_facts(db, *, since: str, through: str | None = None) -> CompanyRentalFacts:
+    """Read published months and current amounts, plus the presence of unpublished lines."""
+    stmt = select(RentalMonth.month, RentalMonth.status, RentalLine.id, RentalLine.project_id, RentalLine.project_name,
                   RentalLine.project_custom, RentalLine.amount, RentalLine.pending_action_type).outerjoin(
         RentalLine, RentalLine.month == RentalMonth.month).where(RentalMonth.month >= since)
     if through is not None:
         stmt = stmt.where(RentalMonth.month <= through)
-    opened: set[str] = set()
+    confirmed: set[str] = set()
+    drafts: set[str] = set()
     grouped: dict[tuple[str, int | str], list[tuple[Decimal | None, bool]]] = defaultdict(list)
-    for month, line_id, project_id, name, custom, amount, pending in db.execute(stmt):
-        opened.add(month)
+    for month, status, line_id, project_id, name, custom, amount, pending in db.execute(stmt):
+        if status != 'confirmed':
+            if line_id is not None:
+                drafts.add(month)
+            continue
+        confirmed.add(month)
         if line_id is not None:
             project = ProjectRef(name, project_id, custom).key()
             grouped[month, project].append((amount, pending != 'none'))
     groups = [RentalChargeGroup(month, project, total(amount for amount, _ in lines), len(lines),
                                 sum(pending for _, pending in lines))
               for (month, project), lines in grouped.items()]
-    return opened, groups
+    return CompanyRentalFacts(confirmed, drafts, groups)
 
 
 def equipment_lines(db, equipment_id, month, *, include_current=False):

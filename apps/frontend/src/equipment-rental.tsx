@@ -20,6 +20,7 @@ import {
   formatNum,
   formatMoney,
   invalidateRentalConsumers,
+  LedgerModal,
   LoadState,
   options,
   rowId,
@@ -371,6 +372,7 @@ export function Rental({ target, scale, goToDistribution }: {
     [only, setOnly] = useState(false),
     [jumpNotice, setJumpNotice] = useState('');
   const [jumpProject, setJumpProject] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<'confirm' | 'unconfirm' | null>(null);
   const [dropSpot, setDropSpot] = useState<{ key: string; after: boolean } | null>(null);
   const dragSource = useRef<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -387,6 +389,7 @@ export function Rental({ target, scale, goToDistribution }: {
     data = query.data;
   const savingCells = useIsMutating({ mutationKey: ['equipment-rental-edit', month] }) > 0;
   const locked = !writable || query.isError || action.busy;
+  const canConfirm = !locked && !savingCells && !query.isFetching && data?.month === month;
   const canReorder = !locked && !savingCells && (data?.projects.length ?? 0) > 1;
   const context: RentalActions = {
     locked,
@@ -513,6 +516,15 @@ export function Rental({ target, scale, goToDistribution }: {
         <Checkbox checked={only} onChange={(e) => setOnly(e.target.checked)}>
           仅看待定项 ({data?.pending_count ?? '…'})
         </Checkbox>
+        {data?.confirmation_available && data.line_count > 0 && <>
+          {data.status === 'confirmed' && <span role="status">
+            已确认{data.confirmed_by && ' · ' + data.confirmed_by}
+            {data.confirmed_at && ' · ' + dayjs(data.confirmed_at).format('MM-DD HH:mm')}
+          </span>}
+          {writable && (data.status === 'confirmed'
+            ? <Button disabled={!canConfirm} onClick={() => setConfirmation('unconfirm')}>取消确认</Button>
+            : <Button type="primary" disabled={!canConfirm} onClick={() => setConfirmation('confirm')}>确认本月租赁费</Button>)}
+        </>}
         <Button
           className="equipment-toolbar-actions"
           disabled={!data || action.busy || savingCells}
@@ -528,7 +540,34 @@ export function Rental({ target, scale, goToDistribution }: {
         </Button>
       </div>
       <LoadState query={query} />
-      {action.error && <p role="alert">{action.error}</p>}
+      {!confirmation && action.error && <p role="alert">{action.error}</p>}
+      {confirmation && data && (
+        <LedgerModal title={confirmation === 'confirm' ? '确认本月租赁费' : '取消本月租赁费确认'}
+          layout="scroll-body" busy={action.busy} close={() => setConfirmation(null)}
+          footer={<>
+            <Button autoFocus disabled={action.busy} onClick={() => setConfirmation(null)}>返回</Button>
+            <Button type="primary" loading={action.busy} disabled={!canConfirm} onClick={() => void action.run(async () => {
+              await api.confirmRental(data.month, confirmation);
+              setConfirmation(null);
+            })}>{confirmation === 'confirm' ? '确认并计入报表' : '取消确认'}</Button>
+          </>}>
+          <p>租赁月份 {data.month}</p>
+          {confirmation === 'confirm' ? <>
+            <p>本月合计 {data.grand_total === null ? '留空' : formatMoney(data.grand_total) + ' 元'}</p>
+            <p>已关联 {data.linked_project_count} 个项目，待确认 {data.pending_count} 条。</p>
+            {(data.pending_count > 0 || data.unlinked_positive.length > 0) && <div className="equipment-receipt" role="alert">
+              请核对待确认条目和未关联位置。仍可确认，报表只计入已关联项目的金额。
+            </div>}
+            {data.unlinked_positive.length > 0 && <>
+              <p>未关联且小计为正的位置</p>
+              <ul>{data.unlinked_positive.map(({ name, amount, line_count }) =>
+                <li key={name}>{name} · {formatMoney(amount)} 元 · {line_count} 条</li>
+              )}</ul>
+            </>}
+          </> : <p>取消确认后，过程资料和机械费报表的本月租赁费会留空，累计会扣除本月金额。</p>}
+          {action.error && <p role="alert">{action.error}</p>}
+        </LedgerModal>
+      )}
       {jumpNotice && <div className="equipment-receipt" role="status">{jumpNotice}</div>}
       {!!data?.projects.length && (
         <nav className="equipment-rental-nav" aria-label="项目快速导航" onDragEnd={clearDrag}>

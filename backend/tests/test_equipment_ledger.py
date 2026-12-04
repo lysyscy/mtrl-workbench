@@ -873,8 +873,7 @@ def test_rental_remains_editable_in_previously_confirmed_months(client):
     line, = added["rental_line_ids"]
     later = "2026-12"
     request(client, "GET", f"/rental?month={later}")
-    mark_legacy_confirmed(MONTH, later)
-    request(client, "POST", "/rental/confirm", {"month": MONTH}, 404)
+    request(client, "POST", f"/rental/{later}/confirm")
     resolve(client, line, "this_month")
     assert Decimal(request(client, "PATCH", f"/rental/lines/{line}", {"quantity": 2})["quantity"]) == 2
     request(client, "PUT", "/rental/reorder", dict(month=MONTH, project_name="项目甲", ordered_line_ids=[line]))
@@ -885,7 +884,7 @@ def test_rental_remains_editable_in_previously_confirmed_months(client):
     assert request(client, "GET", f"/rental?month={later}")["projects"][0]["project_name"] == "项目乙"
     request(client, "DELETE", f"/transfers/{transfer}")
     reopened = request(client, "GET", f"/rental?month={later}")
-    assert reopened["status"] == "draft" and reopened["projects"][0]["project_name"] == "项目甲"
+    assert reopened["status"] == "confirmed" and reopened["projects"][0]["project_name"] == "项目甲"
     request(client, "PATCH", f"/rental/lines/{line}", {"billing_status": "stopped"})
     assert request(client, "GET", f"/rental?month={later}")["projects"][0]["lines"][0]["billing_status"] == "stopped"
 

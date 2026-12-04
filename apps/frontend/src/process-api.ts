@@ -1,5 +1,7 @@
 import { ApiError, assertAmountText, record, requestJson } from './api';
 import { body } from './notices-api';
+import { is, picklist } from 'valibot';
+import type { InferOutput } from 'valibot';
 
 export const categories = ['主辅材','工具','劳保','周转材料','临时设施'];
 export const mechLabels = ['租分公司设备','内租设备','外租零租含税','外租包月含税','外租零租不含税','外租包月不含税'];
@@ -9,7 +11,8 @@ export const materialKeys = ['in','out'].flatMap(direction => categories.map(nam
 export const dataKeys = [...materialKeys,...mechKeys];
 export const tabLabels = ['表① 原始表','表② 调整后表','差异表'];
 export type Amounts = Record<string,string|null>;
-export type ProcessRow = Amounts & { ym:string; materialEditable:string };
+const companyRentalSource = picklist(['unlinked', 'history', 'equipment', 'unopened', 'unconfirmed']);
+export type ProcessRow = Amounts & { ym:string; materialEditable:string; mech_0_source:InferOutput<typeof companyRentalSource>|null };
 export interface Difference { id:number; doc_no:string; seq:string; material:string; warehouse:string; before:string|null; after:string|null; delta:string|null; remark:string; changes?:string; operator:string; at:string }
 export interface Matrix { raw:ProcessRow[]; adjusted:ProcessRow[]; totals:{raw:Amounts;adjusted:Amounts}; segments:{raw:{name:string;total:string|null}[];adjusted:{name:string;total:string|null}[]}; diffs:Difference[]; diff_totals:Amounts }
 export interface Confirmation { confirmed:true; effective_signature:string; detail_signature:string }
@@ -28,8 +31,8 @@ function rows(value:unknown):ProcessRow[] {
   if(!Array.isArray(value)) throw invalid();
   const result=value.map(row => {
     if(!record(row) || typeof row.ym !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.ym)) throw invalid();
-    if(typeof row.material_editable !== 'boolean') throw invalid();
-    return {...amounts(row),ym:row.ym,materialEditable:row.material_editable?'yes':'no'};
+    if(typeof row.material_editable !== 'boolean' || !is(companyRentalSource, row.mech_0_source)) throw invalid();
+    return {...amounts(row),ym:row.ym,materialEditable:row.material_editable?'yes':'no',mech_0_source:row.mech_0_source};
   });
   if(new Set(result.map(r=>r.ym)).size!==result.length) throw invalid();
   return result;

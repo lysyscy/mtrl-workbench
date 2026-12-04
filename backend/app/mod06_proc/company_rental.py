@@ -2,7 +2,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from app.mod16_equipment import service as equipment
 
 COMPANY_RENTAL_CUTOFF = '2026-11'
 COMPANY_RENTAL_COLUMN = 'mech_0'
+CompanyRentalSource = Literal['unlinked', 'history', 'equipment', 'unopened', 'unconfirmed']
 
 
 class UnlinkedRental(TypedDict):
@@ -25,6 +26,8 @@ class UnlinkedRental(TypedDict):
 
 class CompanyRentalAlerts(TypedDict):
     month_opened: bool
+    rental_confirmed: bool
+    has_draft_rental: bool
     pending_count: int
     pending_by_warehouse: dict[str, int]
     unlinked_positive: list[UnlinkedRental]
@@ -36,8 +39,11 @@ class CompanyRentalProjection:
     opened_months: set[str] = field(default_factory=set)
     amounts: dict[str, dict[str, Decimal | None]] = field(default_factory=dict)
     alerts: dict[str, CompanyRentalAlerts] = field(default_factory=dict)
+    draft_months: set[str] = field(default_factory=set)
 
-    def source(self, warehouse: str, ym: str) -> str:
+    def source(self, warehouse: str, ym: str) -> CompanyRentalSource:
+        if ym >= equipment.RENTAL_CONFIRMATION_CUTOFF and ym not in self.opened_months:
+            return 'unconfirmed'
         if warehouse not in self.warehouses:
             return 'unlinked'
         if ym < COMPANY_RENTAL_CUTOFF:
@@ -57,7 +63,9 @@ class CompanyRentalProjection:
         return format(amount, '.2f')
 
     def month_alerts(self, ym: str) -> CompanyRentalAlerts:
-        return self.alerts.get(ym, {'month_opened': ym in self.opened_months, 'pending_count': 0,
+        confirmed = ym in self.opened_months
+        return self.alerts.get(ym, {'month_opened': confirmed, 'rental_confirmed': confirmed,
+                                    'has_draft_rental': ym in self.draft_months, 'pending_count': 0,
                                     'pending_by_warehouse': {}, 'unlinked_positive': []})
 
 
@@ -72,9 +80,10 @@ def load_company_rental_projection(db: Session, *, through: str | None = None,
     for project_id, month, amount in db.execute(history):
         if project_id in warehouses:
             amounts[warehouses[project_id]][month] = amount
-    opened, groups = equipment.load_company_rental_facts(db, since=COMPANY_RENTAL_CUTOFF, through=through)
-    result = CompanyRentalProjection(set(warehouses.values()), opened, amounts)
-    for group in groups:
+    facts = equipment.load_company_rental_facts(db, since=COMPANY_RENTAL_CUTOFF, through=through)
+    result = CompanyRentalProjection(warehouses=set(warehouses.values()), opened_months=facts.confirmed_months,
+                                     amounts=amounts, draft_months=facts.draft_months)
+    for group in facts.groups:
         warehouse = warehouses.get(group.project) if isinstance(group.project, int) else None
         if warehouse:
             amounts[warehouse][group.month] = group.amount

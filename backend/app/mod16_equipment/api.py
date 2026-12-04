@@ -13,6 +13,8 @@ from pydantic_core import to_json
 from app import export_registry as EXP
 from app.core.config import get_settings, i8_base_of
 from app.core.db import session_scope
+from app.core.identity import current_operator
+from app.core.logging import get_logger
 from app.core.session import current_name
 from app.core.report_response import report_response
 from app.mod02_i8.browser_relay import MODE_BROWSER, MODE_HTTP, open_i8_client
@@ -195,6 +197,26 @@ def month_snapshot(db, month, project=None):
         result = rental.view(db, month, project)
         preview.rollback()
     return result
+
+
+def publish_rental_month(month: str, status: rental.RentalStatus):
+    operator = current_operator()
+    with session_scope() as db:
+        ledger_lock(db)
+        result, changed = rental.set_confirmation(db, month, status=status, operator=operator)
+    if changed:
+        get_logger().info('租赁费发布状态变更 month={} status={} operator={}', month, status, operator)
+    return result
+
+
+@router.post("/rental/{month}/confirm")
+def confirm_rental_month(month: S.Month):
+    return publish_rental_month(month, 'confirmed')
+
+
+@router.post("/rental/{month}/unconfirm")
+def unconfirm_rental_month(month: S.Month):
+    return publish_rental_month(month, 'draft')
 
 
 @router.patch("/rental/lines/{id}")
