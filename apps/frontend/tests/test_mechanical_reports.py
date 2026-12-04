@@ -1,14 +1,18 @@
 """Real three-sheet workbook, independent export choices and current reconciliation."""
 from datetime import date, timedelta
 import json
+import re
 from io import BytesIO
 from decimal import Decimal
+from statistics import median
 from urllib.parse import parse_qs,urlparse
 import openpyxl
+import pytest
 from playwright.sync_api import expect
 from test_preview import browser_page as browser_page
 from test_preview import server as server
-from test_mechanical_details import workbench_page
+from test_mechanical_details import select_project, workbench_page
+from test_grid_widths import resize, storage_key
 from live_data import get,open_page,grid_row
 
 
@@ -26,13 +30,210 @@ def test_page_reads_current_month_without_building_excel(server,browser_page,api
     assert state['company_rows'] and all(row['ym']==ym for name in ('details','effective','summary') for row in state[name])
     assert all('source' not in row for row in state['effective'])
     assert all(not {'baseline_rows','versions','source'} & set(row) for row in state['details'])
-    page.get_by_role('button',name='表2 零租明细',exact=True).click()
-    expect(page.locator('.mechanical-detail-table .business-grid')).to_have_attribute('data-layout-state','ready')
+    for category in ('零租', '包月'):
+        amount = grid.get_by_role('button',name=re.compile(category+'明细$')).first
+        name = amount.get_attribute('aria-label').removesuffix(' '+category+'明细')
+        amount.click()
+        expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible()
+        expect(page.get_by_role('complementary',name='项目队列').get_by_role('button',name=re.compile('^'+re.escape(name)))).to_have_attribute('aria-current','true')
+        expect(page.get_by_text('临时筛选',exact=False)).to_have_count(0)
+        page.get_by_role('button',name='表1 公司汇总',exact=True).click()
+        expect(grid).to_have_attribute('data-layout-state','ready')
     page.get_by_role('button',name='核对工作台',exact=True).click()
     expect(page.get_by_role('button',name='i6历史数据',exact=True)).to_be_visible()
     expect(page.get_by_label('月份',exact=True)).to_have_count(0)
     assert any(url.endswith('/workbench/reconciliation') for url in requests)
     assert not any('/workbench/export?' in url for url in requests)
+
+
+@pytest.mark.parametrize('category', ['zero', 'monthly'])
+def test_detail_desk_sticky_columns_and_interactions(server, browser_page, api, projects, disposable,
+                                                     preview_screenshot, category):
+    details = [item for ym in workbench_page(api)['months'] for item in workbench_page(api, ym)['details']
+               if item['category'] == category]
+    detail = max(details, key=lambda item: (len(item['rows']) == 97, len(item['rows'])))
+    name = next(p['disp'] for p in projects if p['warehouse_name'] == detail['warehouse'])
+    month = workbench_page(api, detail['ym'])
+    with_rows = {d['warehouse'] for d in month['details'] if d['category'] == category and d['rows']}
+    allowed = {item['warehouse'] for item in month['projects']}
+    other = next(p['disp'] for p in projects if p['warehouse_name'] in allowed - with_rows)
+    page, _ = browser_page
+    open_page(page, server, 'mechanical', '机械费')
+    select_project(page, name, detail['ym'], category, other=other)
+    queue = page.get_by_role('complementary', name='项目队列')
+    search = queue.get_by_role('textbox', name='搜索项目', exact=True)
+    grid_selector = '.mechanical-detail-table .business-grid'
+    grid = page.locator(grid_selector)
+    pref = storage_key(get(api, '/api/m15/users')['me'], 'mechanical-details-' + category)
+    full_row = next(index for index, row in enumerate(detail['rows'], 1) if row.get('plate'))
+
+    page.evaluate("""() => {
+      window.detailTimings = { input: [], switch: [] };
+      for (const [eventName, key, selector] of [
+        ['input', 'input', '.mechanical-detail-table input'],
+        ['click', 'switch', '.detail-project-queue .recon-project'],
+      ]) {
+        document.addEventListener(eventName, event => {
+          if (!event.target.closest(selector)) return;
+          const started = performance.now();
+          if (key === 'input') {
+            requestAnimationFrame(() => requestAnimationFrame(() => window.detailTimings.input.push(performance.now() - started)));
+          } else {
+            const project = event.target.closest(selector).querySelector('strong').textContent;
+            const ready = () => {
+              if (document.querySelector('.mechanical-details .recon-desk h2')?.textContent !== project ||
+                document.querySelector('.mechanical-detail-table:not([hidden]) [aria-busy=true]')) requestAnimationFrame(ready);
+              else window.detailTimings.switch.push(performance.now() - started);
+            };
+            requestAnimationFrame(ready);
+          }
+        }, true);
+      }
+    }""")
+    def set_scale(label, scale):
+        page.locator('.account-pill').click()
+        page.get_by_role('menuitem', name='外观与字号', exact=True).click()
+        page.get_by_role('radio', name=label+'字号', exact=True).click()
+        page.wait_for_function("""scale => Number(getComputedStyle(document.documentElement)
+            .getPropertyValue('--fscale')) === scale""", arg=scale)
+        page.get_by_role('button', name='收起外观面板', exact=True).click()
+
+    for width, height, scale, label in ((1920, 1080, 1, '标准'), (2560, 1440, 1.12, '大一点')):
+        page.set_viewport_size({'width': width, 'height': height})
+        set_scale(label, scale)
+        page.evaluate('window.detailTimings = { input: [], switch: [] }')
+        for project in (other, name) * 4:
+            search.fill(project)
+            queue.get_by_role('button', name=re.compile('^' + re.escape(project))).click()
+            expect(page.get_by_role('heading', name=project, exact=True)).to_be_visible()
+        search.clear()
+        expect(grid).to_have_attribute('data-layout-state', 'ready')
+        expect(grid.get_by_role('columnheader')).to_have_count(17)
+        expect(grid.locator('input')).to_have_count(0)
+        geometry = grid.evaluate("""async box => {
+          const measure = selector => box.querySelector(selector).getBoundingClientRect();
+          const frame = () => new Promise(requestAnimationFrame);
+          const scroll = box.querySelector('.ag-grid-viewport');
+          scroll.scrollLeft = 0;
+          await frame();
+          const before = ['sequence', 'device', 'actions'].map(id => measure('.ag-header-cell[col-id=' + id + ']').left);
+          scroll.scrollLeft = scroll.scrollWidth;
+          await frame();
+          await frame();
+          const sequence = measure('.ag-header .ag-grid-pinned-left-cells [col-id=sequence]');
+          const device = measure('.ag-header .ag-grid-pinned-left-cells [col-id=device]');
+          const action = measure('.ag-header .ag-grid-pinned-right-cells [col-id=actions]');
+          const viewport = scroll.getBoundingClientRect();
+          const headers = [...box.querySelectorAll('.ag-header-cell')];
+          const columnWidth = headers.reduce((sum, header) => sum + header.getBoundingClientRect().width, 0);
+          const viewportWidth = action.right - sequence.left;
+          const keyCells = box.querySelectorAll('.ag-cell:is([col-id=unit],[col-id=qty],[col-id=plan],[col-id=used],'
+            +'[col-id=rate],[col-id=amount],[col-id=tax],[col-id=net],[col-id=reviewer],[col-id=plate]) .ag-cell-value');
+          const result = {
+            width: box.getBoundingClientRect().width, viewportWidth, columnWidth,
+            gap: Math.max(0, viewportWidth - columnWidth), scroll: scroll.scrollLeft,
+            height: box.getBoundingClientRect().height, rowHeight: measure('.ag-grid-scrolling-rows .ag-row[row-id]').height,
+            documentOverflow: document.documentElement.scrollWidth - innerWidth,
+            pinnedDrift: Math.max(...[sequence, device, action].map((cell, i) => Math.abs(before[i] - cell.left))),
+            leftSeam: Math.abs(sequence.right - device.left), rightSeam: viewport.right - action.right,
+            clippedKeyFields: [...keyCells].filter(cell => cell.scrollWidth > cell.clientWidth + 1).length,
+            idleInputs: box.querySelectorAll('input').length,
+            visibleRows: box.querySelectorAll('.ag-grid-scrolling-rows .ag-row[row-id]').length,
+          };
+          scroll.scrollLeft = 0;
+          return result;
+        }""")
+        assert geometry['documentOverflow'] <= 1, geometry
+        assert geometry['pinnedDrift'] <= 1 and geometry['leftSeam'] <= 1 and 0 <= geometry['rightSeam'] <= 20, geometry
+        assert abs(geometry['rowHeight'] - 36 * scale) <= .1 and geometry['clippedKeyFields'] == 0, geometry
+        assert geometry['height'] <= height * .64 + 1 and geometry['gap'] <= 1, geometry
+        if width == 2560:
+            assert abs(geometry['columnWidth'] - geometry['viewportWidth']) <= 1 and geometry['scroll'] == 0, geometry
+        preview_screenshot(f'{category}-detail-desk-{width}')
+        if category == 'zero' and width == 2560:
+            clipped = grid.locator('[col-id=vendor] .grid-ellipsis').first
+            assert clipped.evaluate('label => label.scrollWidth > label.clientWidth')
+            clipped.hover()
+            preview = page.locator('.grid-full-text').filter(has_text=clipped.inner_text())
+            expect(preview).to_be_visible()
+            expect(preview).to_have_css('user-select', 'text')
+        device_button = page.get_by_role('button', name=f'编辑{name} 第{full_row}行 设备名称', exact=True)
+        if not device_button.count():
+            grid.locator('.ag-grid-viewport').evaluate('(box, top) => { box.scrollTop = top; }', (full_row - 1) * geometry['rowHeight'])
+        device_button.click()
+        device = page.get_by_role('textbox', name=f'{name} 第{full_row}行 设备名称', exact=True)
+        expect(device).to_be_focused()
+        expect(grid.locator('input')).to_have_count(14)
+        edited_row_ids = grid.locator('input').evaluate_all("cells => [...new Set(cells.map(cell => cell.closest('[row-id]').getAttribute('row-id')))]")
+        assert len(edited_row_ids) == 1
+        widths = grid.get_by_role('columnheader').evaluate_all('headers => headers.map(header => header.offsetWidth)')
+        original = device.input_value()
+        page.keyboard.press('End')
+        page.keyboard.type('123456789012', delay=25)
+        expect(device).to_have_value(original + '123456789012')
+        page.wait_for_function('window.detailTimings.input.length === 12 && window.detailTimings.switch.length === 8')
+        timings = page.evaluate('window.detailTimings')
+        print(json.dumps({'category': category, 'viewport': [width, height], 'scale': scale,
+                          **geometry, 'rows': len(detail['rows']), 'activeInputs': 14,
+                          'inputMedianMs': round(median(timings['input']), 1),
+                          'switchMedianMs': round(median(timings['switch']), 1),
+                          'switchMs': [round(n, 1) for n in timings['switch']],
+                          'inputMs': [round(n, 1) for n in timings['input']]}, ensure_ascii=False))
+        assert grid.get_by_role('columnheader').evaluate_all('headers => headers.map(header => header.offsetWidth)') == widths
+        assert median(timings['input']) < 30, timings['input']
+        device.fill(original)
+        with page.expect_response('**/api/m06/workbench/details-save') as response:
+            device.press('Enter')
+        assert response.value.ok
+        expect(grid.locator('input')).to_have_count(0)
+        expect(page.get_by_role('button', name='导出台账…', exact=True)).to_be_enabled()
+        spec = grid.locator('.ag-header-cell[col-id=spec]')
+        manual_width = resize(page, grid_selector, 'spec', 40)
+        saved = page.evaluate('(key) => JSON.parse(localStorage.getItem(key))', pref)
+        assert set(saved['widths']) == {'spec'}
+        for project in (other, name):
+            search.fill(project)
+            queue.get_by_role('button', name=re.compile('^' + re.escape(project))).click()
+        search.clear()
+        if width == 2560:
+            page.get_by_role('button', name='表1 公司汇总', exact=True).click()
+            page.get_by_role('button', name='表2 零租明细' if category == 'zero' else '表3 包月明细', exact=True).click()
+            expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
+        expect(grid).to_have_attribute('data-layout-state', 'ready')
+        expect(spec).to_have_css('width', manual_width)
+        reset = grid.get_by_role('button', name='恢复自动列宽', exact=True)
+        assert reset.locator('svg').bounding_box()['width'] >= 12
+        reset.click()
+        expect(reset).to_be_disabled()
+        expect(spec).not_to_have_css('width', manual_width)
+        assert page.evaluate('(key) => localStorage.getItem(key)', pref) is None
+
+    if category == 'zero':
+        page.get_by_role('button', name='增行', exact=True).click()
+        tail_editor = grid.get_by_role('textbox', name=f'{name} 第{len(detail["rows"]) + 1}行 设备名称', exact=True)
+        expect(tail_editor).to_be_focused()
+        assert grid.locator('.ag-grid-viewport').evaluate('box => box.scrollTop > 0')
+        tail = tail_editor.locator('xpath=ancestor::*[@row-id][1]')
+        tail_id = tail.get_attribute('row-id')
+        tail_row = grid.locator(f'.ag-row[row-id={json.dumps(tail_id)}]')
+        tail_editor.fill('长表增行验证')
+        with page.expect_response('**/api/m06/workbench/details-save') as response:
+            tail_editor.press('Enter')
+        assert response.value.ok
+        with page.expect_response('**/api/m06/workbench/details-save') as response:
+            tail_row.get_by_role('button', name='移除', exact=True).click()
+        assert response.value.ok
+        expect(tail_row).to_have_count(0)
+
+    set_scale('标准', 1)
+    page.set_viewport_size({'width': 840, 'height': 900})
+    expect(queue).to_be_hidden()
+    page.get_by_role('button', name=re.compile('^切换项目')).click()
+    dialog = page.get_by_role('dialog', name='切换项目', exact=True)
+    dialog.get_by_role('textbox', name='搜索项目', exact=True).fill(other)
+    dialog.get_by_role('button', name=re.compile('^' + re.escape(other))).click()
+    expect(dialog).to_be_hidden()
+    expect(page.get_by_role('heading', name=other, exact=True)).to_be_visible()
 
 
 def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable):

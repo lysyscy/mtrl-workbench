@@ -2,7 +2,6 @@ import { DialogPresence } from './workspace-motion';
 import Button from 'antd/es/button';
 import App from 'antd/es/app';
 import Input from 'antd/es/input';
-import Checkbox from 'antd/es/checkbox';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ColGroupDef, GridApi, ICellRendererParams } from 'ag-grid-community';
@@ -11,7 +10,9 @@ import type { Identity, Project } from './api';
 import { pageGridGeometry, fixedWidth, gridTheme, textWidth } from './grid';
 import { EllipsisText, completeColumnWidth } from './grid-text';
 import { companySummaryRows, internalAmount, mechanicalMoney as money, readDetail, readInternalSave, readReconciliationState, readWorkbenchPage, readWorkResult, reconcileDetailDraft } from './mechanical-api';
-import { DetailsTable, MechanicalDialog, detailKey, mechanicalNumberWidth } from './mechanical-details';
+import { DetailWorkbench, MechanicalDialog, mechanicalNumberWidth } from './mechanical-details';
+import { detailKey } from './mechanical-detail-model';
+import type { ChangeDetailRows } from './mechanical-detail-model';
 import { useCellSaveQueue } from './use-cell-save';
 import { TimePicker } from './time-picker';
 import { currentMonth } from './business-time';
@@ -20,7 +21,7 @@ import { MechanicalWork } from './mechanical-work';
 import { BusinessModal } from './business-modal';
 import { DiscardConfirmation } from './dialog-close';
 import { body } from './notices-api';
-import type { Category, CompanySummaryRow, DetailDraft, DetailRow, InternalColumn, WorkbenchPage } from './mechanical-api';
+import type { Category, CompanySummaryRow, DetailDraft, InternalColumn, WorkbenchPage } from './mechanical-api';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 import { ProjectExport, ProjectSelectionOrder } from './ledger-controls';
@@ -161,7 +162,8 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const scopeError = scopeMismatch ? '所选项目范围已变化，请重新选择。' : projects.isError || currentRead.isError ? '项目范围读取失败，请先重新读取。' : '';
   const scope = JSON.stringify([ym, warehouses]);
   useEffect(() => { setMessage(''); }, [scope, blocked, exportGuard, scopeError]);
-  const [temporary, setTemporary] = useState(''); const [problemsOnly, setProblemsOnly] = useState(false);
+  const [detailSelection, setDetailSelection] = useState<Partial<Record<Category, string>>>({});
+  const [problemsOnly, setProblemsOnly] = useState(false);
   const [detailReview, setDetailReview] = useState<{ key: string; showDraft: boolean } | null>(null);
   const [operating,setWriting] = useState(false); const writeLock = useRef(false);
   const savedRevisions=useRef(new Map<string,number>());
@@ -195,6 +197,8 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
         } catch { throw new ApiError('明细保存回执不完整，请重读核对。',0,'invalid_receipt'); }
       } catch (error) {
         if (uncertainWrite(error)) detailSubmitted.current = draft;
+        else if (error instanceof ApiError && (error.status === 409
+          || error.code === 'must_report' && error.message === '数据已被其他操作修改，请刷新后重试')) await markDetailConflict(draft);
         throw error;
       }
       draft.revision=saved.revision;savedRevisions.current.set(detailKey(draft.warehouse,draft.ym,draft.category),saved.revision);
@@ -217,22 +221,39 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const category: Category = tab === 'monthly' ? 'monthly' : 'zero';
   const reviewed = detailReview ? saves.drafts[detailReview.key] : undefined;
   const reviewing = reviewed && !isInternalDraft(reviewed) && reviewed.conflicted && reviewed.ym === ym && reviewed.category === category ? reviewed : undefined;
-  const editingWarehouses = reviewing ? [reviewing.warehouse] : temporary ? warehouses.filter(w => w === temporary) : warehouses;
   const label = (warehouse: string) => candidates.find(p => p.warehouse_name === warehouse)?.disp || warehouse;
   const detail = useCallback((index: number, projectId: string) => {
     const warehouse = projects.data?.find(project => String(project.id) === projectId)?.warehouse_name;
-    if (warehouse) { setTab(index === 2 ? 'monthly' : 'zero');setTemporary(warehouse);setProblemsOnly(false);setDetailReview(null); }
+    if (warehouse) {
+      const target = index === 2 ? 'monthly' : 'zero';
+      setTab(target);
+      setDetailSelection(current => ({ ...current, [target]: warehouse }));
+      setProblemsOnly(false);
+      setDetailReview(null);
+    }
   },[projects.data]);
-  useEffect(() => {setTemporary('');setProblemsOnly(false);setDialog(current=>current==='projects'?'projects':null);},[scope]);
-  function edit(warehouse: string, rows: DetailRow[]) {
+  useEffect(() => {setDialog(current=>current==='projects'?'projects':null);},[scope]);
+  const edit: ChangeDetailRows = (warehouse, change) => {
     if (!writable) return;
     const key=detailKey(warehouse,ym,category);
     const saved=state.data?.details.find(d => detailKey(d.warehouse,d.ym,d.category)===key);
     saves.update(current=>{
       const entry=current[key],previous=entry&&!isInternalDraft(entry)?entry:undefined;
       if (previous?.conflicted) return current;
+      const rows = change(previous?.rows ?? saved?.rows ?? []);
       return {...current,[key]:{warehouse,ym,category,revision:previous?.revision??Math.max(saved?.revision??0,savedRevisions.current.get(key)??0),rows,version:(previous?.version??0)+1,error:''}};
     });
+  };
+  async function markDetailConflict(draft: DetailDraft): Promise<void> {
+    const key = detailKey(draft.warehouse, draft.ym, draft.category);
+    const conflict = '已保存明细有变化。请核对已保存明细和保留输入，取消这项修改后可按最新明细重新编辑。';
+    const retain = (error: string) => saves.update(drafts => {
+      const current = drafts[key];
+      return current && !isInternalDraft(current) ? { ...drafts, [key]: { ...current, conflicted: true, error } } : drafts;
+    });
+    retain(conflict);
+    try { await readMonth(draft.ym); }
+    catch { retain(conflict + '重读未完成，请先重试读取。'); }
   }
   async function readForSave(draft?: MechanicalDraft): Promise<WorkbenchPage> {
     const data = await readMonth(draft?.ym ?? month);
@@ -297,20 +318,18 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     if(!await refresh()){setMessage('设置保存结果仍待核实，重新读取失败；输入已保留。');return;}
     const latest=tab === 'work' ? client.getQueryData<ReturnType<typeof readReconciliationState>>(['mechanical-reconciliation']) : client.getQueryData<WorkbenchPage>(['mechanical-state',month]);
     if(latest&&dialog==='plate'&&JSON.stringify(plateKeywords(keywords))===JSON.stringify(latest.settings.plate_keywords))setKeywordsBaseline(JSON.stringify(plateKeywords(keywords)));
-    if(latest&&dialog==='projects'&&JSON.stringify(pickerOrder.filter(id=>pickerIds.includes(id)).flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[]))===JSON.stringify(latest.shown)){const selected=pickerOrder.filter(id=>pickerIds.includes(id));setPickerBaseline(selected);setIds(selected);setTemporary('');}
+    if(latest&&dialog==='projects'&&JSON.stringify(pickerOrder.filter(id=>pickerIds.includes(id)).flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[]))===JSON.stringify(latest.shown)){const selected=pickerOrder.filter(id=>pickerIds.includes(id));setPickerBaseline(selected);setIds(selected);}
     setMessage('已重新读取，请核对设置后继续。');
   }
-  const detailGroups = editingWarehouses.map(warehouse => {
-    const key = detailKey(warehouse, ym, category);
-    const entry = saves.drafts[key];
-    const draft = entry && !isInternalDraft(entry) ? entry : undefined;
-    return {
-      warehouse, name: label(warehouse),
-      saved: state.data?.details.find(detail => detailKey(detail.warehouse, detail.ym, detail.category) === key),
-      draft: !draft?.conflicted || detailReview?.key === key && detailReview.showDraft ? draft : undefined,
-      locked: Boolean(draft?.conflicted),
-    };
-  });
+  const savedDetails = useMemo(() => new Map(state.data?.details.filter(detail => detail.category === category)
+    .map(detail => [detail.warehouse, detail])), [state.data, category]);
+  function detailGroup(warehouse: string) {
+    const entry = saves.drafts[detailKey(warehouse, ym, category)];
+    return { warehouse, name: label(warehouse), saved: savedDetails.get(warehouse),
+      draft: entry && !isInternalDraft(entry) ? entry : undefined };
+  }
+  const detailGroups = warehouses.map(detailGroup);
+  const recovery = reviewing && !warehouses.includes(reviewing.warehouse) ? detailGroup(reviewing.warehouse) : undefined;
   const internal:InternalEditing={writable,resetVersion,value:(id,column)=>{
     const warehouse=candidates.find(p=>String(p.id)===id)?.warehouse_name;
     const draft=warehouse?saves.drafts[internalKey(warehouse,ym,column)]:undefined;
@@ -329,8 +348,20 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     saves.update(current=>{const next={...current};delete next[key];return next;});
   }
   function reviewDetail(key: string, draft: DetailDraft, showDraft: boolean) {
-    setMonth(draft.ym); setTab(draft.category); setTemporary(''); setProblemsOnly(false);
+    setMonth(draft.ym); setTab(draft.category); setProblemsOnly(false);
+    setDetailSelection(current => ({ ...current, [draft.category]: draft.warehouse }));
     setDetailReview({ key, showDraft });
+  }
+  function draftFeedback(key: string, draft: MechanicalDraft, inDesk = false) {
+    return <div key={key} className={inDesk ? 'recon-feedback recon-warning detail-feedback' : 'mechanical-feedback'}>
+      <span role="alert">{label(draft.warehouse)}，{draft.ym} {isInternalDraft(draft)?'租赁公司内租':(draft.category==='zero'?'零租明细':'包月明细')}：{draft.error}</span>
+      {!isInternalDraft(draft) && draft.conflicted ? <>
+        <Button size="small" disabled={blocked||writing||verifying||state.isError} onClick={()=>reviewDetail(key,draft,false)}>查看已保存明细</Button>
+        <Button size="small" disabled={blocked||writing||verifying} onClick={()=>reviewDetail(key,draft,true)}>查看保留输入</Button>
+        {inDesk && <span role="status">表中显示{detailReview?.key === key && detailReview.showDraft ? '保留输入' : '已保存明细'}</span>}
+      </> : <Button size="small" disabled={!writable||writing} onMouseDown={e=>e.preventDefault()} onClick={()=>saves.save(key,true)}>重试保存</Button>}
+      <Button size="small" disabled={!me||!active||blocked||writing||saves.uncertain} onMouseDown={e=>e.preventDefault()} onClick={()=>cancelFailedDraft(key,draft)}>取消这项修改</Button>
+    </div>;
   }
   async function rereadCells() {
     setVerifying(true);
@@ -352,7 +383,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
       return next;
     });
   }
-  function openPicker(){setTemporary('');setDetailReview(null);setMessage('');const order=[...selected,...candidates.map(p=>p.id).filter(id=>!selected.includes(id))];setPickerOrder(order);setPickerIds([...selected]);setPickerBaseline([...selected]);setDialog('projects');}
+  function openPicker(){setMessage('');const order=[...selected,...candidates.map(p=>p.id).filter(id=>!selected.includes(id))];setPickerOrder(order);setPickerIds([...selected]);setPickerBaseline([...selected]);setDialog('projects');}
   const pickerSelection=pickerOrder.filter(id=>pickerIds.includes(id));
   const settingsDirty=dialog==='plate'?JSON.stringify(plateKeywords(keywords))!==keywordsBaseline:dialog==='projects'&&JSON.stringify(pickerSelection)!==JSON.stringify(pickerBaseline);
   const settingsFeedback=(message||needsRead)&&<p className="notice" role="alert">{message||'设置操作结果待核实，请重新读取核对；输入已保留。'}{needsRead&&<Button disabled={writing||state.isFetching||blocked} onClick={()=>void rereadSettings()}>重新读取</Button>}</p>;
@@ -368,9 +399,9 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const monthRead = readPhase(currentRead);
   const readBody = <ReadPlaceholder rows={6} quiet={monthRead==='error'} />;
   return <section className="wb-surface mechanical-card page-shell page-shell--flow" data-page-layout="flow" aria-labelledby="page-title"><div data-page-chrome className="wb-toolbar mechanical-toolbar">
-    {tab!=='work'&&<div className="mechanical-month"><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={blocked||writing} onChange={value=>{setMonth(value);setDetailReview(null);}} /></div>}
+    {tab!=='work'&&<div className="mechanical-month"><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={blocked||writing} onChange={value=>{setMonth(value);setProblemsOnly(false);setDetailReview(null);}} /></div>}
     <div className="mechanical-tabs" role="group" aria-label="机械费报表">{([['summary','表1 公司汇总'],['zero','表2 零租明细'],['monthly','表3 包月明细'],['work','核对工作台']] as const).map(([id,name])=><Button key={id} disabled={writing} aria-pressed={tab===id} onClick={()=>{
-      if (tab !== id) confirmDraftChange(() => { setTab(id);setTemporary('');setProblemsOnly(false);setDetailReview(null); });
+      if (tab !== id) confirmDraftChange(() => { setTab(id);setProblemsOnly(false);setDetailReview(null); });
     }}>{name}</Button>)}</div>
     <div className="mechanical-project-entry"><Button disabled={blocked||writing||currentRead.isFetching||!currentData} onClick={() => confirmDraftChange(() => {
       if (workDirty) setWorkDraftVersion(version => version + 1);
@@ -385,22 +416,19 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
       {(monthRead==='error'||monthRead==='stale')&&<ReadFailure read={currentRead}/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}
     </ReadStatusLane>
-    {(tab==='zero'||tab==='monthly') && <div data-page-chrome className="wb-toolbar mechanical-edit-tools"><strong>{category==='zero'?'零租设备月报':'包月外租设备月报'}</strong>{temporary&&<><span>临时筛选：{label(temporary)}</span><Button onClick={()=>{setTemporary('');}}>取消筛选</Button></>}<label><Checkbox checked={problemsOnly} onChange={e=>{setProblemsOnly(e.target.checked);}} >仅看待补字段</Checkbox></label><span className="mechanical-tools-spacer" /><Button disabled={!writable||writing||state.isFetching} onClick={()=>{const text=(state.data?.settings.plate_keywords??[]).join('\n');setKeywords(text);setKeywordsBaseline(JSON.stringify(plateKeywords(text)));setMessage('');setDialog('plate');}}>车牌规则</Button>{exportControl()}</div>}
-    {Object.entries(saves.drafts).filter(([,draft])=>draft.error).map(([key,draft])=>
-      <div key={key} className="mechanical-feedback">
-        <span role="alert">{label(draft.warehouse)}，{draft.ym} {isInternalDraft(draft)?'租赁公司内租':(draft.category==='zero'?'零租明细':'包月明细')}：{draft.error}</span>
-        {!isInternalDraft(draft) && draft.conflicted ? <>
-          <Button size="small" disabled={blocked||writing||verifying} onClick={()=>reviewDetail(key,draft,false)}>查看已保存明细</Button>
-          <Button size="small" disabled={blocked||writing||verifying} onClick={()=>reviewDetail(key,draft,true)}>查看保留输入</Button>
-          {reviewing === draft && <span role="status">表中显示{detailReview?.showDraft ? '保留输入' : '已保存明细'}</span>}
-        </> : <Button size="small" disabled={!writable||writing} onMouseDown={e=>e.preventDefault()} onClick={()=>saves.save(key,true)}>重试保存</Button>}
-        <Button size="small" disabled={!me||!active||blocked||writing||saves.uncertain} onMouseDown={e=>e.preventDefault()} onClick={()=>cancelFailedDraft(key,draft)}>取消这项修改</Button>
-      </div>)}
+    {(tab==='zero'||tab==='monthly') && <div data-page-chrome className="wb-toolbar mechanical-edit-tools"><strong>{category==='zero'?'零租设备月报':'包月外租设备月报'}</strong><span className="mechanical-tools-spacer" /><Button disabled={!writable||writing||state.isFetching} onClick={()=>{const text=(state.data?.settings.plate_keywords??[]).join('\n');setKeywords(text);setKeywordsBaseline(JSON.stringify(plateKeywords(text)));setMessage('');setDialog('plate');}}>车牌规则</Button>{exportControl()}</div>}
+    {Object.entries(saves.drafts).filter(([, draft]) => draft.error && (isInternalDraft(draft) || tab !== draft.category
+      || draft.ym !== ym || !warehouses.includes(draft.warehouse) && draft !== reviewing))
+      .map(([key, draft]) => draftFeedback(key, draft))}
     <FirstReadRegion phase={currentData && projects.data ? 'content' : (!currentData && currentRead.isError) || (!projects.data && projects.isError) ? 'error' : 'pending'} placeholder={<div className="mechanical-read-body"><ReadPlaceholder rows={6} quiet={(!currentData && currentRead.isError) || (!projects.data && projects.isError)} /></div>}>
-    {(tab==='zero'||tab==='monthly') && <>
-      {state.data ? <DetailsTable scale={Number(me?.ui_scale_css)||1} groups={detailGroups} ym={ym} category={category} keywords={state.data.settings.plate_keywords} problemsOnly={problemsOnly} writable={writable} change={edit} save={warehouse=>saves.save(detailKey(warehouse,ym,category))} /> : <div className="mechanical-read-body">{readBody}</div>}
-
-    </>}
+    {(tab==='zero'||tab==='monthly') && (state.data ? <DetailWorkbench key={ym + ':' + category}
+      scale={Number(me?.ui_scale_css)||1} groups={detailGroups} recovery={recovery} ym={ym} category={category}
+      keywords={state.data.settings.plate_keywords} problemsOnly={problemsOnly} filter={setProblemsOnly}
+      selected={detailSelection[category] ?? ''} choose={warehouse=>setDetailSelection(current=>({...current,[category]:warehouse}))}
+      review={reviewing && {warehouse:reviewing.warehouse,showDraft:Boolean(detailReview?.showDraft)}} writable={writable} paused={blocked||!active}
+      change={edit} save={warehouse=>saves.save(detailKey(warehouse,ym,category))}
+      feedback={project=>project.draft?.error && draftFeedback(detailKey(project.warehouse,ym,category),project.draft,true)} />
+      : <div className="mechanical-read-body">{readBody}</div>)}
     {tab==='work'&&(reconciliation.data?<MechanicalWork me={me} data={reconciliation.data} warehouses={warehouses} label={label} writable={writable} busy={writing} paused={blocked||!active} operate={operate} refresh={refresh} needsRead={needsRead}
       onDraftDirty={setWorkDirty} confirmDraftChange={confirmDraftChange} draftVersion={workDraftVersion}/>:<div className="mechanical-read-body">{readBody}</div>)}
     {scopeError && !error && <p className="notice" role="alert">{scopeError}</p>}
@@ -408,7 +436,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     {!scopeMismatch && tab==='summary' && (state.data ? (warehouses.length > 0 && <Summary active={active} scale={Number(me?.ui_scale_css) || 1} key={ym} ym={ym} projects={summaryProjects} detail={detail} internal={internal} data={state.data} warehouses={warehouses} />) : <div className="mechanical-read-body">{readBody}</div>)}
     </FirstReadRegion>
     <DialogPresence>{dialog==='projects'&&<MechanicalDialog layout="pane" className="mechanical-project-dialog" title="选择显示项目及顺序" close={()=>setDialog(null)} busy={writing} paused={blocked||!active} dirty={settingsDirty}
-      footer={requestClose=><><Button disabled={writing} onClick={requestClose}>取消</Button><Button type="primary" disabled={!writable} onClick={()=>void saveSettings({shown_projects:pickerSelection.flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[])},()=>{setIds(pickerSelection);setTemporary('');},'显示项目及顺序已保存。')}>应用项目选择</Button></>}>
+      footer={requestClose=><><Button disabled={writing} onClick={requestClose}>取消</Button><Button type="primary" disabled={!writable} onClick={()=>void saveSettings({shown_projects:pickerSelection.flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[])},()=>setIds(pickerSelection),'显示项目及顺序已保存。')}>应用项目选择</Button></>}>
       <p>按勾选项目显示，顺序可调整；其他项目的数据保留。</p>
       <ProjectSelectionOrder projects={pickerOrder.flatMap(id=>candidates.filter(project=>project.id===id))} selected={pickerSelection} choose={setPickerIds} move={(index,offset)=>{const next=[...pickerOrder];[next[index+offset],next[index]]=[next[index]!,next[index+offset]!];setPickerOrder(next);}} disabled={writing} label="显示项目选择与顺序" />
       {settingsFeedback}

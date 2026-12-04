@@ -6,7 +6,9 @@ from playwright.sync_api import expect
 
 from live_data import get
 from preview_select import pick_option
-from test_preview import browser_page, login, server  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 PROCESS_READS = ('**/api/m06/matrix', '**/api/m06/mech-screen')
 MECHANICAL_READ = re.compile(r'/api/m06/workbench/page(\?|$)')
@@ -14,6 +16,7 @@ MECHANICAL_READ = re.compile(r'/api/m06/workbench/page(\?|$)')
 
 def open_route(page, address, route):
     """Open a page without waiting for network idle; one of its reads may be held."""
+    page.emulate_media(reduced_motion='reduce')
     login(page, address)
     page.goto(address + '/preview/' + route)
 
@@ -116,13 +119,18 @@ def test_mechanical_tools_appear_before_the_month_read(server, browser_page):
     expect(page.locator('.mechanical-read-body .read-placeholder')).to_have_count(1)
     assert len(held) == 1, len(held)
     toolbar_top = lane_top(page, '.mechanical-toolbar')
+    page.get_by_role('button',name='表2 零租明细',exact=True).click()
+    expect(page.get_by_role('button',name='车牌规则',exact=True)).to_be_visible()
+    expect(page.get_by_role('button',name='导出台账…',exact=True)).to_be_visible()
+    expect(page.get_by_role('complementary',name='项目队列')).to_have_count(0)
+    expect(page.get_by_role('region',name='零租明细',exact=True)).to_have_count(0)
 
     release_all(page, held, MECHANICAL_READ)
     expect(page.locator('.mechanical-read-status:is([data-read-phase="ready"],[data-read-phase="empty"])')).to_have_count(1)
     expect(page.locator('.mechanical-read-status [role=status]')).to_have_count(0)
     expect(page.locator('.mechanical-read-body')).to_have_count(0)
     # The real report takes the placeholder's place; the tool area did not move.
-    expect(page.get_by_role('region', name='公司汇总').or_(page.get_by_role('status').filter(has_text='请选择项目查看报表'))).to_be_visible()
+    expect(page.get_by_role('complementary',name='项目队列')).to_be_visible()
     assert abs(lane_top(page, '.mechanical-toolbar') - toolbar_top) < 1, (toolbar_top, lane_top(page, '.mechanical-toolbar'))
 
 

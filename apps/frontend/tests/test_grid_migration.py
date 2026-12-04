@@ -1,5 +1,6 @@
 """The four migration gates exercise actual copied records and native AG interactions."""
 import json
+import re
 from decimal import Decimal
 from uuid import uuid4
 from playwright.sync_api import expect
@@ -82,38 +83,54 @@ def test_detail_draft_keeps_inputs_and_complete_totals(
     dialog.get_by_role('checkbox', name=project['disp'], exact=True).check()
     dialog.get_by_role('button', name='应用项目选择', exact=True).click()
     page.get_by_role('button', name='表2 零租明细', exact=True).click()
-    grid = page.get_by_role('region', name='零租明细', exact=True)
-    expect(grid).to_have_attribute('data-layout-state', 'ready')
-    group = grid.locator('.ag-row.mechanical-detail-group-row')
-    original = group.locator('[col-id=amount]').inner_text().replace(',', '')
+    desk = page.get_by_role('region', name=project['disp'] + ' 明细工作台', exact=True)
+    total = desk.locator('.recon-term').filter(has_text='合价').locator('.recon-money')
+    original = total.inner_text().replace(',', '')
     original = Decimal(original) if original != '—' else Decimal(0)
-    before = grid.locator('input[aria-label$="设备名称"]').count()
-    group.get_by_role('button', name='增行', exact=True).click()
+    grid = desk.locator('.mechanical-detail-table')
+    before = int(re.search(r'(\d+) 条明细', desk.locator('header').inner_text())[1])
+    expect(grid.locator('input')).to_have_count(0)
+    desk.get_by_role('button', name='增行', exact=True).click()
     device = grid.locator('input[aria-label$="设备名称"]').last
     expect(device).to_be_focused()
+    expect(grid.locator('input')).to_have_count(14)
     device.fill('迁移验证设备')
-    row_id=device.locator('xpath=ancestor::*[@row-id][1]').get_attribute('row-id')
-    row = grid.locator('[row-id='+json.dumps(row_id,ensure_ascii=False)+']')
+    row_id = device.locator('xpath=ancestor::*[@row-id][1]').get_attribute('row-id')
+    row = grid.locator('.ag-row[row-id='+json.dumps(row_id,ensure_ascii=False)+']')
     amount = row.locator('[col-id=amount] input')
     tax = row.locator('[col-id=tax] input')
     amount.fill('123.45')
     tax.fill('普票')
     row.locator('[col-id=plate] input').fill('豫A12345')
-    row.locator('[col-id=plate] input').blur()
-    expect(device).to_have_value('迁移验证设备')
-    expect(amount).to_have_value('123.45')
+    with page.expect_response('**/api/m06/workbench/details-save') as saved:
+        row.locator('[col-id=plate] input').blur()
+    assert saved.value.ok
+    expect(grid.locator('input')).to_have_count(0)
+    expect(row.locator('[col-id=device]')).to_have_text('迁移验证设备')
+    expect(row.locator('[col-id=amount]')).to_have_text('123.45')
     expect(row.locator('[col-id=net]')).to_have_text('123.45')
-    expect(group.locator('[col-id=amount]')).to_have_text(format(original + Decimal('123.45'), ',.2f'))
+    expected = format(original + Decimal('123.45'), ',.2f')
+    expect(total).to_have_text(expected)
+
+    desk.get_by_role('button', name='增行', exact=True).click()
+    device.fill('迁移验证待补设备')
+    pending_id = device.locator('xpath=ancestor::*[@row-id][1]').get_attribute('row-id')
+    pending = grid.locator('.ag-row[row-id='+json.dumps(pending_id,ensure_ascii=False)+']')
+    with page.expect_response('**/api/m06/workbench/details-save') as saved:
+        device.press('Enter')
+    assert saved.value.ok
     page.get_by_role('checkbox', name='仅看待补字段', exact=True).check()
-    # Filtering rows must not replace the complete group total.
-    expect(group.locator('[col-id=amount]')).to_have_text(format(original + Decimal('123.45'), ',.2f'))
+    expect(row).to_have_count(0)
+    expect(pending.locator('[col-id=device]')).to_have_text('迁移验证待补设备')
+    expect(total).to_have_text(expected)
     page.get_by_role('checkbox', name='仅看待补字段', exact=True).uncheck()
     expect(page.get_by_role('button', name='表1 公司汇总', exact=True)).to_be_enabled()
-    with page.expect_response('**/api/m06/workbench/details-save') as removal:
-        row.get_by_role('button', name='移除', exact=True).click()
-    assert removal.value.ok
-    expect(grid.locator('input[aria-label$="设备名称"]')).to_have_count(before)
-    expect(page.get_by_role('button', name='表1 公司汇总', exact=True)).to_be_enabled()
+    for entry in (row, pending):
+        with page.expect_response('**/api/m06/workbench/details-save') as removal:
+            entry.get_by_role('button', name='移除', exact=True).click()
+        assert removal.value.ok
+        expect(page.get_by_role('button', name='表1 公司汇总', exact=True)).to_be_enabled()
+    expect(desk.locator('header')).to_contain_text(f'{before} 条明细')
     expect(page.get_by_role('button', name='撤销未保存修改', exact=True)).to_have_count(0)
     preview_screenshot('pilot-mechanical-details')
 
