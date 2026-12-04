@@ -9,7 +9,6 @@ import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import type { GridMeasurement } from './grid-presentation';
 import type { ColumnWidthData } from './grid-content-widths';
 import { GridWidthContext, useGridWidthColumns, useGridWidths } from './grid-widths';
-import { loadElementFonts } from './appearance-ready';
 import { useRetainedGridColumns } from './grid-layout';
 import { PageActivity } from './page-activity';
 import { useFirstReadGrid } from './read-region';
@@ -72,7 +71,7 @@ export function BusinessGrid<T>({ table, rows, columns, rowId, totals, label, sc
   </div>;
 }
 
-export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:suppliedScale,className='',style,domLayout,grid={},context,singleLine=false,fitAfterFonts=false,contentWidths}:BusinessGridProps<T> & {fitAfterFonts?: boolean}) {
+export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:suppliedScale,className='',style,domLayout,grid={},context,singleLine=false,fitOnFirstRender=false,contentWidths}:BusinessGridProps<T> & {fitOnFirstRender?: boolean}) {
   const root=useRef<HTMLDivElement>(null),[api,setApi]=useState<GridApi<T>|null>(null);
   const active=useContext(PageActivity);
   const scale=suppliedScale??(Number(getComputedStyle(document.documentElement).getPropertyValue('--fscale'))||1);
@@ -89,8 +88,7 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
     const node=root.current;if(!active||!node||!api||!rendered||ready)return;let cancelled=false,frame=0;
     const nextFrame=()=>new Promise<void>(resolve=>{frame=requestAnimationFrame(()=>resolve());});
     void (async()=>{try {
-      await loadElementFonts(node);if(cancelled||api.isDestroyed())return;
-      await widths.fit(fitAfterFonts);
+      await widths.fit(fitOnFirstRender);
       if(cancelled||api.isDestroyed())return;
       api.resetRowHeights();
       const renderedRows=()=>{
@@ -103,14 +101,14 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
       };
       do { await nextFrame(); if(cancelled||api.isDestroyed())return; } while(!api.isAnimationFrameQueueEmpty()||!renderedRows());
       setReady(true);setError('');
-    } catch(failure) {if(!cancelled)setError(failure instanceof Error?failure.message:'字体读取失败，请重试。');}})();
+    } catch(failure) {if(!cancelled)setError(failure instanceof Error?failure.message:'表格尺寸准备失败，请重试。');}})();
     return()=>{cancelled=true;cancelAnimationFrame(frame);};
-  },[api,rendered,retry,active,ready,rows,rowId,domLayout,widths.fit,fitAfterFonts]);
+  },[api,rendered,retry,active,ready,rows,rowId,domLayout,widths.fit,fitOnFirstRender]);
   const {onGridReady,onFirstDataRendered,...options}=grid;
   return <GridWidthContext.Provider value={widths}><div className={`business-grid-view ${className}`}>
     <div ref={root} className={'business-grid'+(singleLine?' grid-single-line':'')} role="region" aria-label={label} data-layout-state={error?'error':ready?'ready':'preparing'} inert={!ready} style={{...style,visibility:ready?style?.visibility:'hidden'}}>
       <AgGridReact<T> theme={businessTheme} {...pageGridGeometry(scale)} defaultColDef={defaults} suppressCellFocus suppressColumnVirtualisation
-        suppressScrollOnNewData animateRows={false} {...options} domLayout={domLayout} context={context} columnDefs={materialized} rowData={rows} pinnedBottomRowData={totalRows} getRowId={p=>rowId(p.data)} {...(fitAfterFonts ? {} : {autoSizeStrategy:widths.strategy})}
+        suppressScrollOnNewData animateRows={false} {...options} domLayout={domLayout} context={context} columnDefs={materialized} rowData={rows} pinnedBottomRowData={totalRows} getRowId={p=>rowId(p.data)} {...(fitOnFirstRender ? {} : {autoSizeStrategy:widths.strategy})}
         onGridReady={e=>{widths.attach(e.api);setApi(e.api);onGridReady?.(e);}} onFirstDataRendered={e=>{setRendered(n=>n||1);onFirstDataRendered?.(e);}}/>
     </div>{error&&<p role="alert">{error}<Button onClick={()=>setRetry(n=>n+1)}>重试表格加载</Button></p>}
   </div></GridWidthContext.Provider>;

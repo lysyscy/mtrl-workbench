@@ -182,8 +182,8 @@ test('a divider click or cancelled resize keeps automatic sizing and saved prefe
   grid.binding.dispose();
 });
 
-test('filter clear reuses full widths; refreshed values, stale reads, scale and manual widths stay isolated', async t => {
-  let width = 0, samples = 0, manual = false, editing = false, pendingFont;
+test('filter clear reuses full widths; refreshed values, scale and manual widths stay isolated', t => {
+  let width = 0, samples = 0, manual = false, editing = false;
   const full = [{id:1, text:'A'}, {id:2, text:'AAA'}];
   const state = {active:true, scale:1, layoutKey:'1:0', content:{rows:full, fullRows:full}, dragging:null};
   const definition = {field:'text', ...contentColumn('bounded', (row, measure) => {
@@ -199,8 +199,7 @@ test('filter clear reuses full widths; refreshed values, stale reads, scale and 
   const globals = {
     requestAnimationFrame:() => 1, cancelAnimationFrame:() => {}, ResizeObserver:class { disconnect() {} },
     getComputedStyle:() => ({fontFamily:'test', fontSize:'14px', fontWeight:'400'}),
-    document:{activeElement:null, createElement:() => ({ getContext:() => ({measureText:text => ({width:text.length * 10})}) }),
-      fonts:{load:(_font,text) => text.includes('迟') ? new Promise(resolve => {pendingFont = resolve;}) : Promise.resolve()}},
+    document:{activeElement:null, createElement:() => ({ getContext:() => ({measureText:text => ({width:text.length * 10})}) })},
   };
   let binding;
   t.after(() => binding?.dispose());
@@ -210,13 +209,13 @@ test('filter clear reuses full widths; refreshed values, stale reads, scale and 
     t.after(() => { if (original) Object.defineProperty(globalThis, key, original); else delete globalThis[key]; });
   }
   binding = bindContentColumnWidths(api, root, () => state, () => manual);
-  await binding.fit();
+  binding.fit();
   const initial = width;
   state.content = {rows:full.slice(0,1), fullRows:full};
-  await binding.fit();
+  binding.fit();
   state.content = {rows:full, fullRows:full};
   const beforeClear = samples;
-  await binding.fit();
+  binding.fit();
   assert.equal(samples, beforeClear);
   assert.equal(width, initial);
 
@@ -224,32 +223,26 @@ test('filter clear reuses full widths; refreshed values, stale reads, scale and 
     const rows = [{...full[0], text:label}, full[1]];
     state.content = {rows, fullRows:rows};
   };
-  replace('迟'.repeat(30));
-  const stale = binding.fit();
   replace('A'.repeat(12));
   editing = true;
-  await binding.fit();
+  binding.fit();
   assert.equal(width, initial);
   editing = false;
-  await binding.fit();
+  binding.fit();
   assert.ok(width > initial);
-  const refreshed = width;
-  pendingFont();
-  await stale;
-  assert.equal(width, refreshed);
   state.scale = 1.4;
   state.layoutKey = '1.4:0';
   const beforeScale = samples;
-  await binding.fit();
+  binding.fit();
   assert.ok(samples > beforeScale);
   width = 141;
   manual = true;
   state.layoutKey = '1.4:1';
-  await binding.fit();
+  binding.fit();
   assert.equal(width, 141);
 });
 
-function contentFixture(t, definitions, content, fontOverrides = {}) {
+function contentFixture(t, definitions, content) {
   const widths = new Map(Object.keys(definitions).map(id => [id, 0]));
   const columns = Object.entries(definitions).map(([id, definition]) => ({
     getColId: () => id, getActualWidth: () => widths.get(id), getMinWidth: () => 10, getColDef: () => definition,
@@ -263,13 +256,12 @@ function contentFixture(t, definitions, content, fontOverrides = {}) {
     contains: element => elements.has(element),
   });
   let scheduled = 0;
-  const measureCalls = [], loads = [];
+  const measureCalls = [];
   const document = {
     activeElement: null,
     createElement: () => ({getContext: () => ({
       measureText: text => { measureCalls.push(text); return {width: text.length * 10}; },
     })}),
-    fonts: {load: async (font, text) => { loads.push({font, text}); }, ...fontOverrides},
   };
   class Element {
     constructor(textEditor = false) { this.textEditor = textEditor; elements.add(this); }
@@ -299,10 +291,10 @@ function contentFixture(t, definitions, content, fontOverrides = {}) {
     Object.defineProperties(event, {target: {value: target}, relatedTarget: {value: relatedTarget}});
     root.dispatchEvent(event);
   };
-  return {document, state, grid, widths, binding, measureCalls, loads, focusout, Element, scheduled: () => scheduled};
+  return {document, state, grid, widths, binding, measureCalls, focusout, Element, scheduled: () => scheduled};
 }
 
-test('20,306 cold rows produce the exact sorted p95 without rescanning fields after loading glyphs', async t => {
+test('20,306 cold rows produce the exact sorted p95 with one scan of each field', t => {
   const count = 20_306;
   let reads = 0;
   const rows = Array.from({length: count}, (_, index) => new Proxy({
@@ -322,35 +314,34 @@ test('20,306 cold rows produce the exact sorted p95 without rescanning fields af
   });
   for (const available of [280, 410, 530]) {
     fixture.grid.clientWidth = available;
-    await fixture.binding.fit();
+    fixture.binding.fit();
     assert.deepEqual(Object.fromEntries(fixture.widths), layout(expected, available));
   }
   assert.equal(reads, count * 2);
   assert.equal(fixture.measureCalls.length, 9);
-  assert.deepEqual(fixture.loads.map(({font}) => font.split(' ')[0]).sort(), ['400', '500', '600']);
   fixture.state.content = {rows: rows.slice(0, 500), totals, fullRows: rows};
-  await fixture.binding.fit();
+  fixture.binding.fit();
   const readsWhileFiltered = reads;
   assert.equal(readsWhileFiltered, (count + 500) * 2);
   fixture.state.content = {rows, totals, fullRows: rows};
-  await fixture.binding.fit();
+  fixture.binding.fit();
   assert.equal(reads, readsWhileFiltered);
   assert.deepEqual(Object.fromEntries(fixture.widths), layout(expected, 530));
 });
 
-test('cold custom widths revisit only samples waiting for a new font', async t => {
+test('custom widths measure each row once', t => {
   const visited = [];
   const sample = (row, measure) => { visited.push(row.label); return measure.text(row.label) + measure.px(3); };
   const fixture = contentFixture(t, {id: {headerName: 'H', ...contentColumn('bounded', sample)}}, {rows: [{label: 'warm'}]});
-  await fixture.binding.fit();
+  fixture.binding.fit();
   visited.length = 0;
   fixture.state.content = {rows: [{label: 'warm'}, {label: '鲜'.repeat(10)}, {label: 'warm'}]};
-  await fixture.binding.fit();
-  assert.deepEqual(visited, ['warm', '鲜'.repeat(10), 'warm', '鲜'.repeat(10)]);
+  fixture.binding.fit();
+  assert.deepEqual(visited, ['warm', '鲜'.repeat(10), 'warm']);
   assert.equal(fixture.widths.get('id'), 113);
 });
 
-test('only releasing a text editor with a deferred fit schedules another frame', async t => {
+test('only releasing a text editor with a deferred fit schedules another frame', t => {
   const fixture = contentFixture(t, {id: {headerName: 'H', ...contentColumn('bounded')}}, {rows: []});
   const initial = fixture.scheduled();
   const buttonOrCheckbox = new fixture.Element();
@@ -359,14 +350,14 @@ test('only releasing a text editor with a deferred fit schedules another frame',
   fixture.focusout(editor, null);
   assert.equal(fixture.scheduled(), initial);
   fixture.document.activeElement = editor;
-  await fixture.binding.fit();
+  fixture.binding.fit();
   fixture.focusout(buttonOrCheckbox, null);
   fixture.focusout(editor, nextEditor);
   assert.equal(fixture.scheduled(), initial);
   fixture.document.activeElement = null;
   fixture.focusout(nextEditor, buttonOrCheckbox);
   assert.equal(fixture.scheduled(), initial + 1);
-  await fixture.binding.fit();
+  fixture.binding.fit();
   fixture.focusout(editor, null);
   assert.equal(fixture.scheduled(), initial + 1);
 });

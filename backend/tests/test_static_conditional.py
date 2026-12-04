@@ -110,3 +110,5 @@ def test_static_validators_do_not_bypass_gates(static_client, monkeypatch):
     assert client.get("/static/fonts/unknown.woff2", headers={"If-None-Match": "*"}).status_code == 404
     theme = client.get("/static/theme.css", headers={"If-None-Match": "*"})
     assert theme.status_code == 200 and "etag" not in theme.headers
+    assert "--fs:'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Segoe UI',system-ui,sans-serif" in theme.text
+    assert "/static/fonts/" not in theme.text

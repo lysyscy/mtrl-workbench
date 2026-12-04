@@ -81,11 +81,9 @@ def test_fastapi_build_assets_cookie_and_real_read(server, browser_page, real_pr
     page.reload()
     assert page.request.get(server + '/api/m15/users').json()['me']['account'] == me['account']
     expect(page.locator('#page-title')).to_have_text('项目档案')
-    page.wait_for_load_state('networkidle')
-    page.evaluate('document.fonts.ready')
-    page.evaluate("document.fonts.load('14px MiSans',document.querySelector('#page-title').textContent)")
-    page.wait_for_function("document.fonts.check('14px MiSans',document.querySelector('#page-title').textContent)")
-    assert page.locator('#page-title').evaluate("e=>getComputedStyle(e).fontFamily.startsWith('MiSans')")
+    family = page.locator('#page-title').evaluate('e => getComputedStyle(e).fontFamily')
+    assert family.split(',')[0].strip().strip('"\'') == 'Microsoft YaHei UI'
+    assert page.evaluate('document.fonts.size') == 0
 
 
 def test_real_read_failure_retry_and_session_expiry(server, browser_page, projects):

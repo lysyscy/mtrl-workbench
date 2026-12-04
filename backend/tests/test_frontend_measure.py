@@ -12,11 +12,11 @@ def row(n=1, *, ready=444, main=446):
     return dict(kind='warm', route='contracts', sample=n, ready_ms=ready,
                 main_thread_ms=main, transfer_bytes=100, fcp_ms=None, lcp_ms=None,
                 cls=0, layout_shift_all=0, observed_blocking_ms=0,
-                font_loaded=True, font_status='loaded', content_chars=100,
+                font_face_count=0, font_status='loaded', font_family='Microsoft YaHei UI, sans-serif', content_chars=100,
                 errors=[], bad_responses=[], failed_requests=[])
 
 
-def test_character_check_does_not_imply_font_set_stable():
+def test_loading_font_set_is_reported():
     sample = row()
     sample['font_status'] = 'loading'
     result = quality([sample], expected=Counter({('warm', 'contracts'):1}))
@@ -35,13 +35,19 @@ def test_navigation_host_transport_is_not_user_latency():
     assert not quality([row()], interactions=actions)['ok']
 
 
-@pytest.mark.parametrize('damage', ['request', 'duplicate', 'missing', 'nonfinite'])
+@pytest.mark.parametrize('damage', ['request', 'duplicate', 'missing', 'nonfinite', 'webfont'])
 def test_invalid_samples_cannot_pass_screen(damage):
     rows = [row(1), row(2), row(3)]
-    if damage == 'request': rows[0]['failed_requests'] = [{'failure':'aborted'}]
-    if damage == 'duplicate': rows[1]['sample'] = 1
-    if damage == 'missing': rows.pop()
-    if damage == 'nonfinite': rows[0]['ready_ms'] = float('nan')
+    if damage == 'webfont':
+        rows[0]['font_face_count'] = 1
+    if damage == 'request':
+        rows[0]['failed_requests'] = [{'failure':'aborted'}]
+    if damage == 'duplicate':
+        rows[1]['sample'] = 1
+    if damage == 'missing':
+        rows.pop()
+    if damage == 'nonfinite':
+        rows[0]['ready_ms'] = float('nan')
     assert not quality(rows, expected=Counter({('warm', 'contracts'):3}))['ok']
 
 
@@ -57,7 +63,8 @@ def test_large_regression_is_reported_but_small_noise_is_not():
 def test_outputs_never_overwrite_existing_evidence(tmp_path):
     path = tmp_path/'quality.json'
     write_json(path, {'original':True})
-    with pytest.raises(FileExistsError): write_json(path, {'replacement':True})
+    with pytest.raises(FileExistsError):
+        write_json(path, {'replacement':True})
     assert path.read_text(encoding='utf-8').find('original') >= 0
 
 
@@ -78,10 +85,15 @@ def test_preview_guard_rejects_unsafe_or_changed_input(tmp_path, monkeypatch, da
                  cookie_name='mw_real_preview_fixture', index_sha256=digest)
     version = dict(build_path=str(build), index_sha256=digest, diagnostic_instrumentation=False,
                    files={'index.html':digest})
-    if damage == 'port': owner['port'] = 8000
-    if damage == 'schema': owner['schema'] = 'public'
-    if damage == 'instrumented': version['diagnostic_instrumentation'] = True
-    if damage == 'asset': (build/'index.html').write_text('changed', encoding='utf-8')
+    if damage == 'port':
+        owner['port'] = 8000
+    if damage == 'schema':
+        owner['schema'] = 'public'
+    if damage == 'instrumented':
+        version['diagnostic_instrumentation'] = True
+    if damage == 'asset':
+        (build/'index.html').write_text('changed', encoding='utf-8')
     for name, value in [('real_owner', owner), ('version', version)]:
         (run/f'reports/{name}.json').write_text(json.dumps(value), encoding='utf-8')
-    with pytest.raises(ValueError): m.preview_identity(run)
+    with pytest.raises(ValueError):
+        m.preview_identity(run)

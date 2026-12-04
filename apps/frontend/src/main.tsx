@@ -1,8 +1,8 @@
 import './styles.css';
-import { prepareAppearance, loadTextFonts } from './appearance-ready';
+import { prepareAppearance } from './appearance-ready';
 import { PageSurface } from './page-surface';
 import { NoticeEntry } from './notice-entry';
-import { PageErrorBoundary, WorkspaceReloadButton } from './page-error';
+import { PageErrorBoundary } from './page-error';
 import Button from 'antd/es/button';
 import Dropdown from 'antd/es/dropdown';
 import { UiProvider } from './ui-provider';
@@ -115,7 +115,7 @@ function Sidebar({ collapsed, inert, toggle }: { collapsed: boolean; inert: bool
   </aside>;
 }
 
-function AccountWorkspace({ me, blocked, obscured, preparing, fontError, onLogout, onPreferencesSaved }: { me: Identity | null; blocked: boolean; obscured: boolean; preparing: boolean; fontError: boolean; onLogout: () => void; onPreferencesSaved: () => Promise<void> }) {
+function AccountWorkspace({ me, blocked, obscured, onLogout, onPreferencesSaved }: { me: Identity | null; blocked: boolean; obscured: boolean; onLogout: () => void; onPreferencesSaved: () => Promise<void> }) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false }, mutations: { retry: false } } }));
   const [logoutError, setLogoutError] = useState('');
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -159,8 +159,7 @@ function AccountWorkspace({ me, blocked, obscured, preparing, fontError, onLogou
     } catch (error) { setLogoutError(error instanceof Error ? error.message : '退出失败，请重试。'); setBusy(false); }
   }
   return <MotionAccess.Provider value={!blocked && !obscured}><QueryClientProvider client={client}><GridWidthOwner value={me ? `${me.id}:${me.account}` : 'anonymous'}><HistoryScope workspaceGuard={historyGuard}><I8SessionProvider blocked={blocked} owner={me ? `${me.id}:${me.account}` : 'anonymous'}><NoticeFetchJobs account={me?.account ?? ''} paused={blocked}>
-    {fontError && !obscured && <div className="session-notice" role="alert"><span>部分字体未能加载，已用系统字体显示。</span><WorkspaceReloadButton>重试字体加载</WorkspaceReloadButton></div>}
-    <div className="workspace shell" data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'} hidden={obscured} inert={blocked || preparing} style={{ visibility: preparing ? 'hidden' : undefined }}>
+    <div className="workspace shell" data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'} hidden={obscured} inert={blocked}>
     <a className="skip" href="#content" inert={appearanceOpen && compactAppearance}>跳到内容</a>
     <Sidebar collapsed={sidebarCollapsed} inert={appearanceOpen && compactAppearance}
       toggle={() => setSidebarPreference(preference => toggleSidebarPreference(preference, sidebarViewportWidth))} />
@@ -196,8 +195,6 @@ function App() {
   const [error, setError] = useState('');
   const [expired, setExpired] = useState(false);
   const [checking, setChecking] = useState(true);
-  const [fontsReady, setFontsReady] = useState(false);
-  const [fontError, setFontError] = useState(false);
   const request = useRef<AbortController | null>(null);
   const knownIdentity = useRef<Identity | null>(null), identityPending = useRef(false);
   async function check(pause = true, background = false) {
@@ -216,8 +213,6 @@ function App() {
       setRequestIdentity(next ? `${next.id}:${next.account}` : 'anonymous');
       knownIdentity.current = next; setMe(next); setChecking(false);
       finishVerification();
-      await loadTextFonts(pages.map(entry => entry.title).join('') + groups.map(group => group.title).join('') + '材料工作台独立预览管理员外观与字号撤销重做退出登录' + (next?.name ?? next?.account ?? ''));
-      if (!controller.signal.aborted) setFontsReady(true);
     } catch (failure) {
       if (!controller.signal.aborted) {
         verificationError = '账号暂时无法核实，请重试后再操作。';
@@ -227,11 +222,6 @@ function App() {
     } finally { finishVerification(verificationError); if (request.current === controller) identityPending.current = false; }
   }
   useEffect(() => {
-    function reportFontFailure() {
-      if ([...document.fonts].some(face => face.family === 'MiSans' && face.status === 'error')) setFontError(true);
-    }
-    document.fonts.addEventListener('loadingerror', reportFontFailure);
-    reportFontFailure();
     void check();
     if (window.location.pathname === appBase || window.location.pathname === appBase + '/') {
       void loadHome().catch(() => {});
@@ -239,14 +229,13 @@ function App() {
     const focus = () => { if (document.visibilityState === 'visible' && !identityPending.current) void check(false, true); };
     const lost = () => { resetBrowserRelay(); setRequestIdentity('anonymous'); request.current?.abort(); knownIdentity.current = null; setMe(null); setExpired(true); setError(''); setChecking(false); };
     window.addEventListener('focus', focus); window.addEventListener('session-lost', lost);
-    return () => { request.current?.abort(); window.removeEventListener('focus', focus); window.removeEventListener('session-lost', lost); document.fonts.removeEventListener('loadingerror', reportFontFailure); };
+    return () => { request.current?.abort(); window.removeEventListener('focus', focus); window.removeEventListener('session-lost', lost); };
   }, []);
   if (me === undefined) return <main className="startup">{error ? <Notice message={error} retry={() => void check()} /> : <p role="status">正在识别账号…</p>}</main>;
   return <UiProvider appearanceKey={`${me?.account}:${me?.theme}:${me?.ui_scale_css}`}>
-    {!fontsReady && !error && <p className="page-loading" role="status">正在准备界面…</p>}
     {expired && <div className="session-notice" role="alert">登录已失效，当前只读。<a href={loginUrl()}>重新登录</a></div>}
     {error ? <main className="startup"><Notice message={`账号暂时无法核实，已暂停操作。${error}`} retry={() => void check()} /></main> : null}
-    <AccountWorkspace key={me ? `${me.id}:${me.account}` : 'anonymous'} me={me} blocked={checking || Boolean(error)} obscured={Boolean(error)} preparing={!fontsReady} fontError={fontError} onPreferencesSaved={() => check(false)} onLogout={() => { resetBrowserRelay(); setRequestIdentity('anonymous'); request.current?.abort(); knownIdentity.current = null; setMe(null); setExpired(false); setError(''); setChecking(false); }} />
+    <AccountWorkspace key={me ? `${me.id}:${me.account}` : 'anonymous'} me={me} blocked={checking || Boolean(error)} obscured={Boolean(error)} onPreferencesSaved={() => check(false)} onLogout={() => { resetBrowserRelay(); setRequestIdentity('anonymous'); request.current?.abort(); knownIdentity.current = null; setMe(null); setExpired(false); setError(''); setChecking(false); }} />
   </UiProvider>;
 }
 

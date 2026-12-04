@@ -17,7 +17,6 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { AgGridReactProps } from 'ag-grid-react';
 import type { ColDef, GridApi, ICellRendererParams, PostSortRowsParams } from 'ag-grid-community';
 import { ApiError, decodeBase64, confirmWrite, uncertainWrite, projectLabel, record, requestJson, saveBlob } from './api';
-import { loadTextFonts } from './appearance-ready';
 import type { Identity, Project } from './api';
 import { ProjectPicker } from './ledger-controls';
 import { fixedWidth, gridTheme } from './grid';
@@ -58,7 +57,6 @@ const statFields: NoticeAmountField[] = ['amount_approved', 'stat_settle', 'stat
 const noticeMeasurement = {
   fixedHeight: ['pick','doc_date','bill_no','project_display','category_label','bill_name','biz_type','payee','jc_supplier','input_by','approve_status','pay_status','actions',...moneyKeys],
 };
-const noticeTextFields = ['doc_date', 'bill_no', 'biz_type', 'payee', 'input_by', 'bill_name', 'amount_approved', 'amount_paid'] as const;
 const defaultColumn: ColDef<NoticeRow> = { cellDataType: false, sortable: true, resizable: true, suppressMovable: true, wrapHeaderText: false };
 const categoryOptions = Object.entries(categories).map(([value,label]) => ({value,label}));
 const categoryTones: Record<string, string> = { material: 'blue', mechanical: 'ochre', jc: 'purple' };
@@ -409,11 +407,6 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   const compareAmounts = useAmountComparator(rows);
   const scopeRows = useMemo(() => (list: NoticeRow[]) => list.filter(row => (!pasteScope || pasteScope.includes(row.notice_id)) && scopeHit(row, filters)), [filters, pasteScope]);
   const sourceScope = useMemo(() => scopeRows(sourceRows), [sourceRows, scopeRows]);
-  useEffect(() => {
-    if (!pageRoot.current?.ownerDocument.fonts) return;
-    const text = sourceScope.map(row => noticeTextFields.map(field => row[field]).join('')).join('');
-    void loadTextFonts(text, [400]);
-  }, [sourceScope]);
   const scope = useMemo(() => rows === sourceRows ? sourceScope : scopeRows(rows), [rows, sourceRows, sourceScope, scopeRows]);
   const needle = searchKey(search);
   const find = useMemo(() => searchWithinRows(scope, (row, needle) => [
@@ -750,7 +743,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     return field ? current.current.draftCell(row, field, colDef.headerName ?? '') : '—';
   }
   const footer = useMemo(() => draft && !draft.row_id ? [{ notice_id: -2 } as NoticeRow,...summary] : summary, [draft,summary]);
-  const presentation = useGridPresentation({table: 'notices', root: gridRoot, fontRoot: pageRoot, active: active && !blocked, rows: shown, totals: footer,
+  const presentation = useGridPresentation({table: 'notices', root: gridRoot, active: active && !blocked, rows: shown, totals: footer,
     columns: baseColumns, measurement: noticeMeasurement, rowId: noticeRowId, scale, contentWidths: { rows: sourceScope, totals: widthTotals, readableTextWidth: 205, fullRows: sourceScope },
     scope: JSON.stringify([filters,shown === scope ? '' : needle,pasteScope]), identity: `${me?.account ?? ''}:${[...filters.projects].sort().join(',')}`});
   useLayoutEffect(() => {

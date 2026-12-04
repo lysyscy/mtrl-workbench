@@ -48,7 +48,7 @@ export function contentWidth(min: number, max: number, scale = 1, stretch = 0) {
 }
 
 interface ColumnTextSample {
-  current: { font: string; ready: Promise<FontFaceSet>; texts: Set<string>; longest: string; width: number } | undefined;
+  current: { font: string; texts: Set<string>; longest: string; width: number } | undefined;
 }
 
 export function cachedNumberColumnWidths() {
@@ -68,31 +68,27 @@ export function numberColumnWidth(values: readonly unknown[], scale = Number(get
   const context = document.createElement('canvas').getContext('2d')!;
   context.font = `600 ${fontSize * scale}px ${css.fontFamily}`;
   const texts = new Set(values.map(value => String(value ?? ''))).add('0.00');
-  const ready = sample && document.fonts.ready;
   const last = sample?.current;
-  const prior = last && last.font === context.font && last.ready === ready && document.fonts.status === 'loaded' && texts.has(last.longest) ? last : undefined;
+  const prior = last && last.font === context.font && texts.has(last.longest) ? last : undefined;
   let widest = prior?.width ?? 0, longest = prior?.longest ?? '0.00';
   for (const text of texts) {
     if (prior?.texts.has(text)) continue;
     const width = context.measureText(text).width;
     if (width > widest) { widest = width; longest = text; }
   }
-  if (sample && ready) {
-    sample.current = document.fonts.status === 'loaded' && ready === document.fonts.ready
-      ? { font: context.font, ready, texts, longest, width: widest } : undefined;
-  }
+  if (sample) sample.current = { font: context.font, texts, longest, width: widest };
   const minimum = Math.ceil(widest / scale + (editable ? 24 : 12));
   return contentWidth(minimum, Math.max(minimum, 180), scale, stretch);
 }
 
 export function cacheFontMeasurement<T>(measure: () => T) {
-  let saved: { family: string; size: string; ready: Promise<FontFaceSet>; value: T } | undefined;
+  let saved: { family: string; size: string; value: T } | undefined;
   return () => {
     const css = getComputedStyle(document.documentElement);
-    const family = css.fontFamily, size = css.getPropertyValue('--font-ui-size'), ready = document.fonts.ready;
-    if (saved?.family === family && saved.size === size && saved.ready === ready && document.fonts.status === 'loaded') return saved.value;
+    const family = css.fontFamily, size = css.getPropertyValue('--font-ui-size');
+    if (saved?.family === family && saved.size === size) return saved.value;
     const value = measure();
-    if (document.fonts.status === 'loaded' && ready === document.fonts.ready) saved = { family, size, ready, value };
+    saved = { family, size, value };
     return value;
   };
 }

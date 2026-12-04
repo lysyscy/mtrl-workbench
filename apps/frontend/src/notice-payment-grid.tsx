@@ -116,7 +116,7 @@ export const PaymentGrid = memo(function PaymentGrid({ rows, due, normalize, war
     {colId:'actions',headerName:'操作',...actions,pinned:'right',cellRenderer:Actions},
   ],[signature,scale]);
   return <PaymentEditing.Provider value={{ ...editing, amountIdPrefix }}>
-    <BoundedGrid singleLine fitAfterFonts minRows={4} height={height} onMetrics={onMetrics} table="notice-payment" label="本次付款清单" className="notice-pay-table" rows={views} totals={[total]} rowId={row=>row.id} columns={columns} scale={scale}
+    <BoundedGrid singleLine fitOnFirstRender minRows={4} height={height} onMetrics={onMetrics} table="notice-payment" label="本次付款清单" className="notice-pay-table" rows={views} totals={[total]} rowId={row=>row.id} columns={columns} scale={scale}
       grid={{
         onGridReady: event => { gridApi.current = event.api; },
         getRowClass: p => p.data?.notice && warningIds.includes(p.data.notice.notice_id) ? 'payment-term-warning' : '',

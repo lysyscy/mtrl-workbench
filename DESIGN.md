@@ -140,7 +140,7 @@ components:
 
 ## Typography
 
-**Body Font:** 本地官方MiSans，回退到Microsoft YaHei、PingFang SC、system-ui和sans-serif。标题、正文、表头及控件使用同一字体体系，保持中文、编号和数字的阅读连续性；字体来源与许可由[字体清单](backend/app/web/fonts/misans-web/manifest.json)持有。
+**Body Font** 登录页和工作台共用系统字体栈 `'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Segoe UI',system-ui,sans-serif`。Windows 优先使用 Microsoft YaHei UI，常规字重为 400，500 仍映射到 400，600–700 使用粗体。强调用 600 以上的字重，或用色彩对比和边框建立层级。Windows Chromium 原型中，启用 `tabular-nums` 后，0–9 的宽度最大差为 0 px。
 
 ### Hierarchy
 

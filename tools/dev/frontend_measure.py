@@ -31,7 +31,7 @@ OBSERVER="""(()=>{window.__measure={long:[],shifts:[],lcp:[]};
 new PerformanceObserver(l=>{for(const x of l.getEntries())window.__measure.long.push({start:x.startTime,duration:x.duration})}).observe({type:'longtask',buffered:true});
 new PerformanceObserver(l=>{for(const x of l.getEntries())window.__measure.shifts.push({start:x.startTime,value:x.value,recent:x.hadRecentInput})}).observe({type:'layout-shift',buffered:true});
 new PerformanceObserver(l=>{for(const x of l.getEntries())window.__measure.lcp.push({start:x.startTime,size:x.size})}).observe({type:'largest-contentful-paint',buffered:true});})()"""
-EXTRACT="""start=>({observer:window.__measure,paints:performance.getEntriesByType('paint').map(x=>({name:x.name,start:x.startTime})),navigation:performance.getEntriesByType('navigation').map(x=>({ttfb:x.responseStart,dom:x.domContentLoadedEventEnd,load:x.loadEventEnd})),resources:performance.getEntriesByType('resource').filter(x=>x.startTime>=start).map(x=>({url:x.name.replace(location.origin,''),start:x.startTime,duration:x.duration,ttfb:x.responseStart-x.startTime,transfer:x.transferSize,encoded:x.encodedBodySize,decoded:x.decodedBodySize,type:x.initiatorType})),fontLoaded:document.fonts.check('16px MiSans'),fontStatus:document.fonts.status,visibleRows:[...document.querySelectorAll('.page-view:not([hidden]) .ag-row,.page-view:not([hidden]) tbody tr')].length,contentChars:document.querySelector('.page-view:not([hidden])')?.innerText.length??0,alerts:[...document.querySelectorAll('.page-view:not([hidden]) [role=alert]')].filter(x=>x.offsetParent!==null).length})"""
+EXTRACT="""start=>({observer:window.__measure,paints:performance.getEntriesByType('paint').map(x=>({name:x.name,start:x.startTime})),navigation:performance.getEntriesByType('navigation').map(x=>({ttfb:x.responseStart,dom:x.domContentLoadedEventEnd,load:x.loadEventEnd})),resources:performance.getEntriesByType('resource').filter(x=>x.startTime>=start).map(x=>({url:x.name.replace(location.origin,''),start:x.startTime,duration:x.duration,ttfb:x.responseStart-x.startTime,transfer:x.transferSize,encoded:x.encodedBodySize,decoded:x.decodedBodySize,type:x.initiatorType})),fontFaceCount:document.fonts.size,fontStatus:document.fonts.status,fontFamily:getComputedStyle(document.body).fontFamily,visibleRows:[...document.querySelectorAll('.page-view:not([hidden]) .ag-row,.page-view:not([hidden]) tbody tr')].length,contentChars:document.querySelector('.page-view:not([hidden])')?.innerText.length??0,alerts:[...document.querySelectorAll('.page-view:not([hidden]) [role=alert]')].filter(x=>x.offsetParent!==null).length})"""
 EVENT_OBSERVER = """()=>{window.__measure.events=[];new PerformanceObserver(l=>{for(const x of l.getEntries())window.__measure.events.push({name:x.name,start:x.startTime,duration:x.duration,interactionId:x.interactionId})}).observe({type:'event',buffered:true,durationThreshold:16})}"""
 
 
@@ -54,7 +54,7 @@ def quality(rows, *, expected=None, interactions=()):
     for row in rows:
         key = [row['kind'], row['route'], row['sample']]
         if (any(row[k] for k in ['errors', 'bad_responses', 'failed_requests'])
-                or row['font_loaded'] is not True or row['content_chars'] <= 0
+                or row['font_face_count'] != 0 or not row['font_family'] or row['content_chars'] <= 0
                 or any(not isinstance(row[k], (float, int)) or not math.isfinite(row[k])
                        or row[k] < 0 for k in ['ready_ms', 'main_thread_ms', 'transfer_bytes'])):
             errors.append({'sample': key, 'reason': 'failed-or-invalid-sample'})
@@ -115,7 +115,6 @@ def cls(entries):
 def ready(page, title):
     page.locator('#page-title').filter(has_text=title).wait_for(timeout=30000)
     page.wait_for_load_state('networkidle', timeout=60000)
-    page.evaluate('document.fonts.ready')
     page.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
     return page.evaluate('performance.now()')
 
@@ -155,7 +154,8 @@ def sample(page, cdp, base, kind, route, title, n):
                     layout_ms=1000*(after.get('LayoutDuration', 0)-before.get('LayoutDuration', 0)),
                     long_tasks=longs, observed_blocking_ms=sum(max(0, x['duration']-50) for x in longs),
                     shifts=shifts, resources=data['resources'], transfer_bytes=sum(x['transfer'] for x in data['resources']),
-                    font_loaded=data['fontLoaded'], font_status=data['fontStatus'], rows_rendered=data['visibleRows'],
+                    font_face_count=data['fontFaceCount'], font_status=data['fontStatus'], font_family=data['fontFamily'],
+                    rows_rendered=data['visibleRows'],
                     content_chars=data['contentChars'], visible_alerts=data['alerts'],
                     errors=errors, bad_responses=bad, failed_requests=failed, navigation=data['navigation'])
     finally:
@@ -257,7 +257,7 @@ def measure(args):
                        cpu_throttling=1, network='local loopback, no artificial throttling',
                        cold_cache='new context each sample + CDP cache disabled; DB/OS caches not flushed',
                        warm_cache='one context, full-site priming pass then 3 rounds; HTTP cache normal, React Query and kept-alive state retained',
-                       font='normal local MiSans 400/500/600, no blocking/substitution',
+                       font='system default stack, computed font family recorded per sample',
                        ready_definition='title + networkidle 500ms + fonts.ready + 2 rAF; diagnostic proxy, not INP or SPA LCP')
             env['executable'] = p.chromium.executable_path
             env['timezone'] = env.pop('timezone_id')

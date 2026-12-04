@@ -2,7 +2,7 @@
 
 This is an isolated browser specimen, not a business-page performance result.
 It uses the one registered preview origin, no extra HTTP server, and a minimal
-GridApi adapter. React portals, measuring hosts, font waits and row geometry
+GridApi adapter. React portals, measuring hosts, animation frames and row geometry
 come from the production hook. No business response is mocked or submitted.
 """
 import json
@@ -19,41 +19,28 @@ HARNESS = r"""
 import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {useTextGridLayout} from '__HOOK__';
-const nativeLoad = document.fonts.load.bind(document.fonts);
-const gates = {};
-const waitA = new Promise(resolve => gates.releaseA = resolve);
-const waitB = new Promise(resolve => gates.releaseB = resolve);
-window.layoutProbe = {gates, aHeld:false, bHeld:false, aCompleted:false, calls:[]};
-document.fonts.load = async (font, text) => {
-  window.layoutProbe.calls.push({font,text,portal:Boolean(document.querySelector('[data-probe-row]'))});
-  const loaded = await nativeLoad(font, text);
-  if (!window.layoutProbe.aHeld && text?.endsWith('0123456789,.-')) {
-    window.layoutProbe.aHeld = true;
-    await waitA;
-    window.layoutProbe.aCompleted = true;
-  } else if (!window.layoutProbe.bHeld && document.querySelector('[data-probe-row]') && /^([AB])tex$/.test(text ?? '')) {
-    window.layoutProbe.bHeld = true;
-    await waitB;
-  }
-  return loaded;
-};
+const gates = [];
+window.layoutProbe = {gates, applications:[]};
+function fit() {
+  return new Promise(resolve => gates.push(resolve));
+}
 function Probe() {
   const root = useRef(null), [rows,setRows] = useState([{id:'A',text:'Atext'}]);
   const totals = useMemo(()=>[],[]);
   const rowId = useMemo(()=>row=>row.id,[]);
   const columns = useMemo(()=>[{id:'probe',text:row=>row.text,wrap:true,
-    render:row=>React.createElement('div', {'data-probe-row':row.id,style:{height:84}}, row.text)}],[]);
+    render:row=>React.createElement('div', {'data-probe-row':row.id,style:{height:row.id === 'A' ? 84 : 96}}, row.text)}],[]);
   const api = useMemo(()=>{
     const listeners = new Map(), options = {domLayout:'normal',headerHeight:28};
     const column = {getColId:()=> 'probe',getActualWidth:()=> 220,getColDef:()=>({headerName:'Probe'})};
-    return {listeners, options, node:{rowHeight:28,setRowHeight(value){this.rowHeight=value;}},
+    return {listeners, options, node:{rowHeight:28,setRowHeight(value){this.rowHeight=value;window.layoutProbe.applications.push(value);}},
       isDestroyed:()=>false,getEditingCells:()=>[],getGridOption:key=>options[key],
       setGridOption:(key,value)=>{options[key]=value;},getAllDisplayedColumns:()=>[column],
       forEachNode(fn){this.node.data=window.layoutProbe.rows[0];fn(this.node);},
       getPinnedBottomRowCount:()=>0,onRowHeightChanged:()=>{},
       addEventListener:(key,fn)=>listeners.set(key,fn),removeEventListener:(key,fn)=>{if(listeners.get(key)===fn)listeners.delete(key);}};
   },[]);
-  const prepared=useTextGridLayout({root,active:true,rows,totals,columns,rowId,minimum:28,headerMinimum:28,scope:'probe',identity:'probe'});
+  const prepared=useTextGridLayout({root,active:true,rows,totals,columns,rowId,minimum:28,headerMinimum:28,scope:'probe',identity:'probe',fit});
   useLayoutEffect(()=>{prepared.attach(api);},[api]);
   window.layoutProbe.rows=rows;
   window.layoutProbe.replaceRows=()=>setRows([{id:'B',text:'Btext'}]);
@@ -96,7 +83,7 @@ def actual_hook_bundle():
 
 
 @pytest.mark.parametrize('interleaving', ['same-effect', 'cross-effect'])
-def test_old_measurement_finally_keeps_new_portal(server, browser_page, actual_hook_bundle, interleaving):
+def test_superseded_layout_fit_cannot_publish_heights(server, browser_page, actual_hook_bundle, interleaving):
     page, _ = browser_page
     document_url = str(server) + '/preview/__async_layout_specimen__'
     script_url = document_url + '.js'
@@ -105,20 +92,14 @@ def test_old_measurement_finally_keeps_new_portal(server, browser_page, actual_h
         '<!doctype html><style>body{font:14px Arial}.ag-cell{box-sizing:border-box;padding:0;border:0}</style>'
         '<div id="probe"></div><script src="' + script_url + '"></script>'))
     page.goto(document_url, wait_until='domcontentloaded')
-    page.wait_for_function('window.layoutProbe?.aHeld')
+    page.wait_for_function('window.layoutProbe?.gates.length === 1')
     page.evaluate('window.layoutProbe.' + ('replaceRows()' if interleaving == 'cross-effect' else 'reschedule()'))
-    page.wait_for_function('window.layoutProbe.bHeld && document.querySelectorAll("[data-probe-row]").length === 1')
-    before = page.evaluate('window.layoutProbe.snapshot()')
-    page.evaluate('window.layoutProbe.gates.releaseA()')
-    page.wait_for_function('window.layoutProbe.aCompleted')
-    page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-    after_old = page.evaluate('window.layoutProbe.snapshot()')
-    page.evaluate('window.layoutProbe.gates.releaseB()')
+    page.wait_for_function('window.layoutProbe.gates.length === 2')
+    page.evaluate('window.layoutProbe.gates[1]()')
     page.wait_for_function('window.layoutProbe.snapshot().state === "ready"')
+    page.evaluate('window.layoutProbe.gates[0]()')
+    page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
     complete = page.evaluate('window.layoutProbe.snapshot()')
-    evidence = {'interleaving':interleaving,'before_old_finally':before,'after_old_finally':after_old,'completed':complete,
-                'font_calls':page.evaluate('window.layoutProbe.calls')}
-    assert after_old['portals'] == 1, evidence
-    assert after_old['hosts'] == 1, evidence
-    assert complete['height'] == 84, evidence
-    assert complete['hosts'] == complete['portals'] == 0, evidence
+    assert complete['height'] == (96 if interleaving == 'cross-effect' else 84), complete
+    assert page.evaluate('window.layoutProbe.applications') == [complete['height']]
+    assert complete['hosts'] == complete['portals'] == 0, complete

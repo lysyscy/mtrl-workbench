@@ -86,7 +86,7 @@ function syncDeleteCell(gui: HTMLDivElement, { data: row, context, node }: ICell
 }
 const DeleteCell = createDomCellRenderer({ render: syncDeleteCell, update: syncDeleteCell });
 function Side({ active, scale, side, scope, actions, grids, writable, busy, add, focusRecord, focused }: { active: boolean; scale: number; side: LedgerSide; scope: Scope; actions: React.RefObject<Actions>; grids: SideGrids; writable: boolean; busy: boolean; add: () => void; focusRecord: number | null; focused: () => void }) {
-  const api = useRef<GridApi<LedgerRow> | null>(null); const root = useRef<HTMLDivElement>(null), summaryRoot = useRef<HTMLDivElement>(null);
+  const api = useRef<GridApi<LedgerRow> | null>(null); const root = useRef<HTMLDivElement>(null);
   const [tableHeight, setTableHeight] = useState(200 * scale);
   function sizeTable() {
     const grid = api.current, node = root.current;
@@ -130,7 +130,7 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
       cellRenderer: DeleteCell },
   ], [side.category, upto]);
   const measurement = useMemo(() => ({fixedHeight:['month','other_expense','payment','debt','actions'],signature:(row:LedgerRow,id:string,pinned:boolean)=>JSON.stringify([pinned,row[id as keyof LedgerRow],row.row_kind,row.editable,writable])}), [writable]);
-  const presentation = useGridPresentation({table: `ledger-${side.category}`, root, fontRoot: summaryRoot, active, rows: visible, totals: total, columns, context, measurement, rowId: ledgerRowId, scale,
+  const presentation = useGridPresentation({table: `ledger-${side.category}`, root, active, rows: visible, totals: total, columns, context, measurement, rowId: ledgerRowId, scale,
     contentWidths: { rows: visible, totals: total }, scope: scope.key, identity: scope.key});
   useLayoutEffect(() => { if (presentation.state === 'ready') sizeTable(); }, [presentation.state, visible, total, scale]);
   useEffect(() => {
@@ -145,7 +145,7 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
   }, [focusRecord, visible, side.category, focused]);
   return <FirstReadRegion phase="content" placeholder={<div className="ledger-first-reserve"><ReadPlaceholder rows={8}/></div>}>
     <div ref={root} role="region" aria-label={`${side.label}欠款台账`} data-ledger-side={side.category} className="ledger-side">
-    <div ref={summaryRoot} className="ledger-summary" inert={!presentation.visible} style={{visibility:presentation.visible ? undefined : 'hidden'}}><h2>{side.label}欠款台账</h2>{side.category === 'material' && <Button htmlType="submit" aria-label="新增历史行" disabled={!writable || busy} onClick={add}>＋ 新增历史行</Button>}</div>
+    <div className="ledger-summary" inert={!presentation.visible} style={{visibility:presentation.visible ? undefined : 'hidden'}}><h2>{side.label}欠款台账</h2>{side.category === 'material' && <Button htmlType="submit" aria-label="新增历史行" disabled={!writable || busy} onClick={add}>＋ 新增历史行</Button>}</div>
     <PreparedGrid presentation={presentation} attachRoot={false} scrollClassName="ledger-table-scroll" className="ledger-grid" style={{height:tableHeight,maxHeight:'60dvh'}} grid={{theme:gridTheme,alwaysShowVerticalScroll:false,rowBuffer:25,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,
       getRowId:params=>params.data.key,defaultColDef:defaultColumn,suppressCellFocus:true,suppressScrollOnNewData:true,
       overlayNoRowsTemplate:'暂无台账数据。',animateRows:false,onGridReady:event=>{

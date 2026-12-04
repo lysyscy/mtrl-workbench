@@ -2,7 +2,7 @@ import { createElement, Fragment, useLayoutEffect, useRef, useState } from 'reac
 import { createPortal, flushSync } from 'react-dom';
 import type { ReactNode, RefObject } from 'react';
 import type { ColDef, ColGroupDef, GridApi, IRowNode } from 'ag-grid-community';
-import { collectTextFonts, loadElementFonts, textMeasurementContext } from './appearance-ready';
+import { textMeasurementContext } from './appearance-ready';
 import { gridTextEditor } from './grid-content-widths';
 
 export interface TextGridColumn<T> {
@@ -129,8 +129,8 @@ export function applyGridRowHeights<T>(grid: GridApi<T>, rowId: (row: T) => stri
   if (changed) grid.onRowHeightChanged();
 }
 
-export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, fontRoot, fit }: {
-  root: RefObject<HTMLElement | null>; fontRoot?: RefObject<HTMLElement | null>; active: boolean; rows: T[]; totals: T[];
+export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, fit }: {
+  root: RefObject<HTMLElement | null>; active: boolean; rows: T[]; totals: T[];
   scope: string; identity: string; columns: TextGridColumn<T>[]; rowId: (row: T) => string; minimum: number; headerMinimum: number;
   fit?: () => void | Promise<void>;
 }) {
@@ -201,7 +201,7 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
       if (previous&&!layoutChanged&&!changedColumns&&previous.errors===errors&&sameRows(rows,previous.rows)&&sameRows(totals,previous.totals)
           &&(rows===previous.rows||!proseChanged(rows,previous.rows,false))&&(totals===previous.totals||!proseChanged(totals,previous.totals,true))) {
         const now = performance.now();
-        node!.dataset.layoutTiming = JSON.stringify({started:now,fonts:now,applied:now,measured:0,reused:true,minimum,rows:rows.length,width:node!.clientWidth});
+        node!.dataset.layoutTiming = JSON.stringify({started:now,applied:now,measured:0,reused:true,minimum,rows:rows.length,width:node!.clientWidth});
         prepared.current={...previous,rows,totals,columns,rowId};
         setState('ready'); setError(''); return;
       }
@@ -257,14 +257,7 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
         const body = published?.key === widthKey && published.columns === columns && published.rowId === rowId
           ? undefined : planGridRowHeights(rows, heightColumns, false, rowId, minimum, measurements.sizes);
         const footer = planGridRowHeights(totals, heightColumns, true, rowId, minimum, measurements.sizes);
-        const fonts = collectTextFonts();
-        body?.jobs.forEach(job => fonts.add(job.text, 400));
-        for (const column of columns) for (const row of totals) fonts.add(column.text(row, true), 600);
-        for (const column of displayed) fonts.add(column.getColDef().headerName ?? '', 500);
-        await Promise.all([fonts.load(), fontRoot?.current ? loadElementFonts(fontRoot.current) : undefined]);
-        if (cancelled(run) || !node!.clientWidth || waitForEditor()) return;
-        const fontsAt = performance.now();
-        let measured = 0, yieldedAt = fontsAt;
+        let measured = 0, yieldedAt = performance.now();
         const plans = [[body, false], [footer, true]] as const;
         const geometry = new Map<string, { padding: number; fontSize: number; font: string; fits: boolean }>();
         let rowBorder = 0;
@@ -335,7 +328,6 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
                   createElement('div', { className: 'ag-cell-wrapper', style: { width: '100%', height: 'auto' } },
                     createElement('span', { className: 'ag-cell-value', style: { width: '100%' } }, job.column.render?.(job.row, pinned))),
                   elements[index]!, job.key))) }));
-                await loadElementFonts(target);
                 if (cancelled(run)) return;
               }
               elements.forEach((cell, index) => plan.complete(batch[index]!, Math.ceil(cell.getBoundingClientRect().height + rowBorder)));
@@ -402,11 +394,11 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
           prepared.current = null;
           schedule(); return;
         }
-        if (plain && document.fonts.status === 'loaded') {
+        if (plain) {
           measurements.plainRows.set(rows, { key: widthKey, columns, rowId, heights: nextRows });
         }
         appliedScope.current = scope; appliedIdentity.current = identity;
-        node!.dataset.layoutTiming = JSON.stringify({ started, fonts: fontsAt, applied: performance.now(), measured, reused: false, minimum, rows: rows.length, width: node!.clientWidth });
+        node!.dataset.layoutTiming = JSON.stringify({ started, applied: performance.now(), measured, reused: false, minimum, rows: rows.length, width: node!.clientWidth });
         prepared.current = { grid, rows, totals, columns, rowId, geometry: geometryStamp(), scope, identity, errors };
         ready.current = true; setState('ready'); setError('');
       } catch (failure) {
@@ -425,6 +417,6 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     node.addEventListener('focusout', afterEdit);
     schedule();
     return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); appearance.disconnect(); grid.removeEventListener('columnResized', resized); grid.removeEventListener('cellEditingStopped', afterEdit); node.removeEventListener('focusout', afterEdit); };
-  }, [api, active, root, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, fontRoot, retry,fit]);
+  }, [api, active, root, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, retry,fit]);
   return { attach, state, error, measurement: measurement?.content ?? null, concealed: ready.current && appliedIdentity.current !== identity, retry: () => setRetry(n => n + 1) };
 }

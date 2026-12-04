@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 # 两个样式端点和外观卡片共用同一组颜色角色。
-FONT_CSS = "@import url('/static/fonts/misans-web.css');\n"
 DEFAULT_THEME = "松绿"
 
 # ==== 主题定义区（THEME-DEF BEGIN）====
@@ -48,7 +47,7 @@ REACT_THEME_SPEC = {
 
 GEOMETRY = {
     "--r": "6px", "--r2": "8px",
-    "--fs": "'MiSans','Microsoft YaHei','PingFang SC',system-ui,sans-serif",
+    "--fs": "'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Segoe UI',system-ui,sans-serif",
     "--fm": "var(--fs)",
 }
 REACT_GEOMETRY = {
@@ -73,7 +72,7 @@ def theme_variables(name: str | None) -> dict[str, str]:
 
 def render_theme(name: str | None) -> str:
     body = "\n".join(f"  {key}:{value};" for key, value in theme_variables(name).items())
-    return FONT_CSS + ":root{\n" + body + "\n}\n"
+    return ":root{\n" + body + "\n}\n"
 
 
 def theme_names() -> list[str]:

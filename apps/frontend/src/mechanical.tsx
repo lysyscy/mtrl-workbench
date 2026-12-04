@@ -58,7 +58,7 @@ function Summary({ scale, ym, projects, detail, internal, data, warehouses, acti
     if (Math.abs(element.getBoundingClientRect().height - height) > .5) element.style.height = `${height}px`;
   }, []);
   useEffect(() => {
-    window.addEventListener('resize', fitHeight); void document.fonts.ready.then(fitHeight);
+    window.addEventListener('resize', fitHeight); fitHeight();
     return () => { window.removeEventListener('resize', fitHeight); };
   }, [fitHeight]);
   const current=useRef(internal);current.current=internal;

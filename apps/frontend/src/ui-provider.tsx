@@ -16,7 +16,7 @@ function appearance() {
   const scale = Number(read('--fscale')) || 1;
   const radius = Number.parseFloat(read('--radius-input')) || 6;
   return { dark: read('--ui-scheme') === 'dark', token: {
-    fontFamily: read('--fs') || 'MiSans, sans-serif', fontSize: (Number(read('--font-ui-size')) || 13.5) * scale,
+    fontFamily: read('--fs') || "'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Segoe UI',system-ui,sans-serif", fontSize: (Number(read('--font-ui-size')) || 13.5) * scale,
     fontSizeSM: 12 * scale,
     controlHeight: 32 * scale, controlHeightSM: 32 * scale, lineWidth: .5,
     borderRadius: radius, borderRadiusSM: radius, borderRadiusLG: Number.parseFloat(read('--radius-card')) || 8,

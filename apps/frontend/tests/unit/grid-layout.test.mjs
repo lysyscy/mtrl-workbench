@@ -1,35 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectTextFonts, loadTextFonts, textMeasurementContext } from '../../src/appearance-ready.ts';
+import { textMeasurementContext } from '../../src/appearance-ready.ts';
 import { applyGridRowHeights, plainTextFitsLine, planGridRowHeights } from '../../src/grid-layout.ts';
 
 const rows = [{id: 'a', text: '长文本'}, {id: 'b', text: '短'}, {id: 'c', text: '长文本'}];
 const rowId = row => row.id;
 const column = {id: 'title', wrap: true, text: row => row.text, width: () => 40};
 
-test('layout and width font collectors share pending and loaded glyphs per weight and reuse the canvas', async t => {
+test('layout and width measurement reuse a canvas for the document', t => {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const loads = [], complete = [];
   let canvases = 0;
   const context = {};
   Object.defineProperty(globalThis, 'document', { configurable: true, value: {
     createElement() { canvases++; return {getContext: () => context}; },
-    fonts: {load: (font, text) => new Promise(resolve => { loads.push([font, text]); complete.push(resolve); })},
   } });
   t.after(() => { if (before) Object.defineProperty(globalThis, 'document', before); else delete globalThis.document; });
-  const first = loadTextFonts('材材料', [400]);
-  const next = collectTextFonts();
-  assert.equal(next.add('材料库', 400), false);
-  assert.equal(next.add('材', 600), false);
-  const second = next.load();
-  assert.deepEqual(loads, [['400 14px MiSans', '材料'], ['400 14px MiSans', '库'], ['600 14px MiSans', '材']]);
-  complete.forEach(resolve => resolve());
-  await Promise.all([first, second]);
-  const warm = collectTextFonts();
-  assert.equal(warm.add('材料库', 400), true);
-  assert.equal(warm.add('材', 600), true);
-  await warm.load();
-  assert.equal(loads.length, 3);
   assert.equal(textMeasurementContext(), context);
   assert.equal(textMeasurementContext(), context);
   assert.equal(canvases, 1);

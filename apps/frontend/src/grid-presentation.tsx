@@ -21,7 +21,7 @@ const details = Symbol('grid-presentation');
 
 export function useGridPresentation<T>({table, columns, context, measurement, scale, rowMinimum, contentWidths, ...layout}: {
   columns: (ColDef<T> | ColGroupDef<T>)[]; context?: unknown; measurement?: GridMeasurement<T>;
-  root: RefObject<HTMLDivElement | null>; fontRoot?: RefObject<HTMLElement | null>; active: boolean;
+  root: RefObject<HTMLDivElement | null>; active: boolean;
   table: string; rows: T[]; totals: T[]; rowId: (row: T) => string; scope: string; identity: string; scale: number;
   rowMinimum?: number;
   contentWidths?: ColumnWidthData<T>;
