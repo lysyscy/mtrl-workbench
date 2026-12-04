@@ -60,11 +60,16 @@ export function readInventory(value:unknown):Inventory {
 }
 export const getInventory = async (signal?:AbortSignal) => readInventory(await requestJson('/api/m08/inventory',signal ? {signal} : {}));
 export function coarseRows(rows:InventoryRow[], period:string, warehouses:string[], direction:string, adjusted:boolean) {
+  if ((!period || period === '全部') && !warehouses.length && direction === '全部' && !adjusted) return rows;
   return rows.filter(r => timeMatches(period,`${r.ym}-01`) && (!warehouses.length || warehouses.includes(r.warehouse)) && (direction === '全部' || direction === r.direction) && (!adjusted || r.adjusted));
 }
 export function sumRows(rows:InventoryRow[], key:'qty'|'amount'|'adj_amount'|'tax_total') {
-  const values = rows.map(r => r[key]).filter(Boolean);
-  return values.length ? decimal(values.reduce((sum,value) => sum + cents(value),0n)) : '';
+  let sum: bigint | undefined;
+  for (const row of rows) {
+    const value = row[key];
+    if (value) sum = (sum ?? 0n) + cents(value);
+  }
+  return sum === undefined ? '' : decimal(sum);
 }
 export async function adjustInventory(rowId:number, values:InventoryValues, basis:CalculationBasis, remark:string, expected:string, clear:boolean,signal:AbortSignal) {
   const value = await requestJson(`/api/m08/adjust${clear ? '/clear' : ''}`, {method:'POST',signal,...body(clear ? {row_id:rowId,expected} : {row_id:rowId,values,basis,remark,expected})});

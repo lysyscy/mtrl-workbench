@@ -7,18 +7,18 @@ import App from 'antd/es/app';
 import Checkbox from 'antd/es/checkbox';
 import Input from 'antd/es/input';
 import Select from 'antd/es/select';
-import Tag from 'antd/es/tag';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AgGridReact } from 'ag-grid-react';
-import type { ColDef, GridApi, ICellRendererParams } from 'ag-grid-community';
+import type { ColDef, GridApi, ICellRendererParams, ValueFormatterParams } from 'ag-grid-community';
 import { readProjects, requestJson } from './api';
 import type { Identity } from './api';
 import { ProjectPicker } from './ledger-controls';
 import { pageGridGeometry, fixedWidth, gridTheme } from './grid';
 import { contentColumn } from './grid-content-widths';
-import { EllipsisText, TextPreview } from './grid-text';
+import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from './grid-cell-dom';
+import { textMeasurementContext } from './appearance-ready';
 import { GridWidthContext, useGridWidthColumns, useGridWidths } from './grid-widths';
 import { useRetainedGridColumns } from './grid-layout';
 import { EnumTag } from './enum-tag';
@@ -58,24 +58,100 @@ const approvalOptions = ['', ...contractApprovalStatuses, '无状态'].map(value
 const initialFilters=()=>({projects:[] as number[],tag:'纳入台账',arch:'',approval:''});
 const inlineKeys = ['remark','arch_no','ret_date','payment_term','payment_method'] as const;
 type InlineKey = typeof inlineKeys[number];
+type TextKey = Exclude<InlineKey, 'payment_method'>;
 type InlineControl={disabled:boolean;methods:string[];drafts:Record<string,string>;change:(id:number,key:InlineKey,value:string)=>void;save:(row:ContractRow,key:InlineKey|'arch',value:string)=>Promise<boolean>;remark:(row:ContractRow,value:string)=>void;next:(row:ContractRow)=>string;advance:(row:ContractRow)=>Promise<void>};
 const VALID_DATE=/^\d{4}-\d{2}-\d{2}$/;
-function ContractInlineCell(p:ICellRendererParams<ContractRow>&{editKey:InlineKey;control:()=>InlineControl;scrolling?:boolean}){
-  const row=p.data!,key=p.editKey,name=`${row.id}:${key}`,control=p.control();
-  const value=control.drafts[name]??(key==='remark'?contractRemarkText(row.remark??''):row[key]);
-  const [text,setText]=useState(value), [methodIntent,setMethodIntent]=useState<'focus'|'open'|null>(null);
-  useEffect(()=>setText(value),[value]);
-  if(p.node.rowPinned)return null;
-  if (key === 'payment_method' && p.scrolling && !methodIntent) {
-    return <button className="contract-scroll-method" type="button" role="combobox" aria-expanded={false} aria-haspopup="listbox"
-      aria-label={`${row.contract_no||row.material} 合同付款方式`} disabled={control.disabled}
-      onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setMethodIntent('focus'); }}
-      onPointerDown={event => { if (event.pointerType === 'mouse' && event.button === 0) { event.preventDefault(); setMethodIntent('open'); } }}
-      onClick={() => setMethodIntent('open')}>
-      {text?<EnumTag kind="payMethod" value={text}/>:'未约定'}</button>;
+const inlineLabels: Record<TextKey, string> = { remark: '备注', arch_no: '存档号', ret_date: '寄回日期', payment_term: '账期' };
+const methodTones: Record<string, string> = { 现汇: 'cyan', 承兑: 'ochre', 供应链: 'blue', 其他: 'cyan' };
+const contractLabel = (row: ContractRow) => row.contract_no || row.material;
+
+function contractCell(
+  sync: (gui: HTMLDivElement, params: ICellRendererParams<ContractRow>) => void,
+) {
+  return createDomCellRenderer<ContractRow>({render: sync, update: sync});
+}
+
+function cellElement<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, index = 0): HTMLElementTagNameMap[K] {
+  const existing = parent.children[index];
+  if (existing?.localName === tag) return existing as HTMLElementTagNameMap[K];
+  return parent.appendChild(parent.ownerDocument.createElement(tag));
+}
+
+function contractTextRenderer(key: TextKey, control: () => InlineControl) {
+  function sync(gui: HTMLDivElement, {data: row, node}: ICellRendererParams<ContractRow>) {
+    if (!row || node.rowPinned) return;
+    const existing = gui.firstElementChild;
+    const input = existing instanceof HTMLInputElement ? existing : gui.appendChild(gui.ownerDocument.createElement('input'));
+    if (!existing) {
+      input.type = key === 'ret_date' ? 'date' : 'text';
+      input.className = `ant-input ant-input-outlined record-value${key === 'arch_no' ? ' record-hint' : ''}`;
+      input.onpointerenter = () => {
+        const context = textMeasurementContext();
+        if (!context || !input.value) return;
+        const style = getComputedStyle(input);
+        context.font = style.font;
+        if (context.measureText(input.value).width > input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + 1) {
+          input.title = input.value;
+        }
+      };
+      input.onpointerleave = () => input.removeAttribute('title');
+    }
+    input.setAttribute('aria-label', `${contractLabel(row)} ${inlineLabels[key]}`);
+    const editor = control();
+    const value = editor.drafts[`${row.id}:${key}`] ?? (key === 'remark' ? contractRemarkText(row.remark ?? '') : row[key]);
+    if (input.value !== value) {
+      input.value = value;
+      input.removeAttribute('title');
+    }
+    input.disabled = editor.disabled;
+    input.placeholder = key === 'arch_no' ? archiveNoHint(editor.next(row)) : '可填';
+    if (key === 'remark') {
+      const date = contractHistoryDate(row.remark);
+      input.maxLength = 255 - (date ? historyContractRemark(date,'').length : 0);
+      input.ondblclick = () => control().remark(row, input.value);
+    } else if (key !== 'ret_date') input.maxLength = 32;
+    input.oninput = event => {
+      const value = input.value;
+      control().change(row.id, key, value);
+      if (key === 'ret_date' && VALID_DATE.test(value) && !(event instanceof InputEvent && event.isComposing)) void control().save(row, key, value);
+    };
+    input.onblur = () => { void control().save(row, key, input.value); };
+    input.onkeydown = event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (key === 'arch_no' && !input.value.trim()) {
+        input.value = control().next(row);
+        control().change(row.id, key, input.value);
+      } else void control().save(row, key, input.value);
+    };
   }
-  if(key==='payment_method')return <Select autoFocus={methodIntent !== null} defaultOpen={methodIntent === 'open'} className="contract-inline-select" aria-label={`${row.contract_no||row.material} 合同付款方式`} value={text} disabled={control.disabled} options={['',...control.methods].map(value=>({value,label:value?<EnumTag kind="payMethod" value={value}/>: '未约定'}))} onChange={value=>{setText(value);p.control().change(row.id,key,value);void p.control().save(row,key,value);}}/>;
-  return <TextPreview text={text}><Input className={key==='arch_no'?'record-value record-hint':'record-value'} onDoubleClick={key==='remark'?()=>p.control().remark(row,text):undefined} aria-label={`${row.contract_no||row.material} ${key==='remark'?'备注':key==='arch_no'?'存档号':key==='payment_term'?'账期':'寄回日期'}`} type={key==='ret_date'?'date':'text'} value={text} maxLength={key==='remark'?255-(contractHistoryDate(row.remark)?historyContractRemark(contractHistoryDate(row.remark),'').length:0):key==='arch_no'||key==='payment_term'?32:undefined} disabled={control.disabled} placeholder={key==='arch_no'?archiveNoHint(control.next(row)):'可填'} onChange={e=>{const next=e.target.value;setText(next);p.control().change(row.id,key,next);if(key==='ret_date'&&VALID_DATE.test(next))void p.control().save(row,key,next);}} onBlur={()=>void p.control().save(row,key,text)} onKeyDown={e=>{if(e.key!=='Enter'||e.nativeEvent.isComposing)return;e.preventDefault();if(key==='arch_no'&&!text.trim()){const next=p.control().next(row);setText(next);p.control().change(row.id,key,next);return;}void p.control().save(row,key,text);}}/></TextPreview>;
+  return createDomCellRenderer<ContractRow>({render: sync, update: sync});
+}
+
+function ContractPaymentMethod({data: row, node, control}: ICellRendererParams<ContractRow> & {control: () => InlineControl}) {
+  const [intent, setIntent] = useState<'focus' | 'open' | null>(null);
+  const [chosen, setChosen] = useState<string>();
+  if (!row || node.rowPinned) return null;
+  const editor = control(), label = `${contractLabel(row)} 合同付款方式`;
+  const text = editor.drafts[`${row.id}:payment_method`] ?? row.payment_method;
+  if (intent) return <Select autoFocus defaultOpen={intent === 'open'} className="contract-inline-select" aria-label={label}
+    value={chosen ?? text} disabled={editor.disabled} onBlur={() => {setIntent(null);setChosen(undefined);}}
+    options={['',...editor.methods].map(value => ({value,label:value ? <EnumTag kind="payMethod" value={value}/> : '未约定'}))}
+    onChange={value => {
+      setChosen(value);
+      control().change(row.id, 'payment_method', value);
+      void control().save(row, 'payment_method', value);
+    }} />;
+  const tone = methodTones[text];
+  return <button className="contract-scroll-method" type="button" role="combobox" aria-expanded={false} aria-haspopup="listbox"
+    aria-label={label} disabled={editor.disabled}
+    onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setIntent('focus'); }}
+    onPointerDown={event => { if (event.pointerType === 'mouse' && event.button === 0) {event.preventDefault();setIntent('open');} }}
+    onClick={() => setIntent('open')} onKeyDown={event => {
+      if (event.key === 'ArrowDown') {event.preventDefault();setIntent('open');}
+    }}>
+    {text ? <span className={`ant-tag enum-tag${tone ? ` category-${tone}` : ''}`}>{text}</span> : '未约定'}
+  </button>;
 }
 function ContractRemarkEditor({ row, initial, busy, disabled, paused, error, save, close }: { row:ContractRow;initial:string;busy:boolean;disabled:boolean;paused:boolean;error:string;save:(value:string)=>Promise<boolean>;close:()=>void }) {
   const [text,setText]=useState(initial);
@@ -100,10 +176,10 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   function closeEditor(key:string){setEditors(old=>{const next={...old};delete next[key];return next;});setEditorId(current=>current===key?null:current);}
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false);
   const [params]=useSearchParams();
-  const [inlineDrafts,setInlineDrafts]=useState<Record<string,string>>({}),[subtable,setSubtable]=useState<{row:ContractRow;kind:'supplier'|'trade'|'payment'}|null>(null);
+  const [inlineDirty,setInlineDirty]=useState(false),[subtable,setSubtable]=useState<{row:ContractRow;kind:'supplier'|'trade'|'payment'}|null>(null);
   const [remarkEditor,setRemarkEditor]=useState<{row:ContractRow;initial:string}|null>(null);
   function openRemark(row:ContractRow,value:string){setRemarkEditor({row,initial:value});}
-  const inlineDraftRef=useRef(inlineDrafts);inlineDraftRef.current=inlineDrafts;
+  const inlineDraftRef=useRef<Record<string,string>>({});
   const subtables=useContractSubtables(me?.id,!blocked&&active&&Boolean(me)),[sort,setSort]=useState('');
   const query=useQuery({queryKey:['contracts'],enabled:!blocked&&active,refetchOnMount:'always',queryFn:async({signal})=>readContracts(await requestJson('/api/m11/list',{signal}))});
   const projects=useQuery({queryKey:['projects','all'],enabled:!blocked&&active,queryFn:async({signal})=>readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
@@ -139,17 +215,18 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       })), [scope, projectNames, searchable]);
   const shown = useMemo(() => find(needle), [find, needle]);
   const totalRow=useMemo(()=>shown.length?[{id:-1,material:'合计',...Object.fromEntries(contractMoneyKeys.map(key=>[key,decimal(shown.reduce((sum,row)=>sum+cents(row[key]??'0'),0n))]))} as ContractRow]:[],[shown]);
-  const selected = useMemo(() => rows.filter(row => picked.has(row.id)), [rows, picked]);
-  const hidden = useMemo(() => {
-    if (!selected.length) return 0;
-    const visible = new Set(shown.map(row => row.id));
-    return selected.filter(row => !visible.has(row.id)).length;
-  }, [selected, shown]);
+  const rowIds = useMemo(() => new Set(rows.map(row => row.id)), [rows]);
+  const visibleIds = useMemo(() => new Set(shown.map(row => row.id)), [shown]);
+  let selectedCount = 0, hidden = 0;
+  for (const id of picked) {
+    if (!rowIds.has(id)) continue;
+    selectedCount++;
+    if (!visibleIds.has(id)) hidden++;
+  }
   const unavailable=blocked||!active||!me||busy||uncertain||query.isPending||query.isError||query.isFetching||!projects.data||projects.isError;
   useHistoryGuard('contracts',()=>busy||lock.current||subtables.summary.busy?'集采合同正在处理，请稍候。':uncertain||subtables.summary.uncertain?'合同操作结果待核实，请先重读。':subtables.summary.dirty?'合同子表有未保存输入，请先处理。':Object.keys(inlineDraftRef.current).length?'合同收发登记有未保存输入，请先处理。':'');
-  useEffect(()=>{const valid=new Set(rows.map(row=>row.id));setPicked(old=>{const next=new Set([...old].filter(id=>valid.has(id)));return next.size===old.size?old:next;});},[rows]);
+  useEffect(()=>{setPicked(old=>{const next=new Set([...old].filter(id=>rowIds.has(id)));return next.size===old.size?old:next;});},[rowIds]);
   useEffect(()=>{if(!active)return;const id=Number(params.get('contract'));if(id>0&&query.data){const row=query.data.rows.find(row=>row.id===id);pendingFocus.current=id;if(row){setEditorId(null);setFilters({...initialFilters(),tag:''});setSearch('');grid.current?.ensureNodeVisible(node=>node.data?.id===id,'middle');}else {setEditorId(null);setError('合同已不在列表中，请重读核对。');}}},[params.get('contract'),active,Boolean(query.data)]);
-  useEffect(()=>{if(active&&grid.current)grid.current.refreshCells({force:true});},[uncertain]);
   async function refresh(){
     await client.invalidateQueries({refetchType:'none'});
     if(me)void client.invalidateQueries({queryKey:['history',`${me.id}:${me.account}`],exact:true});
@@ -164,7 +241,10 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     catch(failure){setUncertain(true);setError(`${written?'标记已保存，列表重读失败。':'标记结果待核实。'}${failure instanceof Error?failure.message:'请重读核对。'}勿重复操作。`);}
     finally{lock.current=false;setBusy(false);}
   }
-  function changeInline(id:number,key:InlineKey,value:string){const next={...inlineDraftRef.current,[`${id}:${key}`]:value};inlineDraftRef.current=next;setInlineDrafts(next);}
+  function changeInline(id:number,key:InlineKey,value:string){
+    inlineDraftRef.current[`${id}:${key}`] = value;
+    setInlineDirty(true);
+  }
   const fieldQueue=useRef(createInlineFieldQueue());
   const fieldScope=useRef({blocked,active,owner:me?`${me.id}:${me.account}`:'',uncertain});fieldScope.current={blocked,active,owner:me?`${me.id}:${me.account}`:'',uncertain};
   useEffect(()=>{fieldScope.current.blocked=blocked;return()=>{fieldScope.current.blocked=true;fieldQueue.current.reject();};},[]);
@@ -183,7 +263,8 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
           if(notify)announce(key==='arch'?`存档状态已更新为「${next}」。`:receipt(result));
         }
         if(inlineDraftRef.current[name]===value){
-          const copy={...inlineDraftRef.current};delete copy[name];inlineDraftRef.current=copy;inlineControl.current.drafts=copy;setInlineDrafts(copy);
+          delete inlineDraftRef.current[name];
+          if (!Object.keys(inlineDraftRef.current).length) setInlineDirty(false);
           const node=grid.current?.getRowNode(String(latest.id));
           if(node)grid.current?.refreshCells({force:true,rowNodes:[node],columns:[key]});
         }
@@ -225,8 +306,8 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       await saveField(latest,'arch',nextArch(latest.arch));
     }finally{advancing.current=false;}
   }
-  const inlineControl=useRef<InlineControl>({disabled:inlineDisabled,methods:query.data?.payment_methods??[],drafts:inlineDrafts,change:changeInline,save:saveField,remark:openRemark,next:nextArchiveNo,advance});
-  inlineControl.current={disabled:inlineDisabled,methods:query.data?.payment_methods??[],drafts:inlineDrafts,change:changeInline,save:saveField,remark:openRemark,next:nextArchiveNo,advance};
+  const inlineControl=useRef<InlineControl>(null!);
+  inlineControl.current={disabled:inlineDisabled,methods:query.data?.payment_methods??[],drafts:inlineDraftRef.current,change:changeInline,save:saveField,remark:openRemark,next:nextArchiveNo,advance};
   const painted = useRef({inlineDisabled, actionDisabled, paymentMethodsKey, rows, picked, shown});
   useEffect(() => {
     const api = grid.current;
@@ -238,57 +319,120 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     if (paymentMethodsKey !== before.paymentMethodsKey) columns.add('payment_method');
     if (rows !== before.rows) columns.add('arch_no');
     if (actionDisabled !== before.actionDisabled) columns.add('actions');
-    if (picked !== before.picked || shown !== before.shown) columns.add('select');
     if (columns.size) api.refreshCells({force:true, columns:[...columns]});
+    if (picked !== before.picked) {
+      const rowNodes = api.getRenderedNodes().filter(({data: row}) => row && picked.has(row.id) !== before.picked.has(row.id));
+      if (rowNodes.length) api.refreshCells({force:true, columns:['select'], rowNodes});
+    }
   }, [active, inlineDisabled, actionDisabled, paymentMethodsKey, rows, picked, shown]);
   const state=useRef({unavailable,actionDisabled,picked,shown,tag,advance});state.current={unavailable,actionDisabled,picked,shown,tag,advance};
   const visibleCount = shown.length;
-  const selectedVisible = selected.length - hidden;
+  const selectedVisible = selectedCount - hidden;
   const selection=useMemo<ContractSelection>(()=>({visibleCount,selectedVisible,pending:searchBusy,chooseAll:checked=>setPicked(old=>{const next=new Set(old);for(const row of state.current.shown){if(checked)next.add(row.id);else next.delete(row.id);}return next;})}),[visibleCount,selectedVisible,searchBusy]);
   const scale=Number(me?.ui_scale_css??1);
   const widthTotals = useMemo(() => contractTotalSamples(rows), [rows]);
   const widths = useGridWidths('contracts', root, scale, active && !blocked,
     { content: { rows, totals: widthTotals, readableTextWidth: 205, retainBy: contractRowId } });
-  const selectionColumn=useMemo<ColDef<ContractRow>>(()=>({colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',headerComponent:ContractSelectionHeader,cellRenderer:(p:ICellRendererParams<ContractRow>)=>p.node.rowPinned?'':<Checkbox aria-label={`选择合同${p.data!.contract_no||p.data!.material}`} checked={state.current.picked.has(p.data!.id)} onChange={e=>setPicked(old=>{const next=new Set(old);if(e.target.checked)next.add(p.data!.id);else next.delete(p.data!.id);return next;})}/>}),[scale]);
+  const selectionColumn=useMemo<ColDef<ContractRow>>(()=>({
+    colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',headerComponent:ContractSelectionHeader,
+    cellRenderer:contractCell((gui, {data: row, node}) => {
+      if (!row || node.rowPinned) return;
+      syncNativeCheckbox(cellElement(gui, 'input'), {
+        ariaLabel: `选择合同${contractLabel(row)}`,
+        checked: state.current.picked.has(row.id),
+        onChange: checked => setPicked(old => {
+          const next = new Set(old);
+          if (checked) next.add(row.id);
+          else next.delete(row.id);
+          return next;
+        }),
+      });
+    }),
+  }),[scale]);
   const contractColumns=useMemo<ColDef<ContractRow>[]>(()=>[
     selectionColumn,
     ...(query.data?.columns??[]).filter(c=>c.key!=='ops').map(c=>{
       const numeric=isContractAmount(c.key);
       const subtable = amountSubtables.get(c.key);
       const editKey = inlineKeys.find(key => key === c.key);
-      const editorParams = {editKey, control: () => inlineControl.current};
       const header=c.key==='tag'?'纳入状态':c.label.replace('（自动）','');
       const projectName = (row: ContractRow) => projectNames.get(row.project_key) || (projects.isPending ? '项目读取中…' : '项目未匹配');
       const sizing = contractColumnWidth(c.key, { subtable: Boolean(subtable), projectName,
         archiveHint: row => archiveNoHint(inlineControl.current.next(row)), methods: query.data?.payment_methods ?? [] });
-      return {field:c.key as keyof ContractRow,hide:!trade&&['trade_co','trade_contract_amt','trade_inv_sum'].includes(c.key),headerName:header,...sizing,wrapHeaderText:false,autoHeaderHeight:false,wrapText:false,autoHeight:false,cellClass:numeric?'money':sizing.context.columnContent.kind==='bounded'?'contract-identifier':'',...(['project_seq','date','material'].includes(c.key)?{pinned:'left' as const}:{}),...(editKey ? {cellRendererParams: {...editorParams, deferRender: editKey === 'payment_method'}} : {}),
-        ...(editKey === 'payment_method' ? {loadingCellRenderer: ContractInlineCell, loadingCellRendererParams: {...editorParams, scrolling:true}} : {}),
-        comparator:numeric?(a:string|null,b:string|null)=>compareAmounts(a??'0',b??'0'):undefined,
-        cellRenderer:editKey ? ContractInlineCell : (p:ICellRendererParams<ContractRow>)=>{
-          if(p.node.rowPinned && !subtable)return c.key==='material'?'合计':numeric?money(p.value??'0'):'';
-          const row=p.data!;
-          if (subtable) return <div className="contract-amount-action">
-            <span>{money(String(p.value ?? '0'))}</span>
-            {!p.node.rowPinned && (subtable.kind !== 'trade' || row.trade_co) && <Button size="small"
-              aria-label={`${row.contract_no || row.material} ${subtable.label}子表`}
-              onClick={() => setSubtable({row, kind: subtable.kind})}>子表</Button>}
-          </div>;
-          if(c.key==='material')return <div className="contract-object"><Button size="small" aria-label={`编辑材料名：${row.material||'材料名未填'}`} onClick={()=>{openEditor(row,true);}}><EllipsisText text={row.material||'材料名未填'}/></Button><small><EllipsisText text={projectName(row)}/></small></div>;
-          if(c.key==='tag'||c.key==='arch')return <Tag className={`status-tag ${c.key==='tag'?(row.tag==='纳入台账'?'status-positive':'status-neutral'):(row.arch==='已存档'?'status-positive':row.arch==='资产处'?'status-pending':'status-neutral')}`}>{String(p.value||'未存档')}</Tag>;
-          if(c.key==='approve_status'){
-            if(row.approve_status===null)return <span className="muted">—</span>;
-            return <Tag className={`status-tag ${row.approve_status==='已审批'?'status-positive':'status-pending'}`}>{row.approve_status}</Tag>;
-          }
-          return numeric?(p.value===null?'未确定':money(String(p.value))):['supplier','trade_co'].includes(c.key)?<EllipsisText text={String(p.value??'')}/>:String(p.value??'');
-        }} as ColDef<ContractRow>;
+      const column: ColDef<ContractRow> = {
+        field:c.key as keyof ContractRow,hide:!trade&&['trade_co','trade_contract_amt','trade_inv_sum'].includes(c.key),
+        headerName:header,...sizing,cellClass:numeric?'money':sizing.context.columnContent.kind==='bounded'?'contract-identifier':'',
+        ...(['project_seq','date','material'].includes(c.key)?{pinned:'left' as const}:{}),
+        ...(numeric ? {comparator:(a:string|null,b:string|null)=>compareAmounts(a??'0',b??'0')} : {}),
+      };
+      if (editKey === 'payment_method') return {...column, cellRenderer: ContractPaymentMethod, cellRendererParams: {control: () => inlineControl.current}};
+      if (editKey) return {...column, cellRenderer: contractTextRenderer(editKey, () => inlineControl.current)};
+      if (subtable) return {...column, cellRenderer: contractCell((gui, {data: row, node, value}) => {
+        if (!row) return;
+        const wrapper = cellElement(gui, 'div');
+        wrapper.className = 'contract-amount-action';
+        cellElement(wrapper, 'span').textContent = money(String(value ?? '0'));
+        if (node.rowPinned || (subtable.kind === 'trade' && !row.trade_co)) {
+          wrapper.children[1]?.remove();
+          return;
+        }
+        syncNativeButton(cellElement(wrapper, 'button', 1), {
+          text:'子表', small:true, ariaLabel:`${contractLabel(row)} ${subtable.label}子表`,
+          onClick: () => setSubtable({row, kind: subtable.kind}),
+        });
+      })};
+      if (c.key === 'material') return {...column, cellRenderer: contractCell((gui, {data: row, node}) => {
+        if (!row || node.rowPinned) {gui.textContent = node.rowPinned ? '合计' : '';return;}
+        const object = cellElement(gui, 'div');
+        object.className = 'contract-object';
+        const material = row.material || '材料名未填';
+        const button = syncNativeButton(cellElement(object, 'button'), {
+          text:material, small:true, ariaLabel:`编辑材料名：${material}`, onClick: () => openEditor(row, true),
+        });
+        if (button.firstElementChild instanceof HTMLSpanElement) syncEllipsisSpan(button.firstElementChild, {text: material});
+        syncEllipsisSpan(cellElement(cellElement(object, 'small', 1), 'span'), {text:projectName(row)});
+      })};
+      if (c.key === 'tag' || c.key === 'arch' || c.key === 'approve_status') return {...column, cellRenderer: contractCell((gui, {data: row, node, value}) => {
+        if (!row || node.rowPinned) return;
+        const label = cellElement(gui, 'span');
+        if (c.key === 'approve_status' && row.approve_status === null) {
+          label.className = 'muted';
+          label.textContent = '—';
+          return;
+        }
+        const tone = c.key === 'tag' ? (row.tag === '纳入台账' ? 'positive' : 'neutral')
+          : c.key === 'arch' ? (row.arch === '已存档' ? 'positive' : row.arch === '资产处' ? 'pending' : 'neutral')
+          : row.approve_status === '已审批' ? 'positive' : 'pending';
+        syncStatusTag(label, {text:String(value || '未存档'), className:`status-${tone}`});
+      })};
+      if (c.key === 'supplier' || c.key === 'trade_co') return {...column, cellRenderer: contractCell((gui, {node, value}) => {
+        if (!node.rowPinned) syncEllipsisSpan(cellElement(gui, 'span'), {text:String(value ?? '')});
+      })};
+      return {...column, valueFormatter: ({node, value}: ValueFormatterParams<ContractRow>) => numeric
+        ? (node?.rowPinned ? money(String(value ?? '0')) : value === null ? '未确定' : money(String(value)))
+        : (node?.rowPinned ? '' : String(value ?? ''))};
     }),
-    {colId:'actions',headerName:'操作',...contentColumn('bounded', undefined, measure => measure.buttons(['不纳入','推进存档'], { gap: 0 }) + 4),sortable:false,cellRenderer:(p:ICellRendererParams<ContractRow>)=>p.node.rowPinned?'':<div className="contract-row-actions"><Button size="small" disabled={state.current.actionDisabled} onClick={()=>void state.current.tag([p.data!.id],p.data!.tag==='纳入台账'?'不纳入':'纳入台账')}>{p.data!.tag==='纳入台账'?'不纳入':'纳入'}</Button><Button size="small" title={`存档状态将更新为「${nextArch(p.data!.arch)}」`} disabled={state.current.actionDisabled} onClick={()=>void state.current.advance(p.data!)}>推进存档</Button></div>}
+    {colId:'actions',headerName:'操作',...contentColumn('bounded', undefined, measure => measure.buttons(['不纳入','推进存档'], { gap: 0 }) + 4),sortable:false,
+      cellRenderer:contractCell((gui, {data: row, node}) => {
+        if (!row || node.rowPinned) return;
+        const actions = cellElement(gui, 'div');
+        actions.className = 'contract-row-actions';
+        const included = row.tag === '纳入台账', disabled = state.current.actionDisabled;
+        syncNativeButton(cellElement(actions, 'button'), {
+          text:included ? '不纳入' : '纳入', small:true, disabled,
+          onClick: () => {void state.current.tag([row.id], included ? '不纳入' : '纳入台账');},
+        });
+        syncNativeButton(cellElement(actions, 'button', 1), {
+          text:'推进存档', small:true, disabled, title:`存档状态将更新为「${nextArch(row.arch)}」`,
+          onClick: () => {void state.current.advance(row);},
+        });
+      })}
   ],[query.data?.columns,query.data?.payment_methods,trade,projectNames,projects.isPending,selectionColumn,compareAmounts]);
   const retainedColumns=useRetainedGridColumns(contractColumns,root,widths.layoutKey);
   const activeWidths=useMemo(()=>widths.columns(retainedColumns),[retainedColumns,widths.columns]);
   const widthColumns=useGridWidthColumns(activeWidths,widths.savedWidths,'material');
   const {busy:subBusy,uncertain:subUncertain,dirty:subDirty}=subtables.summary;
-  const exportUnavailable=blocked||!active?'当前页面暂不可操作。':!me?'请先登录。':busy||subBusy?'合同正在保存，请稍候。':uncertain||subUncertain?'合同操作结果待核实，请先重读。':subDirty?'合同子表有未保存输入，请先处理。':query.isPending||query.isFetching||projects.isPending||projects.isFetching?'正在读取合同及项目，请稍候。':query.isError||projects.isError?'合同或项目读取失败，请先重读。':Object.keys(inlineDrafts).length?'请先保存收发登记输入。':Object.keys(editors).length||tool||subtable||remarkEditor?'请先处理并关闭合同窗口。':'';
+  const exportUnavailable=blocked||!active?'当前页面暂不可操作。':!me?'请先登录。':busy||subBusy?'合同正在保存，请稍候。':uncertain||subUncertain?'合同操作结果待核实，请先重读。':subDirty?'合同子表有未保存输入，请先处理。':query.isPending||query.isFetching||projects.isPending||projects.isFetching?'正在读取合同及项目，请稍候。':query.isError||projects.isError?'合同或项目读取失败，请先重读。':inlineDirty?'请先保存收发登记输入。':Object.keys(editors).length||tool||subtable||remarkEditor?'请先处理并关闭合同窗口。':'';
   function exportIds(){if(!grid.current)throw new Error('合同列表尚未准备好，请稍候。');const ids:number[]=[];grid.current.forEachNodeAfterFilterAndSort(node=>{if(node.data&&!node.rowPinned)ids.push(node.data.id);});return ids;}
   const readState=readPhase(query);
   const placeheld=readState==='idle'||readState==='reading'||readState==='error';
@@ -304,7 +448,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
         <ContractExports owner={me?`${me.id}:${me.account}`:'anonymous'} projects={projectRows} project={filters.projects.length===1?filters.projects[0]!:0} getIds={exportIds} scope={JSON.stringify([filters,searchInput.value,sort,query.dataUpdatedAt,projects.dataUpdatedAt])} searchBusy={searchBusy} unavailable={exportUnavailable} paused={blocked||!active}/>
       </div>
     </div>
-    <div className="jc-bulk-selection"><span className="contract-selection-count">已勾选 {selected.length} 行{hidden>0?`（列表外 ${hidden} 行）`:''}</span>{picked.size>0&&<Button size="small" onClick={()=>setPicked(new Set())}>清空勾选</Button>}<div>{(query.data?.tags??[]).map(value=><Button key={value} disabled={unavailable||searchBusy||!picked.size||hidden>0} title={hidden?'请先清空搜索或调整筛选核对勾选范围':''} onClick={()=>void tag([...picked],value)}>批量{value}</Button>)}</div></div>
+    <div className="jc-bulk-selection"><span className="contract-selection-count">已勾选 {selectedCount} 行{hidden>0?`（列表外 ${hidden} 行）`:''}</span>{picked.size>0&&<Button size="small" onClick={()=>setPicked(new Set())}>清空勾选</Button>}<div>{(query.data?.tags??[]).map(value=><Button key={value} disabled={unavailable||searchBusy||!picked.size||hidden>0} title={hidden?'请先清空搜索或调整筛选核对勾选范围':''} onClick={()=>void tag([...picked],value)}>批量{value}</Button>)}</div></div>
     <div className="wb-toolbar contract-filters">
       <label className="contract-project-field">项目<ProjectPicker projects={projectRows} selected={filters.projects} multiple label="合同筛选项目" emptyLabel="全部项目" disabled={blocked||projects.isPending} pick={ids=>setFilters(old=>({...old,projects:ids}))}/></label>
       <label>纳入状态<Select aria-label="纳入状态" value={filters.tag} options={['',...(query.data?.tags??[])].map(value=>({value,label:value||'全部'}))} onChange={tag=>setFilters(old=>({...old,tag}))}/></label>
@@ -313,7 +457,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       <label className="contract-search-field">搜索<Input aria-label="搜索" placeholder="搜索各列内容" allowClear {...searchInput}/></label>
       <Button disabled={blocked||!active} onClick={()=>setTool('party')}>甲方单位分类</Button>
       <Button onClick={()=>{setFilters(initialFilters());setSearch('');}}>重置</Button>
-      <span className="contract-filter-count">已勾选 <b>{selected.length}</b> 行 · {placeheld ? (readState==='reading'?'正在读取…':'尚未读取') : searchBusy ? '正在筛选…' : <>显示 <b>{shown.length}</b> 条</>}</span>
+      <span className="contract-filter-count">已勾选 <b>{selectedCount}</b> 行 · {placeheld ? (readState==='reading'?'正在读取…':'尚未读取') : searchBusy ? '正在筛选…' : <>显示 <b>{shown.length}</b> 条</>}</span>
     </div>
     {error&&<p className="notice" role="alert">{error}<Button onClick={()=>void reread()}>重读核对</Button></p>}
     <ReadStatusLane phase={readState} announce="正在读取集采合同…" className="contract-read-status">
@@ -321,7 +465,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       {projects.isError&&<ReadFailure read={projects} label="项目清单"/>}
     </ReadStatusLane>
     {editors.new&&<ContractEditor key="new" inline subtables={subtables} contracts={rows} created={created} row={null} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!=='new'} close={()=>closeEditor('new')} refresh={refresh} announce={announce}/>}
-    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><GridWidthContext.Provider value={widths}><div className="contracts-grid page-fill-stage grid-single-line" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={2} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/></div></GridWidthContext.Provider></ContractSelectionContext.Provider>}
+    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><GridWidthContext.Provider value={widths}><div className="contracts-grid page-fill-stage grid-single-line" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={10} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/></div></GridWidthContext.Provider></ContractSelectionContext.Provider>}
     <AnimatePresence initial={false}>{Object.entries(editors).filter(([key])=>key!=='new').map(([key,editor])=><ContractEditor key={`${key}:${editor.presenceId}`} materialOnly={editor.materialOnly} nextArchiveNo={editor.row ? nextArchiveNo(editor.row) : '1'} subtables={subtables} contracts={rows} created={created} row={editor.row} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!==key} close={()=>closeEditor(key)} refresh={refresh} announce={announce}/>)}</AnimatePresence>
     <DialogPresence>{subtable&&<ContractSubtableDialog row={subtable.row} kind={subtable.kind} contracts={rows} workspace={subtables} paused={blocked||!active} writable={!unavailable} close={()=>setSubtable(null)}/>}</DialogPresence>
     <DialogPresence>{remarkEditor&&<ContractRemarkEditor key={remarkEditor.row.id} row={remarkEditor.row} initial={remarkEditor.initial} busy={busy} disabled={blocked||!me||uncertain||query.isPending||query.isError} paused={blocked||!active} error={error} save={async value=>{changeInline(remarkEditor.row.id,'remark',value);return saveField(remarkEditor.row,'remark',value,true);}} close={()=>setRemarkEditor(null)}/>}</DialogPresence>

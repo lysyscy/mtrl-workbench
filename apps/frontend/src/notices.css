@@ -154,6 +154,19 @@
 .notice-grid.grid-single-line .notice-association-trigger small{flex:none;white-space:nowrap;font-size:calc(12px * var(--fscale));line-height:1.4}
 .notice-grid.grid-single-line .notice-revoke-hint{white-space:normal;overflow-wrap:anywhere}
 .notice-grid.grid-single-line .notice-category-select{width:100%;min-width:0}
+.notice-grid .notice-category-trigger{
+  display:flex;align-items:center;justify-content:space-between;gap:4px;
+  height:var(--control-sm);min-height:var(--control-sm);padding:0 calc(3.5px * var(--fscale));
+  border:1px solid var(--bd3);border-radius:var(--radius-input);background:var(--sf);color:var(--tx);
+  font:inherit;line-height:calc(22.5px * var(--fscale));text-align:start;cursor:pointer
+}
+.notice-grid .notice-category-trigger::after{
+  content:'';width:6px;height:6px;flex:none;border:solid var(--tx2);border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)
+}
+.notice-grid .notice-category-trigger:not(:disabled):hover{border-color:var(--pri)}
+.notice-grid .notice-category-trigger:focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
+.notice-grid .notice-category-trigger:disabled{background:var(--sf2);cursor:not-allowed}
+.notice-grid .notice-category-archive{display:block;width:100%;min-width:0}
 
 /* The first read keeps the table space reserved until the grid is ready. */
 .notice-read-status{--read-status-pad:calc(13px * var(--fscale))}
