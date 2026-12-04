@@ -507,6 +507,7 @@ export function Rental({ target, scale, goToDistribution }: {
       <div data-page-chrome className="equipment-toolbar">
         <DateField
           month
+          clearable={false}
           label="租赁月份"
           value={month}
           onChange={v => {

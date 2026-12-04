@@ -157,11 +157,13 @@ export function DateField({
   value,
   onChange,
   month = false,
+  clearable = true,
   label,
 }: {
   value?: string | null;
   onChange?: (v: string | null) => void;
   month?: boolean;
+  clearable?: boolean;
   label: string;
 }) {
   const format = month ? 'YYYY-MM' : 'YYYY-MM-DD';
@@ -170,6 +172,7 @@ export function DateField({
       aria-label={label}
       picker={month ? 'month' : 'date'}
       format={format}
+      allowClear={clearable}
       value={value ? dayjs(value) : null}
       onChange={(v) => onChange?.(v ? v.format(format) : null)}
     />
