@@ -79,7 +79,12 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const [pending,setPending] = useState<InventoryRow|null>(null);
   const {month:fetchPending, update:updateFetchPending, error:storageError} = useReportFetchPending('inventory', me?.account ?? '');
   useHistoryGuard('inventory-pending',() => pending ? '库存调整正在处理或结果待核实，请先重读核对。' : fetchPending ? '库存抓取正在处理或结果待核实，请先核对执行记录。' : '');
-  const query = useQuery({queryKey:['inventory'],enabled:active && !blocked,queryFn:({signal}) => getInventory(signal)});
+  const requestPeriod = target !== null || period === '全部' ? '' : period;
+  const inventoryQuery = {
+    queryKey: ['inventory', requestPeriod || 'all'],
+    queryFn: ({signal}: {signal: AbortSignal}) => getInventory(requestPeriod, signal),
+  };
+  const query = useQuery({...inventoryQuery, enabled:active && !blocked});
   const projects = useQuery({queryKey:['projects','active'],enabled:active && !blocked,queryFn:async({signal}) => readProjects(await requestJson('/api/m01/projects',{signal}))});
   const warehouses = ids.map(id => projects.data?.find(p => p.id === id)?.warehouse_name ?? '__unavailable__');
   const displayedRows=useMemo(()=>(query.data?.rows??[]).map(row=>{const values=effectiveValues(row);return {...row,...values,amount:row.amount};}),[query.data]);
@@ -92,9 +97,9 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const rows = target === null && filtered?.source === gridRows ? filtered.rows : gridRows;
   const scale = Number(me?.ui_scale_css ?? 1), paused = blocked || !active;
   async function reload() {
-    await client.invalidateQueries({refetchType:'none'});
     await client.cancelQueries({queryKey:['inventory']});
-    const data = await client.fetchQuery({queryKey:['inventory'],staleTime:0,queryFn:({signal}) => getInventory(signal)});
+    await client.invalidateQueries({refetchType:'none'});
+    const data = await client.fetchQuery(inventoryQuery);
     if(me){const queryKey=['history',`${me.id}:${me.account}`];await client.cancelQueries({queryKey,exact:true});await client.fetchQuery({queryKey,staleTime:0,queryFn:async({signal})=>readHistory(await requestJson('/api/history/status',{signal}))});}
     return data;
   }
@@ -141,7 +146,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
     ];
   },[compareAmounts]);
   const contentWidths = useMemo(() => ({rows,totals:totals as InventoryGridRow[],fullRows:gridRows}),[rows,totals,gridRows]);
-  const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked, rows, totals: contentWidths.totals, columns, measurement:layoutColumns,
+  const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked && query.data !== undefined, rows, totals: contentWidths.totals, columns, measurement:layoutColumns,
     contentWidths, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
   useLayoutEffect(() => {
     if (controls.current.unavailable === unavailable && controls.current.pendingId === pendingId) return;
@@ -152,6 +157,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const editMissing = Boolean(editing && query.data && !query.data.rows.some(r => r.id === editing.id));
   const readState = readPhase(query, query.data !== undefined && query.data.rows.length === 0);
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
+  const firstRead = placeheld && (!grid.current || grid.current.isDestroyed());
   const singleMonth = /^\d{4}-\d{2}$/.test(period);
   return <section className="wb-surface inventory-page page-shell page-shell--fill" data-page-layout="fill" aria-label="库存单据与调整单">
     <div className="wb-toolbar inventory-toolbar" data-page-chrome>
@@ -172,10 +178,11 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
     {pending && <p className="inventory-warning" role="alert">{pending.doc_no} #{pending.seq} 的调整结果待核实。<Button disabled={paused} onClick={() => setEditing(pending)}>核对这条调整</Button></p>}
     {storageError && <p className="notice" role="alert">{storageError}</p>}
     <ReadStatusLane phase={readState} announce="正在读取库存单据…" className="inventory-read-status">{(readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained={query.data ? '读取更新失败，保留上次读取的内容。' : undefined} />}{projects.isError && <ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。" />}</ReadStatusLane>
-    {placeheld ? <div className="inventory-grid page-fill-stage inventory-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : <PreparedGrid presentation={presentation} className="inventory-grid page-fill-stage" errorClassName="notice" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:20,
+    {firstRead ? <div className="inventory-grid page-fill-stage inventory-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : <PreparedGrid presentation={presentation} className="inventory-grid page-fill-stage" errorClassName="notice" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:20,
       rowData:gridRows,enableFilterHandlers:true,popupParent:document.body,onModelUpdated:syncVisibleRows,
       getRowId:p=>String(p.data.id),defaultColDef:defaultColumn,suppressScrollOnNewData:true,suppressColumnVirtualisation:true,
-      localeText:{noRowsToShow:emptyResult,noMatchingRows:emptyResult},onGridReady:e=>{grid.current=e.api;}}} />}
+      loading: readState === 'reading', suppressOverlays: placeheld ? ['noRows', 'noMatchingRows'] : [],
+      localeText:{loadingOoo:'正在读取库存单据…',noRowsToShow:emptyResult,noMatchingRows:emptyResult},onGridReady:e=>{grid.current=e.api;}}} />}
     <DialogPresence>{editRow && <InventoryAdjust key={editRow.id} row={editRow} properties={query.data?.materialProperties??[]} adjustment={query.data?.adjustments.find(a => a.row_id === editRow.id)} me={editMissing ? null : me} paused={paused} close={() => setEditing(null)} reload={reload} unknown={Boolean(pending)} onUnknown={value => setPending(value ? editRow : null)} missing={editMissing} />}</DialogPresence>
     <DialogPresence>{fetchMonth !== null && <I8ReportFetch source="inventory" month={fetchMonth} me={me} paused={paused} close={() => setFetchMonth(null)} refresh={async() => {await reload();}} pending={Boolean(fetchPending)} onPending={updateFetchPending} />}</DialogPresence>
   </section>;

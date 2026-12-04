@@ -10,6 +10,7 @@ import { EnumTag } from './enum-tag';
 import Button from 'antd/es/button';
 import { readHistory, useHistoryGuard } from './history';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useHref, useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
@@ -25,17 +26,17 @@ import type { WidthMeasure } from './grid-content-widths';
 import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from './grid-cell-dom';
 import { archiveLabel, body, categories, cents, decimal, live, money, moneyKeys, noticePrintRows, prioritizeNoticeRows, receipt, searchKey, selectable, total } from './notices-api';
 import { noticeListQuery } from './notice-list';
-import type { MoneyKey, NoticeRow } from './notices-api';
+import type { MoneyKey, NoticeAmountField, NoticeRow } from './notices-api';
 import { NoticeFetch } from './notice-fetch';
 import { NoticePaste } from './notice-paste';
 import { AutoLinkDialog } from './notice-auto-link';
 import { DraftField, manualDraft, NoticeDeleteDialog, NoticeDraftDisabled } from './notice-maintenance';
 import { OwnershipDialog, OwnershipPending } from './ownership';
 import type { OwnershipDocument } from './ownership';
-import { NoticeCells, PublishedNotices, StatCell, useNoticeCellSaves } from './notice-cell-save';
+import { useNoticeCellSaves } from './notice-cell-save';
 import { ContractDialog } from './notice-contract';
 import type { Draft } from './notice-maintenance';
-import { NoticePayment, PayAmountCell, paymentValue, amount } from './notice-payment';
+import { NoticePayment, paymentValue, amount } from './notice-payment';
 import type { PayOverride } from './notice-payment';
 import { NoticePrint, PrinterSettings, recoverNoticePrint } from './notice-print';
 import type { BatchView } from './notice-print';
@@ -50,7 +51,13 @@ const defaults = (): Filters => ({ period: '全部', projects: [], category: '',
 type PickedNotices = Map<number, symbol>;
 type SinglePrintSelection = {noticeId: number; originalPick: symbol};
 interface RenderState { viewFlows: (row: NoticeRow) => void; unavailable: boolean; searchBusy: boolean; shown: NoticeRow[]; picked: PickedNotices; action: (path: string, payload: unknown, clear?: boolean) => Promise<boolean>; pick: (id: number, checked: boolean) => void; chooseAll: (checked: boolean) => void; draft: Draft | null; begin: (row?: NoticeRow) => void; saveDraft: () => Promise<void>; cancelDraft: () => void; open: (kind: NoticeDialogState['kind'], row: NoticeRow) => void; payOverrides: Record<number,PayOverride>; payDrafts: Record<number,PayOverride>; editPay: (row: NoticeRow, value: string | null) => void; setPay: (row: NoticeRow, value: string) => void; draftCell: (row: NoticeRow, field: keyof Draft, label: string) => React.ReactNode; openLedger: (path: string) => void; }
+type StatCells = ReturnType<typeof useNoticeCellSaves>['cells'];
+type CategoryEditor = {host: HTMLDivElement; signal: AbortSignal; id: number; open: boolean};
 const amountNames: Record<MoneyKey, string> = { amount_approved: '审批金额', pay_amount: '付款金额', amount_paid: '已付金额', stat_settle: '统计结算金额', stat_paid: '统计付款金额' };
+const statFields: NoticeAmountField[] = ['amount_approved', 'stat_settle', 'stat_paid'];
+const noticeMeasurement = {
+  fixedHeight: ['pick','doc_date','bill_no','project_display','category_label','bill_name','biz_type','payee','jc_supplier','input_by','approve_status','pay_status','actions',...moneyKeys],
+};
 const noticeTextFields = ['doc_date', 'bill_no', 'biz_type', 'payee', 'input_by', 'bill_name', 'amount_approved', 'amount_paid'] as const;
 const defaultColumn: ColDef<NoticeRow> = { cellDataType: false, sortable: true, resizable: true, suppressMovable: true, wrapHeaderText: false };
 const categoryOptions = Object.entries(categories).map(([value,label]) => ({value,label}));
@@ -61,9 +68,9 @@ const noticeDraftFields: Partial<Record<string, keyof Draft>> = {
 };
 const isDraftRow = (row: NoticeRow | undefined, draft: Draft | null) =>
   Boolean(draft && row && (row.notice_id === -2 || String(row.notice_id) === draft.row_id));
-const hasRevocationHint = (row: NoticeRow) => row.is_revoked && (row.has_link || cents(row.amount_paid) > 0n);
+const revocationHint = (row: NoticeRow) => row.is_revoked && (row.has_link || cents(row.amount_paid) > 0n) ? '请先撤销付款 / 解绑关联' : '';
 
-function noticeCell(sync: (gui: HTMLDivElement, params: ICellRendererParams<NoticeRow>) => void) {
+function noticeCell(sync: Parameters<typeof createDomCellRenderer<NoticeRow>>[0]['render']) {
   return createDomCellRenderer<NoticeRow>({render: sync, update: sync});
 }
 
@@ -95,30 +102,131 @@ const NoticeStatus = (positive: string) => noticeCell((gui, {node, value}) => {
   });
 });
 
-function NoticeCategory({data: row, node, control}: ICellRendererParams<NoticeRow> & {control: () => RenderState}) {
-  const [intent, setIntent] = useState<'focus' | 'open' | null>(null);
-  if (!row || node.rowPinned) return null;
-  const label = archiveLabel(row);
-  if (label) return <span className="notice-category-archive">
-    <span className={`notice-tag ${row.is_excluded ? row.exclude_source : 'revoked'}`} title={row.exclude_rule_hint}>{label}</span>
-    {hasRevocationHint(row) && <span className="notice-tag rule notice-revoke-hint">请先撤销付款 / 解绑关联</span>}
-  </span>;
-  const name = `${row.bill_no}分类`, disabled = control().unavailable;
-  if (intent) return <Select autoFocus defaultOpen={intent === 'open'} className="notice-category-select"
-    aria-label={name} value={row.category} disabled={disabled} onBlur={() => setIntent(null)}
-    onChange={value => void control().action('/api/m03/actions/category', {ids:[row.notice_id],category:value})}
-    options={categoryOptions} popupMatchSelectWidth={false}
-    labelRender={option => <EnumTag kind="category" value={String(option.label)}/>} />;
-  const tone = categoryTones[row.category];
-  return <button className="notice-category-select notice-category-trigger" type="button" role="combobox" aria-expanded={false} aria-haspopup="listbox"
-    aria-label={name} disabled={disabled}
-    onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setIntent('focus'); }}
-    onPointerDown={event => { if (event.pointerType === 'mouse' && event.button === 0) {event.preventDefault();setIntent('open');} }}
-    onClick={() => setIntent('open')} onKeyDown={event => {
-      if (event.key === 'ArrowDown') {event.preventDefault();setIntent('open');}
-    }}>
-    <span className={`ant-tag enum-tag${tone ? ` category-${tone}` : ''}`}>{categories[row.category] || '—'}</span>
-  </button>;
+function noticeCategoryCell(control: () => RenderState, activate: (editor: CategoryEditor) => void) {
+  return noticeCell((gui, {data: row, node}, lifetime) => {
+    if (!row || node.rowPinned) return;
+    const label = archiveLabel(row);
+    if (label) {
+      const archive = noticeElement(gui, 'span');
+      const hint = revocationHint(row);
+      archive.className = 'notice-category-archive';
+      archive.title = [label, hint].filter(Boolean).join(' · ');
+      const tag = noticeElement(archive, 'span');
+      tag.className = `notice-tag ${row.is_excluded ? row.exclude_source : 'revoked'}`;
+      tag.title = row.exclude_rule_hint;
+      tag.textContent = label;
+      if (hint) {
+        const detail = noticeElement(archive, 'span', 1);
+        detail.className = 'notice-tag rule notice-revoke-hint';
+        detail.textContent = hint;
+      } else {
+        archive.children[1]?.remove();
+      }
+      return;
+    }
+    const button = noticeElement(gui, 'button');
+    button.type = 'button';
+    button.className = 'notice-category-select notice-category-trigger';
+    button.setAttribute('role', 'combobox');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-label', `${row.bill_no}分类`);
+    button.disabled = control().unavailable;
+    const start = (open: boolean) => {
+      if (!control().unavailable) activate({host: gui, signal: lifetime.signal, id: row.notice_id, open});
+    };
+    button.onfocus = () => { if (button.matches(':focus-visible')) start(false); };
+    button.onpointerdown = event => {
+      if (event.pointerType === 'mouse' && event.button === 0) { event.preventDefault(); start(true); }
+    };
+    button.onclick = () => start(true);
+    button.onkeydown = event => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); start(true); }
+    };
+    const tone = categoryTones[row.category];
+    const tag = noticeElement(button, 'span');
+    tag.className = `ant-tag enum-tag${tone ? ` category-${tone}` : ''}`;
+    tag.textContent = categories[row.category] || '—';
+  });
+}
+
+function noticeStatCell(field: NoticeAmountField, state: () => { cells: StatCells; published: ReadonlyMap<number, NoticeRow> }) {
+  return noticeCell((gui, {data}) => {
+    if (!data) return;
+    const {cells, published} = state();
+    const row = published.get(data.notice_id) ?? data;
+    const key = `${row.notice_id}:${field}`;
+    const draft = cells.drafts[key];
+    const input = noticeElement(gui, 'input');
+    input.inputMode = 'decimal';
+    input.className = row.edited_fields.includes(field) ? 'notice-edited' : '';
+    input.setAttribute('aria-label', `${row.bill_no}${amountNames[field]}`);
+    input.setAttribute('aria-invalid', String(Boolean(draft?.error)));
+    input.title = draft?.error || `${field === 'amount_approved' ? '手动行审批金额；两个统计金额不得超过它' : `上限 = 审批金额 ${money(row.amount_approved)}`}；保存失败保留输入`;
+    input.disabled = cells.disabled || !live(row);
+    const value = draft?.value ?? row[field];
+    if (input.value !== value) input.value = value;
+    input.oninput = () => {
+      const latest = state();
+      latest.cells.change(latest.published.get(row.notice_id) ?? row, field, input.value);
+    };
+    input.onblur = () => state().cells.save(key);
+    input.onkeydown = event => {
+      if (event.isComposing) return;
+      if (event.key === 'Enter') { event.preventDefault(); state().cells.save(key, true); }
+      if (event.key === 'Escape') state().cells.cancel(key);
+    };
+  });
+}
+
+function noticePayCell(control: () => RenderState) {
+  return noticeCell((gui, {data: row}) => {
+    if (!row) return;
+    const state = control();
+    const wrap = noticeElement(gui, 'span');
+    const input = noticeElement(wrap, 'input');
+    input.dataset.payNotice = String(row.notice_id);
+    input.setAttribute('aria-label', `${row.bill_no}付款金额`);
+    input.inputMode = 'decimal';
+    input.title = '仅本次会话有效；清空恢复审批金额减已付金额';
+    input.disabled = state.unavailable || !live(row);
+    const shown = () => paymentValue(row, control().payOverrides);
+    const basis = `${row.amount_approved}:${row.amount_paid}`;
+    const draft = state.payDrafts[row.notice_id];
+    const value = draft?.basis === basis ? draft.value : shown();
+    const showError = (error: boolean) => {
+      input.setAttribute('aria-invalid', String(error));
+      if (error) {
+        const alert = noticeElement(wrap, 'small', 1);
+        alert.id = `notice-pay-error-${row.notice_id}`;
+        alert.setAttribute('role', 'alert');
+        alert.textContent = '金额不合法，请修改';
+        input.setAttribute('aria-describedby', alert.id);
+      } else {
+        wrap.children[1]?.remove();
+        input.removeAttribute('aria-describedby');
+      }
+    };
+    if (input.value !== value || !input.hasAttribute('aria-invalid')) {
+      input.value = value;
+      showError(false);
+    }
+    const commit = () => {
+      const parsed = input.value.trim() ? amount(input.value) : decimal(cents(row.amount_approved) - cents(row.amount_paid));
+      showError(parsed === null);
+      if (parsed === null) return;
+      input.value = parsed;
+      control().editPay(row, null);
+      if (parsed !== shown()) control().setPay(row, parsed);
+    };
+    input.oninput = () => { showError(false); control().editPay(row, input.value); };
+    input.onblur = commit;
+    input.onkeydown = event => {
+      if (event.isComposing) return;
+      if (event.key === 'Enter') { event.preventDefault(); commit(); }
+      if (event.key === 'Escape') { input.value = shown(); showError(false); control().editPay(row, null); }
+    };
+  });
 }
 
 function noticeSummary(rows: NoticeRow[]): NoticeRow[] {
@@ -454,6 +562,37 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   const current = useRef<RenderState>(null!); current.current = { viewFlows: setFlowNotice, unavailable, searchBusy, shown, picked, action, pick, chooseAll, draft, begin, saveDraft, cancelDraft, open: (kind, row) => setMaintenance(kind === 'ownership'
     ? { kind, document: { source: 'notice', number: row.bill_no, name: row.bill_name, project: row.project_name, noticeId: row.notice_id } }
     : { kind, row }), payOverrides, payDrafts:payDrafts.current, editPay, setPay, draftCell, openLedger: path => {void navigate(path);} };
+  const stats = useRef({cells: cellSaves.cells, published: publishedNotices});
+  const appliedStats = useRef(stats.current);
+  stats.current = {cells: cellSaves.cells, published: publishedNotices};
+  useLayoutEffect(() => {
+    const grid = api.current;
+    const previous = appliedStats.current;
+    appliedStats.current = stats.current;
+    if (!grid || grid.isDestroyed()) return;
+    const {cells, published} = stats.current;
+    if (previous.published !== published || previous.cells.disabled !== cells.disabled) {
+      grid.refreshCells({columns: statFields, force: true});
+    } else if (previous.cells.drafts !== cells.drafts) {
+      const rowNodes = grid.getRenderedNodes().filter(({data: row}) => row && statFields.some(field => {
+        const key = `${row.notice_id}:${field}`;
+        return previous.cells.drafts[key] !== cells.drafts[key];
+      }));
+      if (rowNodes.length) grid.refreshCells({columns: statFields, rowNodes, force: true});
+    }
+  }, [cellSaves.cells, publishedNotices]);
+  const [categoryEditor, setCategoryEditor] = useState<CategoryEditor | null>(null);
+  const categoryRow = categoryEditor && publishedNotices.get(categoryEditor.id);
+  useEffect(() => {
+    if (!categoryEditor) return;
+    const close = () => setCategoryEditor(editor => editor === categoryEditor ? null : editor);
+    if (categoryEditor.signal.aborted || unavailable || !categoryRow || !live(categoryRow) || isDraftRow(categoryRow, draft)) {
+      close();
+      return;
+    }
+    categoryEditor.signal.addEventListener('abort', close, {once: true});
+    return () => categoryEditor.signal.removeEventListener('abort', close);
+  }, [categoryEditor, categoryRow, unavailable, draft]);
   const refreshed = useRef<{ grid: GridApi<NoticeRow>; rows: NoticeRow[]; draft: Draft | null; unavailable: boolean; picked: PickedNotices } | null>(null);
   useEffect(() => {
     const grid = api.current, root = gridRoot.current;
@@ -518,9 +657,11 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     { field: 'category_label', headerName: '分类', wrapText: true,
       ...contentColumn<NoticeRow>('bounded', (row, measure, pinned) => {
         const label = pinned ? '' : archiveLabel(row);
-        return label ? noticeTagWidth(label, measure) : 0;
+        if (!label) return 0;
+        const hint = revocationHint(row);
+        return noticeTagWidth(label, measure) + (hint ? noticeTagWidth(hint, measure) : 0);
       }, measure => Math.max(...Object.values(categories).map(label => noticeTagWidth(label, measure))) + measure.px(28)),
-      cellRendererSelector: () => ({component: NoticeCategory, params: {control: () => current.current}}) },
+      cellRenderer: noticeCategoryCell(() => current.current, setCategoryEditor) },
     ...(['bill_name','biz_type','payee','jc_supplier','input_by'] as const).map((key, index): ColDef<NoticeRow> => ({ field: key, headerName: ['单据名称','业务类型','收款单位','集采实际供应商','录入人'][index]!,
       ...(key === 'jc_supplier' ? contentColumn<NoticeRow>('demand', (row, measure, pinned) => {
         if (pinned || (row.category !== 'jc' || row.is_excluded || row.is_revoked) && !row.has_link) return measure.text('—');
@@ -541,15 +682,16 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         if (button.firstElementChild instanceof HTMLSpanElement) syncEllipsisSpan(button.firstElementChild, {text});
         noticeElement(button, 'small', 1).textContent = row.has_link ? '已关联合同' : '未关联合同';
       }) } : key==='bill_name'||key==='payee' ? {cellRenderer: NoticeText} : {}) })),
-    ...moneyKeys.map((key): ColDef<NoticeRow> => ({ field: key, headerName: amountNames[key], ...noticeAmountWidth(key), cellClass: 'money', comparator: compareAmounts,
-      valueFormatter: ({value}) => value == null ? '' : money(String(value)),
-      ...(key === 'amount_paid' ? {cellRenderer: NoticePaid} : {
-        cellRendererSelector: ({data: row, node}) => {
-          if (!row || node.rowPinned || (key === 'amount_approved' && !row.is_manual)) return undefined;
-          return {component: AmountInput};
-        },
-      }),
-      }) as ColDef<NoticeRow>),
+    ...moneyKeys.map((key): ColDef<NoticeRow> => {
+      const column: ColDef<NoticeRow> = { field: key, headerName: amountNames[key], ...noticeAmountWidth(key),
+        cellClass: 'money', comparator: compareAmounts, valueFormatter: ({value}) => value == null ? '' : money(String(value)) };
+      if (key === 'amount_paid') return {...column, cellRenderer: NoticePaid};
+      const component = key === 'pay_amount' ? noticePayCell(() => current.current) : noticeStatCell(key, () => stats.current);
+      return {...column, cellRendererSelector: ({data: row, node}) => {
+        if (!row || node.rowPinned || (key === 'amount_approved' && !row.is_manual)) return undefined;
+        return {component};
+      }};
+    }),
     { field: 'approve_status', headerName: '审批状态',
       ...contentColumn<NoticeRow>('bounded', (row, measure, pinned) => pinned ? 0 : noticeTagWidth(row.approve_status || '—', measure)),
       cellRenderer: NoticeStatus('已批') },
@@ -598,23 +740,6 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     return {...column, wrapText:false, wrapHeaderText:false, suppressAutoSize:true,
       cellRendererSelector: p => isDraftRow(p.data, current.current.draft) ? {component: DraftCell} : original?.(p)};
   }), [selectionColumn, compareAmounts, ledgerHref]);
-  function AmountInput({data: row, colDef}: ICellRendererParams<NoticeRow>) {
-    if (!row) return null;
-    const key = colDef?.field;
-    switch (key) {
-      case 'pay_amount': {
-        const control = current.current;
-        return <PayAmountCell row={row} override={control.payOverrides[row.notice_id]} draft={control.payDrafts[row.notice_id]}
-          edit={control.editPay} change={control.setPay} disabled={control.unavailable || row.is_excluded || row.is_revoked} />;
-      }
-      case 'stat_settle':
-      case 'stat_paid':
-      case 'amount_approved':
-        return <StatCell row={row} field={key} />;
-      default:
-        return null;
-    }
-  }
   function DraftCell({data: row, colDef}: ICellRendererParams<NoticeRow>) {
     if (!row || !colDef || !isDraftRow(row, current.current.draft)) return null;
     if (colDef.colId === 'actions') return <div className="notice-row-actions">
@@ -625,13 +750,8 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     return field ? current.current.draftCell(row, field, colDef.headerName ?? '') : '—';
   }
   const footer = useMemo(() => draft && !draft.row_id ? [{ notice_id: -2 } as NoticeRow,...summary] : summary, [draft,summary]);
-  const measurement = useMemo(() => ({
-    fixedHeight: ['pick','doc_date','bill_no','project_display','bill_name','biz_type','payee','jc_supplier','input_by','approve_status','pay_status','actions',...moneyKeys],
-    signature: (row: NoticeRow, _column: string, pinned: boolean) =>
-      isDraftRow(row, draft) ? 'draft' : pinned ? 'total' : JSON.stringify([archiveLabel(row), row.category, hasRevocationHint(row)]),
-  }), [draft]);
   const presentation = useGridPresentation({table: 'notices', root: gridRoot, fontRoot: pageRoot, active: active && !blocked, rows: shown, totals: footer,
-    columns: baseColumns, measurement, rowId: noticeRowId, scale, contentWidths: { rows: sourceScope, totals: widthTotals, readableTextWidth: 205, fullRows: sourceScope },
+    columns: baseColumns, measurement: noticeMeasurement, rowId: noticeRowId, scale, contentWidths: { rows: sourceScope, totals: widthTotals, readableTextWidth: 205, fullRows: sourceScope },
     scope: JSON.stringify([filters,shown === scope ? '' : needle,pasteScope]), identity: `${me?.account ?? ''}:${[...filters.projects].sort().join(',')}`});
   useLayoutEffect(() => {
     if (!searchBusy || !presentation.visible) return;
@@ -677,7 +797,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
       if (mounted.current) setExporting(false);
     }
   }
-  return <NoticeCells.Provider value={cellSaves.cells}><NoticeSelectionContext.Provider value={current.current}><div className="notices-page page-shell page-shell--fill" data-page-layout="fill" ref={pageRoot}>
+  return <NoticeSelectionContext.Provider value={current.current}><div className="notices-page page-shell page-shell--fill" data-page-layout="fill" ref={pageRoot}>
     <section className="wb-surface notice-card page-fill-card">
       <div className="notice-selection" data-page-chrome role="status">
         <span>已勾选 <b>{picked.size}</b> 行</span>
@@ -736,13 +856,19 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
       <FirstReadRegion className="page-fill-stage"
         phase={readState === 'error' ? 'error' : placeheld ? 'pending' : 'content'}
         placeholder={<div className="notice-read-reserve read-reserve"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div>}>
-        {!placeheld && <PublishedNotices.Provider value={publishedNotices}>
+        {!placeheld &&
           <NoticeDraftDisabled.Provider value={busy || blocked}>
             <PreparedGrid presentation={presentation} className="notice-grid page-fill-stage grid-single-line"
               role="region" aria-label="付款通知书列表" grid={gridOptions} />
-          </NoticeDraftDisabled.Provider>
-        </PublishedNotices.Provider>}
+          </NoticeDraftDisabled.Provider>}
       </FirstReadRegion>
+      {categoryEditor && categoryRow && !categoryEditor.signal.aborted && !unavailable && live(categoryRow) && !isDraftRow(categoryRow, draft) &&
+        createPortal(<Select autoFocus defaultOpen={categoryEditor.open} className="notice-category-select"
+          aria-label={`${categoryRow.bill_no}分类`} value={categoryRow.category}
+          onBlur={() => setCategoryEditor(editor => editor === categoryEditor ? null : editor)}
+          onChange={value => void current.current.action('/api/m03/actions/category', {ids:[categoryRow.notice_id], category:value})}
+          options={categoryOptions} popupMatchSelectWidth={false}
+          labelRender={option => <EnumTag kind="category" value={String(option.label)}/>} />, categoryEditor.host)}
       {draftUncertain && <p role="alert" className="notice">新增结果待核实。<Button disabled={blocked || busy} onClick={() => { setBusy(true); void refresh().then(() => setDraftChecked(true)).catch(failure => setError(failure instanceof Error ? failure.message : '重读失败，请重试。')).finally(() => setBusy(false)); }}>重读核对新增结果</Button><Button disabled={blocked || busy || !draftChecked} onClick={cancelDraft}>已核对，关闭草稿</Button></p>}
       {draft && <p role="status" className="notice-feedback">{draft.row_id ? `正在编辑 ${draft.bill_no}` : '新增草稿位于表尾'}，尚未保存，返回本页可继续填写。<Button htmlType="button" disabled={unavailable} onClick={() => void saveDraft()}>保存草稿</Button><Button htmlType="button" disabled={unavailable} onClick={cancelDraft}>取消草稿</Button></p>}
       <OwnershipPending blocked={blocked || !active} disabled={unavailable} open={document => { if (!unavailable) setMaintenance({ kind: 'ownership', document }); }} />
@@ -762,5 +888,5 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     <DialogPresence>{printerOpen && <PrinterSettings blocked={blocked || !active} close={()=>setPrinterOpen(false)} />}</DialogPresence>
     <DialogPresence>{payIds && <NoticePayment projects={projects.data ?? []} ids={payIds} overrides={payOverrides} blocked={blocked || !active} remove={id => { pick(id,false);setPayIds(ids => ids?.filter(x => x !== id) ?? null); }} close={() => setPayIds(null)} paid={paid} refresh={async()=>{await refresh();}} announce={announce} />}</DialogPresence>
     <DialogPresence>{fetchOpen && <NoticeFetch me={me} blocked={blocked || !active} close={() => setFetchOpen(false)} />}</DialogPresence>
-  </div></NoticeSelectionContext.Provider></NoticeCells.Provider>;
+  </div></NoticeSelectionContext.Provider>;
 }

@@ -152,7 +152,6 @@
 .notice-grid.grid-single-line .notice-row-actions :is(button,a){white-space:nowrap;overflow-wrap:normal}
 .notice-grid.grid-single-line .notice-association-trigger>.grid-text-preview{flex:1;min-width:0}
 .notice-grid.grid-single-line .notice-association-trigger small{flex:none;white-space:nowrap;font-size:calc(12px * var(--fscale));line-height:1.4}
-.notice-grid.grid-single-line .notice-revoke-hint{white-space:normal;overflow-wrap:anywhere}
 .notice-grid.grid-single-line .notice-category-select{width:100%;min-width:0}
 .notice-grid .notice-category-trigger{
   display:flex;align-items:center;justify-content:space-between;gap:4px;
@@ -166,7 +165,9 @@
 .notice-grid .notice-category-trigger:not(:disabled):hover{border-color:var(--pri)}
 .notice-grid .notice-category-trigger:focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
 .notice-grid .notice-category-trigger:disabled{background:var(--sf2);cursor:not-allowed}
-.notice-grid .notice-category-archive{display:block;width:100%;min-width:0}
+.notice-grid .notice-category-trigger:has(+ .ant-select){display:none}
+.notice-grid .notice-category-archive{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.notice-grid.grid-single-line .notice-revoke-hint{white-space:nowrap}
 
 /* The first read keeps the table space reserved until the grid is ready. */
 .notice-read-status{--read-status-pad:calc(13px * var(--fscale))}

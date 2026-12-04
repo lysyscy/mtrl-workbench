@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readInventory } from '../../src/inventory-api.ts';
+import { getInventory, readInventory } from '../../src/inventory-api.ts';
 import { ApiError } from '../../src/api.ts';
 
 const values = {qty:'1.00',price_excl:'2.00',price_incl:'2.00',amount:'2.00',tax_total:'2.00',material_property:'主材'};
@@ -16,6 +16,20 @@ const adjustment = (id, rowId) => ({
   changed_at:'2026-08-02', values:{amount:'3.00'}, before_values:null,
 });
 const payload = rows => ({ rows, adjustments: [], projects:['甲项目'], material_properties:['主材'] });
+
+test('inventory requests scope the rows while retaining metadata for empty periods', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(payload([])));
+  const periods = [undefined, '', '全部', 'all', '2026-11', '2026-01~2026-11', '2026'];
+  for (const period of periods) {
+    const data = await getInventory(period);
+    assert.deepEqual(data, {rows: [], adjustments: [], projects: ['甲项目'], materialProperties: ['主材']});
+  }
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
+    '/api/m08/inventory', '/api/m08/inventory', '/api/m08/inventory', '/api/m08/inventory',
+    '/api/m08/inventory?period=2026-11', '/api/m08/inventory?period=2026-01~2026-11',
+    '/api/m08/inventory?period=2026',
+  ]);
+});
 
 test('inventory row adjustment correspondence keeps the strict both-ways rule', () => {
   // A row claiming an adjustment that is absent stays rejected.

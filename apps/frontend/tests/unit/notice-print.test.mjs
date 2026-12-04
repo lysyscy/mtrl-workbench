@@ -12,7 +12,7 @@ const pageComponents = {
   './workspace-motion': ['DialogPresence'], './notice-fetch': ['NoticeFetch'],
   './notice-paste': ['NoticePaste'], './notice-auto-link': ['AutoLinkDialog'],
   './notice-maintenance': ['DraftField', 'manualDraft', 'NoticeDeleteDialog', 'NoticeDraftDisabled'],
-  './notice-contract': ['ContractDialog'], './notice-payment': ['NoticePayment', 'PayAmountCell', 'paymentValue', 'amount'],
+  './notice-contract': ['ContractDialog'], './notice-payment': ['NoticePayment', 'paymentValue', 'amount'],
   './ownership': ['OwnershipDialog', 'OwnershipPending', 'refreshNoticeOwnershipPending'],
   './ledger-controls': ['ProjectPicker'], './enum-tag': ['EnumTag'],
   './notice-flows': ['NoticeFlows'], './notice-todos': ['resetNoticeTodos'],
@@ -22,6 +22,7 @@ registerHooks({
     if (specifier === 'react/jsx-runtime') return data(
       'export const Fragment = "fragment"; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;',
     );
+    if (specifier === 'react-dom') return data('export const createPortal = child => child;');
     if (specifier === 'react') return data(
       'const h = globalThis.__noticePrintHooks;' +
       'const cell = () => h.cells[h.index++] ??= {};' +
@@ -52,8 +53,7 @@ registerHooks({
     if (specifier === './use-amount-comparator') return data('export const useAmountComparator = () => undefined;');
     if (specifier === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, reset() {}}); export const searchWithinRows = rows => () => rows;');
     if (specifier === './grid-text') return data('export const completeColumnWidth = () => 40; export const EllipsisText = "ellipsis";');
-    if (specifier === './notice-cell-save') return data('export const NoticeCells = {Provider: "provider"}, PublishedNotices = NoticeCells;' +
-      'export const useNoticeCellSaves = () => ({drafts: {}}); export const PaidAmountCell = "paid", StatCell = "stat";');
+    if (specifier === './notice-cell-save') return data('export const useNoticeCellSaves = () => ({drafts: {}, cells: {drafts: {}, disabled: false}});');
     if (specifier === './read-region') return data('export const readPhase = () => "ready", FirstReadRegion = "read-region", ReadFailure = "error", ReadPlaceholder = "placeholder", ReadStatusLane = "lane";');
     if (specifier === './grid-presentation') return data('export const PreparedGrid = "prepared-grid", useGridPresentation = props => ({...props, state: "ready"});');
     if (specifier === './time-picker') return data('export const TimePicker = "TimePicker", timeMatches = () => true, timeRange = () => ({});');

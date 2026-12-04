@@ -58,7 +58,10 @@ export function readInventory(value:unknown):Inventory {
   if (adjustmentRowIds.size !== adjustments.length || rows.some(r => r.adjusted !== adjustmentRowIds.has(r.id))) throw invalid();
   return {rows,adjustments,projects:value.projects as string[],materialProperties:value.material_properties as string[]};
 }
-export const getInventory = async (signal?:AbortSignal) => readInventory(await requestJson('/api/m08/inventory',signal ? {signal} : {}));
+export async function getInventory(period?: string, signal?: AbortSignal) {
+  const scope = period && period !== '全部' && period !== 'all' ? `?period=${encodeURIComponent(period)}` : '';
+  return readInventory(await requestJson(`/api/m08/inventory${scope}`, signal ? {signal} : {}));
+}
 export function coarseRows(rows:InventoryRow[], period:string, warehouses:string[], direction:string, adjusted:boolean) {
   if ((!period || period === '全部') && !warehouses.length && direction === '全部' && !adjusted) return rows;
   return rows.filter(r => timeMatches(period,`${r.ym}-01`) && (!warehouses.length || warehouses.includes(r.warehouse)) && (direction === '全部' || direction === r.direction) && (!adjusted || r.adjusted));
