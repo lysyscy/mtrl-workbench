@@ -329,6 +329,17 @@ test('20,306 cold rows produce the exact sorted p95 with one scan of each field'
   assert.deepEqual(Object.fromEntries(fixture.widths), layout(expected, 530));
 });
 
+test('object and function cells are not measured as their string tags', t => {
+  const fixture = contentFixture(t, {
+    note: { field: 'note', headerName: 'H', ...contentColumn('bounded') },
+  }, { rows: [{ note: {} }, { note: () => 0 }, { note: null }, { note: '甲' }, { note: 12 }, { note: false }] });
+  fixture.binding.fit();
+  assert.equal(fixture.widths.get('note'), 60);
+  assert.equal(fixture.measureCalls.includes('[object Object]'), false);
+  assert.equal(fixture.measureCalls.some(text => text.includes('=>')), false);
+  assert.deepEqual(fixture.measureCalls.filter(text => text === '12' || text === 'false' || text === '甲').sort(), ['12', 'false', '甲']);
+});
+
 test('custom widths measure each row once', t => {
   const visited = [];
   const sample = (row, measure) => { visited.push(row.label); return measure.text(row.label) + measure.px(3); };

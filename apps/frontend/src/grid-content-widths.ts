@@ -82,7 +82,7 @@ function percentile95(samples: Map<number, number>, count: number) {
 function createMeasure(scale: number, body: CSSStyleDeclaration, context: CanvasRenderingContext2D) {
   const px = (width: number) => width * scale;
   const family = body.fontFamily, defaultSize = body.fontSize;
-  const metrics = new Map<string, { font: string; widths: Map<unknown, number>; digitWidth?: number }>();
+  const metrics = new Map<string, { font: string; widths: Map<string, number>; digitWidth?: number }>();
   let currentFont = '';
   const text: WidthMeasure['text'] = (value, { size, weight = 400, tabular } = {}) => {
     const key = `${weight}:${size ?? ''}:${tabular ? 1 : 0}`;
@@ -92,10 +92,9 @@ function createMeasure(scale: number, body: CSSStyleDeclaration, context: Canvas
       metrics.set(key, metric = { font, widths: new Map() });
     }
     const {font, widths} = metric;
-    const label = typeof value === 'object' && value !== null || typeof value === 'function' ? String(value) : value ?? '';
-    const cached = widths.get(label);
+    const content = typeof value === 'object' && value !== null || typeof value === 'function' ? '' : String(value ?? '');
+    const cached = widths.get(content);
     if (cached !== undefined) return cached;
-    const content = String(label);
     if (currentFont !== font) { context.font = font; currentFont = font; }
     let width = 0;
     const digitWidth = tabular ? metric.digitWidth ??= Math.max(...Array.from('0123456789', digit => context.measureText(digit).width)) : 0;
@@ -106,7 +105,7 @@ function createMeasure(scale: number, body: CSSStyleDeclaration, context: Canvas
         : context.measureText(line).width;
       width = Math.max(width, measured);
     }
-    widths.set(label, width);
+    widths.set(content, width);
     return width;
   };
   const buttons: WidthMeasure['buttons'] = (labels, { padding = 8, gap = 4, scalePadding = true, border = 2 } = {}) =>
