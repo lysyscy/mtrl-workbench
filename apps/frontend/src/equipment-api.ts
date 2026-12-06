@@ -149,6 +149,7 @@ const rentalLine = schema.object({
   quantity: text,
   original_value: nullableText,
   custom_unit_price: nullableText,
+  monthly_discount_rate: nullableText,
   unit_price: nullableText,
   amount: nullableText,
   category_label: text,
@@ -202,7 +203,7 @@ export type Create = EquipmentPatch &
     custom_unit_price?: string | null;
   };
 export type RentPatch = Partial<
-  Pick<RentalLine, 'quantity' | 'custom_unit_price' | 'billing_status' | 'distribution_note'>
+  Pick<RentalLine, 'quantity' | 'custom_unit_price' | 'monthly_discount_rate' | 'billing_status' | 'distribution_note'>
 >;
 const ids = schema.array(id);
 const codes = schema.array(schema.pipe(text, schema.nonEmpty()));
@@ -211,6 +212,10 @@ const syncResults = schema.array(schema.object({ id, status: syncStatus, message
 export type SyncResults = schema.InferOutput<typeof syncResults>;
 const rentalProject = schema.object({ project_id: schema.nullable(id), project_name: text });
 type RentalProject = schema.InferOutput<typeof rentalProject>;
+export type RentalProjectAdjustment = RentalProject & { month: string } & (
+  | { action: 'skip_month' | 'restore_billing' }
+  | { action: 'set_discount'; discount_rate: string | null }
+);
 const rentGroup = schema.object({
   ...rentalProject.entries,
   lines: schema.array(rentalLine),
@@ -401,6 +406,9 @@ export const equipmentApi = {
   patchLine: (id: number, v: RentPatch) => write(rentalLine, '/rental/lines/' + id, 'PATCH', v),
   resolve: (id: number, choice: Choice) =>
     write(rentalLine, '/rental/lines/' + id + '/resolve', 'POST', { choice }),
+  adjustProject: (request: RentalProjectAdjustment) =>
+    write(schema.object({ ...rentalProject.entries, month: text, updated_count: schema.number() }),
+      '/rental/project-adjustment', 'POST', request),
   reorder: (month: string, project_id: number | null, project_name: string, ordered_line_ids: number[]) =>
     write(schema.object({ ordered_line_ids: ids }), '/rental/reorder', 'PUT', {
       month,

@@ -1,4 +1,6 @@
 """Equipment ledger regressions against the registered real-copy preview."""
+from collections import Counter
+from decimal import Decimal, ROUND_HALF_UP
 import re
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -55,6 +57,38 @@ def open_rental(page, server, api):
 
 def rental_rows(page, line_id):
     return row(grid(page, '月租赁明细'), line_id)
+
+
+def rental_queue(page):
+    queue = page.get_by_role('complementary', name='项目队列', exact=True)
+    if not queue.is_visible():
+        page.get_by_role('button', name=re.compile(r'^切换项目（')).click()
+        queue = page.get_by_role('dialog', name='切换项目', exact=True)
+    return queue
+
+
+def select_rental_project(page, name):
+    expect(grid(page, '月租赁明细')).to_be_visible(timeout=30000)
+    queue = rental_queue(page)
+    search = queue.get_by_label('搜索项目', exact=True)
+    search.fill(name)
+    queue.get_by_role('button').filter(has=page.get_by_text(name, exact=True)).first.click()
+    if search.is_visible():
+        search.fill('')
+    expect(grid(page, '月租赁明细').get_by_role('heading', name=name, exact=True)).to_be_visible()
+
+
+def writable_project_samples(groups):
+    names = Counter(group['project_name'] for group in groups)
+    return (group for group in groups if group['lines'] and names[group['project_name']] == 1)
+
+
+def select_rental_project_for_write(page, project):
+    name = project['project_name']
+    select_rental_project(page, name)
+    table = grid(grid(page, '月租赁明细'), name + '租赁明细')
+    expect(table).to_have_attribute('aria-busy', 'false', timeout=30000)
+    expect(row(table, project['lines'][0]['id'])).to_be_visible(timeout=30000)
 
 
 def request_path(request):
@@ -176,7 +210,10 @@ def test_equipment_distribution_more_locates_rental(server, browser_page, api, d
     expect(page.get_by_label('租赁月份', exact=True)).to_have_value(month)
 
     if target:
+        project = next(group for group in projects if target in group['lines'])
+        expect(grid(page, '月租赁明细').get_by_role('heading', name=project['project_name'], exact=True)).to_be_visible()
         expect(rental_rows(page, target['id']).locator('[col-id="name"]')).to_be_in_viewport(timeout=30000)
+        expect(grid(page, '月租赁明细').locator('.business-grid')).to_have_count(1)
         return
     project = next((group for group in projects if (
         group['project_id'] == sample['current_project_id'] if sample['current_project_id'] is not None
@@ -273,35 +310,66 @@ def read_rental_note(api, month, line_id):
 def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_page, api, disposable):
     page, _ = browser_page
     month, projects = open_rental(page, server, api)
-    assert any(group['lines'] for group in projects), '真实副本当前月没有租赁明细'
-    line = next(line for group in projects for line in group['lines'])
+    project = next((group for group in writable_project_samples(projects)
+                    if group['lines'][0]['pending_action_type'] == 'none'), None)
+    if project is None:
+        pytest.skip('真实副本当前月没有可唯一定位且首行无需待定决议的项目')
+    line = project['lines'][0]
+    select_rental_project_for_write(page, project)
     line_id, original = line['id'], line['distribution_note']
     path = f'/api/m16/rental/lines/{line_id}'
     selected = rental_rows(page, line_id)
-    price = selected.get_by_label(line['name'] + ' 租赁单价', exact=True)
     note = selected.get_by_label(line['name'] + ' 分布', exact=True)
-    error = selected.get_by_role('alert').filter(has_text='最多两位小数')
     writes = []
     page.on('request', lambda request: writes.append(request_path(request))
             if request.method == 'PATCH' and request_path(request).startswith('/api/m16/rental/lines/')
             else None)
 
-    expect(price).to_be_editable(timeout=30000)
-    old_price = price.input_value()
-    price.click()
+    note_entry = button(selected, '编辑' + line['name'] + ' 分布')
+    numeric_cells = selected.locator('[col-id="quantity"], [col-id="unit_price"]')
+    expect(numeric_cells).to_have_count(2, timeout=30000)
+    expect(numeric_cells.locator('button, input, select')).to_have_count(0)
+    expect(grid(page, '月租赁明细').locator('.business-grid :is(input, select)')).to_have_count(0)
+    button(selected, '编辑' + line['name'] + ' 本月计租').click()
+    expect(numeric_cells.locator('button, input, select')).to_have_count(0)
+    billing_select = selected.locator('.equipment-billing-editor .ant-select')
+    adjust = button(selected, '调数量/单价')
+    expect(billing_select).to_be_in_viewport(ratio=1)
+    expect(adjust).to_be_in_viewport(ratio=1)
+    bounds = selected.bounding_box()
+    select_bounds = billing_select.bounding_box()
+    button_bounds = adjust.bounding_box()
+    assert bounds and select_bounds and button_bounds
+    for control in (select_bounds, button_bounds):
+        assert bounds['y'] <= control['y'] and control['y'] + control['height'] <= bounds['y'] + bounds['height']
+    assert select_bounds['x'] + select_bounds['width'] <= button_bounds['x']
+    combobox = selected.get_by_role('combobox', name=line['name'] + ' 本月计租', exact=True)
+    billing_select.click()
+    expect(combobox).to_have_attribute('aria-expanded', 'true')
+    adjust.click()
+    dialog = page.get_by_role('dialog', name='调整单行数量与单价', exact=True)
+    quantity = dialog.get_by_label('数量', exact=True)
+    price = dialog.get_by_label('自定长期单价', exact=True)
+    expect(quantity).to_be_editable()
+    expect(price).to_be_editable()
+    quantity.fill('0' + quantity.input_value())
+    expect(button(dialog, '保存')).to_be_disabled()
     price.fill('1.001')
-    price.blur()
-    expect(error).to_be_visible()
+    button(dialog, '保存').click()
+    expect(dialog.get_by_role('alert').filter(has_text='最多两位小数')).to_be_visible()
     expect(price).to_have_value('1.001')
-    button(error, '取消修改').click()
-    expect(error).to_have_count(0)
-    expect(price).to_have_value(old_price)
+    button(dialog, '关闭弹窗').click()
+    discard = page.get_by_role('dialog', name='放弃未保存的修改？', exact=True)
+    button(discard, '放弃并关闭').click()
+    expect(discard).to_be_hidden()
+    expect(adjust).to_be_visible()
     assert not writes
+    select_rental_project_for_write(page, project)
 
     marker = 'QA-' + uuid4().hex
     try:
+        note_entry.click()
         expect(note).to_have_value(original or '')
-        note.click()
         note.fill(marker)
         with page.expect_response(lambda response: response.request.method == 'PATCH'
                                   and request_path(response.request) == path) as saved:
@@ -309,19 +377,159 @@ def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_pa
         assert saved.value.ok
         assert saved.value.request.post_data_json == {'distribution_note': marker}
         assert saved.value.json()['distribution_note'] == marker
-        expect(note).to_be_editable()
+        expect(note_entry).to_have_text(marker)
         assert writes == [path]
         assert read_rental_note(api, month, line_id) == marker
 
         page.reload()
         tab(page, '租赁表').click()
         expect(page.get_by_label('租赁月份', exact=True)).to_have_value(month)
-        expect(note).to_have_value(marker, timeout=30000)
+        select_rental_project_for_write(page, project)
+        expect(note_entry).to_have_text(marker, timeout=30000)
     finally:
         if read_rental_note(api, month, line_id) != original:
             restored = api.patch(path, json={'distribution_note': original})
             restored.raise_for_status()
-            assert read_rental_note(api, month, line_id) == original
+        assert read_rental_note(api, month, line_id) == original
+
+
+PROJECT_ADJUSTMENT = '/api/m16/rental/project-adjustment'
+
+
+def read_rental_project(api, month, project):
+    return next(group for group in rental_data(api, month)['projects']
+                if (group['project_id'], group['project_name']) == (project['project_id'], project['project_name']))
+
+
+def monthly_menu(page, choice):
+    button(grid(page, '月租赁明细'), '本月调整').click()
+    page.get_by_role('menuitem', name=choice, exact=True).click()
+
+
+def is_project_adjustment(response):
+    return response.request.method == 'POST' and request_path(response.request) == PROJECT_ADJUSTMENT
+
+
+def rental_values(project):
+    return {
+        line['id']: (line['billing_status'], line['monthly_discount_rate'], line['unit_price'], line['amount'])
+        for line in project['lines']
+    }
+
+
+def rental_price_matches_baseline(line):
+    cents = Decimal('0.01')
+    base = line['custom_unit_price']
+    original = line['original_value']
+    price = Decimal(base) if base is not None else (
+        (Decimal(original) * Decimal('0.05')).quantize(cents, rounding=ROUND_HALF_UP) if original is not None else None
+    )
+    amount = (price * Decimal(line['quantity'])).quantize(cents, rounding=ROUND_HALF_UP) if (
+        price is not None and line['billing_status'] == 'normal'
+    ) else None
+    return (price, amount) == tuple(Decimal(line[key]) if line[key] is not None else None for key in ('unit_price', 'amount'))
+
+
+def test_equipment_project_discount_and_restore_exact_subtotal(server, browser_page, api, disposable):
+    page, _ = browser_page
+    month, groups = open_rental(page, server, api)
+    cents = Decimal('0.01')
+    rate = Decimal('0.8')
+    sample = next((
+        (group, line, price)
+        for group in writable_project_samples(groups)
+        if Decimal(group['subtotal'] or '0') > 0 and all(
+            row['monthly_discount_rate'] is None and rental_price_matches_baseline(row) for row in group['lines']
+        )
+        for line in group['lines']
+        if line['billing_status'] == 'normal' and line['amount'] is not None and line['unit_price'] is not None
+        and (price := (Decimal(line['unit_price']) * rate).quantize(cents, rounding=ROUND_HALF_UP)) < Decimal(line['unit_price'])
+        and (price * Decimal(line['quantity'])).quantize(cents, rounding=ROUND_HALF_UP) < Decimal(line['amount'])
+    ), None)
+    if sample is None:
+        pytest.skip('真实副本当前月没有采用原价的正额项目')
+    project, changed_line, expected_price = sample
+    select_rental_project_for_write(page, project)
+    target = {'month': month, 'project_id': project['project_id'], 'project_name': project['project_name']}
+    restore = target | {'action': 'set_discount', 'discount_rate': None}
+    before = rental_values(project)
+    summary = grid(page, '月租赁明细').locator('.equipment-project-summary strong')
+    price = rental_rows(page, changed_line['id']).locator('[col-id="unit_price"]')
+
+    try:
+        monthly_menu(page, '本月按比例打折')
+        dialog = page.get_by_role('dialog', name='本项目本月按比例打折', exact=True)
+        dialog.get_by_label('折扣比例', exact=True).fill('0.8')
+        with page.expect_response(is_project_adjustment) as saved:
+            button(dialog, '保存').click()
+        assert saved.value.ok
+        assert saved.value.request.post_data_json == target | {'action': 'set_discount', 'discount_rate': '0.8'}
+        discounted = read_rental_project(api, month, project)
+        line = next(line for line in discounted['lines'] if line['id'] == changed_line['id'])
+        assert Decimal(line['unit_price']) == expected_price
+        assert line['custom_unit_price'] == changed_line['custom_unit_price']
+        assert Decimal(discounted['subtotal']) < Decimal(project['subtotal'])
+        if price.is_visible():
+            expect(price).to_have_text(f'{expected_price:,.2f}')
+        expect(summary).to_have_text(f"{Decimal(discounted['subtotal']):,.2f} 元")
+
+        with page.expect_response(is_project_adjustment) as restored:
+            monthly_menu(page, '恢复原价')
+        assert restored.value.ok and restored.value.request.post_data_json == restore
+        expect(summary).to_have_text(f"{Decimal(project['subtotal']):,.2f} 元")
+        assert rental_values(read_rental_project(api, month, project)) == before
+    finally:
+        current = read_rental_project(api, month, project)
+        if any(line['monthly_discount_rate'] is not None for line in current['lines']):
+            api.post(PROJECT_ADJUSTMENT, json=restore).raise_for_status()
+        assert rental_values(read_rental_project(api, month, project)) == before
+
+
+def test_equipment_project_skip_and_restore_this_month(server, browser_page, api, disposable):
+    page, _ = browser_page
+    month, groups = open_rental(page, server, api)
+    chargeable = {None}
+    for category in ('equipment', 'turnover'):
+        chargeable.update(item['id'] for item in get(api, '/api/m16/equipment', item_category=category)['items']
+                          if item['in_rental'] == 'yes')
+    project = next((group for group in writable_project_samples(groups) if group['subtotal'] is not None
+                    and all(line['billing_status'] != 'skip_month' for line in group['lines'])
+                    and all(line['equipment_id'] in chargeable and line['pending_action_type'] != 'new_purchase_start'
+                            and line['monthly_discount_rate'] is None and rental_price_matches_baseline(line)
+                            for line in group['lines'] if line['billing_status'] == 'normal')), None)
+    if project is None:
+        pytest.skip('真实副本当前月没有可完整暂停并恢复的项目')
+    select_rental_project_for_write(page, project)
+    target = {'month': month, 'project_id': project['project_id'], 'project_name': project['project_name']}
+    restore = target | {'action': 'restore_billing'}
+    before = rental_values(project)
+    summary = grid(page, '月租赁明细').locator('.equipment-project-summary strong')
+
+    def current_values():
+        return rental_values(read_rental_project(api, month, project))
+
+    try:
+        monthly_menu(page, '本月不计租')
+        dialog = page.get_by_role('dialog', name='本项目本月不计租', exact=True)
+        with page.expect_response(is_project_adjustment) as skipped:
+            button(dialog, '确认本月不计租').click()
+        assert skipped.value.ok
+        assert skipped.value.request.post_data_json == target | {'action': 'skip_month'}
+        assert current_values() == {
+            key: ('skip_month', rate, price, None) if status == 'normal' else (status, rate, price, amount)
+            for key, (status, rate, price, amount) in before.items()
+        }
+        expect(summary).to_have_text('未计租')
+
+        with page.expect_response(is_project_adjustment) as restored:
+            monthly_menu(page, '恢复本月计租')
+        assert restored.value.ok and restored.value.request.post_data_json == restore
+        expect(summary).to_have_text(f"{Decimal(project['subtotal']):,.2f} 元")
+        assert current_values() == before
+    finally:
+        if current_values() != before:
+            api.post(PROJECT_ADJUSTMENT, json=restore).raise_for_status()
+        assert current_values() == before
 
 
 def project_order(groups):
@@ -336,18 +544,22 @@ def test_equipment_rental_drags_and_persists_project_order(server, browser_page,
         pytest.skip('真实副本当前月少于两个租赁项目')
     reordered = [original[1], original[0], *original[2:]]
     path = '/api/m16/rental/reorder-projects'
-    pills = page.get_by_role('navigation', name='项目快速导航', exact=True).get_by_role('button')
-    expect(pills).to_have_count(len(original))
-    first, second = pills.nth(0), pills.nth(1)
+    expect(grid(page, '月租赁明细')).to_be_visible(timeout=30000)
+    queue = rental_queue(page)
+    queue.get_by_text('调整顺序', exact=True).click()
+    items = queue.get_by_role('navigation', name='项目导出顺序', exact=True).get_by_role('button')
+    expect(items).to_have_count(len(original))
+    first, second = items.nth(0), items.nth(1)
+    expect(first.get_by_text(original[0]['project_name'], exact=True)).to_be_visible()
+    expect(second.get_by_text(original[1]['project_name'], exact=True)).to_be_visible()
     expect(first).to_have_attribute('draggable', 'true')
     expect(second).to_have_attribute('draggable', 'true')
-    first_anchor, second_anchor = first.get_attribute('aria-controls'), second.get_attribute('aria-controls')
-    assert first_anchor and second_anchor and first_anchor != second_anchor
     bounds = second.bounding_box()
     assert bounds
     drag = {
         'dataTransfer': page.evaluate_handle('new DataTransfer()'),
-        'clientX': bounds['x'] + bounds['width'] * 0.75,
+        'clientX': bounds['x'] + bounds['width'] / 2,
+        'clientY': bounds['y'] + bounds['height'] * 0.75,
     }
 
     try:
@@ -358,8 +570,8 @@ def test_equipment_rental_drags_and_persists_project_order(server, browser_page,
             second.dispatch_event('drop', drag)
         assert saved.value.ok
         assert saved.value.request.post_data_json == {'month': month, 'projects': reordered}
-        expect(first).to_have_attribute('aria-controls', second_anchor)
-        expect(second).to_have_attribute('aria-controls', first_anchor)
+        expect(first.get_by_text(original[1]['project_name'], exact=True)).to_be_visible()
+        expect(second.get_by_text(original[0]['project_name'], exact=True)).to_be_visible()
         assert project_order(rental_data(api, month)['projects']) == reordered
     finally:
         if project_order(rental_data(api, month)['projects']) != original:
@@ -370,13 +582,21 @@ def test_equipment_rental_drags_and_persists_project_order(server, browser_page,
 
 def test_equipment_rental_wheel_scrolls_over_project_grid(server, browser_page, api):
     page, _ = browser_page
-    open_rental(page, server, api)
-    scroll = page.get_by_role('region', name='月租赁明细', exact=True)
-    first_cell = scroll.locator('.equipment-project .ag-row[row-id] .ag-cell').first
+    _, groups = open_rental(page, server, api)
+    longest = max(groups, key=lambda group: len(group['lines']), default=None)
+    if not longest or not longest['lines']:
+        pytest.skip('真实副本当前月没有租赁明细')
+    select_rental_project(page, longest['project_name'])
+    region = grid(page, '月租赁明细')
+    table = grid(region, longest['project_name'] + '租赁明细')
+    expect(region.locator('.business-grid')).to_have_count(1)
+    expect(table).to_have_attribute('aria-busy', 'false', timeout=30000)
+    scroll = table.locator('.ag-grid-viewport')
+    first_cell = table.locator('.ag-row[row-id] .ag-cell').first
     expect(first_cell).to_be_visible(timeout=30000)
     scrollable = scroll.evaluate('el => el.scrollHeight > el.clientHeight + 20')
     if not scrollable:
-        pytest.skip('真实副本当前月租赁表不足一屏，无需滚动')
+        pytest.skip('真实副本当前月最长项目不足一屏，无需滚动')
     bounds = first_cell.bounding_box()
     assert bounds
     before = scroll.evaluate('el => el.scrollTop')
@@ -389,6 +609,9 @@ def test_equipment_rental_wheel_scrolls_over_project_grid(server, browser_page, 
     )
     after_down = scroll.evaluate('el => el.scrollTop')
     assert after_down > before + 50
+    expect(table.get_by_role('columnheader', name='金额(元)', exact=True)).to_be_in_viewport()
+    expect(table.get_by_text('合计', exact=True)).to_be_in_viewport()
+    expect(page.get_by_text(re.compile(r'^本月总计'))).to_be_in_viewport()
     page.mouse.wheel(0, -400)
     page.wait_for_function(
         '([el, peak]) => el.scrollTop < peak - 50',
