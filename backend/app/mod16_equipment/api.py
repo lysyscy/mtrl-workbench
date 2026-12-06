@@ -234,6 +234,11 @@ def reorder(request: S.Reorder):
     return call(rental.reorder, request, write=True)
 
 
+@router.post("/rental/project-adjustment")
+def adjust_rental_project(request: S.RentalProjectAdjustment):
+    return call(rental.adjust_project, request, write=True)
+
+
 @router.put("/rental/reorder-projects", response_model=S.ReorderProjects)
 def reorder_projects(request: S.ReorderProjects):
     return call(rental.reorder_projects, request, write=True)

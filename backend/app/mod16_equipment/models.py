@@ -169,6 +169,8 @@ class RentalLine(Base):
     __table_args__ = (
         sa.CheckConstraint("billing_status IN ('normal', 'skip_month', 'stopped', 'blank')", name='ck_m16_rental_lines_billing_status'),
         sa.CheckConstraint("pending_action_type IN ('none', 'new_purchase_start', 'transfer_attribution', 'scrap_stop')", name='ck_m16_rental_lines_pending_action_type'),
+        sa.CheckConstraint("monthly_discount_rate IS NULL OR (monthly_discount_rate > 0 AND monthly_discount_rate <= 1)",
+                           name='ck_m16_rental_lines_monthly_discount_rate'),
         sa.UniqueConstraint('month', 'equipment_id', name='uq_m16_rental_equipment_month'),
     )
 
@@ -186,6 +188,7 @@ class RentalLine(Base):
     quantity: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), server_default='1')
     original_value: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
     custom_unit_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    monthly_discount_rate: Mapped[Decimal | None] = mapped_column(sa.Numeric(5, 4))
     unit_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
     amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
     category_label: Mapped[str] = mapped_column(sa.Text(), server_default='大型工机具')

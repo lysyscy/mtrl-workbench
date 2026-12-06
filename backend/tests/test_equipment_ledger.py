@@ -456,6 +456,118 @@ def test_rental_carry_reorder_custom_price_blank_and_print(client):
     assert request(c, "GET", "/rental?month=2026-12&project=项目甲")["projects"][0]["lines"] == groups["项目甲"]
 
 
+def test_project_monthly_skip_and_restore(client):
+    c = client
+    normal, blank, stopped = add(c)["rental_line_ids"] + add(c)["rental_line_ids"] + add(c)["rental_line_ids"]
+    other = add(c, purchase_project="项目乙")["rental_line_ids"][0]
+    resolve(c, normal, "this_month")
+    resolve(c, other, "this_month")
+    request(c, "PATCH", f"/rental/lines/{blank}", {"billing_status": "blank"})
+    request(c, "PATCH", f"/rental/lines/{stopped}", {"billing_status": "stopped"})
+    project = dict(month=MONTH, project_id=None, project_name="项目甲")
+
+    def adjust(action):
+        return request(c, "POST", "/rental/project-adjustment", project | {"action": action})["updated_count"]
+
+    def lines(month):
+        groups = request(c, "GET", f"/rental?month={month}")["projects"]
+        return {g["project_name"]: [(line["billing_status"], line["amount"]) for line in g["lines"]] for g in groups}
+
+    assert adjust("skip_month") == 1
+    assert adjust("skip_month") == 0
+    assert lines(MONTH) == {"项目甲": [("skip_month", None), ("blank", None), ("stopped", None)],
+                            "项目乙": [("normal", "5.01")]}
+    assert lines("2026-12")["项目甲"] == [("normal", "5.01"), ("blank", None)]
+    assert adjust("restore_billing") == 1
+    assert adjust("restore_billing") == 0
+    assert lines(MONTH)["项目甲"] == [("normal", "5.01"), ("blank", None), ("stopped", None)]
+
+
+def test_project_restore_preserves_pending_purchase_and_non_rental_lines(client):
+    month = date.today().strftime("%Y-%m")
+    pending, excluded, eligible = add(client, target_month=month, quantity=3)["rental_line_ids"]
+    for line_id in (excluded, eligible):
+        resolve(client, line_id, "next_month")
+    with session_scope() as db:
+        line = db.get(RentalLine, excluded)
+        db.get(EquipmentItem, line.equipment_id).in_rental = "no"
+
+    project = dict(month=month, project_id=None, project_name="项目甲", action="restore_billing")
+    assert request(client, "POST", "/rental/project-adjustment", project)["updated_count"] == 1
+    group, = request(client, "GET", f"/rental?month={month}")["projects"]
+    assert {line["id"]: (line["billing_status"], line["pending_action_type"], line["amount"])
+            for line in group["lines"]} == {
+        pending: ("skip_month", "new_purchase_start", None),
+        excluded: ("skip_month", "none", None),
+        eligible: ("normal", "none", "5.01"),
+    }
+
+
+def test_project_discount_clear_preserves_legacy_amounts_without_discount(client):
+    legacy, other = add(client, quantity=2)["rental_line_ids"]
+    for line_id in (legacy, other):
+        resolve(client, line_id, "this_month")
+    with session_scope() as db:
+        line = db.get(RentalLine, legacy)
+        line.unit_price = Decimal("6.25")
+        line.amount = Decimal("6.25")
+
+    path = "/rental/project-adjustment"
+    project = dict(month=MONTH, project_id=None, project_name="项目甲", action="set_discount")
+    request(client, "POST", path, project, 422)
+    clear = project | {"discount_rate": None}
+    assert request(client, "POST", path, clear)["updated_count"] == 0
+    request(client, "PATCH", f"/rental/lines/{other}", {"monthly_discount_rate": "0.8"})
+    assert request(client, "POST", path, clear)["updated_count"] == 1
+    group, = request(client, "GET", f"/rental?month={MONTH}")["projects"]
+    assert {line["id"]: (line["unit_price"], line["amount"], line["monthly_discount_rate"])
+            for line in group["lines"]} == {
+        legacy: ("6.25", "6.25", None),
+        other: ("5.01", "5.01", None),
+    }
+
+
+def test_project_discount_recalculates_export_and_stays_in_month(client):
+    c = client
+    a = add(c)["rental_line_ids"][0]
+    b = add(c)["rental_line_ids"][0]
+    for line_id in (a, b):
+        resolve(c, line_id, "this_month")
+    request(c, "PATCH", f"/rental/lines/{a}", {"quantity": "2.5"})
+    request(c, "PATCH", f"/rental/lines/{b}", {"quantity": "2", "custom_unit_price": "8.13", "distribution_note": "二号区"})
+    path = "/rental/project-adjustment"
+    project = dict(month=MONTH, project_id=None, project_name="项目甲", action="set_discount")
+
+    def prices(month):
+        group = request(c, "GET", f"/rental?month={month}")["projects"][0]
+        return [(line["custom_unit_price"], line["unit_price"], line["amount"], line["monthly_discount_rate"])
+                for line in group["lines"]], group["subtotal"]
+
+    for invalid in ("0", "1.1", "0.80001", "NaN"):
+        request(c, "POST", path, project | {"discount_rate": invalid}, 422)
+    request(c, "POST", path, project | {"action": "skip_month", "discount_rate": "0.8"}, 422)
+    request(c, "POST", path, project | {"project_name": "其他项目", "discount_rate": None}, 409)
+    original = prices(MONTH)
+    assert request(c, "POST", path, project | {"discount_rate": "0.8"})["updated_count"] == 2
+    assert prices(MONTH) == ([(None, "4.01", "10.03", "0.8000"), ("8.13", "6.50", "13.00", "0.8000")], "23.03")
+    ws = workbook(c, f"rental?month={MONTH}", data_only=True).active
+    assert [(ws[f"F{row}"].value, ws[f"G{row}"].value, ws[f"I{row}"].value) for row in (4, 5)] == [
+        (4.01, 10.03, None), (6.5, 13, "二号区"),
+    ]
+    assert ws.max_column == 9
+    assert all(cell.comment is None for row in ws.iter_rows() for cell in row)
+    assert prices("2026-12") == original
+    for rate in (None, "1"):
+        request(c, "POST", path, project | {"discount_rate": "0.5"})
+        assert prices("2026-12") == original
+        request(c, "POST", path, project | {"discount_rate": rate})
+        assert prices(MONTH) == original
+    request(c, "PATCH", f"/rental/lines/{b}", {"monthly_discount_rate": "0.8"})
+    assert prices("2026-12") == original
+    request(c, "PATCH", f"/rental/lines/{b}", {"monthly_discount_rate": "1"})
+    assert prices(MONTH) == original
+
+
 def test_project_reorder_swaps_groups_and_carries_to_export(client):
     with session_scope() as db:
         project_id = archive_project(db, "项目甲")
@@ -771,6 +883,89 @@ def test_equipment_money_migration_recalculates_formulas_and_preserves_source_va
         ("custom", None, Decimal("1.24"), Decimal("1.24"), Decimal("3.72")),
         ("default", Decimal("100.10"), None, Decimal("5.01"), Decimal("10.02")),
     ]
+
+def test_rental_adjustment_migration_links_legacy_series_idempotently(rollback_db):
+    from app.mod16_equipment.backfill import backfill_rental_links
+    revision = Path(__file__).resolve().parents[1] / "alembic/versions/rentaladjust261206.py"
+    migration = runpy.run_path(str(revision))
+    db = rollback_db
+    with Operations.context(MigrationContext.configure(db)):
+        migration["downgrade"]()
+        db.exec_driver_sql("INSERT INTO m16_rental_months (month) VALUES ('2026-11'), ('2026-12')")
+        equipment_id = db.exec_driver_sql("""
+            INSERT INTO m16_equipment_items (code, item_category, name, purchase_project, current_project,
+                                             created_by, updated_by)
+            VALUES ('焊机-租赁补录-1', 'equipment', '已关联焊机', '甲', '甲', 'test', 'test') RETURNING id
+        """).scalar_one()
+        db.exec_driver_sql("""
+            INSERT INTO m16_rental_lines (month, project_name, project_custom, name, source_row,
+                                          quantity, category_label, unit_price, custom_unit_price, original_value)
+            VALUES ('2026-11', '旧甲', '甲',   '焊机', 'R12', 1, '周转材料', 3.50, 3.50, NULL),
+                   ('2026-11', '旧甲', '甲',   '焊机', 'R12', 2, '周转材料', 1.25, 1.20, NULL),
+                   ('2026-12', '新甲', ' 甲 ', '焊机', 'R12', 3, '周转材料', 4.50, 4.50, NULL),
+                   ('2026-12', '新甲', '甲',   '焊机', 'R12', 4, '周转材料', NULL, NULL, NULL),
+                   ('2026-11', '甲', NULL,     '压机', NULL,   1, '大型工机具', 0, 0, NULL),
+                   ('2026-12', '甲', NULL,     '压机', NULL,   1, '大型工机具', 0, 0, 0),
+                   ('2026-12', '乙', NULL,     '焊机', 'R12', 1, '周转材料', 8, 8, NULL)
+        """)
+        db.exec_driver_sql("""
+            INSERT INTO m16_rental_lines (month, project_name, name, equipment_id, original_value, unit_price)
+            VALUES ('2026-11', '甲', '已关联焊机', %s, 200, 10),
+                   ('2026-12', '甲', '已关联焊机', %s, NULL, 11)
+        """, (equipment_id, equipment_id))
+        migration["upgrade"]()
+
+        def lines():
+            return db.exec_driver_sql("""
+                SELECT equipment_id, original_value, custom_unit_price FROM m16_rental_lines ORDER BY id
+            """).all()
+
+        def items():
+            return db.exec_driver_sql("""
+                SELECT id, code, purchase_price, quantity, item_category, current_project, asset_scope,
+                       in_rental, i8_sync_status, source_lists_inventory
+                FROM m16_equipment_items ORDER BY id
+            """).all()
+
+        before_lines, before_items = lines(), items()
+        dry = backfill_rental_links(db, apply=False)
+        assert dry['mode'] == 'dry-run' and dry['created_equipment'] == 4 and dry['backfilled_original_value'] == 6
+        assert lines() == before_lines and items() == before_items
+
+        applied = backfill_rental_links(db, apply=True)
+        assert applied['mode'] == 'apply' and applied['created_equipment'] == 4 and applied['linked_rental_lines'] == 7
+        old_lines, old_items = lines(), items()
+        first, second, press, other = [item.id for item in old_items[1:]]
+        assert old_lines == [
+            (first, Decimal('70'), None), (second, Decimal('25'), Decimal('1.20')),
+            (first, Decimal('90'), None), (second, None, None), (press, Decimal('0'), None),
+            (press, Decimal('0'), Decimal('0')), (other, Decimal('160'), None),
+            (equipment_id, Decimal('200'), None), (equipment_id, Decimal('220'), None),
+        ]
+        assert old_items[0].purchase_price == Decimal('220')
+        assert [(row.purchase_price, row.quantity, row.item_category, row.current_project) for row in old_items[1:]] == [
+            (Decimal('90'), Decimal('3'), 'turnover', '新甲'), (Decimal('25'), Decimal('4'), 'turnover', '新甲'),
+            (Decimal('0'), Decimal('1'), 'equipment', '甲'), (Decimal('160'), Decimal('1'), 'turnover', '乙'),
+        ]
+        assert len({row.code for row in old_items}) == 5
+        assert all(row[6:] == ('off_book', 'yes', 'not_applicable', False) for row in old_items[1:])
+        repeat = backfill_rental_links(db, apply=True)
+        assert repeat == {'mode': 'apply', 'backfilled_original_value': 0, 'created_equipment': 0,
+                          'linked_rental_lines': 0, 'backfilled_purchase_price': 0}
+        assert lines() == old_lines and items() == old_items
+        db.exec_driver_sql("""
+            UPDATE m16_rental_lines
+            SET monthly_discount_rate = 0.5, unit_price = 0.60, amount = 1.20,
+                billing_status = CASE WHEN equipment_id = %s THEN 'normal' ELSE 'skip_month' END
+            WHERE month = '2026-11' AND equipment_id IN (%s, %s)
+        """, (second, first, second))
+        migration["downgrade"]()
+        assert lines() == old_lines and items() == old_items
+        assert db.exec_driver_sql("""
+            SELECT unit_price, amount FROM m16_rental_lines WHERE month = '2026-11'
+            AND equipment_id IN (%s, %s) ORDER BY id
+        """, (first, second)).all() == [(Decimal("3.50"), None), (Decimal("1.20"), Decimal("2.40"))]
+
 
 class RecordingAdapter:
     def __init__(self):

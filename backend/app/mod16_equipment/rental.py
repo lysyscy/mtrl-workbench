@@ -13,6 +13,7 @@ from app.core.timing import now_cn
 from .common import encoded, product, record, require, total
 from .models import EquipmentItem, EquipmentScrap, EquipmentTransfer, RentalLine, RentalMonth
 from .projects import ProjectRef, project_index
+from .schemas import RentalProjectAdjustment, Reorder
 
 
 RENTAL_CONFIRMATION_CUTOFF = '2026-12'
@@ -24,9 +25,11 @@ def meta(line):
 
 
 def recalculate(line):
-    line.unit_price = line.custom_unit_price
-    if line.unit_price is None:
-        line.unit_price = product(line.original_value, Decimal("0.05"))
+    base_price = line.custom_unit_price
+    if base_price is None:
+        base_price = product(line.original_value, Decimal("0.05"))
+    line.unit_price = (product(base_price, line.monthly_discount_rate)
+                       if line.monthly_discount_rate is not None else base_price)
     line.amount = product(line.unit_price, line.quantity) if line.billing_status == "normal" else None
 
 
@@ -61,7 +64,7 @@ def carry_line(db, old, month, item=None, *, carry=None, transfers=None):
         values.update(ProjectRef.from_row(transfer, "to_project").fields("project", label="project_name"))
     elif "next_project" in carry:
         values.update(ProjectRef(carry["next_project"]).fields("project", label="project_name"))
-    values.update(month=month, pending_action_type="none")
+    values.update(month=month, pending_action_type="none", monthly_discount_rate=None)
     if old.billing_status == "skip_month":
         values["billing_status"] = "normal"
     new = RentalLine(**values)
@@ -528,17 +531,48 @@ def resolve(db, key, choice):
     return line_record(line, project_index(db), item)
 
 
-def reorder(db, request):
+def matching_project_lines(db, request: Reorder | RentalProjectAdjustment):
     month_row(db, request.month)
     archive = project_index(db)
-    lines, keys = {}, set()
-    for line, _ in lines_with_equipment(db, request.month):
+    lines, keys = [], set()
+    for line, item in lines_with_equipment(db, request.month):
         ref = ProjectRef.from_row(line, "project")
         if "project_id" in request.model_fields_set and ref.id != request.project_id:
             continue
         if ref.rental_name(archive) == request.project_name:
-            lines[line.id] = line
+            lines.append((line, item))
             keys.add(ref.key())
+    return lines, keys
+
+
+def adjust_project(db, request: RentalProjectAdjustment):
+    lines, keys = matching_project_lines(db, request)
+    if len(keys) != 1:
+        raise DataConflictError("未找到对应项目或项目归属不唯一，请刷新租赁表")
+    rate = None if request.discount_rate == Decimal("1") else request.discount_rate
+    updated = 0
+    for line, item in lines:
+        if request.action == "set_discount":
+            if line.monthly_discount_rate == rate:
+                continue
+            line.monthly_discount_rate = rate
+        elif request.action == "skip_month" and line.billing_status == "normal":
+            line.billing_status = "skip_month"
+        elif (request.action == "restore_billing" and line.billing_status == "skip_month"
+              and line.pending_action_type != "new_purchase_start" and can_charge(request.month, item)):
+            line.billing_status = "normal"
+        else:
+            continue
+        recalculate(line)
+        updated += 1
+    db.flush()
+    return {"updated_count": updated, "month": request.month,
+            "project_id": request.project_id, "project_name": request.project_name}
+
+
+def reorder(db, request: Reorder):
+    matches, keys = matching_project_lines(db, request)
+    lines = {line.id: line for line, _ in matches}
     ids = request.ordered_line_ids
     if len(keys) != 1 or set(ids) != lines.keys() or len(ids) != len(lines):
         raise DataConflictError("排序须包含该项目本月全部明细且无重复")

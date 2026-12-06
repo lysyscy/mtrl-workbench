@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.money import to_money
 
@@ -22,6 +22,7 @@ def normalize_price(value: Decimal) -> Decimal:
 
 
 Price = Annotated[Decimal, Field(ge=0, lt=Decimal("1e16"), allow_inf_nan=False), AfterValidator(normalize_price)]
+DiscountRate = Annotated[Decimal, Field(gt=0, le=1, max_digits=5, decimal_places=4, allow_inf_nan=False)]
 ItemCategory = Literal["equipment", "turnover"]
 Category = Literal["tool", "turnover"]
 Status = Literal["in_use", "damaged", "pending_scrap"]
@@ -150,6 +151,12 @@ class RentPatch(Input):
     custom_unit_price: Price | None = None
     distribution_note: str | None = None
     billing_status: Billing = "normal"
+    monthly_discount_rate: DiscountRate | None = None
+
+    @field_validator("monthly_discount_rate")
+    @classmethod
+    def normalize_discount(cls, rate: Decimal | None) -> Decimal | None:
+        return None if rate == Decimal("1") else rate
 
 
 class Resolve(Input):
@@ -165,6 +172,21 @@ class Reorder(MonthInput):
     project_name: Name
     project_id: ProjectId | None = None
     ordered_line_ids: Ids
+
+
+class RentalProjectAdjustment(MonthInput):
+    project_name: Name
+    project_id: ProjectId | None = None
+    action: Literal["skip_month", "restore_billing", "set_discount"]
+    discount_rate: DiscountRate | None = None
+
+    @model_validator(mode="after")
+    def discount_only(self):
+        if self.action != "set_discount" and "discount_rate" in self.model_fields_set:
+            raise ValueError("只有按比例打折可以指定折扣比例")
+        if self.action == "set_discount" and "discount_rate" not in self.model_fields_set:
+            raise ValueError("按比例打折必须明确传入折扣比例或空值")
+        return self
 
 
 class RentalProject(Input):
