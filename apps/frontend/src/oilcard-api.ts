@@ -1,19 +1,21 @@
 import * as v from 'valibot';
 import { ApiError, body, confirmWrite, record, requestJson } from './api';
 
-export interface OilCard { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
-export interface OilAccount { id: number; request_id: string; name: string; project_id: number; card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
+interface ArchiveDeleteStatus { deletable?: boolean; delete_block_reason?: string | null }
+export interface OilCard extends ArchiveDeleteStatus { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
+export interface OilAccount extends ArchiveDeleteStatus { id: number; request_id: string; name: string; project_id: number; card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
 export interface OilArchives { cards: OilCard[]; accounts: OilAccount[] }
 export type OilOrderKind = 'account' | 'primary' | 'secondary';
 export interface OilAssignment { id: number; account_id: number; project_id: number; card_id: number | null; previous_card_id: number | null; change_kind: 'assignment' | 'replacement'; request_id: string | null; changed_by: string; changed_at: string }
-export type CardFields = Omit<OilCard, 'id' | 'request_id' | 'version'>;
-export type AccountFields = Omit<OilAccount, 'id' | 'request_id' | 'version'>;
+export type CardFields = Pick<OilCard, 'card_no' | 'kind' | 'parent_card_id' | 'status' | 'remark'>;
+export type AccountFields = Pick<OilAccount, 'name' | 'project_id' | 'card_id' | 'status' | 'remark'>;
 const id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const nullableId = (value: unknown) => value === null || id(value);
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 const archiveFields = {
   id: v.custom<number>(id), request_id: v.custom<string>(uuid), version: v.custom<string>(uuid),
   remark: v.string(), status: v.picklist(['active', 'archived']),
+  deletable: v.exactOptional(v.boolean()), delete_block_reason: v.exactOptional(v.nullable(v.string())),
 };
 const card = v.looseObject({
   ...archiveFields, card_no: v.nullable(v.string()), kind: v.picklist(['primary', 'secondary']),

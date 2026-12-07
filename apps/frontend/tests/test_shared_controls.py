@@ -4,19 +4,102 @@ import re
 from playwright.sync_api import expect
 from test_preview import server,browser_page,login
 from live_data import contract_sample,get,ledger_sample,open_page
-from preview_select import pick_option
+from preview_select import pick_option, pick_popup_option
 
 
-def test_oilcard_inline_account_name_keeps_native_caret(server, browser_page):
+def test_oilcard_account_rename_dialog_keeps_native_caret(server, browser_page, api):
     page, _ = browser_page
+    account = next(row for row in get(api, '/api/m13/archives')['accounts']
+                   if row['status'] == 'active' and row['card_id'] is not None)
     open_page(page, server, 'oilcard', '油卡管理')
     page.get_by_role('tab', name='账户与油卡', exact=True).click()
-    page.get_by_role('button', name='新增账户', exact=True).click()
-    field = page.get_by_role('region', name='用卡账户档案').locator('[row-id^="draft-"] input[aria-label^="账户名称："]')
+    page.locator(f'[data-archive-object="account-{account["id"]}"]').click()
+    detail = page.get_by_role('region', name=f'{account["name"]}详情', exact=True)
+    name_row = detail.locator('dl > div').filter(has=page.get_by_text('账户名称', exact=True))
+    name_row.get_by_role('button', name='改名', exact=True).click()
+    dialog = page.get_by_role('dialog', name='更正账户名称', exact=True)
+    field = dialog.get_by_label('账户名称', exact=True)
+    expect(field).to_have_value(account['name'])
     field.fill('甲乙')
     field.press('ArrowLeft')
     page.keyboard.insert_text('中')
     expect(field).to_have_value('甲中乙')
+
+
+def test_oilcard_archive_guard_links_to_the_active_child(server, browser_page, api):
+    page, _ = browser_page
+    cards = get(api, '/api/m13/archives')['cards']
+    primaries = {row['id']: row for row in cards if row['kind'] == 'primary' and row['status'] == 'active'}
+    child = next(row for row in cards if row['status'] == 'active' and row['parent_card_id'] in primaries)
+    parent = primaries[child['parent_card_id']]
+    child_number = child['card_no'] or f'卡号待补 #{child["id"]}'
+    open_page(page, server, 'oilcard', '油卡管理')
+    page.get_by_role('tab', name='账户与油卡', exact=True).click()
+    parent_row = page.locator(f'.oilcard-object-line:has(> [data-archive-object="card-{parent["id"]}"])')
+    parent_row.locator('[data-archive-object]').click()
+    detail = page.locator('.oilcard-archive-detail')
+    expect(detail.get_by_role('button', name='新增副卡', exact=True)).to_have_count(0)
+    add = parent_row.get_by_role('button', name='新增副卡', exact=True)
+    expect(add).to_have_text('+')
+    title = page.locator('#page-title')
+    title.hover()
+    expect(add).to_have_css('opacity', '0')
+    parent_row.hover()
+    expect(add).to_have_css('opacity', '1')
+    title.hover()
+    expect(add).to_have_css('opacity', '0')
+    parent_row.locator('[data-archive-object]').press('Tab')
+    expect(add).to_be_focused()
+    expect(add).to_have_css('opacity', '1')
+    add.click()
+    create = page.get_by_role('dialog', name='新增副卡', exact=True)
+    expect(create.locator('.ant-select')).to_contain_text(parent['card_no'] or f'卡号待补 #{parent["id"]}')
+    picker = create.get_by_role('combobox', name='所属主卡', exact=True)
+    picker.click()
+    picker.fill('暂不挂主卡')
+    pick_popup_option(page, '暂不挂主卡')
+    create.get_by_role('button', name='取消', exact=True).click()
+    page.get_by_role('button', name='放弃并关闭', exact=True).click()
+    child_row = page.locator(f'.oilcard-object-line:has(> [data-archive-object="card-{child["id"]}"])')
+    add_account = child_row.get_by_role('button', name='新增账户', exact=True)
+    expect(add_account).to_have_text('+')
+    add_account.click()
+    create_account = page.get_by_role('dialog', name='新增账户', exact=True)
+    expect(create_account.locator('.ant-select').filter(has_text=child_number)).to_be_visible()
+    create_account.get_by_role('button', name='取消', exact=True).click()
+    if not parent['deletable']:
+        expect(detail.get_by_role('button', name='删除', exact=True)).to_have_count(0)
+        expect(detail.get_by_text(parent['delete_block_reason'], exact=True)).to_be_visible()
+    archive = detail.get_by_role('button', name='归档', exact=True)
+    expect(archive).to_have_accessible_description(re.compile('还有在用副卡'))
+    archive.click()
+    dialog = page.get_by_role('dialog', name='归档主卡', exact=True)
+    expect(dialog.get_by_role('button', name='确认归档', exact=True)).to_be_disabled()
+    expect(dialog.get_by_role('alert')).to_contain_text('逐项归档或改挂')
+    dialog.get_by_role('button', name=f'查看 {child_number}', exact=True).click()
+    expect(dialog).not_to_be_visible()
+    expect(detail.get_by_role('heading', name=child_number, exact=True)).to_be_visible()
+
+
+def test_oilcard_reorder_handles_are_available_until_search_filters_either_tab(server, browser_page):
+    page, _ = browser_page
+    open_page(page, server, 'oilcard', '油卡管理')
+    for tab, search_label, row_selector, card_label in (
+        ('油卡工作台', '搜索油卡账户', '.oilcard-order-row:has(> [data-oil-primary])', '[data-oil-primary] strong'),
+        ('账户与油卡', '搜索油卡档案', '[data-object-kind="primary"]', '.oilcard-object-select strong'),
+    ):
+        page.get_by_role('tab', name=tab, exact=True).click()
+        panel = page.get_by_role('tabpanel', name=tab, exact=True)
+        expect(panel.get_by_role('button', name='调整顺序', exact=True)).to_have_count(0)
+        row = panel.locator(f'{row_selector}:has(> .oilcard-order-handle)').first
+        handle = row.locator('.oilcard-order-handle')
+        expect(handle).to_have_attribute('draggable', 'true')
+        search = panel.get_by_label(search_label, exact=True)
+        search.fill(row.locator(card_label).inner_text()[-4:])
+        expect(handle).to_have_attribute('aria-disabled', 'true')
+        expect(handle).to_have_attribute('title', '清空搜索后可调整顺序')
+        search.clear()
+        expect(handle).to_have_attribute('draggable', 'true')
 
 
 def select_oilcard_calendar_date(page, dialog, field_name):
@@ -39,8 +122,8 @@ def select_oilcard_calendar_date(page, dialog, field_name):
 def test_oilcard_transfer_and_manual_invoice_calendars(server, browser_page):
     page, _ = browser_page
     open_page(page, server, 'oilcard', '油卡管理')
-    page.get_by_role('tab', name='充值与发票', exact=True).click()
     for action, field_name in [('转账', '转账日期'), ('手动增行', '手工登记日期或原标记')]:
+        page.get_by_role('tab', name='充值流水' if action == '转账' else '发票明细').click()
         page.get_by_role('button', name=action, exact=True).click()
         dialog = page.get_by_role('dialog', name=action, exact=True)
         select_oilcard_calendar_date(page, dialog, field_name)

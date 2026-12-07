@@ -42,10 +42,15 @@ def edit(client, path, row, **fields):
     return result.json()['item']
 
 
-def read(client):
+def read(client, *, include_delete_status=False):
     response = client.get('/api/m13/archives')
     assert response.status_code == 200
-    return response.json()
+    data = response.json()
+    if not include_delete_status:
+        for rows in data.values():
+            for row in rows:
+                del row['deletable'], row['delete_block_reason']
+    return data
 
 
 def test_archive_last_account_with_or_without_card_is_one_reversible_operation(scene):

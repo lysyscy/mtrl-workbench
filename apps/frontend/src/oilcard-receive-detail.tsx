@@ -27,7 +27,7 @@ function cardGroups(archives: OilArchives, cards: OilCard[]) {
   return cards.map(card => ({ card, accounts: byCard.get(card.id) ?? [] }));
 }
 
-function receiptRelations(archives: OilArchives, cardNo: string | null) {
+export function receiptRelations(archives: OilArchives, cardNo: string | null) {
   const card = cardNo ? archives.cards.find(row => row.card_no === cardNo) : undefined;
   const primary = card?.kind === 'primary' ? card : archives.cards.find(row => row.id === card?.parent_card_id);
   const cards = card?.kind === 'secondary' ? [card] : archives.cards.filter(row => primary && row.parent_card_id === primary.id);
@@ -48,23 +48,6 @@ export function OilCardRelationsTable({ archives, projects, cards }: {
       <td>{account.name}<small>{projectName(projects, account)}</small></td><td>{stateLabel(account.status)}</td>
     </tr>) : <tr><th scope="row">{cardNumber(card)}</th><td>{stateLabel(card.status)}</td><td colSpan={2}>未关联账户</td></tr>}</tbody>)}
   </table></div>;
-}
-
-export function OilArchiveAccountDialog({ account, card, busy, error, close, confirm }: {
-  account: OilAccount; card: OilCard; busy: boolean; error: string; close: () => void; confirm: (together: boolean) => void;
-}) {
-  const closing = useDialogClose({ busy, dirty: false, close });
-  return <BusinessModal open className="oilcard-invoice-dialog" titleId="oilcard-archive-account" requestClose={closing.requestClose}>
-    <DialogContents title="归档用卡账户" titleId="oilcard-archive-account" closing={closing}>
-      <p>「{account.name}」是副卡 {cardNumber(card)} 上最后一个在用账户。可保留副卡在用，也可选择一并归档。</p>
-      {error && <p className="notice" role="alert">{error}</p>}
-      <div className="dialog-actions">
-        <Button autoFocus disabled={busy} onClick={closing.requestClose}>取消</Button>
-        <Button disabled={busy} onClick={() => confirm(true)}>归档账户和副卡</Button>
-        <Button type="primary" disabled={busy} onClick={() => confirm(false)}>仅归档账户</Button>
-      </div>
-    </DialogContents>
-  </BusinessModal>;
 }
 
 export function canConfirmOilAttribution(invoice: OilInvoice) {

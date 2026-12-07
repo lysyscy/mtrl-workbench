@@ -80,7 +80,6 @@ test('bounded page tables use BoundedGrid and keep scrolling inside the grid', (
     'users.tsx': ['users'],
     'i8.tsx': ['i8-records'],
     'oilcard-openings.tsx': ['oilcard-openings'],
-    'oilcard.tsx': ['oilcard-assignments'],
     'mechanical-work.tsx': ['mechanical-i6'],
   };
   for (const [file, keys] of Object.entries(tables)) {
@@ -91,7 +90,7 @@ test('bounded page tables use BoundedGrid and keep scrolling inside the grid', (
     }
   }
 
-  const wrapper = /(?:\.(?:rules-table|users-table|i8-records|oilcard-openings|oilcard-assignment-history|mechanical-work-table)|#oilcard-opening-details)(?![\w-])/;
+  const wrapper = /(?:\.(?:rules-table|users-table|i8-records|oilcard-openings|mechanical-work-table)|#oilcard-opening-details)(?![\w-])/;
   for (const file of readdirSync(src).filter(name => name.endsWith('.css'))) {
     for (const [, selector, declarations] of css(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (!wrapper.test(selector)) continue;

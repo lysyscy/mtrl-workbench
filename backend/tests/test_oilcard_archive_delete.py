@@ -10,12 +10,12 @@ import pytest
 from app.core import history
 from app.core import session as SESS
 from app.core.db import session_scope
-from app.mod13_oilcard.models import OilCard, OilInvoice
+from app.mod13_oilcard.models import OilAccountAssignment, OilCard, OilInvoice, OilInvoiceAllocation
 from tests.oilcard_invoice_samples import CARD, invoice_pdf
 from tests.test_oilcard_archives import create, edit, read, scene as scene
 from tests.test_oilcard_invoice_adjustments import allocation, allocate, correct, credit, replay
 from tests.test_oilcard_invoices import invoices, receive, setup_account
-from tests.test_oilcard_ledger import entry, ledger
+from tests.test_oilcard_ledger import entry, ledger, saved_opening
 
 
 def remove(client, row):
@@ -331,27 +331,88 @@ def test_shared_archive_order_is_read_back_and_rejects_stale_groups(scene):
         'previous': ids, 'order': ids[::-1]}).status_code == 409
 
 
+def archive_delete(client, table, row):
+    return client.post(f"/api/m13/{table}/{row['id']}/delete", json={'version': row['version']})
+
+
+def assert_archive_delete_status(client, table, row, reason=None):
+    item = next(item for item in read(client, include_delete_status=True)[table] if item['id'] == row['id'])
+    assert item == {**row, 'deletable': reason is None, 'delete_block_reason': reason}
+    if reason is not None:
+        response = archive_delete(client, table, row)
+        assert response.status_code == 400 and response.json()['message'] == reason
+
+
 def test_archive_delete_preserves_references_and_allows_undo_for_unused_account(scene):
     client, (project, _) = scene
     primary = create(client, 'cards', kind='primary')
+    assert_archive_delete_status(client, 'cards', primary)
     card = create(client, 'cards', card_no=CARD, parent_card_id=primary['id'])
+    assert_archive_delete_status(client, 'cards', card)
+    assert_archive_delete_status(client, 'cards', primary, '请先逐张处理所属副卡。')
     account = create(client, 'accounts', project_id=project, name='仅建档', card_id=card['id'])
-
-    def delete(table, row):
-        return client.post(f"/api/m13/{table}/{row['id']}/delete", json={'version': row['version']})
-
-    assert delete('cards', primary).status_code == 400
-    assert delete('cards', card).status_code == 400
-    assert delete('accounts', account).status_code == 200
+    assert_archive_delete_status(client, 'accounts', account)
+    assert_archive_delete_status(client, 'cards', card, '该卡有账务或关联记录，请归档。')
+    assert archive_delete(client, 'accounts', account).status_code == 200
+    assert_archive_delete_status(client, 'cards', card)
     operation = client.get('/api/history/status').json()['undo']
     assert read(client)['accounts'] == []
     replay(client, 'undo', operation)
     assert read(client)['accounts'] == [account]
     assert client.get(f"/api/m13/accounts/{account['id']}/assignments").json()[0]['card_id'] == card['id']
     entry(client, account, '100')
-    assert delete('accounts', account).status_code == 400
+    assert_archive_delete_status(client, 'accounts', account, '该账户有账务或用卡记录，请归档。')
     unused = create(client, 'cards', card_no='0000000000001234')
-    assert delete('cards', unused).status_code == 200
+    assert_archive_delete_status(client, 'cards', unused)
+    assert archive_delete(client, 'cards', unused).status_code == 200
+
+
+def test_archive_delete_protects_association_history_without_current_reference(scene):
+    client, (project, _) = scene
+    old, new = [create(client, 'cards') for _ in range(2)]
+    account = create(client, 'accounts', project_id=project, name='仅有历史换卡', card_id=new['id'])
+    assignments = client.get(f"/api/m13/accounts/{account['id']}/assignments").json()
+    with session_scope() as session:
+        existing = session.get(OilAccountAssignment, assignments[0]['id'])
+        existing.change_kind, existing.previous_card_id = 'replacement', old['id']
+    assert_archive_delete_status(client, 'accounts', account, '该账户有账务或用卡记录，请归档。')
+    assert_archive_delete_status(client, 'cards', old, '该卡有账务或关联记录，请归档。')
+
+    linked = create(client, 'accounts', project_id=project, name='绑定后解绑')
+    linked = edit(client, 'accounts', linked, card_id=new['id'])
+    unbound = edit(client, 'accounts', linked, card_id=None)
+    assert_archive_delete_status(client, 'accounts', unbound, '该账户有账务或用卡记录，请归档。')
+
+
+@pytest.mark.parametrize('source', ['opening_balance', 'invoice_allocation'])
+def test_archive_delete_protects_historical_bookkeeping_without_current_link(scene, source):
+    client, (project, _) = scene
+    card = create(client, 'cards')
+    account = create(client, 'accounts', project_id=project, name='仅有历史账务')
+    with session_scope() as session:
+        if source == 'opening_balance':
+            saved_opening(session, source_key='archive-delete-test', account_id=account['id'],
+                project_id=project, card_id=card['id'], amount='100')
+        else:
+            invoice = OilInvoice(amount=3000, status='registered')
+            session.add(invoice)
+            session.flush()
+            session.add(OilInvoiceAllocation(invoice_id=invoice.id, account_id=account['id'],
+                project_id=project, card_id=card['id'], amount=3000))
+    assert_archive_delete_status(client, 'accounts', account, '该账户有账务或用卡记录，请归档。')
+    assert_archive_delete_status(client, 'cards', card, '该卡有账务或关联记录，请归档。')
+
+
+def test_archive_delete_protects_card_numbers_in_invoices_and_originals(scene):
+    client, _ = scene
+    original_card = create(client, 'cards', card_no=CARD)
+    corrected_card = create(client, 'cards', card_no='0000000000000000009')
+    invoice = receive(client, invoice_pdf())['item']
+    assert invoice['allocations'] == []
+    with session_scope() as session:
+        session.get(OilInvoice, invoice['id']).card_no = corrected_card['card_no']
+    for card in (original_card, corrected_card):
+        assert_archive_delete_status(client, 'cards', card, '该卡号已有开票记录，请归档。')
 
 
 def test_redo_archive_rechecks_children_created_by_another_user(scene):

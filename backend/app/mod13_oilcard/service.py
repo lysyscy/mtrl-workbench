@@ -1,7 +1,7 @@
 """油卡档案业务出口；项目身份只通过项目域服务取得。"""
 from uuid import uuid4
 
-from sqlalchemy import cast, func, or_, select, text
+from sqlalchemy import case, cast, func, or_, select, text, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
@@ -107,9 +107,11 @@ def _account_fields(session, values, row=None):
     return {key: name if key == 'name' else values[key] for key in ('name', 'project_id', 'card_id', 'status', 'remark')}
 
 
-def _assign(session, row):
+def _assign(session, row, *, previous_card_id):
     session.add(OilAccountAssignment(account_id=row.id, project_id=row.project_id,
-        card_id=row.card_id, changed_by=current_operator()))
+        card_id=row.card_id, previous_card_id=previous_card_id,
+        change_kind='replacement' if previous_card_id is not None else 'assignment',
+        changed_by=current_operator()))
 
 
 def _last_card_order(session, fields):
@@ -144,6 +146,7 @@ def save_card(session, values, *, key=None, version=''):
 
 def save_account(session, values, *, key=None, version=''):
     _lock(session)
+    previous_card_id = None
     if key is None:
         existing = session.scalar(select(OilAccount).where(OilAccount.request_id == values['request_id']))
         if existing is not None:
@@ -158,13 +161,16 @@ def save_account(session, values, *, key=None, version=''):
         fields = _account_fields(session, values, row)
         if all(getattr(row, k) == v for k, v in fields.items()):
             return row
-        changed = any(getattr(row, k) != fields[k] for k in ('project_id', 'card_id'))
+        old_card_id, new_card_id = row.card_id, fields['card_id']
+        changed = (row.project_id, old_card_id) != (fields['project_id'], new_card_id)
+        if old_card_id is not None and new_card_id is not None and old_card_id != new_card_id:
+            previous_card_id = old_card_id
         for field, value in fields.items():
             setattr(row, field, value)
     row.version, row.updated_by = str(uuid4()), current_operator()
     session.flush()
     if changed:
-        _assign(session, row)
+        _assign(session, row, previous_card_id=previous_card_id)
     return row
 
 
@@ -203,9 +209,19 @@ def account_data(row):
     return {key: getattr(row, key) for key in ('id', 'request_id', 'name', 'project_id', 'card_id', 'status', 'remark', 'version')}
 
 
+def _ordered_archives(model):
+    return select(model).order_by(model.display_order, model.id)
+
+
+def _with_delete_status(data, reason):
+    return {**data, 'deletable': reason is None, 'delete_block_reason': reason}
+
+
 def archives(session):
-    return {'cards': [card_data(row) for row in session.scalars(select(OilCard).order_by(OilCard.display_order, OilCard.id))],
-            'accounts': [account_data(row) for row in session.scalars(select(OilAccount).order_by(OilAccount.display_order, OilAccount.id))]}
+    cards = session.execute(_ordered_archives(OilCard).add_columns(_card_delete_block_reason()))
+    accounts = session.execute(_ordered_archives(OilAccount).add_columns(_account_delete_block_reason()))
+    return {'cards': [_with_delete_status(card_data(row), reason) for row, reason in cards],
+            'accounts': [_with_delete_status(account_data(row), reason) for row, reason in accounts]}
 
 
 def reorder_archives(session, kind, parent_id, previous, order):
@@ -228,18 +244,37 @@ def reorder_archives(session, kind, parent_id, previous, order):
     return order
 
 
-def _referenced(session, field, key):
-    return any(session.scalar(select(model.id).where(getattr(model, field) == key).limit(1)) is not None
-        for model in (OilEntry, OilOpeningBalance, OilInvoiceAllocation))
+def _bookkeeping_references(field):
+    return union_all(*(select(getattr(model, field)) for model in (OilEntry, OilOpeningBalance, OilInvoiceAllocation)))
+
+
+def _account_delete_block_reason():
+    account_id = OilAccountAssignment.account_id
+    protected_history = select(account_id).group_by(account_id).having(or_(
+        func.count() > 1, func.bool_or(OilAccountAssignment.change_kind != 'assignment')))
+    return case((or_(OilAccount.id.in_(_bookkeeping_references('account_id')),
+        OilAccount.id.in_(protected_history)), '该账户有账务或用卡记录，请归档。'))
+
+
+def _card_delete_block_reason():
+    related = union_all(select(OilAccount.card_id), select(OilAccountAssignment.card_id),
+        select(OilAccountAssignment.previous_card_id), _bookkeeping_references('card_id'))
+    original_card_no = cast(OilInvoiceOriginal.recognized_json, JSONB)['card_no'].astext
+    invoice_numbers = union_all(select(OilInvoice.card_no), select(original_card_no))
+    return case(
+        (OilCard.id.in_(select(OilCard.parent_card_id)), '请先逐张处理所属副卡。'),
+        (OilCard.id.in_(related), '该卡有账务或关联记录，请归档。'),
+        ((OilCard.card_no != '') & OilCard.card_no.in_(invoice_numbers), '该卡号已有开票记录，请归档。'))
 
 
 def delete_account(session, key, version):
     _lock(session)
     row = _get(session, OilAccount, key)
     _check_version(row, version)
+    reason = session.scalar(select(_account_delete_block_reason()).where(OilAccount.id == key))
+    if reason is not None:
+        raise MustReportError(reason)
     history = list(session.scalars(select(OilAccountAssignment).where(OilAccountAssignment.account_id == key)))
-    if _referenced(session, 'account_id', key) or len(history) > 1 or any(event.change_kind != 'assignment' for event in history):
-        raise MustReportError('该账户有账务或用卡记录，请归档。')
     for event in history:
         session.delete(event)
     session.flush()
@@ -250,17 +285,9 @@ def delete_card(session, key, version):
     _lock(session)
     row = _get(session, OilCard, key)
     _check_version(row, version)
-    if session.scalar(select(OilCard.id).where(OilCard.parent_card_id == key).limit(1)) is not None:
-        raise MustReportError('请先逐张处理所属副卡。')
-    related = session.scalar(select(OilAccount.id).where(OilAccount.card_id == key).limit(1))
-    history = session.scalar(select(OilAccountAssignment.id).where(or_(
-        OilAccountAssignment.card_id == key, OilAccountAssignment.previous_card_id == key)).limit(1))
-    if related is not None or history is not None or _referenced(session, 'card_id', key):
-        raise MustReportError('该卡有账务或关联记录，请归档。')
-    if row.card_no and (session.scalar(select(OilInvoice.id).where(OilInvoice.card_no == row.card_no).limit(1))
-            or session.scalar(select(OilInvoiceOriginal.id).where(
-                cast(OilInvoiceOriginal.recognized_json, JSONB)['card_no'].astext == row.card_no).limit(1))):
-        raise MustReportError('该卡号已有开票记录，请归档。')
+    reason = session.scalar(select(_card_delete_block_reason()).where(OilCard.id == key))
+    if reason is not None:
+        raise MustReportError(reason)
     session.delete(row)
 
 
@@ -277,9 +304,8 @@ def total_export_snapshot(session):
     from . import invoices, ledger
 
     _lock(session)
-    archive = archives(session)
-    accounts = {row['id']: row for row in archive['accounts']}
-    cards = {row['id']: row for row in archive['cards']}
+    accounts = {row.id: account_data(row) for row in session.scalars(_ordered_archives(OilAccount))}
+    cards = {row.id: card_data(row) for row in session.scalars(_ordered_archives(OilCard))}
     project_names = {p.id: p.disp.strip() or '未设置展示名' for p in projects.all_projects(session)}
 
     def card_no(key):
@@ -316,11 +342,11 @@ def total_export_snapshot(session):
         'booked_amount': str(row.amount if row.confirmed else ZERO), 'remark': row.remark})
         for row in session.scalars(select(OilOpeningBalance).order_by(OilOpeningBalance.id))]
     account_rows = [{**attribution({**row, 'account_id': row['id']}),
-        'status_label': account_status(row['id'])} for row in archive['accounts']]
+        'status_label': account_status(row['id'])} for row in accounts.values()]
     card_rows = [{**row, 'kind_label': '主卡' if row['kind'] == 'primary' else '副卡',
         'status_label': '在用' if row['status'] == 'active' else '归档',
         'parent_card': card_no(row['parent_card_id']) if row['parent_card_id'] is not None else ''}
-        for row in archive['cards']]
+        for row in cards.values()]
     assignment_rows = [{**attribution(assignment_data(row)),
         'previous_card': card_no(row.previous_card_id) if row.previous_card_id is not None else '',
         'change_label': '换卡' if row.change_kind == 'replacement' else '关联变更'}
