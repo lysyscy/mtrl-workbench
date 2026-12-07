@@ -6,7 +6,8 @@ import Input from 'antd/es/input';
 import { equipmentApi as api } from './equipment-api';
 import type { RentGroup, RentPatch, RentalLine, RentalProjectAdjustment } from './equipment-api';
 import {
-  previewDiscountedSubtotal, projectAdjustmentSummary, standardRentalPrice, validateDiscountRate, validateRentalDraft,
+  canEditRentalQuantity, previewDiscountedSubtotal, projectAdjustmentSummary, standardRentalPrice,
+  validateDiscountRate, validateRentalDraft,
 } from './equipment-rental-model';
 import type { RentalProject } from './equipment-rental-model';
 import { decimalInput, formatMoney, LedgerModal, useAccess, useLedgerAction } from './equipment-ui';
@@ -60,10 +61,11 @@ function LineAdjustmentDialog({ line, close }: { line: RentalLine; close: () => 
   const [quantity, setQuantity] = useState(oldQuantity);
   const [price, setPrice] = useState(oldPrice);
   const [submitted, setSubmitted] = useState(false);
-  const quantityError = validateRentalDraft('quantity', quantity.trim());
+  const quantityEditable = canEditRentalQuantity(line);
+  const quantityError = quantityEditable ? validateRentalDraft('quantity', quantity.trim()) : null;
   const priceError = validateRentalDraft('custom_unit_price', price.trim());
   const normalize = (draft: string) => decimalInput(draft.trim()).replace(/^0+(?=\d)/, '');
-  const quantityChanged = (quantityError ? quantity : normalize(quantity)) !== oldQuantity;
+  const quantityChanged = quantityEditable && (quantityError ? quantity : normalize(quantity)) !== oldQuantity;
   const priceChanged = (priceError ? price : normalize(price)) !== oldPrice;
   const dirty = quantityChanged || priceChanged;
   const error = (submitted && (quantityError || priceError)) || action.error;
@@ -78,7 +80,7 @@ function LineAdjustmentDialog({ line, close }: { line: RentalLine; close: () => 
     void action.run(async () => { await api.patchLine(line.id, patch); close(); });
   }
 
-  return <LedgerModal title="调整单行数量与单价" compact dirty={dirty} busy={action.busy} close={close}>
+  return <LedgerModal title={quantityEditable ? '调整单行数量与单价' : '调整单行单价'} compact dirty={dirty} busy={action.busy} close={close}>
     <form className="dialog-form" onSubmit={event => { event.preventDefault(); save(); }}>
       <div className="dialog-body equipment-adjustment-body">
         <strong>{line.name}</strong>
@@ -87,12 +89,15 @@ function LineAdjustmentDialog({ line, close }: { line: RentalLine; close: () => 
           <span>原值 × 5% {formatMoney(standardRentalPrice(line.original_value))}</span>
         </div>
         <div className="equipment-fields">
-          <label>数量<Input autoFocus inputMode="decimal" value={quantity} disabled={disabled}
+          <label>数量<Input autoFocus={quantityEditable} inputMode="decimal" value={quantity} disabled={disabled}
+            readOnly={!quantityEditable} title={quantityEditable ? undefined : '数量按关联的分布设备台数计算'}
             aria-invalid={submitted && !!quantityError} onChange={event => setQuantity(event.target.value)} /></label>
-          <label>自定长期单价<Input inputMode="decimal" value={price} disabled={disabled}
+          <label>自定长期单价<Input autoFocus={!quantityEditable} inputMode="decimal" value={price} disabled={disabled}
             aria-invalid={submitted && !!priceError} onChange={event => setPrice(event.target.value)} /></label>
         </div>
-        <p className="equipment-adjustment-reference">清空自定单价后按原值 5% 计价。数量与自定单价会顺延至后续月份。</p>
+        <p className="equipment-adjustment-reference">
+          清空自定单价后按原值 5% 计价。{quantityEditable ? '数量与' : ''}自定单价会顺延至后续月份。
+        </p>
         {error && <p role="alert">{error}</p>}
       </div>
       <div className="dialog-footer">

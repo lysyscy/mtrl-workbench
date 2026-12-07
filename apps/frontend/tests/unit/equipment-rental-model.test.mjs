@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  activeRentalProject, cellErrorMessage, previewDiscountedSubtotal, projectAdjustmentSummary, reconcileCellStates,
+  activeRentalProject, canEditRentalQuantity, cellErrorMessage, findEquipmentRentalLine,
+  previewDiscountedSubtotal, projectAdjustmentSummary, reconcileCellStates, rentalEquipmentIds,
   reconcileEditingRow, rentalCellKey, rentalGroupKey, rentalProject, rentalQueue, reorderRentalProjects,
   validateDiscountRate, validateRentalDraft, visibleRentalLines,
 } from '../../src/equipment-rental-model.ts';
@@ -14,6 +15,23 @@ const cell = (lineId, status, projectKey = 'id:1', error) => (
     : { projectKey, lineId, field: 'distribution_note', draft: '二区', status }
 );
 const draftKey = id => rentalCellKey(id, 'distribution_note');
+
+test('every physical unit finds its shared rental row and only linked equipment has a fixed quantity', () => {
+  const equipment = { id: 1, equipment_id: null, equipment_ids: [10, 11, 12], category_label: '大型工机具' };
+  const turnover = { id: 2, equipment_id: 20, equipment_ids: [20], category_label: '周转材料' };
+  const unlinked = { id: 3, equipment_id: null, equipment_ids: [], category_label: '大型工机具' };
+  const legacy = { id: 4, equipment_id: 30, equipment_ids: [], category_label: '大型工机具' };
+  const projects = [group(7, '甲', null, [equipment, unlinked]), group(8, '乙', null, [turnover, legacy])];
+  for (const id of equipment.equipment_ids) {
+    assert.deepEqual(findEquipmentRentalLine(projects, id), { group: projects[0], line: equipment });
+  }
+  assert.equal(findEquipmentRentalLine(projects, 30)?.line, legacy);
+  assert.equal(findEquipmentRentalLine(projects, 99), null);
+  assert.deepEqual(rentalEquipmentIds(equipment), [10, 11, 12]);
+  assert.equal(canEditRentalQuantity(equipment), false);
+  assert.equal(canEditRentalQuantity(turnover), true);
+  assert.equal(canEditRentalQuantity(unlinked), true);
+});
 
 test('project keys distinguish a linked project from an identically named location', () => {
   assert.equal(rentalGroupKey(group(7, '仓库', null)), 'id:7');

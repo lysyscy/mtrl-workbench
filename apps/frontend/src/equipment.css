@@ -225,6 +225,9 @@
 .equipment-flash-row {
   animation: equipment-row-highlight 700ms ease-in-out 2;
 }
+.equipment-sheet .ag-row.equipment-linked-row {
+  background-color: var(--pri-l);
+}
 @keyframes equipment-row-highlight {
   30%, 65% { background-color: var(--pri-l); }
 }

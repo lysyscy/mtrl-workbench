@@ -95,20 +95,15 @@ def test_transfer_precondition_uses_mapped_phid_even_when_display_names_disagree
 @given(
     units=st.integers(2, 4),
     price_cents=st.integers(1, 90_000),
-    moving_milli_qty=st.integers(1, 4100),
     split_index=st.integers(0, 3),
     charge_at_origin=st.booleans(),
-    stop_other=st.booleans(),
     open_next_early=st.booleans(),
     day=st.integers(4, 21),
 )
 def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
-    rollback_db, units, price_cents, moving_milli_qty, split_index,
-    charge_at_origin, stop_other, open_next_early, day,
+    rollback_db, units, price_cents, split_index, charge_at_origin, open_next_early, day,
 ):
     december, january, february = "2025-12", "2026-01", "2026-02"
-    moving_qty = Decimal(moving_milli_qty).scaleb(-3)
-    moving_charge = (moving_milli_qty * price_cents + 500) // 1000
 
     def create_transfer(session, destination, on_day, attribution):
         result = service.transfer(session, Transfer(
@@ -131,20 +126,17 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
         by_spec = {row.spec: row.id for row in records}
         assert links == {key: by_spec["更正规格" if key == moving else "原规格"] for key in keys}
 
-    def check_rent(session, month, moving_project, *, first_month=False):
+    def check_rent(session, month, moving_project):
         actual = rental.view(session, month)
-        expected = {key: (origin, Decimal(1), price_cents) for key in keys}
-        expected[moving] = (moving_project, moving_qty, moving_charge)
-        if first_month:
-            expected[other] = (origin, Decimal(1), None)
-        elif stop_other:
-            del expected[other]
+        expected = {key: origin for key in keys}
+        expected[moving] = moving_project
         lines = [line for group in actual["projects"] for line in group["lines"]]
-        assert {line["equipment_id"]: (
-            line["project_id"], line["quantity"], None if line["amount"] is None else cents(line["amount"]),
-        ) for line in lines} == expected
-        assert len(lines) == len(expected) and actual["pending_count"] == 0
-        assert cents(actual["grand_total"]) == sum(cost for _, _, cost in expected.values() if cost is not None)
+        members = [(key, line["project_id"]) for line in lines for key in line["equipment_ids"]]
+        assert len(members) == units and dict(members) == expected
+        assert all(line["quantity"] == len(line["equipment_ids"]) for line in lines)
+        assert all(cents(line["amount"]) == len(line["equipment_ids"]) * price_cents for line in lines)
+        assert actual["pending_count"] == 0
+        assert cents(actual["grand_total"]) == units * price_cents
 
     with example_savepoint(rollback_db):
         with session_scope() as session:
@@ -160,19 +152,15 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
             ))
             keys = [row["id"] for row in created["equipment"]]
             moving = keys[split_index % units]
-            other = keys[(split_index + 1) % units]
-            lines = dict(zip(keys, created["rental_line_ids"], strict=True))
-            for key, line_id in lines.items():
-                rental.resolve(session, line_id, "next_month" if key == other and not stop_other else "this_month")
-            if stop_other:
-                rental.patch(session, lines[other], {"billing_status": "stopped"})
-            rental.patch(session, lines[moving], {"quantity": moving_qty})
+            line_id, = created["rental_line_ids"]
+            resolved = rental.resolve(session, line_id, "this_month")
+            assert resolved["equipment_ids"] == sorted(keys) and resolved["equipment_id"] is None
             service.update(session, moving, EquipmentPatch(spec="更正规格").model_dump(exclude_unset=True))
         with session_scope() as session:
             check_inventory(session)
             older = create_transfer(session, destination, day, "from_project" if charge_at_origin else "to_project")
             latest = create_transfer(session, origin, day + 1, "to_project")
-            check_rent(session, december, origin, first_month=True)
+            check_rent(session, december, origin)
             if open_next_early:
                 check_rent(session, january, origin)
         with session_scope() as session:
@@ -188,6 +176,6 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
                 older, origin, destination, Decimal(1),
             )
             check_inventory(session)
-            check_rent(session, december, origin if charge_at_origin else destination, first_month=True)
+            check_rent(session, december, origin if charge_at_origin else destination)
             check_rent(session, january, destination)
             check_rent(session, february, destination)

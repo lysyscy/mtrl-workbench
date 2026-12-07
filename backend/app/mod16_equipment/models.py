@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
 from app.core.identity import current_operator
@@ -53,6 +53,7 @@ class InventoryItem(Base):
 class EquipmentItem(Base):
     __tablename__ = 'm16_equipment_items'
     __table_args__ = (
+        sa.CheckConstraint("item_category <> 'equipment' OR quantity = 1", name='ck_m16_equipment_items_equipment_qty'),
         sa.CheckConstraint("item_category IN ('equipment', 'turnover')", name='ck_m16_equipment_items_item_category'),
         sa.CheckConstraint("status IN ('in_use', 'damaged', 'pending_scrap', 'scrapped')", name='ck_m16_equipment_items_status'),
         sa.CheckConstraint("asset_scope IN ('current_asset', 'fixed_asset', 'off_book')", name='ck_m16_equipment_items_asset_scope'),
@@ -99,6 +100,7 @@ class EquipmentItem(Base):
 class EquipmentTransfer(Base):
     __tablename__ = 'm16_equipment_transfers'
     __table_args__ = (
+        sa.CheckConstraint("item_category <> 'equipment' OR quantity = 1", name='ck_m16_equipment_transfers_equipment_qty'),
         sa.CheckConstraint("item_category IN ('equipment', 'turnover')", name='ck_m16_equipment_transfers_item_category'),
         sa.CheckConstraint("i8_sync_status IN ('synced', 'pending', 'conflict', 'failed', 'not_applicable')", name='ck_m16_equipment_transfers_i8_sync_status'),
         sa.CheckConstraint("rental_attribution IN ('pending', 'from_project', 'to_project', 'not_applicable')", name='ck_m16_equipment_transfers_rental_attribution'),
@@ -129,6 +131,7 @@ class EquipmentTransfer(Base):
 class EquipmentScrap(Base):
     __tablename__ = 'm16_equipment_scraps'
     __table_args__ = (
+        sa.CheckConstraint("item_category <> 'equipment' OR quantity = 1", name='ck_m16_equipment_scraps_equipment_qty'),
         sa.CheckConstraint("item_category IN ('equipment', 'turnover')", name='ck_m16_equipment_scraps_item_category'),
         sa.CheckConstraint("rental_stop_status IN ('pending', 'stopped', 'charge_this_month', 'not_applicable')", name='ck_m16_equipment_scraps_rental_stop_status'),
     )
@@ -172,6 +175,7 @@ class RentalLine(Base):
         sa.CheckConstraint("monthly_discount_rate IS NULL OR (monthly_discount_rate > 0 AND monthly_discount_rate <= 1)",
                            name='ck_m16_rental_lines_monthly_discount_rate'),
         sa.UniqueConstraint('month', 'equipment_id', name='uq_m16_rental_equipment_month'),
+        sa.UniqueConstraint('id', 'month', name='uq_m16_rental_lines_id_month'),
     )
 
     id: Mapped[int] = mapped_column(sa.Integer(), primary_key=True)
@@ -199,3 +203,25 @@ class RentalLine(Base):
     source_row: Mapped[str | None] = mapped_column(sa.Text())
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(), server_default=sa.func.now())
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(), server_default=sa.func.now(), onupdate=datetime.now)
+    members: Mapped[list["RentalLineEquipment"]] = relationship(
+        cascade='all, delete-orphan', passive_deletes=True, lazy='selectin',
+        order_by='RentalLineEquipment.equipment_id',
+    )
+
+
+class RentalLineEquipment(Base):
+    __tablename__ = 'm16_rental_line_equipments'
+    __table_args__ = (
+        sa.ForeignKeyConstraint(('rental_line_id', 'month'), ('m16_rental_lines.id', 'm16_rental_lines.month'),
+                                name='fk_m16_rental_line_equipments_line_month', ondelete='CASCADE'),
+        sa.UniqueConstraint('month', 'equipment_id', name='uq_m16_rental_line_equipments_month_eq'),
+        sa.UniqueConstraint('rental_line_id', 'equipment_id', name='uq_m16_rental_line_equipments_line_eq'),
+        sa.Index('ix_m16_rental_line_equipments_line', 'rental_line_id'),
+        sa.Index('ix_m16_rental_line_equipments_equipment', 'equipment_id'),
+    )
+
+    id: Mapped[int] = mapped_column(sa.Integer(), primary_key=True)
+    rental_line_id: Mapped[int] = mapped_column(sa.Integer())
+    month: Mapped[str] = mapped_column(sa.Text())
+    equipment_id: Mapped[int] = mapped_column(sa.ForeignKey('m16_equipment_items.id'))
+    equipment: Mapped[EquipmentItem] = relationship(lazy='joined')

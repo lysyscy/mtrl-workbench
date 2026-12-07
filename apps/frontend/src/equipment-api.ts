@@ -143,6 +143,7 @@ const rentalLine = schema.object({
   project_sort_order: schema.number(),
   row_sort_order: schema.number(),
   equipment_id: schema.nullable(id),
+  equipment_ids: schema.array(id),
   name: text,
   spec: nullableText,
   unit: nullableText,

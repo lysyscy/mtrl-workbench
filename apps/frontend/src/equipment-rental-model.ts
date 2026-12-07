@@ -19,6 +19,22 @@ export const rentalBuckets = ['待处理', '本月计租', '零额与未计租']
 export type RentalBucket = typeof rentalBuckets[number];
 export type RentalQueueMode = 'triage' | 'order';
 
+export function rentalEquipmentIds(line: Pick<RentalLine, 'equipment_ids' | 'equipment_id'>) {
+  return line.equipment_ids.length ? line.equipment_ids : line.equipment_id === null ? [] : [line.equipment_id];
+}
+
+export function canEditRentalQuantity(line: Pick<RentalLine, 'category_label' | 'equipment_ids' | 'equipment_id'>) {
+  return line.category_label === '周转材料' || rentalEquipmentIds(line).length === 0;
+}
+
+export function findEquipmentRentalLine(groups: readonly RentGroup[], equipmentId: number) {
+  for (const group of groups) {
+    const line = group.lines.find(item => rentalEquipmentIds(item).includes(equipmentId));
+    if (line) return { group, line };
+  }
+  return null;
+}
+
 export function rentalGroupKey(group: Pick<RentGroup, 'project_id' | 'project_name'>) {
   return group.project_id === null ? 'name:' + group.project_name : 'id:' + group.project_id;
 }

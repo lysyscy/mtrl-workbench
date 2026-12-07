@@ -7,10 +7,12 @@ from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.core.errors import DataConflictError
 from app.core.timing import now_cn
 from .common import encoded, product, record, require, total
+from . import rental_members as members
 from .models import EquipmentItem, EquipmentScrap, EquipmentTransfer, RentalLine, RentalMonth
 from .projects import ProjectRef, project_index
 from .schemas import RentalProjectAdjustment, Reorder
@@ -46,30 +48,79 @@ def line_category(line, item_category):
     return category_label(item_category) if item_category else imported_category_label(line.category_label)
 
 
-def carry_line(db, old, month, item=None, *, carry=None, transfers=None):
-    carry = meta(old) if carry is None else carry
-    if not can_charge(month, item):
-        return None
-    if old.billing_status == "stopped" or carry.get("stop_next"):
-        return None
+def eligible_items(line: RentalLine) -> list[EquipmentItem]:
+    return [item for member in line.members if (item := member.equipment).status != "scrapped"
+            and item.in_rental != "no"]
+
+
+def carry_line(old: RentalLine, month: str, items: list[EquipmentItem], project: ProjectRef) -> RentalLine:
     values = record(old)
-    for key in ("id", "created_at", "updated_at", "pending_meta_json"):
+    for key in ("id", "equipment_id", "created_at", "updated_at", "pending_meta_json"):
         values.pop(key)
-    values["category_label"] = line_category(old, item.item_category if item else None)
-    if "next_transfer_id" in carry:
-        transfer_id = carry["next_transfer_id"]
-        transfer = transfers.get(transfer_id) if transfers is not None else None
-        if transfer is None:
-            transfer = require(db, EquipmentTransfer, transfer_id)
-        values.update(ProjectRef.from_row(transfer, "to_project").fields("project", label="project_name"))
-    elif "next_project" in carry:
-        values.update(ProjectRef(carry["next_project"]).fields("project", label="project_name"))
+    values.update(project.fields("project", label="project_name"))
     values.update(month=month, pending_action_type="none", monthly_discount_rate=None)
     if old.billing_status == "skip_month":
         values["billing_status"] = "normal"
     new = RentalLine(**values)
+    members.attach(new, items)
     recalculate(new)
     return new
+
+
+COMPATIBLE_FIELDS = ("name", "spec", "unit", "category_label", "original_value", "custom_unit_price",
+                     "monthly_discount_rate", "unit_price", "billing_status")
+
+
+def billing_key(line: RentalLine) -> tuple:
+    return (ProjectRef.from_row(line, "project").key(),
+            *(getattr(line, field) for field in COMPATIBLE_FIELDS))
+
+
+def carry_month(db: Session, prior: str, month: str) -> None:
+    previous = rental_lines(db, prior)
+    positions: dict[int | str, tuple[int, int]] = {}
+    for line in previous:
+        key = ProjectRef.from_row(line, "project").key()
+        rank, next_row = positions.get(key, (line.project_sort_order, 0))
+        positions[key] = rank, max(next_row, line.row_sort_order + 1)
+    next_rank = max((rank for rank, _ in positions.values()), default=-1) + 1
+    moved: list[RentalLine] = []
+    candidates: dict[tuple, RentalLine] = {}
+    for old in previous:
+        if old.billing_status == "stopped" or meta(old).get("stop_next"):
+            continue
+        original = ProjectRef.from_row(old, "project")
+        groups: dict[int | str, tuple[ProjectRef, list[EquipmentItem]]] = {}
+        for item in eligible_items(old):
+            project = ProjectRef.from_row(item, "current_project")
+            groups.setdefault(project.key(), (project, []))[1].append(item)
+        if not old.members:
+            groups[original.key()] = original, []
+        for key, (project, items) in groups.items():
+            staying = key == original.key()
+            line = carry_line(old, month, items, original if staying else project)
+            if staying:
+                db.add(line)
+                if members.uses_unit_count(line):
+                    candidates.setdefault(billing_key(line), line)
+            else:
+                moved.append(line)
+    for line in moved:
+        key = billing_key(line)
+        countable = members.uses_unit_count(line)
+        if countable and key in candidates:
+            members.attach(candidates[key], [member.equipment for member in line.members])
+            continue
+        project = ProjectRef.from_row(line, "project").key()
+        if project not in positions:
+            positions[project] = next_rank, 0
+            next_rank += 1
+        line.project_sort_order, line.row_sort_order = positions[project]
+        positions[project] = line.project_sort_order, line.row_sort_order + 1
+        db.add(line)
+        if countable:
+            candidates[key] = line
+    db.flush()
 
 
 def has_lines(db, month):
@@ -88,40 +139,13 @@ def month_row(db, month):
         return row
     prior = db.scalar(select(func.max(RentalMonth.month)).where(RentalMonth.month < month))
     if prior:
-        previous = list(lines_with_equipment(db, prior))
-        positions = {}
-        for line, _ in previous:
-            key = ProjectRef.from_row(line, "project").key()
-            rank, next_row = positions.get(key, (line.project_sort_order, 0))
-            positions[key] = rank, max(next_row, line.row_sort_order + 1)
-        next_rank = max((rank for rank, _ in positions.values()), default=-1) + 1
-        metadata = {line.id: meta(line) for line, _ in previous}
-        transfer_ids = {m["next_transfer_id"] for m in metadata.values() if "next_transfer_id" in m}
-        transfers = {r.id: r for r in db.scalars(select(EquipmentTransfer).where(
-            EquipmentTransfer.id.in_(transfer_ids)))} if transfer_ids else {}
-        carried = []
-        for old, item in previous:
-            new = carry_line(db, old, month, item, carry=metadata[old.id], transfers=transfers)
-            if new is None:
-                continue
-            key = ProjectRef.from_row(new, "project").key()
-            if key != ProjectRef.from_row(old, "project").key():
-                if key not in positions:
-                    positions[key] = next_rank, 0
-                    next_rank += 1
-                new.project_sort_order, new.row_sort_order = positions[key]
-                positions[key] = new.project_sort_order, new.row_sort_order + 1
-            carried.append(new)
-        db.add_all(carried)
-        db.flush()
+        carry_month(db, prior, month)
     return row
 
 
-def lines_with_equipment(db, month):
-    return db.execute(select(RentalLine, EquipmentItem).outerjoin(
-        EquipmentItem, EquipmentItem.id == RentalLine.equipment_id
-    ).where(RentalLine.month == month).order_by(RentalLine.project_sort_order, RentalLine.project_name,
-                                                RentalLine.row_sort_order, RentalLine.id))
+def rental_lines(db: Session, month: str) -> list[RentalLine]:
+    return list(db.scalars(select(RentalLine).where(RentalLine.month == month).order_by(
+        RentalLine.project_sort_order, RentalLine.project_name, RentalLine.row_sort_order, RentalLine.id)))
 
 
 def position(db, month, project):
@@ -146,7 +170,7 @@ def move(db, line, project):
 def correct_location(db, equipment_id, month, origin, project):
     for line in equipment_lines(db, equipment_id, month, include_current=True):
         if line.billing_status != "stopped" and same_position(line, origin):
-            move(db, line, project)
+            move(db, members.split(db, line, [equipment_id]), project)
 
 
 TRANSFER_DETAILS = ("transfer_id", "from_project", "to_project", "transfer_date", "suggested_side")
@@ -191,62 +215,129 @@ def same_position(line, project):
     return current.key() == project.key() and current.custom == project.custom
 
 
-def restore_transfer_attribution(db, line, data, transfer, reverted):
-    data.pop("next_transfer_id")
-    data.pop("next_project", None)
-    previous = db.scalar(select(EquipmentTransfer).where(
-        EquipmentTransfer.equipment_id == transfer.equipment_id,
-        EquipmentTransfer.rental_month == transfer.rental_month,
-        EquipmentTransfer.id != transfer.id,
-        EquipmentTransfer.rental_attribution.in_(("from_project", "to_project")),
-    ).order_by(EquipmentTransfer.transfer_date.desc().nulls_last(), EquipmentTransfer.id.desc()).limit(1))
-    project = continuation = reverted
-    if previous:
-        data.update(next_transfer_id=previous.id, next_project=previous.to_project)
-        project = ProjectRef.from_row(previous, previous.rental_attribution)
-        continuation = ProjectRef.from_row(previous, "to_project")
-    charged = ProjectRef.from_row(transfer, transfer.rental_attribution)
-    if same_position(line, charged):
-        move(db, line, project)
-
-    destination = ProjectRef.from_row(transfer, "to_project")
-    later = db.scalars(select(RentalLine).where(
-        RentalLine.equipment_id == line.equipment_id, RentalLine.month > line.month).order_by(RentalLine.month))
-    for other in later:
-        if other.pending_action_type != "none" or "next_project" in meta(other) or not same_position(other, destination):
-            break
-        if same_position(other, continuation):
+def merge_compatible(db: Session, line: RentalLine) -> RentalLine:
+    if (len(line.members) != 1 or not members.uses_unit_count(line) or line.pending_action_type != "none"
+            or line.billing_status not in ("normal", "blank")):
+        return line
+    data = meta(line)
+    if data.keys() - {"next_transfer_id", "next_project", "overrides"}:
+        return line
+    key = billing_key(line)
+    project = ProjectRef.from_row(line, "project")
+    for target in rental_lines(db, line.month):
+        if (target.id == line.id or not members.uses_unit_count(target) or target.pending_action_type != "none"
+                or billing_key(target) != key or not same_position(target, project)):
             continue
-        move(db, other, continuation)
+        target_data = meta(target)
+        if (target_data.keys() - {"next_transfer_id", "next_project", "overrides"}
+                or target_data.get("overrides", []) != data.get("overrides", [])):
+            continue
+        target_data.pop("next_transfer_id", None)
+        target_data.pop("next_project", None)
+        target.pending_meta_json = encoded(target_data) if target_data else None
+        return members.merge(db, line, target)
+    return line
 
 
-def remove_transfer(db, transfer, reverted):
+def route_later(db: Session, item_id: int, month: str, project: ProjectRef, *, origin: ProjectRef | None = None):
+    for other in equipment_lines(db, item_id, month):
+        if (other.pending_action_type != "none" or "next_project" in meta(other)
+                or (origin is not None and not same_position(other, origin))):
+            break
+        if not same_position(other, project):
+            separated = members.split(db, other, [item_id])
+            move(db, separated, project)
+            merge_compatible(db, separated)
+
+
+def remove_transfer(db: Session, transfer: EquipmentTransfer, reverted: ProjectRef):
     if transfer.rental_month is None:
         return
-    line = db.scalar(select(RentalLine).where(
-        RentalLine.month == transfer.rental_month, RentalLine.equipment_id == transfer.equipment_id))
+    line = members.for_equipment(db, transfer.equipment_id, transfer.rental_month)
     if line is None:
         return
     data = meta(line)
     drop_transfer_action(line, data, transfer.id)
-    if data.get("next_transfer_id") == transfer.id:
-        restore_transfer_attribution(db, line, data, transfer, reverted)
+    if transfer.rental_attribution in ("from_project", "to_project"):
+        previous = db.scalar(select(EquipmentTransfer).where(
+            EquipmentTransfer.equipment_id == transfer.equipment_id,
+            EquipmentTransfer.rental_month == transfer.rental_month,
+            EquipmentTransfer.id != transfer.id,
+            EquipmentTransfer.rental_attribution.in_(("from_project", "to_project")),
+        ).order_by(EquipmentTransfer.transfer_date.desc().nulls_last(), EquipmentTransfer.id.desc()).limit(1))
+        project = continuation = reverted
+        if previous:
+            project = ProjectRef.from_row(previous, previous.rental_attribution)
+            continuation = ProjectRef.from_row(previous, "to_project")
+        charged = ProjectRef.from_row(transfer, transfer.rental_attribution)
+        if same_position(line, charged) and not same_position(line, project):
+            line = members.split(db, line, [transfer.equipment_id])
+            move(db, line, project)
+        data.pop("next_transfer_id", None)
+        data.pop("next_project", None)
+        if previous and len(line.members) == 1:
+            data.update(next_transfer_id=previous.id, next_project=previous.to_project)
+        route_later(db, transfer.equipment_id, line.month, continuation,
+                    origin=ProjectRef.from_row(transfer, "to_project"))
     line.pending_meta_json = encoded(data) if data else None
+    merge_compatible(db, line)
 
 
-def action(db, item, month, kind, details, custom_price=None, *, project=None):
+def new_line(db: Session, items: list[EquipmentItem], month: str, kind: str,
+             project: ProjectRef, custom_price: Decimal | None) -> RentalLine:
+    item = items[0]
+    group, order = position(db, month, project)
+    line = RentalLine(month=month, **project.fields("project", label="project_name"),
+                      project_sort_order=group, row_sort_order=order, category_label=category_label(item.item_category),
+                      name=item.name, spec=item.spec, unit=item.unit, quantity=item.quantity,
+                      original_value=item.purchase_price, custom_unit_price=custom_price,
+                      pending_action_type="none", billing_status="skip_month" if kind == "new_purchase_start" else "normal")
+    members.attach(line, items)
+    db.add(line)
+    return line
+
+
+def continue_purchase(db: Session, line: RentalLine, items: list[EquipmentItem]) -> None:
+    following = db.scalars(select(RentalMonth.month).where(RentalMonth.month > line.month).order_by(RentalMonth.month))
+    ids = {item.id for item in items}
+    if len(ids) == 1:
+        item = items[0]
+        for later in following:
+            existing = members.for_equipment(db, item.id, later)
+            if existing is not None:
+                data = meta(existing)
+                old_status = data.pop("suspended_billing", None)
+                if old_status is None:
+                    break
+                existing = members.split(db, existing, ids)
+                existing.billing_status = old_status
+                existing.pending_meta_json = encoded(data) if data else None
+                recalculate(existing)
+                line = existing
+                continue
+            line = add_purchase_month(db, line, later, items)
+    else:
+        for later in following:
+            line = add_purchase_month(db, line, later, items)
+
+
+def add_purchase_month(db: Session, old: RentalLine, month: str, items: list[EquipmentItem]) -> RentalLine:
+    project = ProjectRef.from_row(items[0], "current_project")
+    line = carry_line(old, month, items, project)
+    line.project_sort_order, line.row_sort_order = position(db, month, project)
+    db.add(line)
+    return line
+
+
+def action(db: Session, items: list[EquipmentItem], month: str, kind: str, details: dict,
+           custom_price: Decimal | None = None, *, project: ProjectRef | None = None) -> RentalLine:
     month_row(db, month)
-    line = db.scalar(select(RentalLine).where(RentalLine.month == month, RentalLine.equipment_id == item.id))
+    item = items[0]
+    line = members.for_equipment(db, item.id, month) if len(items) == 1 else None
     if line is None:
-        project = project or ProjectRef.from_row(item, "current_project")
-        group, order = position(db, month, project)
-        line = RentalLine(month=month, equipment_id=item.id, **project.fields("project", label="project_name"),
-                          project_sort_order=group,
-                          category_label=category_label(item.item_category), row_sort_order=order,
-                          name=item.name, spec=item.spec, unit=item.unit,
-                          quantity=item.quantity, original_value=item.purchase_price, custom_unit_price=custom_price,
-                          pending_action_type="none", billing_status="skip_month" if kind == "new_purchase_start" else "normal")
-        db.add(line)
+        line = new_line(db, items, month, kind, project or ProjectRef.from_row(item, "current_project"), custom_price)
+    elif kind != "new_purchase_start" or line.billing_status == "stopped":
+        line = members.split(db, line, [item.id])
     state = meta(line)
     if kind == "new_purchase_start" and line.billing_status == "stopped":
         line.billing_status = "skip_month"
@@ -259,36 +350,17 @@ def action(db, item, month, kind, details, custom_price=None, *, project=None):
             entry["kind"] == kind for entry in state.get("queue", []))):
         state.setdefault("queue", []).append({"kind": kind, "details": details})
     line.pending_meta_json = encoded(state)
-    recalculate(line)
-    db.flush()
     if kind == "new_purchase_start":
-        previous = line
-        following = db.scalars(select(RentalMonth.month).where(RentalMonth.month > month).order_by(RentalMonth.month))
-        for later in following:
-            existing = db.scalar(select(RentalLine).where(RentalLine.month == later, RentalLine.equipment_id == item.id))
-            if existing is not None:
-                data = meta(existing)
-                old_status = data.pop("suspended_billing", None)
-                if old_status is None:
-                    break
-                existing.billing_status = old_status
-                existing.pending_meta_json = encoded(data) if data else None
-                recalculate(existing)
-                previous = existing
-                continue
-            new = carry_line(db, previous, later, item)
-            if new is None:
-                break
-            new.project_sort_order, new.row_sort_order = position(db, later, ProjectRef.from_row(new, "project"))
-            db.add(new)
-            db.flush()
-            previous = new
+        recalculate(line)
+        continue_purchase(db, line, items)
+    db.flush()
     return line
 
 
-def line_record(line, projects, item):
+def line_record(line: RentalLine, projects):
+    category = line.members[0].equipment.item_category if line.members else None
     return (record(line) | ProjectRef.from_row(line, "project").response("project", projects, rental=True)
-            | {"category_label": line_category(line, item.item_category if item else None)})
+            | {"category_label": line_category(line, category), "equipment_ids": members.equipment_ids(line)})
 
 
 def view(db, month, project=None):
@@ -324,13 +396,7 @@ def stored_view(db, month, project=None):
     unlinked_amounts: dict[str, list[Decimal | None]] = defaultdict(list)
     pending = 0
     line_count = 0
-    stmt = (select(*RentalLine.__table__.columns, EquipmentItem.item_category)
-            .outerjoin(EquipmentItem, EquipmentItem.id == RentalLine.equipment_id)
-            .where(RentalLine.month == month)
-            .order_by(RentalLine.project_sort_order, RentalLine.project_name, RentalLine.row_sort_order, RentalLine.id))
-    result = db.execute(stmt)
-    keys = tuple(result.keys())
-    for line in result:
+    for line in rental_lines(db, month):
         line_count += 1
         pending += line.pending_action_type != "none"
         ref = ProjectRef.from_row(line, "project")
@@ -341,9 +407,7 @@ def stored_view(db, month, project=None):
             unlinked_amounts[key].append(line.amount)
         if project is not None and ref.rental_name(archive) != project:
             continue
-        values = dict(zip(keys, line, strict=True))
-        values["category_label"] = line_category(line, values.pop("item_category"))
-        values.update(ref.response("project", archive, rental=True))
+        values = line_record(line, archive)
         group = groups.setdefault(key, {"project_id": ref.id, "project_name": values["project_name"], "lines": []})
         group["lines"].append(values)
     projects = list(groups.values())
@@ -406,39 +470,47 @@ def load_company_rental_facts(db, *, since: str, through: str | None = None) -> 
     return CompanyRentalFacts(confirmed, drafts, groups)
 
 
-def equipment_lines(db, equipment_id, month, *, include_current=False):
+def equipment_lines(db: Session, equipment_id: int, month: str, *, include_current=False) -> list[RentalLine]:
     cutoff = RentalLine.month >= month if include_current else RentalLine.month > month
-    return db.scalars(select(RentalLine).where(RentalLine.equipment_id == equipment_id, cutoff)
-                      .order_by(RentalLine.month, RentalLine.id))
+    return list(db.scalars(members.lines_for([equipment_id]).where(cutoff)
+                           .order_by(RentalLine.month, RentalLine.id)))
 
 
-def later_lines(db, line):
-    if line.equipment_id is not None:
-        return equipment_lines(db, line.equipment_id, line.month)
-    # A carry-forward retains the source row and its workbook identity.
-    if line.source_row is None:
-        return ()
-    candidates = db.scalars(select(RentalLine).where(
-        RentalLine.equipment_id.is_(None), RentalLine.month > line.month, RentalLine.source_row == line.source_row,
-        RentalLine.name == line.name, RentalLine.spec == line.spec, RentalLine.unit == line.unit,
-    ).order_by(RentalLine.month, RentalLine.id))
-    project = ProjectRef.from_row(line, "project").key()
-    return (other for other in candidates if ProjectRef.from_row(other, "project").key() == project)
+def later_lines(db: Session, line: RentalLine):
+    ids = set(members.equipment_ids(line))
+    if ids:
+        for other in db.scalars(members.lines_for(ids).where(RentalLine.month > line.month)
+                                .order_by(RentalLine.month, RentalLine.id)).all():
+            yield other, ids.intersection(members.equipment_ids(other))
+    elif line.source_row is not None:
+        candidates = db.scalars(select(RentalLine).where(
+            ~RentalLine.members.any(), RentalLine.month > line.month, RentalLine.source_row == line.source_row,
+            RentalLine.name == line.name, RentalLine.spec == line.spec, RentalLine.unit == line.unit,
+        ).order_by(RentalLine.month, RentalLine.id))
+        project = ProjectRef.from_row(line, "project").key()
+        for other in candidates:
+            if ProjectRef.from_row(other, "project").key() == project:
+                yield other, set()
 
 
-def stop(rows, *, suspend=False):
-    for line in rows:
-        data = meta(line)
-        if suspend and line.billing_status != "stopped":
-            data["suspended_billing"] = line.billing_status
-        elif not suspend:
-            data.pop("suspended_billing", None)
-        line.pending_meta_json = encoded(data) if data else None
-        line.billing_status, line.amount = "stopped", None
+def stop(line: RentalLine, *, suspend=False):
+    data = meta(line)
+    if suspend and line.billing_status != "stopped":
+        data["suspended_billing"] = line.billing_status
+    elif not suspend:
+        data.pop("suspended_billing", None)
+    line.pending_meta_json = encoded(data) if data else None
+    line.billing_status, line.amount = "stopped", None
 
 
-def stop_lines(db, equipment_id, month, *, include_current=False):
-    stop(equipment_lines(db, equipment_id, month, include_current=include_current), suspend=True)
+def stop_following(db: Session, line: RentalLine):
+    for other, ids in later_lines(db, line):
+        stop(members.split(db, other, ids) if ids else other)
+
+
+def stop_lines(db: Session, equipment_id: int, month: str, *, include_current=False):
+    for line in equipment_lines(db, equipment_id, month, include_current=include_current):
+        stop(members.split(db, line, [equipment_id]), suspend=True)
 
 
 def has_active_line(db, equipment_id, month):
@@ -446,27 +518,36 @@ def has_active_line(db, equipment_id, month):
                for line in equipment_lines(db, equipment_id, month, include_current=True))
 
 
-def propagate_edits(db, line, before, changes):
-    for other in later_lines(db, line):
+def propagate_edits(db: Session, line: RentalLine, before: dict, changes: dict):
+    eligible = {field: set(members.equipment_ids(line)) or {None} for field in before}
+    for other, ids in later_lines(db, line):
+        matched = ids or {None}
         overrides = meta(other).get("overrides", [])
-        # Older months have no override metadata. The first differing value starts its own continuation.
-        before = {field: value for field, value in before.items()
-                  if field not in overrides and getattr(other, field) == value}
-        if not before:
+        edits: dict[frozenset, list[str]] = defaultdict(list)
+        for field, value in before.items():
+            if field in overrides or getattr(other, field) != value:
+                eligible[field].difference_update(matched)
+            elif selected := eligible[field].intersection(matched):
+                edits[frozenset(selected)].append(field)
+        if not any(eligible.values()):
             break
-        for field in before:
-            setattr(other, field, changes[field])
-        recalculate(other)
+        for affected, fields in edits.items():
+            target = members.split(db, other, affected) if None not in affected else other
+            for field in fields:
+                setattr(target, field, changes[field])
+            recalculate(target)
 
 
-def can_charge(month, item):
-    return item is None or item.in_rental == "yes" or month < date.today().strftime("%Y-%m")
+def can_charge(line: RentalLine) -> bool:
+    return (line.month < date.today().strftime("%Y-%m")
+            or all(member.equipment.in_rental == "yes" for member in line.members))
 
 
 def patch(db, key, changes):
     line = require(db, RentalLine, key)
-    item = db.get(EquipmentItem, line.equipment_id) if line.equipment_id else None
-    if changes.get("billing_status") == "normal" and not can_charge(line.month, item):
+    if "quantity" in changes and line.members and line_category(line, line.members[0].equipment.item_category) != "周转材料":
+        raise DataConflictError("大型工机具的租赁数量由关联的分布设备台数决定，请在设备分布中调整。")
+    if changes.get("billing_status") == "normal" and not can_charge(line):
         raise DataConflictError("该设备当前未列租赁表，不能恢复计租")
     fields = {"quantity", "custom_unit_price"} & changes.keys()
     if fields:
@@ -477,13 +558,13 @@ def patch(db, key, changes):
         if before:
             propagate_edits(db, line, before, changes)
     if changes.get("billing_status") == "stopped":
-        stop((line,))
-        stop(later_lines(db, line))
+        stop(line)
+        stop_following(db, line)
     for name, value in changes.items():
         setattr(line, name, value)
     recalculate(line)
     db.flush()
-    return line_record(line, project_index(db), item)
+    return line_record(line, project_index(db))
 
 
 def resolve(db, key, choice):
@@ -492,6 +573,7 @@ def resolve(db, key, choice):
     kind = line.pending_action_type
     following = {k: data[k] for k in ("next_project", "next_transfer_id", "stop_next", "overrides",
                                      "suspended_billing") if k in data}
+    transfer = None
     if kind == "transfer_attribution" and choice in ("from_project", "to_project"):
         transfer = require(db, EquipmentTransfer, data["transfer_id"])
         move(db, line, ProjectRef.from_row(transfer, choice))
@@ -500,12 +582,14 @@ def resolve(db, key, choice):
         following["next_transfer_id"] = transfer.id
     elif kind == "new_purchase_start" and choice in ("this_month", "next_month"):
         line.billing_status = "normal" if choice == "this_month" else "skip_month"
+        recalculate(line)
     elif kind == "scrap_stop" and choice in ("stop_this_month", "charge_this_month"):
         line.billing_status = "stopped" if choice == "stop_this_month" else "normal"
         require(db, EquipmentScrap, data["scrap_id"]).rental_stop_status = (
             "stopped" if choice == "stop_this_month" else choice)
         following["stop_next"] = True
         following.pop("suspended_billing", None)
+        line.amount = product(line.unit_price, line.quantity) if line.billing_status == "normal" else None
     else:
         raise DataConflictError("选择与当前待确认事项不符，请刷新租赁明细")
     queue = data.get("queue", [])
@@ -515,32 +599,28 @@ def resolve(db, key, choice):
         line.pending_action_type = upcoming["kind"]
         following.update(upcoming["details"], queue=queue)
     line.pending_meta_json = encoded(following) if following else None
-    # Later months may already have been opened before this event was settled.
     if kind == "scrap_stop":
-        stop(later_lines(db, line))
-    elif kind == "transfer_attribution":
-        for other in later_lines(db, line):
-            if other.pending_action_type != "none" or "next_project" in meta(other):
-                break
-            move(db, other, ProjectRef.from_row(transfer, "to_project"))
-    item = db.get(EquipmentItem, line.equipment_id) if line.equipment_id else None
-    if line.billing_status == "normal" and not can_charge(line.month, item):
-        line.billing_status = "stopped"
-    recalculate(line)
+        stop_following(db, line)
+    elif transfer is not None:
+        route_later(db, transfer.equipment_id, line.month, ProjectRef.from_row(transfer, "to_project"))
+    if line.billing_status == "normal" and not can_charge(line):
+        line.billing_status, line.amount = "stopped", None
+    if transfer is not None:
+        line = merge_compatible(db, line)
     db.flush()
-    return line_record(line, project_index(db), item)
+    return line_record(line, project_index(db))
 
 
 def matching_project_lines(db, request: Reorder | RentalProjectAdjustment):
     month_row(db, request.month)
     archive = project_index(db)
     lines, keys = [], set()
-    for line, item in lines_with_equipment(db, request.month):
+    for line in rental_lines(db, request.month):
         ref = ProjectRef.from_row(line, "project")
         if "project_id" in request.model_fields_set and ref.id != request.project_id:
             continue
         if ref.rental_name(archive) == request.project_name:
-            lines.append((line, item))
+            lines.append(line)
             keys.add(ref.key())
     return lines, keys
 
@@ -551,7 +631,7 @@ def adjust_project(db, request: RentalProjectAdjustment):
         raise DataConflictError("未找到对应项目或项目归属不唯一，请刷新租赁表")
     rate = None if request.discount_rate == Decimal("1") else request.discount_rate
     updated = 0
-    for line, item in lines:
+    for line in lines:
         if request.action == "set_discount":
             if line.monthly_discount_rate == rate:
                 continue
@@ -559,7 +639,7 @@ def adjust_project(db, request: RentalProjectAdjustment):
         elif request.action == "skip_month" and line.billing_status == "normal":
             line.billing_status = "skip_month"
         elif (request.action == "restore_billing" and line.billing_status == "skip_month"
-              and line.pending_action_type != "new_purchase_start" and can_charge(request.month, item)):
+              and line.pending_action_type != "new_purchase_start" and can_charge(line)):
             line.billing_status = "normal"
         else:
             continue
@@ -572,7 +652,7 @@ def adjust_project(db, request: RentalProjectAdjustment):
 
 def reorder(db, request: Reorder):
     matches, keys = matching_project_lines(db, request)
-    lines = {line.id: line for line, _ in matches}
+    lines = {line.id: line for line in matches}
     ids = request.ordered_line_ids
     if len(keys) != 1 or set(ids) != lines.keys() or len(ids) != len(lines):
         raise DataConflictError("排序须包含该项目本月全部明细且无重复")

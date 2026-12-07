@@ -307,6 +307,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
   const resolved = useRef<readonly number[] | null>(null);
   const highlighted = useRef<DistributionTarget | null>(null);
   const flashIds = useRef<ReadonlySet<number>>(new Set());
+  const linkedIds = useRef<ReadonlySet<number>>(new Set());
   const { enabled, writable } = useAccess();
   const writableRef = useRef(writable);
   writableRef.current = writable;
@@ -363,11 +364,11 @@ export function Distribution({ goToRental, targetIds, scale }: {
         !readyGrid || readyGrid.category !== destination.category) return;
     const { api } = readyGrid;
     let highlightTimer = 0;
-    function clearHighlight() {
-      if (!flashIds.current.size) return;
-      const ids = flashIds.current;
+    function clearHighlight(clearLinked = false) {
+      const ids = clearLinked ? new Set([...flashIds.current, ...linkedIds.current]) : flashIds.current;
       flashIds.current = new Set();
-      if (api.isDestroyed()) return;
+      if (clearLinked) linkedIds.current = new Set();
+      if (!ids.size || api.isDestroyed()) return;
       const rendered = api.getRenderedNodes().filter(node => node.data && ids.has(node.data.id));
       if (rendered.length) api.redrawRows({ rowNodes: rendered });
     }
@@ -380,6 +381,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
       if (first.rowIndex === null) return false;
       highlighted.current = destination;
       flashIds.current = destination.ids;
+      if (destination.ids.size > 1) linkedIds.current = destination.ids;
       api.ensureNodeVisible(first, 'middle');
       api.redrawRows({ rowNodes: nodes });
       highlightTimer = window.setTimeout(clearHighlight, equipmentFlashDuration);
@@ -388,7 +390,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
     return () => {
       stop();
       window.clearTimeout(highlightTimer);
-      clearHighlight();
+      clearHighlight(true);
     };
   }, [destination, enabled, listTab, readyGrid]);
 
@@ -408,7 +410,9 @@ export function Distribution({ goToRental, targetIds, scale }: {
     ledgerColumn({ field: 'name', headerName: '名称', ...contentWidth(108, 175, scale, 0.7), ...previewColumn }, r => r.name),
     ledgerColumn({ field: 'spec', headerName: '规格型号', ...contentWidth(92, 165, scale, 0.5), ...previewColumn }, r => r.spec),
     ledgerColumn({ field: 'unit', headerName: '单位', ...contentWidth(52, 66, scale) }, r => r.unit),
-    ledgerColumn({ field: 'quantity', headerName: '数量', ...contentWidth(60, 76, scale) }, r => r.quantity, 'number'),
+    ...(category === 'turnover' ? [
+      ledgerColumn<EquipmentItem>({ field: 'quantity', headerName: '数量', ...contentWidth(60, 76, scale) }, r => r.quantity, 'number'),
+    ] : []),
     ledgerColumn({ field: 'purchase_date', headerName: '购买日期', ...contentWidth(96, 110, scale) }, r => r.purchase_date ?? r.purchase_date_text, 'date'),
     ledgerColumn({
       field: 'purchase_project', headerName: '购买项目', ...contentWidth(104, 150, scale),
@@ -446,7 +450,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
         ];
       }),
     },
-  ], [items, scale]);
+  ], [category, items, scale]);
 
   const pending = problems.data;
   const retryable = pending && pending.equipment.length + pending.transfers.length > 0;
@@ -530,7 +534,10 @@ export function Distribution({ goToRental, targetIds, scale }: {
                 mode: 'multiRow', enableClickSelection: false, selectAll: 'filtered',
                 isRowSelectable: ({ data }) => !!data && data.status !== 'scrapped',
               },
-              rowClassRules: { 'equipment-flash-row': ({ data }) => !!data && flashIds.current.has(data.id) },
+              rowClassRules: {
+                'equipment-flash-row': ({ data }) => !!data && flashIds.current.has(data.id),
+                'equipment-linked-row': ({ data }) => !!data && linkedIds.current.has(data.id),
+              },
               onFirstDataRendered: ({ api }) => setReadyGrid({ category, api }),
               onSelectionChanged: event => updateSelection(event.api),
               onFilterChanged: event => updateSelection(event.api),

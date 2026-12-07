@@ -125,7 +125,7 @@ def test_live_rental_edits_transfer_and_undo_are_read_immediately(client):
     a, b = '调拨甲', '调拨乙'
     with session_scope() as s:
         a_id, b_id = project(s, a).id, project(s, b).id
-    created = add(client, purchase_project_id=a_id, purchase_price='100.00')
+    created = add(client, purchase_project_id=a_id, purchase_price='100.00', quantity=2)
     equipment_id = created['equipment'][0]['id']
     line = created['rental_line_ids'][0]
     resolve(client, line, 'this_month')
@@ -138,8 +138,8 @@ def test_live_rental_edits_transfer_and_undo_are_read_immediately(client):
         return row['values'][13], row['values'][8]
 
     before = client.get('/api/m06/mech-screen').json()['effective_signatures'][a]['2026-11']
-    assert values('2026-12', a) == ('5.00', '10.00')
-    request(client, 'PATCH', f'/rental/lines/{line}', {'custom_unit_price': '12.34', 'quantity': '2'})
+    assert values('2026-12', a) == ('10.00', '20.00')
+    request(client, 'PATCH', f'/rental/lines/{line}', {'custom_unit_price': '12.34'})
     assert values('2026-11', a) == ('24.68', '24.68')
     assert values('2026-12', a) == ('24.68', '49.36')
     assert client.get('/api/m06/mech-screen').json()['effective_signatures'][a]['2026-11'] == before
@@ -147,8 +147,8 @@ def test_live_rental_edits_transfer_and_undo_are_read_immediately(client):
                                                     'transfer_date': '2026-11-24'})
     assert values('2026-11', a) == ('24.68', '24.68')
     resolve(client, result['rental_line_ids'][0], 'to_project')
-    assert values('2026-12', a) == (None, '0.00')
-    assert values('2026-12', b) == ('24.68', '49.36')
+    assert values('2026-12', a) == ('12.34', '24.68')
+    assert values('2026-12', b) == ('12.34', '24.68')
     request(client, 'DELETE', f"/transfers/{result['transfers'][0]['id']}")
     assert values('2026-12', a) == ('24.68', '49.36')
     assert values('2026-12', b) == (None, '0.00')

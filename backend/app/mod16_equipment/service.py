@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select, update as update_rows
 from app.core.errors import DataConflictError
 from app.core.identity import current_operator
 from app.core.references import project_references as read_project_references
-from . import rental
+from . import rental, rental_members
 from .common import batch, ledger_lock, product, record, require, total
 from .models import EquipmentItem, EquipmentScrap, EquipmentTransfer, InventoryItem, Location, RentalLine
 from .projects import ProjectRef, project_index, requested_project
@@ -165,11 +165,11 @@ def asset_row(db, item, qty, *, counted, diff_qty=None):
                               "count_qty": counted, "diff_qty": diff_qty})
 
 
-def start_rental(db, item, month, custom=None):
+def start_rental(db, items, month, custom=None):
     start = date.fromisoformat(month + "-01")
     following = (start.replace(day=28) + timedelta(days=4)).strftime("%Y-%m")
-    return rental.action(db, item, month, "new_purchase_start", {
-        "purchase_date": item.purchase_date, "this_month": month, "next_month": following}, custom)
+    return rental.action(db, items, month, "new_purchase_start", {
+        "purchase_date": items[0].purchase_date, "this_month": month, "next_month": following}, custom)
 
 
 def create(db, req):
@@ -190,12 +190,13 @@ def create(db, req):
                              quantity=Decimal(1) if req.item_category == "equipment" else req.quantity,
                              inventory_item_id=inv.id if inv else None)
         db.add(item)
-        db.flush()
-        if req.in_rental == "yes":
-            line = start_rental(db, item, req.target_month or req.purchase_date.strftime("%Y-%m"), req.custom_unit_price)
-            lines.append(line.id)
-        items.append(equipment_record(item, projects, inv))
-    return {"codes": allocated, "equipment": items, "inventory_item": record(inv),
+        items.append(item)
+    db.flush()
+    if req.in_rental == "yes":
+        line = start_rental(db, items, req.target_month or req.purchase_date.strftime("%Y-%m"), req.custom_unit_price)
+        lines.append(line.id)
+    return {"codes": allocated, "equipment": [equipment_record(item, projects, inv) for item in items],
+            "inventory_item": record(inv),
             "rental_line_ids": lines}
 
 
@@ -216,6 +217,7 @@ def update(db, key, changes):
     item = require(db, EquipmentItem, key)
     if item.status == "scrapped":
         raise DataConflictError("已报废设备不能直接修改")
+    require_single_units([item])
     old_flag, old_scope = item.in_rental, item.asset_scope
     projects = project_index(db)
     month = date.today().strftime("%Y-%m")
@@ -266,7 +268,7 @@ def update(db, key, changes):
         if item.in_rental != "yes":
             rental.stop_lines(db, item.id, month, include_current=True)
         elif not rental.has_active_line(db, item.id, month):
-            start_rental(db, item, month)
+            start_rental(db, [item], month)
     if not i8_scope(item):
         item.i8_sync_status, item.i8_sync_message = "not_applicable", None
         if old_scope == "current_asset" and item.item_category == "equipment":
@@ -337,8 +339,8 @@ def equipment(db, item_category=None, project=None, status=None, include_scrappe
         value.update(zip(inventory_keys, row[len(item_keys):], strict=True))
         records[row.id] = value
     _apply_transfer_status(db, records)
-    pending = db.scalar(select(func.count()).select_from(RentalLine).where(
-        RentalLine.equipment_id.in_(records), RentalLine.pending_action_type != "none"))
+    pending = db.scalar(select(func.count()).select_from(rental_members.lines_for(records.keys()).where(
+        RentalLine.pending_action_type != "none").subquery()))
     values = list(records.values())
     return {"items": values, "summary": {
         "active_count": sum(r["status"] != "scrapped" for r in values),
@@ -390,16 +392,22 @@ def detail(db, key, month):
     return {"equipment": display, "transfers": history(db, EquipmentTransfer, equipment_id=key, projects=projects),
             "scrap": scraps[0] if scraps else None,
             "inventory_item": record(db.get(InventoryItem, item.inventory_item_id)) if item.inventory_item_id else None,
-            "rental_lines": [rental.line_record(r, projects, item) for r in db.scalars(select(RentalLine).where(
-                RentalLine.equipment_id == key, RentalLine.month == month))],
+            "rental_lines": [rental.line_record(r, projects) for r in db.scalars(
+                rental_members.lines_for([key]).where(RentalLine.month == month))],
             "i8_sync": {"status": display["i8_sync_status"], "message": display["i8_sync_message"],
                         "snapshot_json": item.i8_snapshot_json}}
+
+
+def require_single_units(items):
+    if any(item.item_category == "equipment" and item.quantity != 1 for item in items):
+        raise DataConflictError("所选设备仍为历史租赁补录的合并档案，请先完成分布台账对账")
 
 
 def active_batch(db, ids):
     items = batch(db, EquipmentItem, ids)
     if any(item.status == "scrapped" for item in items):
         raise DataConflictError("所选设备含已报废项，请重新选择")
+    require_single_units(items)
     return items
 
 
@@ -420,6 +428,8 @@ def transfer(db, req):
             raise DataConflictError("调拨日期早于该设备已有调拨，请核对日期")
         if origin.key() == destination.key() and origin_label == destination.display(projects):
             raise DataConflictError("调入项目与设备当前项目相同")
+        if item.in_rental == "yes":
+            rental.month_row(db, month)
         for field, value in destination.fields("current_project").items():
             setattr(item, field, value)
         item.updated_by = current_operator()
@@ -435,7 +445,7 @@ def transfer(db, req):
         db.add(row)
         db.flush()
         if item.in_rental == "yes":
-            lines.append(rental.action(db, item, month, "transfer_attribution", {
+            lines.append(rental.action(db, [item], month, "transfer_attribution", {
                 "transfer_id": row.id, "from_project": origin_label, "to_project": destination.display(projects),
                 "transfer_date": req.transfer_date,
                 "suggested_side": "from_project" if req.transfer_date.day >= 25 else "to_project"},
@@ -479,6 +489,9 @@ def scrap(db, req):
     projects = project_index(db)
     lines, records = [], []
     for item in active_batch(db, ids):
+        month = req.scrap_date.strftime("%Y-%m")
+        if item.in_rental == "yes":
+            rental.month_row(db, month)
         item.status, item.scrap_date, item.scrap_reason = "scrapped", req.scrap_date, req.reason
         item.updated_by = current_operator()
         row = EquipmentScrap(equipment_id=item.id, item_category=item.item_category, scrap_date=req.scrap_date,
@@ -490,7 +503,7 @@ def scrap(db, req):
         if item.inventory_item_id:
             deduct(require(db, InventoryItem, item.inventory_item_id), item.quantity)
         if item.in_rental == "yes":
-            lines.append(rental.action(db, item, req.scrap_date.strftime("%Y-%m"), "scrap_stop",
+            lines.append(rental.action(db, [item], month, "scrap_stop",
                                       {"scrap_id": row.id, "scrap_date": req.scrap_date}).id)
         records.append(distribution_record(row, projects))
     return {"equipment_ids": ids, "scraps": records, "rental_line_ids": lines}

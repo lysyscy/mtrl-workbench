@@ -105,6 +105,11 @@ def test_equipment_tabs_and_fixed_workbook_downloads(server, browser_page):
     segments = page.get_by_role('tabpanel').get_by_role('radiogroup')
     for name in ('工机具分布', '调拨记录', '报废记录', '周转材料'):
         expect(segments.get_by_text(name, exact=True)).to_be_visible()
+    equipment = grid(page, '工机具分布')
+    expect(equipment).to_have_attribute('aria-busy', 'false', timeout=30000)
+    expect(equipment.get_by_role('columnheader', name='数量', exact=True)).to_have_count(0)
+    segments.get_by_text('周转材料', exact=True).click()
+    expect(grid(page, '周转材料').get_by_role('columnheader', name='数量', exact=True)).to_be_visible()
 
     for name, label in (
         ('设备分布', '导出分布 Excel'),
@@ -199,9 +204,10 @@ def test_equipment_distribution_more_locates_rental(server, browser_page, api, d
     }""")
     projects = rental_data(api, month)['projects']
     equipment_by_id = {item['id']: item for item in items}
-    target = next((line for project in reversed(projects) for line in reversed(project['lines'])
-                   if line['equipment_id'] in equipment_by_id), None)
-    sample = equipment_by_id[target['equipment_id']] if target else items[0]
+    match = next(((line, key) for project in reversed(projects) for line in reversed(project['lines'])
+                  for key in line['equipment_ids'] if key in equipment_by_id), None)
+    target, key = match if match else (None, items[0]['id'])
+    sample = equipment_by_id[key]
     distribution = grid(page, '工机具分布')
     select_only(page, distribution, 'code', '工机具编号', sample['code'])
     button(row(distribution, sample['id']), '更多').click()
@@ -224,6 +230,44 @@ def test_equipment_distribution_more_locates_rental(server, browser_page, api, d
         expect(heading).to_be_in_viewport()
     else:
         expect(page.get_by_role('status').filter(has_text='本月租赁表未找到对应设备或项目。')).to_be_visible()
+
+
+def test_grouped_rental_round_trip_highlights_each_distribution_unit(server, browser_page, api):
+    page, _ = browser_page
+    _, projects = open_rental(page, server, api)
+    project, line = next((group, row) for group in projects for row in group['lines']
+                         if len(row['equipment_ids']) == 20 and row['category_label'] != '周转材料')
+    ids = set(line['equipment_ids'])
+    items = {item['id']: item for item in distribution_rows(api)}
+    first, second, *_ = line['equipment_ids']
+    tab(page, '设备分布').click()
+    distribution = grid(page, '工机具分布')
+    select_only(page, distribution, 'code', '工机具编号', items[second]['code'])
+    button(row(distribution, second), '更多').click()
+    page.get_by_role('menuitem', name='去租赁表', exact=True).click()
+    rental = grid(page, '月租赁明细')
+    expect(rental.get_by_role('heading', name=project['project_name'], exact=True)).to_be_visible()
+    source = rental_rows(page, line['id'])
+    expect(source.locator('[col-id="quantity"]')).to_have_text('20')
+    button(source, line['name']).click()
+    expect(tab(page, '设备分布')).to_have_attribute('aria-selected', 'true')
+    expect(row(distribution, first).locator('[col-id="code"]')).to_be_in_viewport(timeout=30000)
+    highlights = distribution.locator('.equipment-linked-row')
+    expect(highlights.first).to_be_visible()
+    rendered = set(highlights.evaluate_all('rows => rows.map(row => Number(row.getAttribute("row-id")))'))
+    if rendered != ids:
+        bounds = distribution.bounding_box()
+        assert bounds
+        page.mouse.move(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+        page.mouse.wheel(0, bounds['height'] / 2)
+        last = line['equipment_ids'][-1]
+        expect(distribution.locator(f'.equipment-linked-row[row-id="{last}"]')).to_be_attached()
+        rendered.update(highlights.evaluate_all('rows => rows.map(row => Number(row.getAttribute("row-id")))'))
+    assert rendered == ids
+    select_only(page, distribution, 'code', '工机具编号', items[second]['code'])
+    button(row(distribution, second), '更多').click()
+    page.get_by_role('menuitem', name='去租赁表', exact=True).click()
+    expect(source.locator('[col-id="name"]')).to_be_in_viewport(timeout=30000)
 
 
 def test_equipment_dialogs_close_without_writes(server, browser_page, api):
@@ -315,6 +359,7 @@ def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_pa
     if project is None:
         pytest.skip('真实副本当前月没有可唯一定位且首行无需待定决议的项目')
     line = project['lines'][0]
+    quantity_editable = line['category_label'] == '周转材料' or not line['equipment_ids']
     select_rental_project_for_write(page, project)
     line_id, original = line['id'], line['distribution_note']
     path = f'/api/m16/rental/lines/{line_id}'
@@ -333,7 +378,7 @@ def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_pa
     button(selected, '编辑' + line['name'] + ' 本月计租').click()
     expect(numeric_cells.locator('button, input, select')).to_have_count(0)
     billing_select = selected.locator('.equipment-billing-editor .ant-select')
-    adjust = button(selected, '调数量/单价')
+    adjust = button(selected, '调数量/单价' if quantity_editable else '调单价')
     expect(billing_select).to_be_in_viewport(ratio=1)
     expect(adjust).to_be_in_viewport(ratio=1)
     bounds = selected.bounding_box()
@@ -347,12 +392,15 @@ def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_pa
     billing_select.click()
     expect(combobox).to_have_attribute('aria-expanded', 'true')
     adjust.click()
-    dialog = page.get_by_role('dialog', name='调整单行数量与单价', exact=True)
+    dialog = page.get_by_role('dialog', name='调整单行数量与单价' if quantity_editable else '调整单行单价', exact=True)
     quantity = dialog.get_by_label('数量', exact=True)
     price = dialog.get_by_label('自定长期单价', exact=True)
-    expect(quantity).to_be_editable()
+    if quantity_editable:
+        expect(quantity).to_be_editable()
+        quantity.fill('0' + quantity.input_value())
+    else:
+        expect(quantity).not_to_be_editable()
     expect(price).to_be_editable()
-    quantity.fill('0' + quantity.input_value())
     expect(button(dialog, '保存')).to_be_disabled()
     price.fill('1.001')
     button(dialog, '保存').click()
@@ -391,6 +439,19 @@ def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_pa
             restored = api.patch(path, json={'distribution_note': original})
             restored.raise_for_status()
         assert read_rental_note(api, month, line_id) == original
+
+
+def test_turnover_rental_quantity_remains_editable(server, browser_page, api):
+    page, _ = browser_page
+    _, projects = open_rental(page, server, api)
+    group, line = next((group, row) for group in projects for row in group['lines']
+                       if row['category_label'] == '周转材料' and row['pending_action_type'] == 'none')
+    select_rental_project_for_write(page, group)
+    selected = rental_rows(page, line['id'])
+    button(selected, '编辑' + line['name'] + ' 本月计租').click()
+    button(selected, '调数量/单价').click()
+    dialog = page.get_by_role('dialog', name='调整单行数量与单价', exact=True)
+    expect(dialog.get_by_label('数量', exact=True)).to_be_editable()
 
 
 PROJECT_ADJUSTMENT = '/api/m16/rental/project-adjustment'

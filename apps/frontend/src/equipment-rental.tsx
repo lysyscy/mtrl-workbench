@@ -18,9 +18,9 @@ import type { RentalAdjustment } from './equipment-rental-dialogs';
 import { ProjectSignals, RentalProjectQueue } from './equipment-rental-queue';
 import type { QueueProps } from './equipment-rental-queue';
 import {
-  activeRentalProject, cellErrorMessage, reconcileCellStates,
+  activeRentalProject, canEditRentalQuantity, cellErrorMessage, findEquipmentRentalLine, reconcileCellStates,
   reconcileEditingRow, rentalCellKey, rentalGroupKey, rentalProject, rentalQueue, reorderRentalProjects,
-  visibleRentalLines,
+  rentalEquipmentIds, visibleRentalLines,
 } from './equipment-rental-model';
 import type {
   RentalBucket, RentalCellStates, RentalCellState, RentalInlineField, RentalEditField, RentalEditingRow,
@@ -161,7 +161,7 @@ function Decision({ data: row, node, api: grid }: Cell) {
           <Select size="small" aria-label={label} value={row.billing_status} options={billingOptions} popupMatchSelectWidth={false}
             onOpenChange={actions.selectOpen} onChange={(value: Billing) => actions.changeBilling(row, value)} />
           <Button size="small" onMouseDown={event => event.preventDefault()}
-            onClick={() => actions.adjustLine(row)}>调数量/单价</Button>
+            onClick={() => actions.adjustLine(row)}>{canEditRentalQuantity(row) ? '调数量/单价' : '调单价'}</Button>
         </div>
         : <button type="button" className="equipment-cell-edit" aria-label={'编辑' + label}
           onClick={() => actions.start(row, 'billing')}>{billing[row.billing_status]}</button>}
@@ -171,10 +171,11 @@ function Decision({ data: row, node, api: grid }: Cell) {
 function EquipmentName({ data, node, api: grid }: Cell) {
   const actions = useContext(RentalContext);
   if (node.rowPinned || !data) return data?.name;
-  const id = data.equipment_id;
-  if (id == null || !grid || !actions) return <EllipsisText text={data.name} />;
-  return <button type="button" className="equipment-row-link" title="定位到设备分布"
-    onClick={() => actions.goToDistribution([id])}><EllipsisText text={data.name} /></button>;
+  const ids = rentalEquipmentIds(data);
+  if (!ids.length || !grid || !actions) return <EllipsisText text={data.name} />;
+  const title = ids.length === 1 ? '定位到设备分布' : `定位到设备分布（${ids.length} 台）`;
+  return <button type="button" className="equipment-row-link" title={title}
+    onClick={() => actions.goToDistribution(ids)}><EllipsisText text={data.name} /></button>;
 }
 
 const rentalColumns: ColDef<RentalLine>[] = [
@@ -262,7 +263,7 @@ function ProjectGrid({ project, month, only, scale, actions, adjustments, adjust
     const [line] = group.lines;
     return line ? [{
       ...line, id: subtotalId, name: '合计', amount: group.subtotal,
-      equipment_id: null, spec: null, unit: null, category_label: '', source_row: null,
+      equipment_id: null, equipment_ids: [], spec: null, unit: null, category_label: '', source_row: null,
     }] : [];
   }, [group.lines, group.subtotal]);
   const contentWidths = useMemo(() => ({ rows: group.lines, totals, retainBy: rowId }), [group.lines, totals]);
@@ -602,8 +603,8 @@ export function Rental({ target, scale, goToDistribution }: {
 
   useEffect(() => {
     if (!enabled || !target || !data || resolved.current === target) return;
-    const linked = data.projects.find(group => group.lines.some(line => line.equipment_id === target.equipmentId));
-    const group = linked ?? data.projects.find(item => target.projectId !== null
+    const linked = findEquipmentRentalLine(data.projects, target.equipmentId);
+    const group = linked?.group ?? data.projects.find(item => target.projectId !== null
       ? item.project_id === target.projectId : item.project_name === target.projectName);
     if (!group) {
       resolved.current = target;
@@ -616,7 +617,7 @@ export function Rental({ target, scale, goToDistribution }: {
     setQueueOpen(false);
     const key = rentalGroupKey(group);
     setSelectedKey(key);
-    const lineId = group.lines.find(line => line.equipment_id === target.equipmentId)?.id ?? null;
+    const lineId = linked?.line.id ?? null;
     setJump(previous => previous?.target === target && previous.projectKey === key && previous.lineId === lineId
       ? previous : { target, projectKey: key, lineId });
   }, [data, enabled, target]);
