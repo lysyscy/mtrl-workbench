@@ -6,7 +6,7 @@ Review monthly reconciliation queue, record and revoke no-further-fill items wit
 
 ## How to get to it (user POV)
 
-Open **机械费核对工作台** at `/preview/mechanical`. Select a project from the prioritized queue to inspect monthly report vs i8 differences, record or revoke reconciling items, or trigger the three-sheet Excel export.
+Open **机械费** at `/preview/mechanical` (defaults to **表1 公司汇总**, where internal-rent editing and **导出台账…** live), then switch to the **核对工作台** tab to select a project from the prioritized queue, inspect monthly report vs i8 differences, and record or revoke reconciling items.
 
 ## Driving it with Playwright/pytest
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_mechanical_reports.py::test_saved_month_difference
 
 ## Gotchas
 
-`test_reconciliation_queue_and_desk_geometry` depends on specific project/month fixtures (such as 兰考金不换 `2026-11`), whereas `test_saved_month_difference_elimination_keeps_drilldown_and_ledger` samples live differences dynamically. Live i8 fetch (`抓取 i8 → 核对变化 → 采用所选项目`) is blocked in ordinary disposable `/preview` and has no end-to-end browser node yet.
+`test_reconciliation_queue_and_desk_geometry` depends on specific project/month fixtures (such as 兰考金不换 `2026-11`), whereas `test_saved_month_difference_elimination_keeps_drilldown_and_ledger` samples live differences dynamically. Live i8 fetch (`抓取 i8 → 抓取 i8，变更项目核对 → 确认所选项目`) is blocked in ordinary disposable `/preview` and has no end-to-end browser node yet.

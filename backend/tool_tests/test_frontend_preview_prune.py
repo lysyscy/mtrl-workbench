@@ -59,3 +59,16 @@ def test_prune_files_only_preserves_live_runs_and_registry_skeleton(tmp_path, mo
 
     cli.main()
     assert not json.loads(capsys.readouterr().out)['removed_runtime_dirs']
+
+
+def test_verify_skill_matches_preview_source_env_contract():
+    """Keep verify-mtrl-workbench aligned with docs/guides/frontend-preview.md --source-env."""
+    repo = Path(__file__).resolve().parents[2]
+    skill = (repo / '.agents/skills/verify-mtrl-workbench/SKILL.md').read_text(encoding='utf-8')
+    lowered = skill.casefold()
+    assert 'non-production' not in lowered, (
+        'verify-mtrl-workbench must follow docs/guides/frontend-preview.md (--source-env <primary-checkout/.env> '
+        'read-only snapshot into disposable mtrl_workbench_test schema) instead of inventing a nonexistent non-production env'
+    )
+    assert 'frontend-preview.md' in skill
+    assert '--copy-source --disposable' in skill

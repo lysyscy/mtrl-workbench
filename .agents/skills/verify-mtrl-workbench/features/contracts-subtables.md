@@ -6,7 +6,7 @@ Inline-edit procurement contracts, open supplier-invoice / trade-invoice / payme
 
 ## How to get to it (user POV)
 
-Open **集采合同** at `/preview/contracts`. Edit contract fields inline, or open the invoice or payment subtable modal from a contract's amount cell.
+Open **集采台账** at `/preview/contracts`. Edit contract fields inline, or open the invoice or payment subtable modal from a contract's amount cell.
 
 ## Driving it with Playwright/pytest
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_invoices.py::test_long_supplier_invoice_pane_reach
 
 ## Gotchas
 
-`test_long_supplier_invoice_pane_reaches_last_row` injects 1,000 rows on the live `/preview/contracts` route; `test_actual_manual_payment_add_delete_roundtrip` writes and deletes a real payment row inside the disposable schema and requires `disposable`.
+`test_long_supplier_invoice_pane_reaches_last_row` injects 1,000 rows on the live `/preview/contracts` route; both `test_actual_manual_payment_add_delete_roundtrip` and `test_real_contract_inline_typing_and_readback_keep_next_input_stable` write real records inside the disposable schema and require `disposable`.
