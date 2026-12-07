@@ -36,8 +36,8 @@ def test_real_process_enter_saves_without_clicking_elsewhere(server,browser_page
     page,_=browser_page
     open_page(page,server,'process','过程资料')
     pick_option(page,'过程资料项目',project['disp'])
-    field=page.get_by_label(row['ym']+' '+LABELS[0],exact=True)
-    value=Decimal(str(row['mech_0'] or 0))+Decimal('1.25')
+    field=page.get_by_label(row['ym']+' '+LABELS[1],exact=True)
+    value=Decimal(str(row['mech_1'] or 0))+Decimal('1.25')
     expect(page.get_by_role('button',name='取消本项目修改',exact=True)).to_have_count(0)
     grid=page.locator('.process-matrix')
     expect(grid).to_have_attribute('data-layout-state','ready')
@@ -60,7 +60,7 @@ def test_real_process_enter_saves_without_clicking_elsewhere(server,browser_page
     expect(field).to_have_value(money(value))
     assert not set(reads)-{'m06/matrix','m06/mech-screen','history/status'}, reads
     fresh=get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][row['ym']]
-    assert Decimal(fresh['mech_0'])==value
+    assert Decimal(fresh['mech_1'])==value
 
 
 def sample(api,projects):
@@ -83,14 +83,14 @@ def test_rapid_process_saves_never_revert_or_move_view(server,browser_page,api,p
     pick_option(page,'过程资料项目',project['disp'])
     grid=page.locator('.process-matrix')
     expect(grid).to_have_attribute('data-layout-state','ready')
-    labels=[row['ym']+' '+label for label in LABELS[:3]]
+    labels=[row['ym']+' '+label for label in LABELS[1:4]]
     page.evaluate('''labels=>{window.editFrames=[];window.editWanted={};window.editTrace=true;const tick=()=>{if(!window.editTrace)return;const g=document.querySelector('.process-matrix');window.editFrames.push({visibility:getComputedStyle(g).visibility,cells:labels.map(label=>{const e=document.querySelector('input[aria-label="'+label+'"]');return {label,value:e?.value,wanted:window.editWanted[label]}}),scroll:g.querySelector('.ag-body-vertical-scroll-viewport')?.scrollTop});requestAnimationFrame(tick)};tick()}''',labels)
     pending=[]
     page.route('**/api/m06/mech-cell',lambda route:pending.append(route) if route.request.method=='POST' else route.continue_())
     values=[]
     for index,label in enumerate(labels):
         field=page.get_by_label(label,exact=True)
-        value=str(Decimal(str(row['mech_'+str(index)] or 0))+Decimal('1.25'))
+        value=str(Decimal(str(row['mech_'+str(index+1)] or 0))+Decimal('1.25'))
         values.append(value)
         replace_amount(field,value)
         page.evaluate('([label,value])=>window.editWanted[label]=value',[label,value])
@@ -127,7 +127,7 @@ def test_rapid_process_saves_never_revert_or_move_view(server,browser_page,api,p
     assert not bad,bad[:3]
     assert all(abs(frame['scroll']-scroll)<1 for frame in frames[start:]),'保存覆盖了用户主动滚动的位置'
     fresh=get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][row['ym']]
-    assert all(Decimal(fresh['mech_'+str(index)])==Decimal(value) for index,value in enumerate(values))
+    assert all(Decimal(fresh['mech_'+str(index+1)])==Decimal(value) for index,value in enumerate(values))
 
 
 def test_real_process_raw_adjusted_rows_and_totals(server,browser_page,api,projects):
@@ -200,7 +200,7 @@ def test_complete_process_input_value_is_readable(server,browser_page,api,projec
     page,_=browser_page
     project,matrix=sample(api,projects)
     candidates=[(index,key,str(row[key])) for index,row in enumerate(matrix['adjusted']) for key in KEYS
-                if row[key] is not None and (key.startswith('mech_') or row['material_editable'])]
+                if row[key] is not None and ((key.startswith('mech_') and key!='mech_0') or row['material_editable'])]
     assert candidates,'真实副本没有金额输入，此可见性保护未覆盖'
     index,key,value=max(candidates,key=lambda item:len(item[2]))
     row=matrix['adjusted'][index]
@@ -227,7 +227,7 @@ def test_real_process_cell_write_and_later_draft(server,browser_page,api,project
     sources=mechanical['sources']
     found=None
     for row in matrix['adjusted']:
-        keys=[i for i in range(6) if sources.get(project['warehouse_name'],{}).get(row['ym'],{}).get('mech_'+str(i),{}).get('mode')!='detail']
+        keys=[i for i in range(1,6) if sources.get(project['warehouse_name'],{}).get(row['ym'],{}).get('mech_'+str(i),{}).get('mode')!='detail']
         if len(keys)>=2:
             found=(row,keys[:2])
             break
@@ -368,21 +368,21 @@ def test_history_failure_keeps_draft_other_cell_saves_and_blank_differs_from_zer
     saved(bad)
     expect(bad).to_have_value('0.00')
     expect(failure).to_have_count(0)
-    mech=page.get_by_label(ym+' '+LABELS[0],exact=True)
+    mech=page.get_by_label(ym+' '+LABELS[1],exact=True)
     replace_amount(mech,'0')
     mech.press('Enter')
     saved(mech)
     expect(mech).to_have_value('0.00')
-    assert Decimal(get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]['mech_0'])==0
+    assert Decimal(get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]['mech_1'])==0
     replace_amount(mech,'')
     mech.press('Enter')
     saved(mech)
     expect(mech).to_have_value('')
-    assert get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]['mech_0'] is None
+    assert get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]['mech_1'] is None
     matrix=get(api,'/api/m06/matrix')['matrices'][project['warehouse_name']]
     for kind in ('raw','adjusted'):
         row=next(row for row in matrix[kind] if row['ym']==ym)
-        assert row['out_工具'] is None and row['mech_0'] is None
+        assert row['out_工具'] is None and row['mech_1'] is None
         assert Decimal(str(row['in_主辅材']))==0
     expect(page.locator('.ant-message-notice')).to_have_count(0)
 
