@@ -33,7 +33,7 @@ export function PageSurface({ active, direction, position, title, children }: { 
     {active && !ready && <div className="page-loading" role="status">正在读取{title}…</div>}
     <motion.div ref={root} className="page-view" hidden={!active} inert={!active || !ready} aria-hidden={active ? undefined : true}
       initial={{ opacity: 0, y: reduced ? 0 : direction * 18, visibility: 'hidden' }}
-      animate={active && ready ? { opacity: 1, y: 0, visibility: 'visible' } : { opacity: 0, y: reduced ? 0 : (position || direction) * 18, transitionEnd: { visibility: 'hidden' } }}
+      animate={active && ready ? { opacity: 1, y: 0, visibility: 'visible' } : { opacity: 0, y: reduced ? 0 : (position || direction) * 18, visibility: 'hidden' }}
       transition={reduced ? { duration: 0 } : { ...workspaceSpring, opacity: { duration: active ? .2 : .12 } }}
       style={active ? { position: 'relative', zIndex: 1 } : retainedBox}><PageActivity.Provider value={active}>{children}</PageActivity.Provider></motion.div>
   </>;

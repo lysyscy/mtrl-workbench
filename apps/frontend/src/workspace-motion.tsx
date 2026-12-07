@@ -25,7 +25,7 @@ export function DialogPresence({ children }: { children: ReactNode }) {
 export function WorkspacePanel({ active, id, labelledBy, children }: { active: boolean; id: string; labelledBy: string; children: ReactNode }) {
   const reduced = useWorkspaceReducedMotion();
   return <motion.div role="tabpanel" id={id} aria-labelledby={labelledBy} aria-hidden={!active} inert={!active}
-    initial={false} animate={active ? { opacity: 1, x: 0, visibility: 'visible' } : { opacity: 0, x: reduced ? 0 : 18, transitionEnd: { visibility: 'hidden' } }}
+    initial={false} animate={active ? { opacity: 1, x: 0, visibility: 'visible' } : { opacity: 0, x: reduced ? 0 : 18, visibility: 'hidden' }}
     transition={reduced ? { duration: 0 } : { ...workspaceSpring, opacity: { duration: active ? .18 : .1 } }}
     style={active ? { position: 'relative', zIndex: 1 } : { position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 0 }}>{children}</motion.div>;
 }
