@@ -52,6 +52,7 @@ export interface ColumnWidthData<T> {
   readableTextWidth?: number;
   fullRows?: readonly T[];
   retainBy?: (row: T) => string | number;
+  retainWidthScope?: string;
 }
 
 export function contentColumn<T>(kind: ColumnContent<T>['kind'], sample?: Sample<T>, minimum?: ColumnContent<T>['minimum'],
@@ -217,7 +218,8 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
       const prior = applied;
       const retain = data.retainBy;
       const previous = prior?.snapshot.data.rows;
-      if (retain && prior?.snapshot.key === key && previous?.length === data.rows.length
+      if (retain && prior?.snapshot.key === key && prior.snapshot.data.retainWidthScope === data.retainWidthScope
+          && previous?.length === data.rows.length
           && previous.every((row, index) => retain(row) === retain(data.rows[index]!))) {
         for (const [id, column] of measured) {
           const old = prior.widths.get(id);
@@ -226,7 +228,9 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
             column.typical = old.typical;
             column.preferred = old.preferred;
           }
-          if (column.kind === 'bounded' && old?.kind === 'bounded') column.width = Math.max(column.width, old.width);
+          if (column.kind === 'bounded' && old?.kind === 'bounded') {
+            column.width = data.retainWidthScope === undefined ? Math.max(column.width, old.width) : old.width;
+          }
         }
       }
       applied = { snapshot: requested, widths: measured };

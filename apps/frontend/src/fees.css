@@ -7,21 +7,22 @@
 .fee-filters .business-time-picker .ant-picker{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale))}
 .fee-toolbar{justify-content:space-between;border-bottom:1px solid var(--bd2)}
 .fee-toolbar>.muted{font-size:calc(12px * var(--fscale));color:var(--tx2)}
-.fee-feedback{color:var(--tx2);margin:calc(12px * var(--fscale)) calc(16px * var(--fscale));line-height:1.55;overflow-wrap:anywhere}
 .fees-grid{width:100%;min-width:0;scrollbar-color:var(--bd3) var(--sf2)}
 .fees-grid .ag-root-wrapper{border:0;border-radius:0 0 var(--radius-card) var(--radius-card)}
 .fees-grid .ag-cell{display:flex;align-items:center;padding-inline:calc(8px * var(--fscale));line-height:1.55}
 .fees-grid .ag-cell-wrapper,.fees-grid .ag-cell-value{width:100%;min-width:0}
 .fees-grid .ag-header-cell{padding-inline:calc(8px * var(--fscale));font-size:calc(12px * var(--fscale));font-weight:500}
-.fees-grid .ag-row-pinned{font-weight:600;background:var(--sf2)}
-.fees-grid .ag-row-pinned .ag-cell{border-top:1px solid var(--bd3)}
+.fees-grid .ag-row-pinned{font-weight:600}
+.fees-grid .fee-summary-column,.fees-grid .ag-row-pinned .ag-cell{background:var(--sf2)}
+.fees-grid .fee-summary-column[col-id="total"]{border-inline-start:1px solid var(--bd2)}
 .fees-grid .money{justify-content:flex-end;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fees-grid .muted{font-size:calc(12px * var(--fscale));color:var(--tx2)}
 .fees-page .ant-btn{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
-.fees-grid .ant-input{width:100%;min-width:0;height:calc(32px * var(--fscale));border-radius:var(--radius-input);border-color:var(--bd3);background:var(--sf2);font:inherit;padding-inline:calc(8px * var(--fscale))}
-.fees-grid .ant-input:hover,.fees-grid .ant-input:focus{background:var(--sf);border-color:var(--pri)}
 .fees-grid .fee-auto-amount{background:var(--sf2);color:var(--tx2)}
-.fee-money-input{text-align:right;font-variant-numeric:tabular-nums}
+.fees-grid .money .read-mode-cell{text-align:right}
+.fees-grid .read-mode-cell-trigger:enabled:hover{background:var(--pri-l)}
+.fees-grid .read-mode-cell[data-status="saving"] .read-mode-cell-feedback{display:none}
+.fees-grid .read-mode-cell[data-status="saving"] .read-mode-cell-trigger{min-height:var(--control-sm);height:auto;line-height:inherit}
 .fees-page .notice .ant-btn{margin-left:calc(8px * var(--fscale))}
 @media(max-width:800px){.fee-toolbar{align-items:flex-start}.fee-toolbar>.muted{width:100%}.fee-filters label{flex-wrap:wrap}}
 
@@ -30,18 +31,9 @@
 .fees-annual-grid .ag-body-horizontal-scroll.ag-scrollbar-invisible{position:static}
 .fees-annual-grid .ag-cell-wrap-text{white-space:normal;overflow-wrap:anywhere}
 .fee-toolbar label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
-.fee-record-names{display:flex;flex-direction:row;align-items:center;gap:calc(6px * var(--fscale));width:100%;padding-block:calc(4px * var(--fscale))}
-.fee-record-names .ant-input{flex:1 1 auto}
+.fee-record-names{display:flex;align-items:center;gap:calc(6px * var(--fscale));width:100%}
 .fee-record-names .ant-btn{flex:none;padding-inline:calc(6px * var(--fscale));height:var(--control-sm);min-height:var(--control-sm)}
-.fee-record-note,.fee-draft-feedback{margin:calc(8px * var(--fscale)) calc(16px * var(--fscale));line-height:1.55}
-.fee-draft-feedback{overflow-wrap:anywhere}
-.fee-draft-feedback .ant-btn{margin-left:calc(6px * var(--fscale))}
 .fees-annual-grid .ag-cell{overflow:visible}
-
-.fee-record-name-details{width:100%;padding-block:calc(6px * var(--fscale))}
-.fee-record-name-details summary{cursor:pointer;line-height:1.5;overflow-wrap:anywhere}
-.fee-record-name-details summary span{display:block;color:var(--tx2);font-size:calc(12px * var(--fscale))}
-.fee-record-name-details summary:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
 
 /* Reserve the annual table until the selected year and project return. Only a failure adds a line. */
 .fees-read-status{--read-status-pad:calc(16px * var(--fscale))}
