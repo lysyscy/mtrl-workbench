@@ -132,15 +132,21 @@ def match_exclude_rule(rec: dict, rules=DEFAULT_RULES) -> ExcludeRule | None:
     - `biz_type` / `project_name` / `input_by` ⇒ **等值**命中（口径给的是完整值）
     - `bill_name` ⇒ **包含**命中（口径原文即「单据名称关键字」）
     """
+    match = _matching_rule(rec, rules)
+    return match[0] if match else None
+
+
+def _matching_rule(rec: dict, rules) -> tuple[ExcludeRule, tuple[str, ...]] | None:
     for rule in rules or ():
         value = _value_of(rec, rule.kind)
         if not value:
             continue
         if rule.kind == KIND_BILL_NAME:
-            if any(kw and kw in value for kw in rule.values):
-                return rule
+            matched = tuple(kw for kw in rule.values if kw and kw in value)
+            if matched:
+                return rule, matched
         elif value in tuple(str(v).strip() for v in rule.values):
-            return rule
+            return rule, (value,)
     return None
 
 
@@ -151,11 +157,10 @@ def is_excluded(rec: dict, rules=DEFAULT_RULES) -> bool:
 
 def current_exclude_hint(rec: dict, rules=DEFAULT_RULES) -> str:
     """旧标记没有规则快照；只说明当前匹配，不能冒充当时的剔除依据。"""
-    rule = match_exclude_rule(rec, rules)
-    if not rule:
+    match = _matching_rule(rec, rules)
+    if not match:
         return "当前无匹配规则；历史命中规则未保存，无法追溯"
-    value = _value_of(rec, rule.kind)
-    matched = [v for v in rule.values if v and v in value] if rule.kind == KIND_BILL_NAME else [value]
+    rule, matched = match
     return f"当前匹配规则：{rule.label}（{'、'.join(matched)}）；历史命中规则未保存"
 
 
@@ -186,6 +191,7 @@ class Placement:
     exclude_source: str = EXCLUDE_NONE
     matched_rule: ExcludeRule | None = None
     category_kept: bool = False          # 手改分类保护是否生效（§4.2.4）
+    matched_values: tuple[str, ...] = ()
 
     @property
     def reason(self) -> str:
@@ -194,7 +200,7 @@ class Placement:
         if self.exclude_source == EXCLUDE_BY_MANUAL:
             return "人工批量剔除"
         rule = self.matched_rule
-        return f"规则命中：{rule.label}（{('、'.join(rule.values))[:60]}）" if rule else "规则命中"
+        return f"规则命中：{rule.label}（{('、'.join(self.matched_values))[:60]}）" if rule else "规则命中"
 
 
 def decide_placement(
@@ -211,7 +217,7 @@ def decide_placement(
       否则"恢复剔除"会突然变得能放开它 —— 那违反 §4.2.2）。
     - **分类**：`manual_category` 非空 ⇒ **保持手改值**（§4.2.4 人工判断优先）；否则跑 `classify()`。
     """
-    rule = match_exclude_rule(rec, rules)
+    rule, matched_values = _matching_rule(rec, rules) or (None, ())
 
     if current_source == EXCLUDE_BY_MANUAL:
         excluded, source = True, EXCLUDE_BY_MANUAL
@@ -232,6 +238,7 @@ def decide_placement(
         exclude_source=source,
         matched_rule=rule,
         category_kept=kept,
+        matched_values=matched_values,
     )
 
 

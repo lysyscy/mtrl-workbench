@@ -16,7 +16,7 @@ from app.main import _install_error_handlers
 from app.mod01_projects.models import Project
 from app.mod02_i8.models import RunRecord
 from app.mod03_notice import fetch_jobs, notice_executors
-from app.mod03_notice.models import NoticeFetchJob, PaymentNotice
+from app.mod03_notice.models import NoticeFetchJob, NoticeStatLog, PaymentNotice
 from app.mod03_notice.router import router
 from app.mod11_jc import repository as jc, service as links
 from app.mod11_jc.models import JcContract
@@ -100,7 +100,8 @@ def install_payable_snapshot(monkeypatch, fake, rows):
     return reads
 
 
-def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api, monkeypatch):
+@pytest.mark.parametrize("period", [MONTH, "2026", "全部"])
+def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api, monkeypatch, period):
     api, fake, queued = job_api
     with session_scope() as s:
         project = _project(s, "__新通知书集采__")
@@ -135,10 +136,11 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
         fetched_row("UNRESOLVED", "缺少关键词", project="待指定小微"),
     ]
     monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_month", lambda *args: rows)
+    monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_period", lambda *args: rows)
     reads = install_payable_snapshot(monkeypatch, fake, [source()])
-    accepted = start(api)
+    accepted = start(api, year_month=period)
     assert accepted["stage"] == "fetching_notices" and accepted["result"] is None
-    assert start(api)["id"] == accepted["id"]
+    assert start(api, year_month=period)["id"] == accepted["id"]
     assert len(queued) == 1
     queued.pop()()
     assert fake.closed.is_set()
@@ -161,12 +163,78 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
         }
         assert next(n for n in stored.values() if n.ph_id == "UNBOUND").jc_auto_link_blocked
 
-    second = start(api)
+    second = start(api, year_month=period)
     assert second["id"] != accepted["id"]
     queued.pop()()
     result = api.get(f"{JOB_PATH}/{second['id']}").json()["result"]
-    assert result["upserted"] == result["auto_linked"] == result["manual_review"] == 0
+    assert result["upserted"] == result["auto_linked"] == result["manual_review"] == result["excluded"] == 0
     assert len(reads) == 1
+
+
+def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_api, monkeypatch):
+    api, _, queued = job_api
+    with session_scope() as s:
+        project = _project(s, "__抓取变更明细__")
+        project.name_full = "项目全名"
+        rows = [
+            notice(s, project, "UPDATED", title="原单据名", approve_status="未批", stat_settle="90.00", stat_paid="100.01"),
+            notice(s, project, "RAW", title="原单据名", doc_date="2026-10-04", payee="普通材料"),
+            notice(s, project, "REORDERED", title="原单据名", remark="甲", doc_date="2026-10-04", payee="普通材料"),
+            notice(s, project, "OLD-EXCLUDED", title="房租", excluded=True, doc_date="2026-10-04", payee="普通材料"),
+        ]
+        rows[0].doc_date, rows[0].payee, rows[0].category = "2026-10-04", "普通材料", "material"
+        s.flush()
+        s.add(NoticeStatLog(notice_id=rows[0].id, field="stat_settle", before_amount="100.01", after_amount="90.00"))
+    input_rows = [
+        fetched_row("UPDATED", "新单据名", amount_approved="80.00", payee="普通材料"),
+        fetched_row("RAW", payee="普通材料", fields={"Remark": "原始备注变了", "BillName": "原单据名"}),
+        fetched_row("REORDERED", payee="普通材料", fields={"Remark": "甲", "BillName": "原单据名"}),
+        fetched_row("OLD-EXCLUDED", "房租", payee="普通材料"),
+        fetched_row("NEW", "普通", payee="普通材料"),
+        fetched_row("NEW-EXCLUDED", "水费和房租", payee="普通材料"),
+    ]
+    monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_period", lambda *_: input_rows)
+
+    job = start(api, year_month="2026-01~2026-12")
+    queued.pop()()
+    path = f"{JOB_PATH}/{job['id']}"
+    result = api.get(path).json()["result"]
+    assert result["has_change_details"] and result["receipt"]["scope"] == "2026-01~2026-12"
+    assert (result["created"], result["updated"], result["excluded"]) == (2, 1, 1)
+    assert "changes_json" not in result and "updated_items" not in result
+
+    changes_path = path + "/changes"
+    created = api.get(changes_path, params={"group": "created", "limit": 1}).json()
+    assert created == {"job_id": job["id"], "group": "created", "total": 2, "offset": 0,
+                       "limit": 1, "has_more": True, "items": created["items"]}
+    assert [row["bill_no"] for row in created["items"]] == ["NEW"]
+    second = api.get(changes_path, params={"group": "created", "limit": 1, "offset": 1}).json()
+    assert not second["has_more"] and [row["bill_no"] for row in second["items"]] == ["NEW-EXCLUDED"]
+    assert api.get(changes_path, params={"group": "created", "offset": 2}).json()["items"] == []
+    updated = api.get(changes_path, params={"group": "updated"}).json()["items"]
+    assert [row["bill_no"] for row in updated] == ["UPDATED"]
+    assert {row["field"]: (row["before"], row["after"]) for row in updated[0]["changes"]} == {
+        "bill_name": ("原单据名", "新单据名"), "approve_status": ("未批", "已批"),
+        "amount_approved": ("100.01", "80.00"), "stat_paid": ("100.01", "80.00"),
+    }
+    alert, = updated[0]["alerts"]
+    assert (alert["code"], alert["field"], alert["retained_amount"], alert["approved_amount"]) == (
+        "stat_above_approved", "stat_settle", "90.00", "80.00",
+    )
+    excluded = api.get(changes_path, params={"group": "excluded"}).json()["items"]
+    assert [(row["bill_no"], row["rule_kind"], row["matched_values"]) for row in excluded] == [
+        ("NEW-EXCLUDED", "bill_name", ["水费", "房租"]),
+    ]
+    assert api.get(changes_path, params={"group": "updated"}, headers={"x-test-owner": "other-account"}).status_code == 404
+    assert api.get(changes_path, params={"group": "updated", "offset": -1}).status_code == 422
+    assert api.get(changes_path, params={"group": "updated", "limit": 201}).status_code == 422
+    with session_scope() as s:
+        raw = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "RAW"))
+        assert raw.fields == {"Remark": "原始备注变了", "BillName": "原单据名"}
+        reordered = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "REORDERED"))
+        assert list(reordered.fields) == ["Remark", "BillName"]
+        saved = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "UPDATED"))
+        assert str(saved.stat_settle) == "90.00"
 
 
 @pytest.mark.parametrize("mode", ["all_local", "empty", "no_match", "payable_failure", "fetch_failure", "save_failure"])
@@ -200,10 +268,12 @@ def test_fetch_job_distinguishes_saved_notices_and_source_failures(job_api, monk
     if mode in ("fetch_failure", "save_failure"):
         assert final["status"] == "failed" and not result["notices_saved"]
         assert result["saved"] == 0 and result["fetch_error"] and not result["payable_source_failed"]
+        assert not result["has_change_details"]
         with session_scope() as s:
             assert s.scalar(select(PaymentNotice)) is None
     else:
         assert final["status"] == "completed" and result["notices_saved"] and not result["fetch_error"]
+        assert result["has_change_details"]
         assert result["saved"] == len(rows) and result["auto_linked"] == int(bool(rows))
         assert result["payable_source_failed"] == (mode == "payable_failure")
         if mode == "payable_failure":
@@ -235,6 +305,7 @@ def test_stale_job_recovery_and_account_scoped_ack(job_api, monkeypatch, checkpo
         assert recovered["id"] == job["id"] and recovered["status"] == "failed"
         assert recovered["completed_at"] and "服务已重启" in recovered["error_message"]
         assert recovered["result"]["notices_saved"] == checkpoint
+        assert recovered["result"]["has_change_details"] is False
         error = "matching_error" if checkpoint else "fetch_error"
         assert recovered["result"][error] == recovered["error_message"]
         acked = reopened.post(job_path + "/ack").json()
@@ -292,10 +363,15 @@ def test_daemon_job_reports_stages_and_concurrent_start_reuses_it(monkeypatch):
             assert initial[1].json()["id"] == job_id and started == [fake]
             assert ready_to_save.wait(10)
             assert api.get(JOB_PATH + "/active", headers=headers).json()["stage"] == "saving_notices"
+            conflict = api.post(JOB_PATH, json={"session_mode": "browser", "year_month": "2026"}, headers=headers)
+            assert conflict.status_code == 409 and MONTH in conflict.text
+            assert started == [fake]
             allow_save.set()
             assert after_save.wait(10)
             matching = api.get(f"{JOB_PATH}/{job_id}", headers=headers).json()
             assert matching["stage"] == "matching_jc" and matching["result"]["saved"] == 1
+            detail = api.get(f"{JOB_PATH}/{job_id}/changes", params={"group": "created"}, headers=headers).json()
+            assert matching["result"]["has_change_details"] and detail["total"] == 1
             allow_payable.set()
             assert fake.closed.wait(10)
             result = api.get(JOB_PATH + "/active", headers=headers).json()

@@ -1,7 +1,7 @@
 """付款通知书取数（`API-01`，D4 最小取数）—— 归 **`MOD-02`**（i8 接入层能力 #4「付款通知书抓取」）。
 
 依据：《说明书》§3.1.3（抓取触发方式）· §3.2（付款通知书）· §4.2；`API-01`。
-⚠️ 抓取一律**按月**、**人工触发**、**失败不自动重试登录**（D9）。
+⚠️ 抓取由人工触发，失败不自动重试登录（D9）。
 ⚠️ 2026-09-15 **归位**：原挂 `mod03_notice`（M1 切片 1 图快），按模块归属移到 `MOD-02`
    ⇒ 依赖方向回归「业务（`mod03`）→ 基础设施（`mod02`）」。
 
@@ -22,7 +22,8 @@ from typing import Any
 from app.core.config import I8_PATH_PAYMENT_NOTICE, get_settings, i8_base_of, i8_endpoint_of
 from app.core.errors import ExternalServiceError, NotConfiguredError
 from app.core.logging import get_logger
-from app.mod02_i8.client import I8Client, serialize_fetch
+from app.core.timing import today_cn
+from app.mod02_i8.client import I8Client
 
 logger = get_logger()
 
@@ -50,6 +51,8 @@ LIST_FORM: dict[str, str] = {
 
 # 全量抓取用的条数上限（单张精确查请传 limit=5）
 LIST_LIMIT = 5000
+MAX_PAGES = 20
+WIDE_LIST_TIMEOUT = 200.0
 
 # 单张单据的另三个来源（渲染打印件必需；素材包 `profiles_payment_bill` 旁证 + 2026-09-15 真机复核）
 INFO_PATH = "/FC/FM/PaymentBill/getInfo"
@@ -69,39 +72,70 @@ class NoticeFetcher:
         self._client = client
 
     def validate_session(self, year_month: str) -> None:
-        """Probe the direct session with a one-row read before starting a background fetch."""
-        self._client.post_json(I8_PATH_PAYMENT_NOTICE, data=build_list_form(year_month, limit=1))
+        self.validate_session_period(*month_range(year_month))
+
+    def validate_session_period(self, start_date: str | None, end_date: str | None) -> None:
+        """Probe the direct session with a narrow one-row read before starting a background fetch."""
+        probe_day = end_date or start_date or today_cn().isoformat()
+        form = build_list_form(start_date=probe_day, end_date=probe_day, limit=1)
+        self._client.post_json(I8_PATH_PAYMENT_NOTICE, data=form)
 
     def fetch_month(self, year_month: str) -> list[dict]:
-        """按核算年月抓取付款通知书（`API-01`）。
+        return self.fetch_period(*month_range(year_month))
 
-        ⚠️ 取数方式 = **POST form-urlencoded + `queryfilter` 日期闭区间**（2026-09-15 真机复核）；
-        不是 GET、也不接受 `yearMonth` 之类的简写参数。
-        """
+    def fetch_period(self, start_date: str | None, end_date: str | None) -> list[dict]:
         settings = get_settings()
         if not i8_base_of(settings):
             raise NotConfiguredError("i8 服务地址未配置（见 .env 的 I8_BASE_URL，或到「设置」页填写）")
 
-        form = build_list_form(year_month)
-        # 同表串行（D9：同一张表抓取互斥）
-        with serialize_fetch("payment_notice"):
-            records: list[dict] = []
-            for attempt in range(EMPTY_RETRY + 1):
-                resp = self._client.post_json(
-                    i8_endpoint_of(settings, I8_PATH_PAYMENT_NOTICE), data=form
-                )
-                records = _extract_records(resp)
-                if records or attempt >= EMPTY_RETRY:
+        endpoint = i8_endpoint_of(settings, I8_PATH_PAYMENT_NOTICE)
+        timeout = _list_timeout(start_date, end_date)
+
+        def read_page(page: int) -> tuple[list[dict], int | None]:
+            form = build_list_form(start_date=start_date, end_date=end_date, page=page,
+                                   start=page * LIST_LIMIT, limit=LIST_LIMIT)
+            response = self._client.post_json(endpoint, data=form, **timeout)
+            records = _require_notice_records(response, ("Record", "records", "data", "list"), "付款通知书列表")
+            return records, _total_rows(response)
+
+        records, page_total = read_page(0)
+        for _ in range(EMPTY_RETRY):
+            if records:
+                break
+            logger.warning("i8 付款通知书首批返回 0 条，重新确认一次")
+            time.sleep(EMPTY_RETRY_SLEEP)
+            records, confirmed_total = read_page(0)
+            if page_total is not None and page_total > 0 and confirmed_total is not None and page_total != confirmed_total:
+                raise ExternalServiceError("i8 付款通知书总条数发生变化，本批未保存。")
+            if confirmed_total is not None:
+                page_total = confirmed_total
+
+        total = page_total
+        rows: dict[str, dict] = {}
+        for page in range(MAX_PAGES):
+            if page:
+                records, page_total = read_page(page)
+                if page_total is not None:
+                    if total is not None and page_total != total:
+                        raise ExternalServiceError("i8 付款通知书总条数发生变化，本批未保存。")
+                    total = page_total
+            for record in records:
+                row = _map_record(record) if _first(record, "PhId").strip() else None
+                if row is None or row["ph_id"] in rows:
+                    raise ExternalServiceError("i8 付款通知书列表存在缺失或重复的单据主键，本批未保存。")
+                rows[row["ph_id"]] = row
+            if total is not None:
+                if len(rows) == total:
                     break
-                logger.warning("i8 返回 0 条 —— 再确认一次（防偶发回有效空 ⇒ 整月漏抓）")
-                time.sleep(EMPTY_RETRY_SLEEP)
-        mapped: list[dict] = []
-        for rec in records:
-            row = _map_record(rec)
-            if row is not None:
-                mapped.append(row)
-        logger.info("付款通知书取数：年月={} 解析到 {} 条", year_month, len(mapped))
-        return mapped
+                if len(rows) > total or not records:
+                    raise ExternalServiceError("i8 付款通知书返回条数与总条数不符，本批未保存。")
+            elif len(records) < LIST_LIMIT:
+                break
+        else:
+            raise ExternalServiceError("i8 付款通知书超过分页上限，本批未保存。请缩小抓取范围。")
+
+        logger.info("付款通知书取数：起日={} 止日={} 解析到 {} 条", start_date, end_date, len(rows))
+        return list(rows.values())
 
 
 def month_range(year_month: str) -> tuple[str, str]:
@@ -111,16 +145,16 @@ def month_range(year_month: str) -> tuple[str, str]:
     return f"{year_month}-01", f"{year_month}-{last:02d}"
 
 
-def build_list_form(year_month: str, *, limit: int = LIST_LIMIT) -> dict[str, str]:
+def build_list_form(
+    year_month: str | None = None, *, start_date: str | None = None, end_date: str | None = None,
+    page: int = 0, start: int = 0, limit: int = LIST_LIMIT,
+) -> dict[str, str]:
     """组装 `API-01` 的 POST 表单（含 `queryfilter` 的日期闭区间）。"""
-    ge, le = month_range(year_month)
-    query_filter = json.dumps(
-        {"queryFilter": json.dumps(
-            {"BillDt*date*ge*1": ge, "BillDt*date*le*1": le}, ensure_ascii=False
-        )},
-        ensure_ascii=False,
-    )
-    return {**LIST_FORM, "queryfilter": query_filter, "limit": str(int(limit))}
+    if year_month is not None:
+        start_date, end_date = month_range(year_month)
+    dates = {"BillDt*date*ge*1": start_date, "BillDt*date*le*1": end_date} if start_date and end_date else {}
+    query_filter = json.dumps({"queryFilter": json.dumps(dates, ensure_ascii=False)}, ensure_ascii=False)
+    return {**LIST_FORM, "queryfilter": query_filter, "page": str(page), "start": str(start), "limit": str(limit)}
 
 
 def _extract_records(resp: Any) -> list[dict]:
@@ -132,6 +166,25 @@ def _extract_records(resp: Any) -> list[dict]:
     if isinstance(resp, list):
         return resp
     return []
+
+
+def _total_rows(response: Any) -> int | None:
+    if isinstance(response, dict):
+        for key in ("totalRows", "Total", "total"):
+            value = response.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+            if isinstance(value, str):
+                text = value.strip()
+                if text.isascii() and text.isdigit():
+                    return int(text)
+    return None
+
+
+def _list_timeout(start_date: str | None, end_date: str | None) -> dict[str, float]:
+    if start_date is None or end_date is None or start_date[:7] != end_date[:7]:
+        return {"timeout": WIDE_LIST_TIMEOUT}
+    return {}
 
 
 class NoticeDetailFetcher:
@@ -275,7 +328,7 @@ def _map_record(rec: dict) -> dict | None:
     ⚠️ 「**已付款金额**」**不由 `API-01` 提供** —— 它 = **付款流水汇总**（§4.3.3 / §4.4.2）
        ⇒ 本函数恒落 `0.0`，真值由付款域按流水派生。
     """
-    ph_id = _first(rec, "PhId", "phId", "id")
+    ph_id = _first(rec, "PhId", "phId", "id").strip()
     if not ph_id:
         return None
     return {

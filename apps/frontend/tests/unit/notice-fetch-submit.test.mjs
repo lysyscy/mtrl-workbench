@@ -18,7 +18,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-/** 每次渲染重置的 hook 格子；`noticeMonth` 用来固定"抓取月份"。 */
+/** 每次渲染重置的 hook 格子。`noticeMonth` 用来固定抓取范围。 */
 const cells = { list: [], index: 0, month: '2026-11' };
 
 const stub = (source) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
@@ -85,7 +85,7 @@ registerHooks({
       return stub('export function ReadFailure() {}');
     }
     if (specifier === './time-picker') {
-      return stub("export const TimePicker = 'time-picker'; export const BusinessDate = 'business-date';");
+      return stub("export const TimePicker = 'time-picker'; export const BusinessDate = 'business-date'; export const timeLabel = value => value;");
     }
     if (specifier === './workspace-motion') return stub("export const DialogPresence = 'presence';");
     if (specifier === './business-grid') return stub("export const ReadGrid = 'grid'; export const BusinessGrid = 'grid';");
@@ -615,7 +615,7 @@ for (const invalidation of ['cancel', 'month', 'mode', 'close']) {
     const staleConfirm = kickButton(prompting);
     if (invalidation === 'cancel') kickButton(prompting, '取消').props.onClick();
     if (invalidation === 'month') {
-      const [picker] = walk(prompting, node => node.props?.label === '抓取月份');
+      const [picker] = walk(prompting, node => node.props?.label === '抓取范围');
       cells.month = '2026-10';
       picker.props.onChange(cells.month);
     }
@@ -785,7 +785,7 @@ for (const [name, component, props, path, result, hasReceipt] of fetchSurfaces) 
 }
 
 for (const [name, component, props, field, next] of [
-  ['notice', NoticeFetch, {blocked: false}, '抓取月份', '2026-10'],
+  ['notice', NoticeFetch, {blocked: false}, '抓取范围', '2026-10'],
   ['report', I8ReportFetch, fetchSurfaces[0][2], '收发结存抓取月份', '2026-09'],
   ['contract', ContractFetch, {blocked: false}, '合同抓取范围', 'all'],
 ]) {
@@ -805,7 +805,8 @@ for (const [name, component, props, field, next] of [
         if (component !== NoticeFetch) cells.month = null;
         return component({...props, me, close: () => { assert.equal(signal.aborted, true); closed++; }, refresh: async () => {}});
       }
-      const [input] = walk(surface(), node => (node.props?.label || node.props?.['aria-label']) === field);
+      const [input] = walk(surface(), node => (node.props?.label || node.props?.['aria-label']) === field
+        && typeof node.props?.onChange === 'function');
       if (component === NoticeFetch) cells.month = next;
       input.props.onChange(next);
       actionsOf(surface()).onRun();

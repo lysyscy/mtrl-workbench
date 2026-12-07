@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Row, Text, case, cast, func, or_, select
+from sqlalchemy import JSON, Row, Text, any_, case, cast, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
@@ -83,7 +83,7 @@ def lock_fetched_notices(session: Session, ph_ids: list[str]) -> dict[str, Payme
     # The same source batch may be submitted by two accounts.
     session.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(%s, %s)", (403, 0))
     session.flush()
-    stmt = (select(PaymentNotice).where(PaymentNotice.ph_id.in_(ph_ids))
+    stmt = (select(PaymentNotice).where(PaymentNotice.ph_id == any_(literal(ph_ids)))
             .order_by(PaymentNotice.id).with_for_update(key_share=True).execution_options(populate_existing=True))
     return {n.ph_id: n for n in session.scalars(stmt)}
 
@@ -201,9 +201,7 @@ def get_notices_by_ids(session: Session, ids: list[int], *, for_update: bool = F
                        lock_keys: bool = False) -> list[PaymentNotice]:
     if not ids:
         return []
-    # Read-only batches can span a whole export; bind their IDs as one array.
-    match = PaymentNotice.id.in_(ids) if for_update else PaymentNotice.id == any_ids(ids)
-    stmt = select(PaymentNotice).where(match)
+    stmt = select(PaymentNotice).where(PaymentNotice.id == any_ids(ids))
     if for_update:
         # 整批按稳定主键先锁后读；NO KEY UPDATE与统计重算一致，兼容流水外键的KEY SHARE。
         stmt = stmt.order_by(PaymentNotice.id).with_for_update(key_share=not lock_keys).execution_options(populate_existing=True)

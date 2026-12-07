@@ -163,6 +163,7 @@ class FetchResponse(BaseModel):
     ignored: list[UnresolvedItemOut] = Field(default_factory=list)
     receipt: dict | None = None
     notices_saved: bool = False
+    has_change_details: bool = False
     saved: int = 0
     created: int = 0
     updated: int = 0

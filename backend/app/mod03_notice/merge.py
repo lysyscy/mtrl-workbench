@@ -1,6 +1,6 @@
 """再次导入的**合并规则**（§4.2.7）—— 纯函数。
 
-抓取是**按月全量**的、同一批单据会被反复抓（i8 那边改了单再抓一次），所以"已抓回来的行怎么合并"
+同一批单据会被反复抓（i8 那边改了单再抓一次），所以"已抓回来的行怎么合并"
 必须有确定口径。本模块只回答一件事：**这条新抓回来的记录，该往现有行上写哪些字段、要提醒什么**。
 
 ## 口径（§4.2.7，判据 = **留痕**）
@@ -25,22 +25,32 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 
 from app.core.money import to_money
 from app.mod03_notice.domain import (
     F_STAT_PAID,
     F_STAT_SETTLE,
     STAT_LABELS,
+    THREE_AMOUNT_FIELDS,
     default_stat_value,
     stat_value_on_reimport,
 )
+from app.mod03_notice.fetch_changes import FieldChange, MergeAlert
 
-# 跟随 i8 的字段（源数据 + 派生自源数据的映射）
-SOURCE_FOLLOWED: tuple[str, ...] = (
-    "bill_no", "bill_type", "project_name", "approve_status", "doc_date",
-    "biz_type", "payee", "input_by", "amount_approved", "fields",
-)
+SOURCE_LABELS = {
+    "bill_no": "单据编码",
+    "bill_name": "单据名称",
+    "bill_type": "付款类型",
+    "project_name": "付款项目",
+    "approve_status": "审批状态",
+    "doc_date": "单据日期",
+    "biz_type": "业务类型",
+    "payee": "收款单位",
+    "input_by": "录入人",
+    "amount_approved": "审批金额",
+}
+SOURCE_FOLLOWED = (*(key for key in SOURCE_LABELS if key != "bill_name"), "fields")
+CHANGE_LABELS = SOURCE_LABELS | STAT_LABELS
 
 # **不被覆盖**的字段（§4.2.7 表：分类 / 剔除 / 撤单 / 归属）
 # ⚠️ §4.2.7 表里还有「集采实际供应商」与「调整单」两项 —— 它们分别属 **M5（MOD-11 集采域）**
@@ -66,20 +76,35 @@ class MergePlan:
 
     values: dict = field(default_factory=dict)
     alerts: list[str] = field(default_factory=list)
+    field_changes: list[FieldChange] = field(default_factory=list)
+    structured_alerts: list[MergeAlert] = field(default_factory=list)
+
+    @property
+    def business_changed(self) -> bool:
+        return bool(self.field_changes)
 
     @property
     def changed(self) -> bool:
-        return bool(self.values)
+        return self.business_changed
 
 
-def _same(a, b) -> bool:
-    """值是否相同（金额按 `numeric(18,2)` 比；其余按字符串比）。"""
-    if isinstance(a, Decimal) or isinstance(b, Decimal):
-        try:
-            return to_money(a) == to_money(b)
-        except Exception:  # noqa: BLE001
-            return str(a) == str(b)
-    return str(a if a is not None else "") == str(b if b is not None else "")
+def _record_change(plan: MergePlan, key: str, before: object, after: object) -> bool:
+    is_amount = key in THREE_AMOUNT_FIELDS
+    if is_amount:
+        before_amount = None if before is None else to_money(before)
+        after_amount = None if after is None else to_money(after)
+        if before_amount == after_amount:
+            return False
+        before_text = None if before_amount is None else str(before_amount)
+        after_text = None if after_amount is None else str(after_amount)
+    else:
+        before_text = "" if before is None else str(before)
+        after_text = "" if after is None else str(after)
+    if before_text == after_text:
+        return False
+    plan.field_changes.append(FieldChange(kind="amount" if is_amount else "text", field=key,
+                                          label=CHANGE_LABELS[key], before=before_text, after=after_text))
+    return True
 
 
 def plan_merge(
@@ -96,19 +121,22 @@ def plan_merge(
     """
     plan = MergePlan()
 
-    # ① 源字段：**跟随 i8**（只写"真的变了"的）
-    for key in SOURCE_FOLLOWED:
-        if key not in incoming:
-            continue
-        if not _same(current.get(key), incoming.get(key)):
+    for key in SOURCE_LABELS:
+        if key == "bill_name":
+            if "fields" in incoming:
+                _record_change(plan, key, (current.get("fields") or {}).get("BillName"),
+                               (incoming.get("fields") or {}).get("BillName"))
+        elif key in incoming and _record_change(plan, key, current.get(key), incoming[key]):
             plan.values[key] = incoming[key]
+    if "fields" in incoming and str(current.get("fields")) != str(incoming["fields"]):
+        plan.values["fields"] = incoming["fields"]
 
     approved_new = to_money(incoming.get("amount_approved", current.get("amount_approved") or 0))
     approved_old = to_money(current.get("amount_approved") or 0)
 
     # ② 统计两金额：按留痕（未手改跟随 / 手改保留）；
     #    ⚠️「值没变就不动」—— 审批金额没变 ⇒ **连重算都不做**
-    if not _same(approved_old, approved_new):
+    if approved_old != approved_new:
         for field_name in TRACED_FIELDS:
             new_value = stat_value_on_reimport(
                 field=field_name,
@@ -119,12 +147,12 @@ def plan_merge(
             )
             # 越界只提醒、绝不代替用户改写（自动下调会丢掉业务判断）
             if new_value > approved_new:
-                label = STAT_LABELS.get(field_name, field_name)
-                plan.alerts.append(
-                    f"{label}（{new_value}）已超过新的审批金额（{approved_new}）—— "
-                    "**保留人工值**，请自行复核是否要调整"
-                )
-            if not _same(current.get(field_name), new_value):
+                label = STAT_LABELS[field_name]
+                message = f"{label}（{new_value}）已超过新的审批金额（{approved_new}）。已保留人工值，请复核。"
+                plan.alerts.append(message)
+                plan.structured_alerts.append(MergeAlert(field=field_name, label=label, retained_amount=str(new_value),
+                                                          approved_amount=str(approved_new), message=message))
+            if _record_change(plan, field_name, current.get(field_name), new_value):
                 plan.values[field_name] = new_value
 
     # ③ 被保护的字段：**一个都不写**（分类 / 供应商 / 调整单 / 剔除 / 撤单 / 归属）

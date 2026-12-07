@@ -772,7 +772,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     getRowId: p => String(p.data.notice_id),
     getRowClass: p => p.data?.notice_id === focusId ? 'notice-focused' : '',
     onGridReady: e => { api.current = e.api; }, postSortRows,
-    overlayNoRowsTemplate: '当前筛选条件下没有付款通知书，请调整条件或按月抓取。',
+    overlayNoRowsTemplate: '当前筛选条件下没有付款通知书，请调整条件或从 i8 抓取。',
   }), [focusId, postSortRows]);
   async function exportExcel() {
     if (actionsUnavailable || !shown.length || exportLock.current) return;
@@ -827,7 +827,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
           </div>
         </div>
         <div className="notice-toolbar">
-          <Button htmlType="button" disabled={unavailable} onClick={() => setFetchOpen(true)}>按月抓取 i8</Button>
+          <Button htmlType="button" disabled={unavailable} onClick={() => setFetchOpen(true)}>抓取 i8</Button>
           <Button htmlType="button" disabled={actionsUnavailable || !shown.some(r => live(r) && r.category === 'jc' && !r.has_link)} onClick={() => setAutoIds(shown.filter(r => live(r) && r.category === 'jc' && !r.has_link).map(r => r.notice_id))}>批量关联集采合同</Button>
           <Button type="primary" htmlType="button" disabled={unavailable || Boolean(draft)} onClick={() => begin()}>手动新增</Button>
           <Button htmlType="button" loading={exporting} disabled={actionsUnavailable || !shown.length} onClick={() => void exportExcel()}>导出 Excel</Button>

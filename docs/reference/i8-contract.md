@@ -24,7 +24,7 @@
 | 界面动作 | 工作台入口与业务条件 |
 |---|---|
 | 项目档案同步仓库及常用项目 | `POST /api/m02/sync/{warehouses,common-projects}`，会话字段可用 query 或 JSON body，保留 query 的 `expected_account` |
-| 通知书按月取数及新小微仓库查询 | 通知书页用 `POST /api/m03/notices/fetch-jobs`。仓库查询用 `POST /api/m03/notices/warehouse-check` |
+| 通知书按范围取数及新小微仓库查询 | 通知书页用 `POST /api/m03/notices/fetch-jobs`。仓库查询用 `POST /api/m03/notices/warehouse-check` |
 | 通知书批量打印及只导出 PDF | 用 `POST /api/m03/print-batches/prepare` 在同一会话读取版式、单头、明细、流程和签名图。准备完成后按批次调用 `dispatch` 投递或 `export-pdf` 导出 |
 | 批量关联集采合同 | `POST /api/m11/auto-link-preview` 仅在金额匹配需要时读取一次采购应付。`POST /api/m11/auto-link` 只复核并写入本地关联 |
 | 机械费抓取及单项目更新 i8 | `POST /api/m06/workbench/i8-fetch`，取回预览后须选择采用 |
@@ -170,15 +170,15 @@
 | `saveTableName` | `fc3_code_table` |
 | `payStatus` | `0` |
 | `summaryCols` | `ApplyAmtFc,ApplyAmt,ApproveAmtFc,ApproveAmt` |
-| `limit` / `page` / `start` | `5000` / `0` / `0`（单张精确查用 `limit=5`） |
-| `queryfilter` | `{"queryFilter":"{\"BillDt*date*ge*1\":\"YYYY-MM-DD\",\"BillDt*date*le*1\":\"YYYY-MM-DD\"}"}` |
+| `limit` / `page` / `start` | `5000` / 从 `0` 递增 / `page * limit`（单张精确查用 `limit=5`） |
+| `queryfilter` | 日期闭区间 `{"queryFilter":"{\"BillDt*date*ge*1\":\"YYYY-MM-DD\",\"BillDt*date*le*1\":\"YYYY-MM-DD\"}"}`。全部历史用 `{"queryFilter":"{}"}`，组织参数沿用。 |
 
 **单张精确查**（性能硬规则）：`queryfilter` 用 `PhId*guid*eq*1`（15 位以上纯数字）或 `BillNo*string*eq*1`；
 **不得用全量列表代替单张精确查询**；历史耗时样本只说明当时选择，不作为当前延迟承诺。
 ⚠️ **空结果要重试确认一次**：i8 会**偶发返回有效但空的响应**（并发时更明显）—— 空 = "单据不存在"，
 不确认就会**少出一张单**。同理 **`getFlowHisForPrint` 回空 ⇒ 所有签名静默漏印**，也必须确认一次。
 
-**响应**：`{"Record": [ ... ]}`（`PageTotal` 等分页字段同在顶层）
+**响应**：`{"Record": [ ... ]}`。批量抓取认顶层非负整数或数字字符串总条数 `totalRows`、`Total` 或 `total`（2026-12-07 真机实测 `API-01` 顶层返回字符串 `totalRows`，由从 0 起算的 `page` 推进分页；`{"queryFilter":"{}"}` 与空串均返回当前组织全部历史，省略 `queryfilter` 返回 HTTP 400；2026 全年 1,412 条约 70 秒、全部历史 1,436 条约 72 秒，宽范围读超时放宽至 200 秒，直连会话预检改为单日 `limit=1`）。有总条数时逐页核对，缺总条数时读到不足一页。总数变化、主键缺失或重复、无法读齐或超过 20 页时停止保存。任务结果的变更明细由 `GET /api/m03/notices/fetch-jobs/{job_id}/changes` 按类别和页读取。
 
 **字段映射**（12 字段定稿，2026-09-08 用户拍板）：
 

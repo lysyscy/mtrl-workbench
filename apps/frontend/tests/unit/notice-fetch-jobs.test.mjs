@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  acknowledgeNoticeFetchJob, fetchJobPollInterval, fetchJobViews, latestFetchJob, noticeFetchResultView, pollNoticeFetchJob,
+  acknowledgeNoticeFetchJob, fetchJobPollInterval, fetchJobViews, fetchNoticeJobChanges, isNoticeFetchPeriod,
+  latestFetchJob, noticeFetchResultView, pollNoticeFetchJob,
   readNoticeFetchJob, recoverNoticeFetchJob,
 } from '../../src/notice-fetch-job-data.ts';
 import { readMatchPreview, readyLinkSelections, reviewLinkSelections } from '../../src/notice-link-matches.ts';
@@ -51,6 +52,7 @@ test('重新进入工作区恢复后台任务，轮询到终态，关闭后按�
   assert.equal((await pollNoticeFetchJob(account, job.id, signal)).stage_label, matching.stage_label);
   const finished = await pollNoticeFetchJob(account, job.id, signal);
   assert.equal(fetchJobPollInterval(finished), false);
+  assert.equal(finished.result.has_change_details, false);
   assert.equal(fetchJobViews([finished]).finished.result.payable_source_error, '应付来源不可用');
   const ack = await acknowledgeNoticeFetchJob(account, job.id);
   assert.equal(fetchJobViews([ack]).finished, undefined);
@@ -65,6 +67,37 @@ test('重新进入工作区恢复后台任务，轮询到终态，关闭后按�
     ['POST', '/api/m03/notices/fetch-jobs/12/ack'],
     ['GET', '/api/m03/notices/fetch-jobs/active'],
   ]);
+});
+
+test('通知书只接受有效单月、同年跨月、整年和全部', () => {
+  for (const period of ['2026-03', '2026-01~2026-12', '2026', '全部']) assert.equal(isNoticeFetchPeriod(period), true, period);
+  for (const period of ['', '2026-00', '2026-13', '2025-12~2026-01', '2026-06~2026-03', '0000']) {
+    assert.equal(isNoticeFetchPeriod(period), false, period);
+  }
+});
+
+test('分页读取校验回执范围，并保留金额精度和结构化提醒', async t => {
+  const item = { notice_id: 9, bill_no: 'N9', bill_name: '', project_name: '', payee: '', doc_date: '2026-11-19',
+    changes: [{ field: 'amount_approved', label: '审批金额', kind: 'amount', before: '9999999999999999.99', after: '12.34' }],
+    alerts: [{ code: 'stat_above_approved', field: 'stat_settle', label: '统计结算金额',
+      retained_amount: '18.00', approved_amount: '12.34', message: '已保留人工值' }],
+  };
+  const page = { job_id: 12, group: 'updated', offset: 50, limit: 50, total: 51, has_more: false, items: [item] };
+  const replies = [page, { ...page, offset: 0 }, { ...page, items: [] }];
+  t.mock.method(globalThis, 'fetch', async path => {
+    const url = new URL(path, 'http://workbench.invalid');
+    assert.equal(url.pathname, '/api/m03/notices/fetch-jobs/12/changes');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      group: 'updated', offset: '50', limit: '50', expected_account: account,
+    });
+    return Response.json(replies.shift());
+  });
+  const read = () => fetchNoticeJobChanges(account, 12, {
+    group: 'updated', offset: 50, limit: 50, signal: new AbortController().signal,
+  });
+  assert.deepEqual(await read(), page);
+  await assert.rejects(read, /变更明细读取不完整/);
+  await assert.rejects(read, /变更明细读取不完整/);
 });
 
 test('重开可展示中断任务，未确认关闭时保留回执', async t => {

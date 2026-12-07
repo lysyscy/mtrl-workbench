@@ -10,9 +10,11 @@ import {
   acknowledgeNoticeFetchJob, fetchJobPollInterval, fetchJobViews, latestFetchJob, noticeFetchResultView, pollNoticeFetchJob, recoverNoticeFetchJob,
 } from './notice-fetch-job-data';
 import type { FinishedNoticeFetchJob, NoticeFetchJob } from './notice-fetch-job-data';
+import { timeLabel } from './time-picker';
 import { DialogPresence, MotionAccess } from './workspace-motion';
 
 const FetchMatchDetails = lazy(() => import('./notice-match-list').then(module => ({ default: module.FetchMatchDetails })));
+const FetchChangeDetails = lazy(() => import('./notice-fetch-changes').then(module => ({ default: module.FetchChangeDetails })));
 
 function fetchJobKey(account: string, id: number | 'active') {
   return ['notice-fetch-job', account, id];
@@ -90,13 +92,13 @@ export function NoticeFetchJobs({ account, paused, children }: { account: string
     {children}
     {enabled && visible && (running || resultView === 'reminder') && <aside className="notice-fetch-progress" aria-label="付款通知书抓取">
       {running && <div className="notice-fetch-running" role="status">
-        <div><span>{pollingError ? '正在重读抓取进度…' : running.stage_label}</span><time dateTime={running.year_month}>{running.year_month}</time></div>
+        <div><span>{pollingError ? '正在重读抓取进度…' : running.stage_label}</span><span className="notice-fetch-scope">{timeLabel(running.year_month)}</span></div>
         <progress aria-label="付款通知书抓取进度" />
       </div>}
       {finished && resultView === 'reminder' && <Button htmlType="button" className="notice-fetch-reminder"
         onClick={() => setOpenedId(finished.id)}>
         {finished.status === 'completed' ? '抓取完成，查看结果' : '抓取失败，查看详情'}
-        <time dateTime={finished.year_month}>{finished.year_month}</time>
+        <span className="notice-fetch-scope">{timeLabel(finished.year_month)}</span>
       </Button>}
     </aside>}
     <DialogPresence>{finished && resultView === 'dialog' && <FetchResult key={finished.id} job={finished} acknowledge={() => acknowledge(finished)} />}</DialogPresence>
@@ -124,7 +126,7 @@ function FetchResult({ job, acknowledge }: { job: FinishedNoticeFetchJob; acknow
     titleId="notice-fetch-result-title" requestClose={closing.requestClose}>
     <DialogContents title={title} titleId="notice-fetch-result-title" closing={closing}>
       <div className="dialog-body">
-        <p className="notice-fetch-month">抓取月份 {job.year_month}</p>
+        <p className="notice-fetch-result-scope">抓取范围 {timeLabel(job.year_month)}</p>
         {job.status === 'failed' && <p className="notice" role="alert">{job.error_message}</p>}
         {result.payable_source_failed && <p className="notice" role="alert">
           通知书已保存，采购应付读取失败。{result.payable_source_error}
@@ -132,11 +134,14 @@ function FetchResult({ job, acknowledge }: { job: FinishedNoticeFetchJob; acknow
         {(result.notices_saved || result.fetched > 0) && <dl className="i8-receipt-counts notice-fetch-counts">
           {([
             ['i8 返回', result.fetched, false], ['已保存', result.saved, false], ['新增', result.created, false],
-            ['更新', result.updated, false], ['剔除', result.excluded, true], ['待归属未写入', result.unresolved, true],
+            ['更新', result.updated, false], ['本次剔除', result.excluded, true], ['待归属未写入', result.unresolved, true],
           ] as const).map(([label, count, attention]) => <div key={label} className={attention && count > 0 ? 'i8-receipt-count is-attention' : 'i8-receipt-count'}>
             <dt>{label}</dt><dd className="i8-receipt-count-value"><b>{count}</b> 条</dd>
           </div>)}
         </dl>}
+        {result.notices_saved && <Suspense fallback={<p role="status">正在加载变更明细…</p>}>
+          <FetchChangeDetails job={job} />
+        </Suspense>}
         {result.notices_saved && <Suspense fallback={<p role="status">正在加载关联明细…</p>}>
           <FetchMatchDetails result={result} />
         </Suspense>}

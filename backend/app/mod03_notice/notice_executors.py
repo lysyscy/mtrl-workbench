@@ -9,10 +9,12 @@ from datetime import datetime
 from typing import Callable
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.db import session_scope
 from app.core.errors import AppError, MustReportError, human_reason
 from app.core.logging import get_logger
+from app.core.money import to_money
 from app.mod01_projects.domain import (
     OwnershipDecision,
     needs_archive,
@@ -20,13 +22,17 @@ from app.mod01_projects.domain import (
 )
 from app.mod01_projects import service as P1S
 from app.mod02_i8.browser_relay import open_i8_client
-from app.mod02_i8.client import I8Client, I8OnlineConflictError
+from app.mod02_i8.client import I8Client, I8OnlineConflictError, serialize_fetch
 from app.mod02_i8.fetch_receipt import fetch_receipt
 from app.mod02_i8.notice_source import NoticeDetailFetcher, NoticeFetcher
 from app.mod02_i8.payable_source import fetch_payables
-from app.mod03_notice.domain import APPROVE_STATUS_DONE
-from app.mod03_notice.classify import DEFAULT_RULES, decide_placement, rows_needing_ownership
-from app.mod03_notice.merge import apply_placement_to_new, plan_merge
+from app.mod03_notice.domain import APPROVE_STATUS_DONE, StatTrace
+from app.mod03_notice.classify import DEFAULT_RULES, Placement, decide_placement, rows_needing_ownership
+from app.mod03_notice.fetch_changes import (
+    CreatedNoticeItem, ExcludedNoticeItem, NoticeChangeItem, NoticeFetchChanges, UpdatedNoticeItem,
+)
+from app.mod03_notice.fetch_period import NoticeFetchPeriod, parse_notice_fetch_period
+from app.mod03_notice.merge import MergePlan, apply_placement_to_new, plan_merge
 from app.mod03_notice.models import PaymentNotice
 from app.mod03_notice.notice_manual_actions import is_manual_row
 from app.mod03_notice.repository import (
@@ -35,8 +41,8 @@ from app.mod03_notice.repository import (
     finish_run_record,
     lock_fetched_notices,
     get_notices_by_ids,
-    list_stat_traces,
     notice_as_dict,
+    stat_trace_index_of,
     upsert_notice,
 )
 from app.mod03_notice.rules_repository import effective_rules
@@ -128,8 +134,8 @@ def persist_batch_run(result: BatchResult, started: datetime) -> None:
 @dataclass(frozen=True)
 class FetchedNoticeWrite:
     notice: PaymentNotice
-    created: bool
-    changed: bool
+    placement: Placement | None = None
+    merge: MergePlan | None = None
     newly_approved: bool = False
 
 
@@ -139,44 +145,46 @@ class SavedNoticeBatch:
     match_ids: list[int]
 
 
-FetchProgress = Callable[[Session, FetchJobStage, FetchResponse], None]
+FetchProgress = Callable[[Session, FetchJobStage, FetchResponse, NoticeFetchChanges | None], None]
 
 
 def apply_fetched_row(session, row: dict, *, existing: PaymentNotice | None,
-                      ownership_id: int | None, rules) -> FetchedNoticeWrite:
+                      ownership_id: int | None, rules, traces: list[StatTrace] | None) -> FetchedNoticeWrite:
     """落一条通知书，保留原归属和人工字段，记录审批状态是否转为已批。"""
     if existing is None:
         placement = decide_placement(row, rules=rules if rules is not None else DEFAULT_RULES)
         notice = upsert_notice(session, **apply_placement_to_new(placement, row, ownership_id=ownership_id))
-        return FetchedNoticeWrite(notice, created=True, changed=True)
+        return FetchedNoticeWrite(notice, placement=placement)
 
     was_approved = existing.approve_status == APPROVE_STATUS_DONE
-    plan = plan_merge(
-        notice_as_dict(existing), row, list_stat_traces(session, existing.id), notice_id=existing.id
-    )
+    plan = plan_merge(notice_as_dict(existing), row, traces, notice_id=existing.id)
     for key, value in plan.values.items():
         setattr(existing, key, value)
+    if "fields" in plan.values:
+        flag_modified(existing, "fields")
     existing.fetched_at = datetime.now()
-    session.flush()
     if plan.alerts:
         logger.warning(
             "再次导入提醒（单 {}）：{}", existing.bill_no or existing.ph_id, "；".join(plan.alerts)
         )
     return FetchedNoticeWrite(
-        existing, created=False, changed=plan.changed,
+        existing, merge=plan,
         newly_approved=not was_approved and existing.approve_status == APPROVE_STATUS_DONE,
     )
 
 
-def _fetch_and_save(year_month: str, client: I8Client, progress: FetchProgress | None) -> SavedNoticeBatch:
+def _fetch_and_save(period: NoticeFetchPeriod, client: I8Client, progress: FetchProgress | None) -> SavedNoticeBatch:
     t0 = datetime.now()
+    target = f"付款通知书 {period.value}"
+    fetcher = NoticeFetcher(client)
     try:
-        rows = NoticeFetcher(client).fetch_month(year_month)
+        rows = (fetcher.fetch_month(period.value) if period.mode == "month" else
+                fetcher.fetch_period(period.start_date, period.end_date))
     except I8OnlineConflictError:
         raise
     except Exception as exc:
         with session_scope() as session:
-            rec = create_run_record(session, run_type="fetch", target=year_month, total=0, started_at=t0)
+            rec = create_run_record(session, run_type="fetch", target=target, total=0, started_at=t0)
             finish_run_record(
                 session, rec, status="failed", success=0, fail=0, detail=fetch_detail(),
                 error_message=exc.message if isinstance(exc, AppError) else human_reason("付款通知书抓取失败", exc),
@@ -185,7 +193,7 @@ def _fetch_and_save(year_month: str, client: I8Client, progress: FetchProgress |
 
     if progress is not None:
         with session_scope() as session:
-            progress(session, "saving_notices", FetchResponse(year_month=year_month, fetched=len(rows), upserted=0))
+            progress(session, "saving_notices", FetchResponse(year_month=period.value, fetched=len(rows), upserted=0), None)
 
     # 同一份规则用于归属筛选和写入。规则剔除行无需先确定归属。
     with session_scope() as session:
@@ -258,32 +266,32 @@ def _fetch_and_save(year_month: str, client: I8Client, progress: FetchProgress |
 
     with session_scope() as session:
         saved_rows = _save_fetched_rows(session, accepted, ownership_of, rules)
-        rec = create_run_record(session, run_type="fetch", target=year_month, total=len(rows), started_at=t0)
+        changes = saved_rows.changes
+        created, updated, excluded = len(changes.created), len(changes.updated), len(changes.excluded)
+        rec = create_run_record(session, run_type="fetch", target=target, total=len(rows), started_at=t0)
         finish_run_record(
             session, rec, status="partial" if ignored else "success",
             success=saved_rows.saved, fail=len(ignored),
-            detail=fetch_detail(created=saved_rows.created, updated=saved_rows.updated, total=len(rows),
-                                excluded=saved_rows.excluded, ownership_filled=saved_rows.ownership_filled,
+            detail=fetch_detail(created=created, updated=updated, total=len(rows),
+                                excluded=excluded, ownership_filled=saved_rows.ownership_filled,
                                 reason="ownership_unsettled" if ignored else "", unresolved=ignored),
-            error_message=f"已忽略 {len(ignored)} 条归属未确定的单据，本月数据尚未导齐" if ignored else "",
+            error_message=f"已忽略 {len(ignored)} 条归属未确定的单据，所选范围数据尚未导齐" if ignored else "",
         )
         result = FetchResponse(
-            year_month=year_month, fetched=len(rows), upserted=saved_rows.created + saved_rows.updated,
-            notices_saved=True, saved=saved_rows.saved, created=saved_rows.created, updated=saved_rows.updated,
-            ignored=ignored, ignored_count=len(ignored), unresolved=len(ignored), excluded=saved_rows.excluded,
+            year_month=period.value, fetched=len(rows), upserted=created + updated,
+            notices_saved=True, has_change_details=True, saved=saved_rows.saved, created=created, updated=updated,
+            ignored=ignored, ignored_count=len(ignored), unresolved=len(ignored), excluded=excluded,
             receipt=fetch_receipt(rec),
         )
         if progress is not None:
-            progress(session, "matching_jc", result)
+            progress(session, "matching_jc", result, changes)
     return SavedNoticeBatch(result, saved_rows.match_ids)
 
 
 @dataclass(frozen=True)
 class NoticesWritten:
     saved: int
-    created: int
-    updated: int
-    excluded: int
+    changes: NoticeFetchChanges
     ownership_filled: int
     match_ids: list[int]
 
@@ -293,33 +301,52 @@ def _save_fetched_rows(session: Session, rows: list[tuple[int, dict]], ownership
     from app.mod03_notice.notice_actions import refill_ownership
 
     existing = lock_fetched_notices(session, list({row["ph_id"] for _, row in rows}))
-    created_ids, updated_ids, newly_approved_ids = set(), set(), set()
+    traces = stat_trace_index_of(session, [notice.id for notice in existing.values()])
+    changes = NoticeFetchChanges()
+    match_ids: set[int] = set()
     touched = {}
     for index, row in rows:
         ph_id = row["ph_id"]
+        previous = existing.get(ph_id)
         write = apply_fetched_row(
-            session, row, existing=existing.get(ph_id), ownership_id=ownership_of.get(index), rules=rules,
+            session, row, existing=previous, ownership_id=ownership_of.get(index), rules=rules,
+            traces=traces.get(previous.id) if previous is not None else None,
         )
-        nid = write.notice.id
-        existing[ph_id] = touched[nid] = write.notice
-        if write.created:
-            created_ids.add(nid)
-        elif write.changed:
-            updated_ids.add(nid)
-        if write.newly_approved:
-            newly_approved_ids.add(nid)
+        notice = write.notice
+        existing[ph_id] = touched[notice.id] = notice
+        if notice.category == "jc" and (write.placement is not None or write.newly_approved):
+            match_ids.add(notice.id)
+        if write.placement is not None or (write.merge is not None and write.merge.business_changed):
+            _record_notice_change(changes, write)
 
-    excluded = [n for n in touched.values() if n.excluded]
-    refill = refill_ownership(session, [n.id for n in excluded if n.ownership_id is None])
-    match_ids = sorted(nid for nid in created_ids | newly_approved_ids if touched[nid].category == "jc")
-    return NoticesWritten(len(touched), len(created_ids), len(updated_ids - created_ids),
-                          len(excluded), len(refill.filled), match_ids)
+    refill = refill_ownership(session, [n.id for n in touched.values() if n.excluded and n.ownership_id is None])
+    return NoticesWritten(len(touched), changes, len(refill.filled), sorted(match_ids))
 
 
-def run_notice_fetch(year_month: str, client: I8Client, *, progress: FetchProgress | None = None) -> FetchResponse:
+def _record_notice_change(changes: NoticeFetchChanges, write: FetchedNoticeWrite) -> None:
+    n = write.notice
+    base = NoticeChangeItem(notice_id=n.id, bill_no=n.bill_no, doc_date=n.doc_date,
+                            bill_name=str((n.fields or {}).get("BillName") or ""),
+                            project_name=n.project_name, payee=n.payee).model_dump()
+    if write.placement is not None:
+        amount = str(to_money(n.amount_approved))
+        changes.created.append(CreatedNoticeItem(**base, amount_approved=amount,
+                                                approve_status=n.approve_status, excluded=write.placement.excluded))
+        rule = write.placement.matched_rule
+        if write.placement.excluded and rule is not None:
+            changes.excluded.append(ExcludedNoticeItem(**base, amount_approved=amount, rule_kind=rule.kind,
+                                                      rule_label=rule.label, matched_values=write.placement.matched_values))
+    elif write.merge is not None:
+        changes.updated.append(UpdatedNoticeItem(**base, changes=write.merge.field_changes,
+                                                alerts=write.merge.structured_alerts))
+
+
+def run_notice_fetch(period: NoticeFetchPeriod | str, client: I8Client, *, progress: FetchProgress | None = None) -> FetchResponse:
     from app.mod11_jc import service as jc
 
-    saved = _fetch_and_save(year_month, client, progress)
+    period = parse_notice_fetch_period(period) if isinstance(period, str) else period
+    with serialize_fetch("payment_notice"):
+        saved = _fetch_and_save(period, client, progress)
     result = saved.result
     payables = None
     try:
@@ -338,7 +365,7 @@ def run_notice_fetch(year_month: str, client: I8Client, *, progress: FetchProgre
         result = result.model_copy(update={"matching_error": message})
         if progress is not None:
             with session_scope() as session:
-                progress(session, "failed", result)
+                progress(session, "failed", result, None)
         return result
 
 
@@ -373,7 +400,7 @@ def _match_saved_notices(
             "manual_review_items": review, "manual_review": len(review),
         })
         if progress is not None:
-            progress(session, "completed", completed)
+            progress(session, "completed", completed, None)
     return completed
 
 

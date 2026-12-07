@@ -17,7 +17,9 @@ import re
 
 from playwright.sync_api import expect
 
-from test_preview import browser_page, login, server  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 CONNECTED_STATE = {
     'connected': True,
@@ -193,7 +195,7 @@ def test_browser_mode_without_connection_sends_nothing(server, browser_page):
     page.route(re.compile(r'/api/m03/notices/(fetch|fetch-jobs)$'), hold_and_record(fetched))
     page.locator('a[href="/preview/notices"]').click()
     # 本页工具栏在列表读完之后才可用，先等它，避免把「列表未读完」当成「连接被拦」。
-    fetch = page.get_by_role('button', name='按月抓取 i8')
+    fetch = page.get_by_role('button', name='抓取 i8', exact=True)
     expect(fetch).to_be_enabled(timeout=30000)
     fetch.click()
 
@@ -255,7 +257,7 @@ def test_http_mode_submit_keeps_scope_and_requires_kick_confirmation(server, bro
         'updated_at': '2026-11-15T12:00:01Z', 'completed_at': '2026-11-15T12:00:01Z', 'result': result,
     }))
     page.locator('a[href="/preview/notices"]').click()
-    page.get_by_role('button', name='按月抓取 i8').click()
+    page.get_by_role('button', name='抓取 i8', exact=True).click()
     expect(page.locator('.i8-fetch-mode')).to_contain_text('工作台直连')
     submit = page.get_by_role('button', name='确认抓取')
     expect(submit).to_be_enabled(timeout=20000)

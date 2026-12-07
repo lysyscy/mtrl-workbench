@@ -105,7 +105,7 @@ class PaymentNotice(Base):
 class NoticeFetchJob(Base):
     __tablename__ = "notice_fetch_job"
     __table_args__ = (
-        Index("uq_notice_fetch_job_running", "account", "year_month", unique=True,
+        Index("uq_notice_fetch_job_running", "account", unique=True,
               postgresql_where=text("status = 'running'")),
         Index("ix_notice_fetch_job_unacknowledged", "account", "id",
               postgresql_where=text("acknowledged_at IS NULL")),
@@ -113,12 +113,13 @@ class NoticeFetchJob(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account: Mapped[str] = mapped_column(String(64))
-    year_month: Mapped[str] = mapped_column(String(7))
+    year_month: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))
     stage: Mapped[str] = mapped_column(String(24))
     stage_label: Mapped[str] = mapped_column(String(64))
     boot_id: Mapped[str] = mapped_column(String(32))
     result_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    changes_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, deferred=True)
     error_message: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

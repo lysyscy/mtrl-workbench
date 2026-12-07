@@ -62,18 +62,20 @@ ROOT = Path(__file__).resolve().parents[3]
 EXT_DIR = ROOT / "apps" / "browser-extension"
 EXT_ID = "jfkgliolimmpceandogfimjkadplidem"
 
-BILL_NOS = ("SMOKE-1", "SMOKE-2", "SMOKE-3")
+DOC_DATE = datetime.now(timezone(timedelta(hours=8))).date()
+PH_IDS = ("SMOKE-1", "SMOKE-2", "SMOKE-3")
+BILL_NOS = tuple(f"FKTZS{DOC_DATE:%Y%m}{index:04d}" for index in range(1, len(PH_IDS) + 1))
 FAKE_RECORD = {
     "PhidRecPayType_EXName": "其他支出",
     "PhidPc_EXName": "样机项目",
     "AppStatus": 1,
     "ApproveAmt": "12345.67",
-    "BillDt": datetime.now(timezone(timedelta(hours=8))).date().isoformat(),
+    "BillDt": DOC_DATE.isoformat(),
     "PhidBusType_EXName": "付材料款",
     "Remark": "样机用假数据",
 }
 FAKE_BODY = json.dumps({"Success": True, "Record": [
-    dict(FAKE_RECORD, PhId=bill_no, BillNo=bill_no) for bill_no in BILL_NOS
+    dict(FAKE_RECORD, PhId=ph_id, BillNo=bill_no) for ph_id, bill_no in zip(PH_IDS, BILL_NOS, strict=True)
 ]}, ensure_ascii=False).encode("utf-8")
 
 # 假会话 Cookie：真 i8 的会话是 HttpOnly 的。值带哨兵前缀，方便在服务端日志里辨认。
@@ -346,6 +348,11 @@ def notice_flow(context, protocol_page):
         result_dialog.wait_for()
         final = app.request.get(f"{ORIGIN}{fetch_jobs}/{job['id']}").json()
         assert final["status"] == "completed", final
+        if final["result"]["created"]:
+            result_dialog.get_by_text("本次变更明细", exact=True).wait_for()
+            for bill_no in BILL_NOS:
+                result_dialog.get_by_text(bill_no, exact=True).wait_for()
+            check("抓取结果从保存的任务加载新增明细", final["result"]["has_change_details"])
         result_dialog.get_by_role("button", name="关闭", exact=True).click()
         result_dialog.wait_for(state="hidden")
         return final["result"]
@@ -362,7 +369,12 @@ def notice_flow(context, protocol_page):
             dispatch.append(path)
 
     app.on("request", observe)
-    app.get_by_role("button", name="按月抓取 i8", exact=True).click()
+    app.get_by_role("button", name="抓取 i8", exact=True).click()
+    app.get_by_role("button", name="抓取范围：", exact=False).click()
+    picker = app.get_by_role("dialog", name="抓取范围选择", exact=True)
+    picker.get_by_text("年", exact=True).click()
+    year = FAKE_RECORD["BillDt"][:4]
+    picker.get_by_role("button", name=year, exact=True).click()
     app.get_by_role("button", name="确认抓取", exact=True).click()
     app.get_by_text("请授权工作台扩展访问当前 i8 站点", exact=False).wait_for()
     check("确认后缺权限时等待，当前没有 i8 标签或业务提交", app.get_by_role("button", name="取消等待").is_visible()
@@ -407,8 +419,9 @@ def notice_flow(context, protocol_page):
     app.get_by_role("dialog").wait_for(state="hidden")
     notice_hits = [hit for hit in RECEIVED if hit["path"] == "/FC/FM/PaymentBill/getList"]
     check("登录后无需再次确认，原工作台只抓取一次并写入三条", len(submitted) == len(notice_hits) == 1
-          and submitted[0]["expected_account"] == "smoke" and receipt.get("upserted") == 3, receipt)
-    app.get_by_role("button", name="按月抓取 i8", exact=True).click()
+          and submitted[0]["expected_account"] == "smoke" and submitted[0]["year_month"] == year
+          and receipt.get("upserted") == 3, receipt)
+    app.get_by_role("button", name="抓取 i8", exact=True).click()
     app.get_by_role("button", name="确认抓取", exact=True).wait_for()
 
     # A login page and a healthy page share the origin. Only the healthy page can satisfy the probe.
@@ -437,7 +450,7 @@ def notice_flow(context, protocol_page):
     app.get_by_role("dialog").wait_for(state="hidden")
     check("已登录会话及标签释放时均无需点扩展，仅提交本次确认", len(submitted) == 2
           and state["generation"] > 1 and fetched.value.ok, state)
-    app.get_by_role("button", name="按月抓取 i8", exact=True).click()
+    app.get_by_role("button", name="抓取 i8", exact=True).click()
 
     # The next confirmation probes the existing binding. Simulate i8's JSON expiry response.
     context.add_cookies([{"name": HTTPONLY_NAME, "value": "expired", "url": I8_ORIGIN, "httpOnly": True}])
@@ -515,7 +528,7 @@ def print_flow(app, i8, device, prepare, dispatch):
     sign_in()
     dialog.get_by_role("alert").filter(has_text="已投递 0 张").wait_for()
     check("第二张签名失败拦停整批，零 IPP 请求及零投递",
-          "SMOKE-2" in dialog.get_by_role("alert").inner_text()
+          BILL_NOS[1] in dialog.get_by_role("alert").inner_text()
           and "签名" in dialog.get_by_role("alert").inner_text()
           and len(prepare) == 2 and not dispatch and not IPP_REQUESTS)
 

@@ -205,7 +205,7 @@
 }
 .notice-fetch-running { display: grid; gap: calc(6px * var(--fscale)); }
 .notice-fetch-running > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
-.notice-fetch-progress time { color: var(--tx2); white-space: nowrap; }
+.notice-fetch-scope { color: var(--tx2); white-space: nowrap; }
 .notice-fetch-reminder.ant-btn {
   display: flex;
   justify-content: space-between;
@@ -219,7 +219,13 @@
   text-align: start;
   pointer-events: auto;
 }
-.notice-fetch-month { margin-block: 0 16px; }
+.notice-fetch-result-scope { margin-block: 0 16px; }
+.notice-fetch-load-more { margin-block-start: 8px; }
+.notice-fetch-change-item { overflow-wrap: anywhere; }
+.notice-fetch-field-changes { display: grid; gap: 4px; margin-block: 8px 0; }
+.notice-fetch-field-changes > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.notice-fetch-field-changes dd { margin: 0; }
+.notice-fetch-merge-alert strong { margin-inline-end: 4px; }
 .notice-fetch-counts { margin: 0; }
 .notice-fetch-counts > div { display: flex; gap: 8px; align-items: baseline; }
 .notice-fetch-counts dd { margin: 0; }

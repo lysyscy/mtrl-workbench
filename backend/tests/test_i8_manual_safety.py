@@ -93,7 +93,7 @@ def test_stale_account_is_rejected_before_any_execution(monkeypatch):
         router.sync_common_projects(session_mode="browser", device_id="test", rows_loader=forbidden, wh_loader=forbidden, expected_account='old-account')
     require_expected_account(None)
     with pytest.raises(MustReportError):
-        start_notice_fetch_job(FetchRequest(year_month='2026'))
+        start_notice_fetch_job(FetchRequest(year_month='2026-13'))
 
 
 def test_generic_client_default_stays_closed_and_explicit_opt_in_kicks(monkeypatch):

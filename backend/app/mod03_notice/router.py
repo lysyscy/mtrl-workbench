@@ -5,10 +5,10 @@ from __future__ import annotations
 import io
 import zipfile
 from datetime import datetime
-from typing import Callable
+from typing import Annotated, Callable
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
 from app.core.config import get_settings
@@ -28,6 +28,7 @@ from app.mod01_projects.models import TYPE_SMALL
 from app.mod02_i8 import wh_cache
 from app.mod03_notice import fetch_jobs, pdf_cache, print_batch_store
 from app.mod03_notice.domain import still_unsettled
+from app.mod03_notice.fetch_changes import ChangeGroup, NoticeFetchChangePage
 from app.mod03_notice.repository import latest_unresolved
 from app.mod03_notice.schemas import (
     AssignRequest,
@@ -76,6 +77,18 @@ def get_notice_fetch_job(job_id: int) -> FetchJobOut:
 @router.post("/notices/fetch-jobs/{job_id}/ack", response_model=FetchJobOut)
 def acknowledge_notice_fetch_job(job_id: int) -> FetchJobOut:
     result = fetch_jobs.read_job(current_name(), job_id, acknowledge=True)
+    if result is None:
+        raise HTTPException(status_code=404, detail="找不到本账号的抓取任务")
+    return result
+
+
+@router.get("/notices/fetch-jobs/{job_id}/changes", response_model=NoticeFetchChangePage)
+def get_notice_fetch_job_changes(
+    job_id: int, group: ChangeGroup, offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50, expected_account: str | None = None,
+) -> NoticeFetchChangePage:
+    require_expected_account(expected_account)
+    result = fetch_jobs.read_job_changes(current_name(), job_id, group, offset, limit)
     if result is None:
         raise HTTPException(status_code=404, detail="找不到本账号的抓取任务")
     return result
