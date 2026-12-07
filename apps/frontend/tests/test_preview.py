@@ -62,6 +62,36 @@ def login(page, server, account=None):
     return me
 
 
+def logout(page, server):
+    assert page.request.post(server + '/api/m15/logout').json()['ok']
+
+
+def test_disposable_preview_signs_in_on_navigation_and_honors_logout(server, browser_page, disposable):
+    page, context = browser_page
+    users_url = server + '/api/m15/users'
+    oilcard_url = server + '/preview/oilcard'
+    assert context.cookies() == []
+    assert page.request.get(users_url).json()['me'] is None
+    assert page.request.get(oilcard_url).ok
+    assert context.cookies() == []
+    with page.expect_response(lambda response: response.url == users_url) as first_users:
+        page.goto(oilcard_url)
+    assert first_users.value.json()['me']['account'] == 'preview-admin'
+    expect(page.get_by_role('button', name='预览管理员（管理员）', exact=True)).to_be_visible()
+    expect(page.locator('#page-title')).to_have_text('油卡管理')
+
+    page.get_by_role('button', name='预览管理员（管理员）', exact=True).click()
+    page.get_by_role('menuitem', name='退出登录', exact=True).click()
+    expect(page).to_have_url(re.compile(r'/login\?'))
+    page.goto(oilcard_url)
+    expect(page.get_by_text('未登录，只读', exact=True)).to_be_visible()
+    assert page.request.post(server + '/api/m01/projects', data={}).status == 401
+
+    login(page, server, 'preview-user')
+    page.goto(oilcard_url)
+    assert page.request.get(users_url).json()['me']['account'] == 'preview-user'
+
+
 def test_fastapi_build_assets_cookie_and_real_read(server, browser_page, real_preview, projects):
     page, context = browser_page
     html = httpx.get(server + '/preview/projects')

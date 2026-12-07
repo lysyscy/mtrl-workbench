@@ -2,6 +2,7 @@
 import re
 from playwright.sync_api import expect
 from test_preview import server, browser_page, login
+from live_data import open_page
 
 
 def todo_counts(page, server):
@@ -28,7 +29,7 @@ def test_real_todo_counts_and_scope_links(server, browser_page):
 
 def test_anonymous_home_uses_real_counts_and_narrow_links(server,browser_page):
     page,_=browser_page
-    page.goto(server+'/preview')
+    open_page(page, server, '', '首页', authenticated=False)
     expected=todo_counts(page,server)
     for label,key in [('归属待指定','ownership'),('集采未关联合同','jc'),('撤单但有牵涉','void')]:
         expect(page.locator('.home-tile').filter(has_text=label).locator('.home-tile-count')).to_have_text(str(expected[key]))

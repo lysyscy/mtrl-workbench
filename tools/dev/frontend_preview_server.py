@@ -211,6 +211,9 @@ def application(args, run, env, owner, version, browser_notice_check=None):
     exports.EXPORT_ROOT = run / 'exports'
     from app.main import create_app
     app = create_app()
+    if args.disposable and not args.existing and browser_notice_check is None:
+        from tools.dev.frontend_preview import install_preview_auto_login
+        install_preview_auto_login(app, port=owner['port'], account=owner['preview_account'])
     if not owner.get('i8_enabled'):
         from tools.dev.frontend_preview_copy import restrict_copy_preview
         restrict_copy_preview(app, full_app=True, browser_notice_check=browser_notice_check,

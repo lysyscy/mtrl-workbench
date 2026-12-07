@@ -2,7 +2,7 @@
 from decimal import Decimal
 import json
 from playwright.sync_api import expect
-from test_preview import login
+from test_preview import login, logout
 
 
 def get(api, path, **params):
@@ -26,6 +26,7 @@ def open_page(page, base, route, title, *, authenticated=True):
     if authenticated:
         if route!='projects':page.locator('a[href="'+path+'"]').click()
     else:
+        logout(page, base)
         page.goto(base+path)
     expect(page.locator('#page-title')).to_have_text(title)
     page.wait_for_load_state('networkidle')
