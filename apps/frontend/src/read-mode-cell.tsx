@@ -83,6 +83,9 @@ export interface ReadModeCellProps<D extends Draft> {
   onSave?: (retry: boolean) => void;
   onCancel?: () => void;
   disabled?: boolean;
+  allowEditWhileSaving?: boolean;
+  allowCancelWhileUnknown?: boolean;
+  compactRead?: boolean;
   inputMode?: InputHTMLAttributes<HTMLInputElement>['inputMode'];
   placeholder?: string;
   beforeActivate?: () => boolean | Promise<boolean>;
@@ -95,10 +98,12 @@ export function ReadModeCell<D extends Draft>(props: ReadModeCellProps<D>) {
 }
 
 function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave, onCancel, disabled,
+  allowEditWhileSaving, allowCancelWhileUnknown, compactRead,
   inputMode, placeholder, beforeActivate, renderRead, renderEditor }: ReadModeCellProps<D>) {
   const draft = saves.drafts[cellKey];
   const state = readModeCellState(saves, draft);
   const locked = disabled || state.kind === 'unknown';
+  const waiting = state.kind === 'saving' && !allowEditWhileSaving;
   const [editing, setEditing] = useState(false);
   const active = editing && !locked;
   const session = useRef<ReturnType<typeof createReadModeCellSession>>(null);
@@ -132,7 +137,7 @@ function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave,
   }, [active]);
 
   function activate() {
-    if (locked || state.kind === 'saving') return;
+    if (locked || waiting) return;
     session.current ??= createReadModeCellSession(() => setEditing(true));
     session.current.activate(beforeActivate);
   }
@@ -184,24 +189,28 @@ function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave,
   const raw = draft?.value ?? value;
   const readValue = active ? value : raw;
   const invalid = state.kind === 'error';
-  const statusText = state.kind === 'saving' && !active ? '保存中'
+  const statusText = waiting && !active ? '保存中'
     : state.kind === 'error' || state.kind === 'unknown' && draft ? state.reason : '';
   const canRecover = !locked && !saves.busy;
+  const canDiscardUnknown = allowCancelWhileUnknown && state.kind === 'unknown' && draft && !disabled && !saves.busy;
+  const readTrigger = <button ref={trigger} type="button" className="read-mode-cell-trigger" aria-label={`编辑${label} ${readValue}`.trimEnd()}
+    title={state.kind === 'unknown' ? state.reason : readValue} aria-invalid={invalid || undefined}
+    disabled={locked} aria-disabled={waiting || undefined} data-editing={active || undefined} data-status={compactRead ? state.kind : undefined}
+    onClick={activate} onKeyDown={event => {
+      if (!['Enter', ' ', 'F2'].includes(event.key)) return;
+      event.stopPropagation();
+      if (event.key === 'F2') { event.preventDefault(); activate(); }
+    }}>
+    {renderRead ? renderRead(readValue, !active && Boolean(draft)) : readValue || placeholder || '—'}
+  </button>;
+  if (compactRead && !active && !statusText && !invalid) return readTrigger;
+
   return <span ref={root} className="read-mode-cell" data-status={state.kind} onBlur={event => {
     const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
     if (!composing.current && !readModeCellKeepsFocus(event.currentTarget, next, pointerTarget.current)) finish('commit', false);
   }}>
     <span className="read-mode-cell-slot">
-      <button ref={trigger} type="button" className="read-mode-cell-trigger" aria-label={`编辑${label} ${readValue}`.trimEnd()}
-        title={state.kind === 'unknown' ? state.reason : readValue} aria-invalid={invalid || undefined}
-        disabled={locked} aria-disabled={state.kind === 'saving' || undefined} data-editing={active || undefined}
-        onClick={activate} onKeyDown={event => {
-          if (!['Enter', ' ', 'F2'].includes(event.key)) return;
-          event.stopPropagation();
-          if (event.key === 'F2') { event.preventDefault(); activate(); }
-        }}>
-        {renderRead ? renderRead(readValue, !active && Boolean(draft)) : readValue || placeholder || '—'}
-      </button>
+      {readTrigger}
       {active && <span ref={editor} className="read-mode-cell-editor"
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
         onKeyDownCapture={event => { popupKey.current = popupOpen.current ? event.nativeEvent : null; }}
@@ -224,9 +233,9 @@ function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave,
       </span>}
       {statusText && <span className="read-mode-cell-feedback" role={invalid ? 'alert' : 'status'} title={statusText}>{statusText}</span>}
     </span>
-    {state.kind === 'error' && <span className="read-mode-cell-recovery">
-      <button type="button" disabled={!canRecover} onClick={() => active ? finish('retry', true) : save(true)}>重试</button>
-      <button type="button" disabled={!canRecover} onClick={() => {
+    {(state.kind === 'error' || canDiscardUnknown) && <span className="read-mode-cell-recovery">
+      {state.kind === 'error' && <button type="button" disabled={!canRecover} onClick={() => active ? finish('retry', true) : save(true)}>重试</button>}
+      <button type="button" disabled={!canRecover && !canDiscardUnknown} onClick={() => {
         if (active) finish('cancel', true);
         else { trigger.current?.focus({ preventScroll: true }); discard(); }
       }}>取消</button>

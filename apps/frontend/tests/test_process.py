@@ -12,15 +12,38 @@ LABELS=['租分公司设备','内租设备','外租零租含税','外租包月�
 KEYS=[d+'_'+name for d in ['in','out'] for name in ['主辅材','工具','劳保','周转材料','临时设施']]+['mech_'+str(i) for i in range(6)]
 
 
-def saved(field):
-    expect(field.locator('..')).not_to_have_class(re.compile(r'.*\bprocess-dirty\b.*'))
+def amount_cell(page, label):
+    trigger = page.get_by_role('button', name=re.compile(r'^编辑'+re.escape(label)+r'(?: |$)'))
+    return page.locator('.process-matrix .ag-cell').filter(has=trigger.or_(
+        page.get_by_role('textbox', name=label, exact=True)))
 
 
-def replace_amount(field,value):
-    # Focus changes display text to raw digits. Replace after that native focus,
-    # as a reader does by clicking the field before selecting its text.
-    field.click()
+def activate(cell):
+    field = cell.get_by_role('textbox')
+    cell.get_by_role('button', name=re.compile(r'^编辑')).click()
+    expect(field).to_be_focused()
+    return field
+
+
+def saved(cell, text):
+    expect(cell.locator('input')).to_have_count(0)
+    trigger = cell.get_by_role('button', name=re.compile(r'^编辑'))
+    expect(trigger).to_have_attribute('data-status', 'ready')
+    expect(trigger).to_have_text(text)
+
+
+def replace_amount(cell, value):
+    field = cell.get_by_role('textbox')
+    if not field.count():
+        field = activate(cell)
     field.fill(value)
+    return field
+
+
+def column_widths(grid):
+    return grid.locator('.ag-header-cell[col-id]').evaluate_all(
+        "cells => Object.fromEntries(cells.map(cell => [cell.getAttribute('col-id'), cell.getBoundingClientRect().width]))"
+    )
 
 
 def test_real_process_enter_saves_without_clicking_elsewhere(server,browser_page,api,projects,disposable):
@@ -36,31 +59,78 @@ def test_real_process_enter_saves_without_clicking_elsewhere(server,browser_page
     page,_=browser_page
     open_page(page,server,'process','过程资料')
     pick_option(page,'过程资料项目',project['disp'])
-    field=page.get_by_label(row['ym']+' '+LABELS[1],exact=True)
+    cell=amount_cell(page,row['ym']+' '+LABELS[1])
     value=Decimal(str(row['mech_1'] or 0))+Decimal('1.25')
     expect(page.get_by_role('button',name='取消本项目修改',exact=True)).to_have_count(0)
     grid=page.locator('.process-matrix')
     expect(grid).to_have_attribute('data-layout-state','ready')
+    expect(grid.locator('input')).to_have_count(0)
+    widths=column_widths(grid)
+    assert len(widths)==17
     before=grid.bounding_box()
-    field.click()
-    expect(field.locator('..').locator('small')).to_have_count(0)
+    page.evaluate("""() => {
+      window.focusTimes = [];
+      let pressed;
+      document.addEventListener('pointerdown', event => {
+        if (event.target.closest('.process-matrix .read-mode-cell-trigger')) pressed = performance.now();
+      }, true);
+      document.addEventListener('focusin', event => {
+        if (event.target.matches('.process-matrix .read-mode-cell-editor input') && pressed !== undefined) {
+          window.focusTimes.push(performance.now() - pressed);
+          pressed = undefined;
+        }
+      });
+    }""")
+    for _ in range(4):
+        activate(cell).press('Escape')
+    field=activate(cell)
+    timings=page.evaluate('window.focusTimes')
+    assert len(timings)==5 and max(timings)<=25, timings
+    assert column_widths(grid)==widths
+    assert field.bounding_box()['height']==28
+    bounds=cell.bounding_box()
+    editor=field.bounding_box()
+    assert abs(editor['y']+editor['height']/2-bounds['y']-bounds['height']/2)<=1
+    assert cell.locator('xpath=ancestor::*[@role="row"][1]').bounding_box()['height']==56
+    assert 'inset' in field.evaluate('e=>getComputedStyle(e).boxShadow')
     assert not field.get_attribute('title')
     background='async e=>{await Promise.all(e.getAnimations().map(animation=>animation.finished));return getComputedStyle(e).backgroundColor}'
     focused_color=field.evaluate(background)
     field.fill(str(value))
     assert field.evaluate(background)==focused_color
+    assert column_widths(grid)==widths
     current=grid.bounding_box()
     assert all(abs(current[key]-before[key])<1 for key in ('x','y','width','height'))
     reads=[]
     page.on('request',lambda request:reads.append(request.url.split('/api/',1)[1].split('?',1)[0])
             if request.method=='GET' and '/api/' in request.url else None)
-    field.press('Enter')
-    saved(field)
-    expect(field.locator('..').locator('small')).to_have_count(0)
-    expect(field).to_have_value(money(value))
+    page.evaluate("""() => {
+      window.saveFeedback=[];
+      const find=()=>document.querySelector('.ant-message-notice, .ant-notification-notice, .process-matrix .read-mode-cell-feedback');
+      new MutationObserver(()=>{const item=find();if(item)window.saveFeedback.push(item.textContent);})
+        .observe(document.body,{subtree:true,childList:true});
+    }""")
+    held=[]
+    page.route('**/api/m06/mech-screen',lambda route:held.append(route))
+    with page.expect_request('**/api/m06/mech-screen'):
+        field.press('Enter')
+    expect(grid.locator('input')).to_have_count(0)
+    assert column_widths(grid)==widths
+    route=held.pop()
+    route.fulfill(response=route.fetch())
+    page.unroute('**/api/m06/mech-screen')
+    saved(cell,money(value))
+    assert column_widths(grid)==widths
+    assert page.evaluate('window.saveFeedback')==[]
     assert not set(reads)-{'m06/matrix','m06/mech-screen','history/status'}, reads
     fresh=get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][row['ym']]
     assert Decimal(fresh['mech_1'])==value
+    page.reload()
+    pick_option(page,'过程资料项目',project['disp'])
+    expect(grid).to_have_attribute('data-layout-state','ready')
+    saved(cell,money(value))
+    assert column_widths(grid)==widths
+    print(f'过程资料点击获焦（ms） {timings}，浏览、激活、输入、等待读回、读回、刷新最大列宽差 0 px')
 
 
 def sample(api,projects):
@@ -84,15 +154,30 @@ def test_rapid_process_saves_never_revert_or_move_view(server,browser_page,api,p
     grid=page.locator('.process-matrix')
     expect(grid).to_have_attribute('data-layout-state','ready')
     labels=[row['ym']+' '+label for label in LABELS[1:4]]
-    page.evaluate('''labels=>{window.editFrames=[];window.editWanted={};window.editTrace=true;const tick=()=>{if(!window.editTrace)return;const g=document.querySelector('.process-matrix');window.editFrames.push({visibility:getComputedStyle(g).visibility,cells:labels.map(label=>{const e=document.querySelector('input[aria-label="'+label+'"]');return {label,value:e?.value,wanted:window.editWanted[label]}}),scroll:g.querySelector('.ag-body-vertical-scroll-viewport')?.scrollTop});requestAnimationFrame(tick)};tick()}''',labels)
+    page.evaluate("""labels=>{
+      window.editFrames=[]; window.editWanted={}; window.editTrace=true;
+      const tick=()=>{
+        if(!window.editTrace)return;
+        const g=document.querySelector('.process-matrix');
+        const cells=labels.map(label=>{
+          const input=g.querySelector('input[aria-label="'+label+'"]');
+          const trigger=[...g.querySelectorAll('.read-mode-cell-trigger')].find(e=>
+            e.getAttribute('aria-label')==='编辑'+label || e.getAttribute('aria-label').startsWith('编辑'+label+' '));
+          return {label,value:input?.value??trigger?.textContent,wanted:window.editWanted[label]};
+        });
+        window.editFrames.push({visibility:getComputedStyle(g).visibility,cells,
+          scroll:g.querySelector('.ag-body-vertical-scroll-viewport')?.scrollTop});
+        requestAnimationFrame(tick);
+      };
+      tick();
+    }""",labels)
     pending=[]
     page.route('**/api/m06/mech-cell',lambda route:pending.append(route) if route.request.method=='POST' else route.continue_())
     values=[]
     for index,label in enumerate(labels):
-        field=page.get_by_label(label,exact=True)
         value=str(Decimal(str(row['mech_'+str(index+1)] or 0))+Decimal('1.25'))
         values.append(value)
-        replace_amount(field,value)
+        field=replace_amount(amount_cell(page,label),value)
         page.evaluate('([label,value])=>window.editWanted[label]=value',[label,value])
         if index<2:
             field.blur()
@@ -118,7 +203,7 @@ def test_rapid_process_saves_never_revert_or_move_view(server,browser_page,api,p
         assert response.ok
         route.fulfill(response=response)
         page.wait_for_timeout(150)
-    expect(page.get_by_role('button',name='取消修改',exact=True)).to_have_count(0)
+    expect(grid.get_by_role('button',name='取消',exact=True)).to_have_count(0)
     page.wait_for_timeout(100)
     page.evaluate('window.editTrace=false')
     frames=page.evaluate('window.editFrames')
@@ -147,22 +232,15 @@ def test_real_process_raw_adjusted_rows_and_totals(server,browser_page,api,proje
         for key in KEYS:
             cell=dom.locator('[col-id="'+key+'"]').first
             expected='' if row[key] is None else money(row[key])
-            if key.startswith('mech_'):
-                if cell.locator('input').count():
-                    if row[key] is None:
-                        expect(cell.locator('input')).to_have_value('')
-                    else:
-                        expect(cell.locator('input')).to_have_value(money(row[key]))
-                else:
-                    expect(cell.locator('.process-cell>span')).to_have_text(expected)
-            elif row['material_editable']:
-                if row[key] is None:
-                    expect(cell.locator('input')).to_have_value('')
-                else:
-                    expect(cell.locator('input')).to_have_value(money(row[key]))
+            editable=key!='mech_0' if key.startswith('mech_') else row['material_editable']
+            trigger=cell.get_by_role('button',name=re.compile(r'^编辑'))
+            if editable:
+                expect(trigger).to_have_text(expected)
             else:
-                expect(cell).to_have_text(expected)
+                expect(trigger).to_have_count(0)
+                expect(cell).to_have_text('租赁费未确认' if key=='mech_0' and row['mech_0_source']=='unconfirmed' else expected)
             expect(table.locator('.ag-row[row-id="合计"] [col-id="'+key+'"]').first).to_have_text('' if matrix['totals'][kind][key] is None else money(matrix['totals'][kind][key]))
+        expect(table.locator('input')).to_have_count(0)
         for index,segment in enumerate(matrix['segments'][kind]):
             key=KEYS[[0,5,10,14][index]]
             expect(table.locator('.ag-row[row-id="总求和（本表）"] [col-id="'+key+'"]').first).to_contain_text('' if segment['total'] is None else money(segment['total']))
@@ -196,11 +274,38 @@ def test_real_process_grouped_header_stays_visible(server,browser_page,api,proje
     expect(table.get_by_role('columnheader',name='外租包月不含税',exact=True)).to_be_visible()
 
 
+def test_process_read_grid_dom_budget(server,browser_page,api,projects):
+    page,_=browser_page
+    data=get(api,'/api/m06/matrix')
+    project=max((p for p in projects if p['status']=='active' and p['warehouse_name'] in data['matrices']),
+                key=lambda p:len(data['matrices'][p['warehouse_name']]['adjusted']))
+    open_page(page,server,'process','过程资料')
+    page.goto(server+'/preview/process')
+    grid=page.locator('.process-matrix')
+    counts=[]
+    for current in (None,project):
+        if current:
+            pick_option(page,'过程资料项目',current['disp'])
+        expect(grid).to_have_attribute('data-layout-state','ready')
+        expect(grid.locator('input')).to_have_count(0)
+        counts.append(page.evaluate("""() => {
+          const walker=document.createTreeWalker(document);
+          let count=0;
+          while(walker.nextNode()) count++;
+          return count;
+        }"""))
+    assert max(counts)<2600, counts
+    print(f'过程资料读态 DOM 节点 {counts}（默认项目、月份最多的在建项目），网格输入框 0')
+
+
 def test_complete_process_input_value_is_readable(server,browser_page,api,projects):
     page,_=browser_page
     project,matrix=sample(api,projects)
+    mechanical=get(api,'/api/m06/mech-screen')
+    detailed=mechanical['detail_signatures'].get(project['warehouse_name'],{})
     candidates=[(index,key,str(row[key])) for index,row in enumerate(matrix['adjusted']) for key in KEYS
-                if row[key] is not None and ((key.startswith('mech_') and key!='mech_0') or row['material_editable'])]
+                if row[key] is not None and (row['ym'] not in detailed and key in KEYS[11:]
+                or row['material_editable'] and key in KEYS[:10])]
     assert candidates,'真实副本没有金额输入，此可见性保护未覆盖'
     index,key,value=max(candidates,key=lambda item:len(item[2]))
     row=matrix['adjusted'][index]
@@ -210,62 +315,106 @@ def test_complete_process_input_value_is_readable(server,browser_page,api,projec
     grid=page.locator('.process-matrix')
     expect(grid).to_have_attribute('data-layout-state','ready')
     grid.locator('.ag-body-vertical-scroll-viewport').evaluate('(e,fraction)=>e.scrollTop=(e.scrollHeight-e.clientHeight)*fraction',index/max(1,len(matrix['adjusted'])-1))
-    field=grid.get_by_label(row['ym']+' '+label,exact=True)
-    expect(field).to_be_visible()
-    expect(field).to_have_value(money(value))
-    assert field.evaluate('e=>e.scrollWidth<=e.clientWidth'),'完整金额须在输入框内直接读出'
-    field.focus()
-    expect(field).to_have_value(value)
-    field.blur()
-    expect(field).to_have_value(money(value))
+    cell=amount_cell(page,row['ym']+' '+label)
+    trigger=cell.get_by_role('button')
+    expect(trigger).to_have_text(money(value))
+    assert trigger.evaluate('e=>e.scrollWidth<=e.clientWidth'),'完整金额须在读态直接显示'
+    trigger.press('Enter')
+    field=cell.get_by_role('textbox')
+    expect(field).to_be_focused()
+    assert Decimal(field.input_value())==Decimal(value)
+    field.press('Escape')
+    saved(cell,money(value))
 
 
 def test_real_process_cell_write_and_later_draft(server,browser_page,api,projects,disposable):
     page,_=browser_page
     project,matrix=sample(api,projects)
     mechanical=get(api,'/api/m06/mech-screen')
-    sources=mechanical['sources']
-    found=None
-    for row in matrix['adjusted']:
-        keys=[i for i in range(1,6) if sources.get(project['warehouse_name'],{}).get(row['ym'],{}).get('mech_'+str(i),{}).get('mode')!='detail']
-        if len(keys)>=2:
-            found=(row,keys[:2])
-            break
-    assert found,'真实副本缺少两个手填机械格，该交互未覆盖'
-    row,keys=found
+    row=next(r for r in matrix['adjusted'] if r['ym'] not in mechanical['detail_signatures'].get(project['warehouse_name'],{}))
+    keys=[1,2]
     open_page(page,server,'process','过程资料')
     control=page.get_by_label('过程资料项目',exact=True)
     control.click()
     control.fill(project['disp'])
     pick_popup_option(page,project['disp'])
-    first=page.get_by_label(row['ym']+' '+LABELS[keys[0]],exact=True)
-    second=page.get_by_label(row['ym']+' '+LABELS[keys[1]],exact=True)
+    first=amount_cell(page,row['ym']+' '+LABELS[keys[0]])
+    second=amount_cell(page,row['ym']+' '+LABELS[keys[1]])
     pending=[]
     page.route('**/api/m06/mech-cell',lambda route:pending.append(route) if route.request.method=='POST' else route.continue_())
     value=Decimal(str(row['mech_'+str(keys[0])] or 0))+Decimal('1.25')
     with page.expect_request('**/api/m06/mech-cell'):
-        replace_amount(first,str(value))
-        first.blur()
-        if row['ym'] in mechanical['detail_signatures'].get(project['warehouse_name'],{}):
-            dialog=page.get_by_role('dialog',name='确认保存机械费',exact=True)
-            expect(dialog).to_be_visible()
-            dialog.get_by_role('button',name='取消',exact=True).click()
-            assert not pending
-            expect(first).to_have_value(money(value))
-            first.focus()
-            first.blur()
-            dialog.get_by_role('button',name='确认保存',exact=True).click()
+        replace_amount(first,str(value)).blur()
     replace_amount(second,'2.50')
     assert len(pending)==1
     route=pending.pop()
     response=route.fetch()
     assert response.ok
     route.fulfill(response=response)
-    saved(first)
-    expect(first.locator('..').locator('small')).to_have_count(0)
-    expect(second).to_have_value('2.50')
+    saved(first,money(value))
+    expect(second.get_by_role('textbox')).to_have_value('2.50')
     fresh=get(api,'/api/m06/mech-screen')
     assert Decimal(str(fresh['mech'][project['warehouse_name']][row['ym']][keys[0]]))==value
+
+
+def test_process_mechanical_detail_requires_confirmation_to_edit_and_save(server,browser_page,api,projects,disposable):
+    page,_=browser_page
+    data=get(api,'/api/m06/matrix')
+    mechanical=get(api,'/api/m06/mech-screen')
+    project,index,row,key_index=next(
+        (p,index,row,key_index) for p in projects if p['warehouse_name'] in data['matrices']
+        for index,row in enumerate(data['matrices'][p['warehouse_name']]['adjusted'])
+        if row['ym'] in mechanical['detail_signatures'].get(p['warehouse_name'],{})
+        for key_index in range(1,6)
+        if mechanical['sources'][p['warehouse_name']][row['ym']]['mech_'+str(key_index)]['mode']=='detail'
+    )
+    warehouse,ym=project['warehouse_name'],row['ym']
+    key='mech_'+str(key_index)
+    original=mechanical['effective_values'][warehouse][ym][key]
+    value=Decimal(original or '0')+Decimal('1.25')
+    open_page(page,server,'process','过程资料')
+    pick_option(page,'过程资料项目',project['disp'])
+    grid=page.locator('.process-matrix')
+    expect(grid).to_have_attribute('data-layout-state','ready')
+    rows=data['matrices'][warehouse]['adjusted']
+    grid.locator('.ag-body-vertical-scroll-viewport').evaluate(
+        '(e,fraction)=>e.scrollTop=(e.scrollHeight-e.clientHeight)*fraction',index/max(1,len(rows)-1))
+    cell=amount_cell(page,ym+' '+LABELS[key_index])
+    trigger=cell.get_by_role('button',name=re.compile(r'^编辑'))
+    activation=page.get_by_role('dialog',name='确认手填机械费',exact=True)
+    writes=[]
+    page.on('request',lambda request:writes.append(request.post_data_json)
+            if request.method=='POST' and request.url.endswith('/api/m06/mech-cell') else None)
+    trigger.click()
+    expect(activation).to_contain_text('原金额 '+('未录入' if original is None else money(original)+' 元'))
+    expect(grid.locator('input')).to_have_count(0)
+    activation.get_by_role('button',name='取消',exact=True).click()
+    trigger.press('Enter')
+    activation.get_by_role('button',name='继续编辑',exact=True).click()
+    field=cell.get_by_role('textbox')
+    expect(field).to_be_focused()
+    assert field.bounding_box()['height']==28
+    assert cell.locator('xpath=ancestor::*[@role="row"][1]').bounding_box()['height']==76
+    field.fill(str(value))
+    field.press('Enter')
+    confirmation=page.get_by_role('dialog',name='确认保存机械费',exact=True)
+    expect(confirmation).to_contain_text(f'原金额 {"未录入" if original is None else money(original)+" 元"} → 新金额 {money(value)} 元')
+    assert not writes
+    confirmation.get_by_role('button',name='取消',exact=True).click()
+    expect(trigger).to_have_text(money(value))
+    assert not writes
+    trigger.click()
+    activation.get_by_role('button',name='继续编辑',exact=True).click()
+    expect(field).to_have_value(str(value))
+    field.press('Enter')
+    confirmation.get_by_role('button',name='确认保存',exact=True).click()
+    saved(cell,money(value))
+    assert len(writes)==1 and writes[0]['values']=={key:str(value)}
+    assert writes[0]['confirmed'] is True
+    fresh=get(api,'/api/m06/mech-screen')
+    assert Decimal(fresh['effective_values'][warehouse][ym][key])==value
+    assert fresh['sources'][warehouse][ym][key]['mode']=='manual'
+    assert fresh['detail_signatures'][warehouse][ym]==mechanical['detail_signatures'][warehouse][ym]
 
 
 def test_history_material_save_readback_keeps_next_draft(server,browser_page,api,projects,disposable):
@@ -279,27 +428,30 @@ def test_history_material_save_readback_keeps_next_draft(server,browser_page,api
     control.click()
     control.fill(project['disp'])
     pick_popup_option(page,project['disp'])
-    page.get_by_label('增加历史月份',exact=True).fill(ym)
-    page.get_by_role('button',name='增加月份',exact=True).click()
-    first=page.get_by_label(ym+' 入库主辅材',exact=True)
-    second=page.get_by_label(ym+' 出库工具',exact=True)
+    month=page.get_by_label('增加历史月份',exact=True)
+    add=page.get_by_role('button',name='增加月份',exact=True)
+    month.fill('2025-12')
+    expect(add).to_be_disabled()
+    month.fill(ym)
+    add.click()
+    historical_row=page.locator(f'.process-matrix .ag-row[row-id="{ym}"]:has([col-id="in_主辅材"])')
+    expect(historical_row.get_by_role('button',name=re.compile(r'^编辑.*(入库|出库)'))).to_have_count(10)
+    first=amount_cell(page,ym+' 入库主辅材')
+    second=amount_cell(page,ym+' 出库工具')
     pending=[]
     page.route('**/api/m06/material',lambda route:pending.append(route))
-    replace_amount(first,'-12.34')
-    first.blur()
-    replace_amount(second,'22.50')
+    replace_amount(first,'-12.34').blur()
+    next_field=replace_amount(second,'22.50')
     assert len(pending)==1
     route=pending.pop()
     response=route.fetch()
     assert response.ok
     route.fulfill(response=response)
-    saved(first)
-    expect(first.locator('..').locator('small')).to_have_count(0)
-    expect(second).to_have_value('22.50')
+    saved(first,'-12.34')
+    expect(next_field).to_have_value('22.50')
     page.unroute('**/api/m06/material')
-    second.press('Enter')
-    saved(second)
-    expect(second.locator('..').locator('small')).to_have_count(0)
+    next_field.press('Enter')
+    saved(second,'22.50')
     fresh=get(api,'/api/m06/matrix')['matrices'][project['warehouse_name']]
     for kind in ('raw','adjusted'):
         row=next(row for row in fresh[kind] if row['ym']==ym)
@@ -317,67 +469,55 @@ def test_history_failure_keeps_draft_other_cell_saves_and_blank_differs_from_zer
     pick_option(page,'过程资料项目',project['disp'])
     page.get_by_label('增加历史月份',exact=True).fill(ym)
     page.get_by_role('button',name='增加月份',exact=True).click()
-    bad=page.get_by_label(ym+' 入库主辅材',exact=True)
-    good=page.get_by_label(ym+' 出库工具',exact=True)
-    replace_amount(bad,'abc')
-    bad.blur()
-    failure=bad.locator('..').get_by_role('alert')
+    bad=amount_cell(page,ym+' 入库主辅材')
+    good=amount_cell(page,ym+' 出库工具')
+    replace_amount(bad,'abc').blur()
+    failure=bad.get_by_role('alert')
+    bad_trigger=bad.get_by_role('button',name=re.compile(r'^编辑'))
     expect(failure).to_be_visible()
-    expect(bad).to_have_value('abc')
-    cell=bad.locator('xpath=ancestor::div[contains(@class,"ag-cell")][1]')
-    page.wait_for_function('selector=>{const c=document.querySelector(selector),error=c?.querySelector(".process-cell-error");return error&&error.getBoundingClientRect().bottom<=c.getBoundingClientRect().bottom+1}',arg=f'.process-matrix .ag-row[row-id="{ym}"] [col-id="in_主辅材"]')
-    assert failure.bounding_box()['y']+failure.bounding_box()['height']<=cell.bounding_box()['y']+cell.bounding_box()['height']+1
-    expect(failure.get_by_role('button',name='重试',exact=True)).to_be_enabled()
+    expect(bad_trigger).to_have_text('abc')
+    page.wait_for_function('selector=>{const c=document.querySelector(selector),error=c?.querySelector(".read-mode-cell-recovery");return error&&error.getBoundingClientRect().bottom<=c.getBoundingClientRect().bottom+1}',arg=f'.process-matrix .ag-row[row-id="{ym}"] [col-id="in_主辅材"]')
+    assert failure.bounding_box()['y']+failure.bounding_box()['height']<=bad.bounding_box()['y']+bad.bounding_box()['height']+1
+    retry=bad.get_by_role('button',name='重试',exact=True)
+    expect(retry).to_be_enabled()
     with page.expect_response('**/api/m06/material') as response:
-        failure.get_by_role('button',name='重试',exact=True).click()
+        retry.click()
     assert not response.value.ok
     expect(failure).to_be_visible()
-    expect(bad).to_have_value('abc')
-    replace_amount(good,'12345.6')
-    good.press('Enter')
-    saved(good)
-    expect(good).to_have_value('12,345.60')
+    expect(bad_trigger).to_have_text('abc')
+    replace_amount(good,'12345.6').press('Enter')
+    saved(good,'12,345.60')
     expect(failure).to_be_visible()
-    expect(bad).to_have_value('abc')
+    expect(bad_trigger).to_have_text('abc')
     matrix=get(api,'/api/m06/matrix')['matrices'][project['warehouse_name']]
     for kind in ('raw','adjusted'):
         row=next(row for row in matrix[kind] if row['ym']==ym)
         assert Decimal(str(row['out_工具']))==Decimal('12345.60')
         assert row['in_主辅材'] is None
     preview_screenshot('process-failed-cell-and-saved-neighbor')
-    failure.get_by_role('button',name='取消修改',exact=True).click()
-    saved(bad)
-    expect(bad).to_have_value('')
-    good.focus()
-    expect(good).to_have_value(str(row['out_工具']))
-    good.blur()
-    box=good.bounding_box()
-    offset=good.evaluate('e=>{const s=getComputedStyle(e),c=document.createElement("canvas").getContext("2d");c.font=s.font;return parseFloat(s.paddingRight)+c.measureText("45.60").width}')
+    bad.get_by_role('button',name='取消',exact=True).click()
+    saved(bad,'')
+    field=activate(good)
+    expect(field).to_have_value(str(row['out_工具']))
+    box=field.bounding_box()
+    offset=field.evaluate('e=>{const s=getComputedStyle(e),c=document.createElement("canvas").getContext("2d");c.font=s.font;return parseFloat(s.paddingRight)+c.measureText("45.60").width}')
     page.mouse.click(box['x']+box['width']-offset,box['y']+box['height']/2)
-    cursor=good.evaluate('e=>e.selectionStart')
-    raw=good.input_value()
+    cursor=field.evaluate('e=>e.selectionStart')
+    raw=field.input_value()
     assert 0<cursor<len(raw),'鼠标点金额中部后，输入位置应仍在中部'
-    good.press('9')
-    expect(good).to_have_value(raw[:cursor]+'9'+raw[cursor:])
-    replace_amount(good,'')
-    good.press('Enter')
-    saved(good)
-    expect(good).to_have_value('')
-    replace_amount(bad,'0')
-    bad.press('Enter')
-    saved(bad)
-    expect(bad).to_have_value('0.00')
+    field.press('9')
+    expect(field).to_have_value(raw[:cursor]+'9'+raw[cursor:])
+    replace_amount(good,'').press('Enter')
+    saved(good,'')
+    replace_amount(bad,'0').press('Enter')
+    saved(bad,'0.00')
     expect(failure).to_have_count(0)
-    mech=page.get_by_label(ym+' '+LABELS[1],exact=True)
-    replace_amount(mech,'0')
-    mech.press('Enter')
-    saved(mech)
-    expect(mech).to_have_value('0.00')
+    mech=amount_cell(page,ym+' '+LABELS[1])
+    replace_amount(mech,'0').press('Enter')
+    saved(mech,'0.00')
     assert Decimal(get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]['mech_1'])==0
-    replace_amount(mech,'')
-    mech.press('Enter')
-    saved(mech)
-    expect(mech).to_have_value('')
+    replace_amount(mech,'').press('Enter')
+    saved(mech,'')
     assert get(api,'/api/m06/mech-screen')['effective_values'][project['warehouse_name']][ym]['mech_1'] is None
     matrix=get(api,'/api/m06/matrix')['matrices'][project['warehouse_name']]
     for kind in ('raw','adjusted'):
@@ -404,13 +544,17 @@ def test_process_unknown_receipt_keeps_submission_context_and_never_retries_itse
         writes.append(route.request.post_data_json)
         route.abort('failed')
     page.route('**/api/m06/material',lose_receipt)
-    field=page.get_by_label(ym+' 入库主辅材',exact=True)
-    replace_amount(field,'789.12')
-    field.press('Enter')
+    cell=amount_cell(page,ym+' 入库主辅材')
+    replace_amount(cell,'789.12').press('Enter')
     panel=page.locator('.process-uncertain')
     expect(panel).to_contain_text('保存结果待核实')
     expect(panel).to_contain_text(project['disp']+'，'+ym+' 入库主辅材')
-    expect(field).not_to_be_editable()
+    trigger=cell.get_by_role('button',name=re.compile(r'^编辑'))
+    expect(trigger).to_be_disabled()
+    cell.get_by_role('button',name='取消',exact=True).click()
+    expect(panel).to_be_visible()
+    expect(trigger).to_be_disabled()
+    expect(amount_cell(page,ym+' 出库工具').get_by_role('button')).to_be_disabled()
     other=next(p for p in projects if p['warehouse_name']!=project['warehouse_name'] and p['warehouse_name'] in get(api,'/api/m06/matrix')['matrices'])
     control=page.get_by_label('过程资料项目',exact=True)
     control.click()
@@ -425,9 +569,8 @@ def test_process_unknown_receipt_keeps_submission_context_and_never_retries_itse
     control.click()
     control.fill(project['disp'])
     pick_popup_option(page,project['disp'])
-    saved(field)
-    field.focus()
-    field.blur()
+    saved(cell,'789.12')
+    activate(cell).blur()
     page.wait_for_load_state('networkidle')
     expect(panel).to_have_count(0)
     assert len(writes)==1
@@ -445,13 +588,12 @@ def test_unknown_receipt_does_not_rebase_a_later_draft_over_another_write(server
     pick_option(page,'过程资料项目',project['disp'])
     page.get_by_label('增加历史月份',exact=True).fill(ym)
     page.get_by_role('button',name='增加月份',exact=True).click()
-    field=page.get_by_label(ym+' 入库主辅材',exact=True)
+    cell=amount_cell(page,ym+' 入库主辅材')
     held=[]
     page.route('**/api/m06/material',lambda route:held.append(route))
     with page.expect_request('**/api/m06/material'):
-        replace_amount(field,'100.00')
-        field.press('Enter')
-    replace_amount(field,'200.00')
+        replace_amount(cell,'100.00').press('Enter')
+    replace_amount(cell,'200.00')
     assert len(held)==1
     route=held.pop()
     response=route.fetch()
@@ -466,11 +608,10 @@ def test_unknown_receipt_does_not_rebase_a_later_draft_over_another_write(server
     resume=page.get_by_role('button',name='已核对，保留输入继续',exact=True)
     expect(resume).to_be_enabled()
     resume.click()
-    cell = field.locator('xpath=ancestor::div[contains(@class,"process-cell")][1]')
     with page.expect_response('**/api/m06/material') as response:
         cell.get_by_role('button', name='重试', exact=True).click()
     assert not response.value.ok
-    expect(field).to_have_value('200.00')
+    expect(cell.get_by_role('button',name=re.compile(r'^编辑'))).to_have_text('200.00')
     expect(cell.get_by_role('alert')).to_contain_text('其他操作')
     row=next(row for row in get(api,'/api/m06/matrix')['matrices'][project['warehouse_name']]['adjusted'] if row['ym']==ym)
     assert Decimal(str(row['in_主辅材']))==Decimal('300.00')

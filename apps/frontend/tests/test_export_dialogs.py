@@ -1,4 +1,7 @@
 """Remembered project scopes and actual workbook downloads."""
+from decimal import Decimal
+from io import BytesIO
+import re
 import openpyxl
 from urllib.parse import parse_qs,urlparse
 from zipfile import ZipFile
@@ -27,8 +30,9 @@ def test_real_ledger_export_scope_is_independent_and_downloads(server,browser_pa
 
 def test_real_process_export_remembers_selection_and_order(server, browser_page, api, projects):
     page, _ = browser_page
+    matrix = get(api, '/api/m06/matrix')
     by_warehouse = {project['warehouse_name']: project for project in reversed(projects) if project['warehouse_name']}
-    candidates = [by_warehouse[key] for key in get(api, '/api/m06/matrix')['projects'] if key in by_warehouse]
+    candidates = [by_warehouse[key] for key in matrix['projects'] if key in by_warehouse]
     assert len(candidates) >= 2, '真实副本缺少两个已建档且有过程资料的项目'
     first, second = candidates[:2]
     open_page(page, server, 'process', '过程资料')
@@ -44,25 +48,49 @@ def test_real_process_export_remembers_selection_and_order(server, browser_page,
     dialog.get_by_role('button', name='关闭', exact=True).click()
 
     page.reload()
-    page.get_by_text('差异表', exact=True).click()
-    trigger.click()
-    dialog = page.get_by_role('dialog', name='批量导出，差异表', exact=True)
-    expect(dialog.get_by_text('已选 2 个项目', exact=True)).to_be_visible()
-    checkboxes = dialog.get_by_role('checkbox')
-    for index, project in enumerate((second, first)):
-        expect(checkboxes.nth(index)).to_have_accessible_name(project['disp'])
-        expect(checkboxes.nth(index)).to_be_checked()
+    export_keys = [f'{direction}_{category}' for direction in ('in','out')
+                   for category in ('主辅材','工具','劳保','临时设施','周转材料')]
+    export_keys.extend(f'mech_{index}' for index in range(6))
+    for tab, label in enumerate(('表① 原始表', '表② 调整后表', '差异表')):
+        page.locator('.process-tabs label').filter(has_text=label).click()
+        trigger.click()
+        dialog = page.get_by_role('dialog', name=f'批量导出，{label}', exact=True)
+        expect(dialog.get_by_text('已选 2 个项目', exact=True)).to_be_visible()
+        checkboxes = dialog.get_by_role('checkbox')
+        for index, project in enumerate((second, first)):
+            expect(checkboxes.nth(index)).to_have_accessible_name(project['disp'])
+            expect(checkboxes.nth(index)).to_be_checked()
 
-    with page.expect_request('**/api/m06/export?*') as request, page.expect_download() as download:
-        dialog.get_by_role('button', name='保存到本地', exact=True).click()
-    assert parse_qs(urlparse(request.value.url).query) == {
-        'projects': [f"{second['warehouse_name']},{first['warehouse_name']}"], 'tab': ['2'],
-    }
-    with ZipFile(download.value.path()) as archive:
-        names = archive.namelist()
-    assert len(names) == 2
-    assert all(name.startswith(project['disp'] + '_') and name.endswith('.xlsx')
-               for name, project in zip(names, (second, first)))
+        with page.expect_request('**/api/m06/export?*') as request, page.expect_download() as download:
+            dialog.get_by_role('button', name='保存到本地', exact=True).click()
+        assert parse_qs(urlparse(request.value.url).query) == {
+            'projects': [f"{second['warehouse_name']},{first['warehouse_name']}"], 'tab': [str(tab)],
+        }
+        with ZipFile(download.value.path()) as archive:
+            assert len(archive.namelist()) == 2
+            for name, project in zip(archive.namelist(), (second, first)):
+                assert name.startswith(project['disp'] + '_') and name.endswith('.xlsx')
+                workbook = openpyxl.load_workbook(BytesIO(archive.read(name)), data_only=True)
+                try:
+                    assert workbook.sheetnames == ['汇总表']
+                    sheet = workbook['汇总表']
+                    assert sheet['A1'].value == project['disp']+'材料机械消耗汇总表'
+                    rows = [row for row in sheet.values if re.fullmatch(r'\d{4}-\d{2}', str(row[1]))]
+                    source = matrix['matrices'][project['warehouse_name']]
+                    assert [row[1] for row in rows] == [row['ym'] for row in source['raw']]
+                    for index, (actual, raw, adjusted) in enumerate(zip(rows, source['raw'], source['adjusted']), 1):
+                        assert actual[0] == index
+                        for column, key in enumerate(export_keys, 2):
+                            if tab == 2:
+                                amount = Decimal(str(adjusted[key] or 0))-Decimal(str(raw[key] or 0))
+                            else:
+                                value = (raw if tab == 0 else adjusted)[key]
+                                amount = None if value is None else Decimal(str(value))
+                            if amount == 0 and (tab == 2 or key != 'mech_0'):
+                                amount = None
+                            assert (None if actual[column] is None else Decimal(str(actual[column]))) == amount
+                finally:
+                    workbook.close()
 
 
 def test_notice_excel_downloads_the_filtered_rows_with_one_click(server,browser_page,api,tmp_path):

@@ -19,18 +19,28 @@
 .process-grid .row-button:hover{background:var(--pri-l)}
 .process-grid .row-button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
 .process-grid{width:100%;min-width:0;scrollbar-color:var(--bd3) var(--sf2)}
-.process-cell{display:flex;flex-direction:column;gap:calc(2px * var(--fscale));width:100%;padding-block:0;line-height:1.5}
-.process-cell .ant-input{width:100%;min-width:0;height:calc(32px * var(--fscale));text-align:right;font:inherit;font-variant-numeric:tabular-nums;border-radius:var(--radius-input);border-color:var(--bd3);background:var(--sf2);padding-inline:calc(6px * var(--fscale))}
-.process-cell .ant-input:hover,.process-cell .ant-input:focus{background:var(--sf);border-color:var(--pri)}
-.process-cell small{align-self:flex-start;padding-inline:calc(4px * var(--fscale));border:1px solid var(--bd);border-radius:var(--radius-input);background:var(--sf2);color:var(--tx2);font-size:calc(12px * var(--fscale));line-height:1.25}
-.process-cell .ant-btn{align-self:flex-end}
+.process-matrix .ag-header-group-cell{background:var(--sf2);color:var(--tx2);border-bottom:1px solid var(--bd)}
+.process-matrix .ag-header-group-text{font-weight:600}
+.process-matrix .process-group-tint{background:var(--sf2)}
+.process-matrix .process-group-tint:is(.ag-header-cell,.ag-header-group-cell){background:var(--sf3)}
 .process-matrix .process-adjusted{background:var(--pri-l)}
 .process-matrix .process-adjusted::before{content:"";position:absolute;inset-block-start:2px;inset-inline-start:2px;width:6px;height:6px;background:var(--pri);clip-path:polygon(0 0,100% 0,0 100%);pointer-events:none}
 .process-matrix-scroll{display:flex;flex-direction:column;max-width:100%;overflow:hidden;scrollbar-color:var(--bd3) var(--sf2);border-radius:0 0 var(--radius-card) var(--radius-card)}
 .process-matrix-scroll:focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
 .process-matrix{width:100%;min-width:0;font-size:inherit;border-collapse:separate;border-spacing:0}
-.process-matrix .process-segment,.process-matrix .ag-cell.process-segment{border-inline-start:1px solid var(--bd3)}
-.process-matrix .process-cell .ant-input{field-sizing:content;width:auto;min-width:0;max-width:100%;height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-block:0;font-size:inherit}
+.process-matrix .process-segment{border-inline-start:1px solid var(--bd2)}
+.process-matrix .read-mode-cell-trigger:enabled:hover{background:var(--pri-l)}
+.process-matrix .read-mode-cell-editor input{font-variant-numeric:tabular-nums}
+.process-detail-cell{position:relative;display:flex;align-items:center;width:100%;min-height:calc(76px * var(--fscale) - 2px)}
+.process-detail-cell small{position:absolute;inset-inline-start:4px;inset-block-start:calc(50% + var(--control-sm) / 2);color:var(--tx2);font-size:calc(12px * var(--fscale));line-height:1.25;pointer-events:none}
+.process-detail-cell:has(.read-mode-cell[data-status="error"]) small,
+.process-detail-cell:has(.read-mode-cell-feedback) small{visibility:hidden}
+.process-matrix .read-mode-cell:has(.read-mode-cell-recovery){flex-direction:column;align-items:stretch;gap:2px}
+.process-matrix .read-mode-cell:has(.read-mode-cell-feedback) .read-mode-cell-trigger{min-height:var(--control-sm);height:auto}
+.process-matrix .read-mode-cell:has(.read-mode-cell-feedback) .read-mode-cell-editor{bottom:auto;height:var(--control-sm)}
+.process-matrix .read-mode-cell-feedback[role="alert"]{white-space:normal;overflow-wrap:anywhere}
+.process-matrix .read-mode-cell-recovery{justify-content:flex-end;flex-wrap:wrap}
+.process-matrix .read-mode-cell-recovery button{border:1px solid var(--bd2);border-radius:var(--radius-input);background:var(--sf);color:var(--pri-d);padding-inline:4px}
 .business-modal .process-source-dialog{width:min(calc(560px * var(--fscale)),calc(100vw - 24px));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale));font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .process-source-dialog h2{font-size:calc(18px * var(--fscale));line-height:1.4;font-weight:600;margin:0}
 .process-source-dialog .dialog-close-button{width:2rem;height:2rem;min-height:0;padding:.35rem}
@@ -48,10 +58,6 @@
 .process-grid .ag-layout-auto-height :is(.ag-center-cols-container,.ag-center-cols-viewport){min-height:0}
 .process-matrix-scroll>.business-grid-view{flex:1;min-height:0;display:flex;flex-direction:column}
 .process-matrix-scroll .business-grid{flex:1;min-height:0}
-.process-matrix .process-cell .ant-input{width:100%;field-sizing:fixed}
-.process-cell-error{display:flex;flex-direction:column;gap:calc(3px * var(--fscale));font-size:calc(12px * var(--fscale));line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--dg-d)}
-.process-cell-error>div{display:flex;gap:calc(4px * var(--fscale));flex-wrap:wrap}
-.process-matrix .process-cell-error .ant-btn{height:auto;min-height:calc(24px * var(--fscale));padding-inline:calc(4px * var(--fscale));font-size:inherit}
 /* Lane geometry is shared (read-region.css): one fixed control line, failures side by side with
    their own retry, text truncating before a button. This page only sets its outer inset. */
 .process-read-status{--read-status-inset:calc(16px * var(--fscale))}

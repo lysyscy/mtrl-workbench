@@ -3,7 +3,7 @@ import { DialogPresence } from './workspace-motion';
 import Button from 'antd/es/button';
 import Input from 'antd/es/input';
 import Segmented from 'antd/es/segmented';
-import { createContext, memo, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ColGroupDef, ICellRendererParams, IHeaderParams } from 'ag-grid-community';
 import { Link } from 'react-router';
@@ -22,6 +22,7 @@ import type { Confirmation, Difference, ProcessData, ProcessRow } from './proces
 import { ProcessExport } from './process-export';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
+import { ReadModeCell, type ReadModeCellProps } from './read-mode-cell';
 type DifferenceSummary = Pick<Difference, 'id' | 'doc_no' | 'before' | 'after' | 'delta'>;
 type DifferenceGridRow = Difference | DifferenceSummary;
 const differenceRowId = (row: DifferenceGridRow) => String(row.id);
@@ -59,34 +60,33 @@ const matrixColumnByField = new Map(matrixColumns.map(column => [column.field, c
 interface CellActions {
   change:(ym:string,column:string,value:string)=>void;
   save:(key:string,retry?:boolean)=>void;
-  cancel:(key:string)=>void;
+  beforeActivate:(ym:string,column:string)=>boolean|Promise<boolean>;
 }
 interface Cells {
-  drafts:Record<string,Draft>; warehouse:string; disabled:boolean;
-  source:(ym:string,column:string)=>boolean; actions:RefObject<CellActions>;
+  saves:ReadModeCellProps<Draft>['saves']; warehouse:string; disabled:boolean;
+  detail:(ym:string,column:string)=>boolean; actions:CellActions;
 }
+type MechanicalConfirmation =
+  | {kind:'activate'; ym:string; column:string; amount:string|null; settle:(approved:boolean)=>void}
+  | {kind:'save'; draft:Draft; signature:string; details:string};
 const ProcessCells=createContext<Cells|null>(null);
 function ProcessAmountCell({data,column,label,mechanical=false}:{data:ProcessRow;column:string;label:string;mechanical?:boolean}) {
   const cells=useContext(ProcessCells)!;
   const key=keyOf(cells.warehouse,data.ym,column);
-  return <AmountInput cellKey={key} ym={data.ym} column={column} label={label} amount={data[column]??''}
-    draft={cells.drafts[key]} disabled={cells.disabled} detail={mechanical&&cells.source(data.ym,column)} actions={cells.actions}/>;
+  // constraint: Native input events record an explicit zero over the matrix's fallback zero.
+  const editor=<ReadModeCell cellKey={key} label={`${data.ym} ${label}`} value={data[column]??''}
+    saves={cells.saves} disabled={cells.disabled} compactRead allowEditWhileSaving allowCancelWhileUnknown
+    renderRead={displayAmount} onChange={value=>cells.actions.change(data.ym,column,value)}
+    renderEditor={({value,label,invalid,change})=><input type="text" size={1} inputMode="decimal" data-read-mode-select
+      aria-label={label} aria-invalid={invalid||undefined} value={value}
+      onInput={event=>change(event.currentTarget.value)}/>}
+    onSave={retry=>cells.actions.save(key,retry)}
+    {...(mechanical?{beforeActivate:()=>cells.actions.beforeActivate(data.ym,column)}:{})}/>;
+  return mechanical&&cells.detail(data.ym,column)
+    ? <div className="process-detail-cell">{editor}<small>明细确认</small></div>
+    : editor;
 }
 
-const AmountInput = memo(function AmountInput({cellKey,ym,column,label,amount,draft,disabled,detail,actions}:{
-  cellKey:string; ym:string; column:string; label:string; amount:string;
-  draft:Draft|undefined; disabled:boolean; detail:boolean; actions:RefObject<CellActions>;
-}) {
-  const [focused,setFocused]=useState(false);
-  const raw=draft?.value??amount;
-  let display=raw;
-  if(!focused&&String(raw).trim())display=displayAmount(raw);
-  return <div className={`process-cell${draft?' process-dirty':''}`}><Input className="record-value" htmlSize={1} aria-label={`${ym} ${label}`} value={display} disabled={disabled}
-    status={draft?.error?'error':''} title={draft?.error||undefined}
-    onFocus={()=>setFocused(true)} onInput={e=>actions.current.change(ym,column,e.currentTarget.value)} onBlur={()=>{setFocused(false);actions.current.save(cellKey);}}
-    onKeyDown={e=>{e.stopPropagation();if(e.nativeEvent.isComposing)return;if(e.key==='Enter'){e.preventDefault();actions.current.save(cellKey,true);e.currentTarget.blur();}}} />
-    {draft?.error?<div className="process-cell-error" role="alert"><span>{draft.error}</span><div><Button size="small" disabled={disabled} onClick={()=>actions.current.save(cellKey,true)}>重试</Button><Button size="small" disabled={disabled} onClick={()=>actions.current.cancel(cellKey)}>取消修改</Button></div></div>:detail&&<small>明细确认</small>}</div>;
-});
 const unconfirmedRentalHint = '租赁费未确认';
 function MechanicalCell({data,column}:{data:ProcessRow;column:string}) {
   if (column === companyRentalColumn) return data.mech_0_source === 'unconfirmed' ? unconfirmedRentalHint : show(data[column]);
@@ -103,7 +103,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const client=useQueryClient(),revision=useRef(0),attempt=useRef<Draft|null>(null);
   const [warehouse,setWarehouse]=useState(''),[tab,setTab]=useState(1);
   const [newMonth,setNewMonth]=useState(''),[extraMonths,setExtraMonths]=useState<Record<string,string[]>>({});
-  const [source,setSource]=useState<{draft:Draft;signature:string;details:string}|null>(null);
+  const [confirmation,setConfirmation]=useState<MechanicalConfirmation|null>(null);
   const approvals=useRef(new Map<string,Confirmation>());
   const query=useQuery({queryKey:['process'],enabled:active&&!blocked,queryFn:({signal})=>getProcess(signal)});
   const projects=useQuery({queryKey:['projects','all'],enabled:active&&!blocked,queryFn:async({signal})=>readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
@@ -131,7 +131,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     validate:draft=>{
       if(mechKeys.includes(draft.column)) {
         try {if(cents(draft.value.trim()||'0')<0n)return '机械费不能为负数。';} catch {return '请输入有效金额，最多两位小数。';}
-        if(requiresConfirmation(draft)&&!approvals.current.has(approvalKey(draft)))return '同项目同月已有机械明细，请确认后保存。';
+        if(requiresConfirmation(draft.warehouse,draft.ym,draft.column)&&!approvals.current.has(approvalKey(draft)))return '同项目同月已有机械明细，请确认后保存。';
       }
       return '';
     },
@@ -155,11 +155,17 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     const expected=query.data?.matrices[warehouse]?.[kind].find(row=>row.ym===ym)?.[column]??null;
     saves.update(drafts=>({...drafts,[key]:{warehouse,ym,column,value,expected:drafts[key]&&!drafts[key].error?drafts[key].expected:expected,revision:++revision.current,error:''}}));
   }
-  function requiresConfirmation(draft:Draft) {
-    return Boolean(query.data?.detailSignatures[draft.warehouse]?.[draft.ym]) || query.data?.sources[draft.warehouse]?.[draft.ym]?.[draft.column]?.mode==='detail';
+  function requiresConfirmation(warehouse:string,ym:string,column:string) {
+    return Boolean(query.data?.detailSignatures[warehouse]?.[ym]) || query.data?.sources[warehouse]?.[ym]?.[column]?.mode==='detail';
+  }
+  function beforeActivate(ym:string,column:string) {
+    if(confirmation||disabled)return false;
+    if(!requiresConfirmation(warehouse,ym,column))return true;
+    const amount=query.data?.effectiveValues[warehouse]?.[ym]?.[column]??null;
+    return new Promise<boolean>(settle=>setConfirmation({kind:'activate',ym,column,amount,settle}));
   }
   function save(key:string,retry=false) {
-    const draft=drafts[key];if(!draft||disabled||source||draft.error&&!retry)return;
+    const draft=drafts[key];if(!draft||disabled||confirmation||draft.error&&!retry)return;
     if(mechKeys.includes(draft.column)) {
       try {
         const next=draft.value.trim()?cents(draft.value):null;
@@ -169,9 +175,9 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
         if(signed&&(hasManualRow||next!==null)&&next===(expected===null?null:cents(expected))) {
           saves.update(current=>{const result={...current};if(result[key]?.revision===draft.revision)delete result[key];return result;});return;
         }
-        if((next===null||next>=0n)&&requiresConfirmation(draft)) {
+        if((next===null||next>=0n)&&requiresConfirmation(draft.warehouse,draft.ym,draft.column)) {
           const signature=query.data?.signatures[draft.warehouse]?.[draft.ym];if(!signature)return;
-          setSource({draft:{...draft,expected},signature,details:query.data?.detailSignatures[draft.warehouse]?.[draft.ym]??''});return;
+          setConfirmation({kind:'save',draft:{...draft,expected},signature,details:query.data?.detailSignatures[draft.warehouse]?.[draft.ym]??''});return;
         }
       } catch {
         saves.save(key,retry);
@@ -199,15 +205,21 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     saves.confirm();
   }
   function confirmSave(){
-    if(!source||busy||disabled)return;
+    if(confirmation?.kind!=='save'||busy||disabled)return;
+    const source=confirmation;
     const draft=source.draft,key=keyOf(draft.warehouse,draft.ym,draft.column);
-    if(drafts[key]?.revision!==draft.revision){setSource(null);return;}
+    if(drafts[key]?.revision!==draft.revision){setConfirmation(null);return;}
     approvals.current.set(approvalKey(draft),{confirmed:true,effective_signature:source.signature,detail_signature:source.details});
-    setSource(null);saves.save(key,true);
+    setConfirmation(null);saves.save(key,true);
   }
-  const disabled=blocked||!active||!me||uncertain||query.isError||projects.isError;
+  function closeConfirmation(approved=false){
+    setConfirmation(null);
+    if(confirmation?.kind==='activate')confirmation.settle(approved);
+  }
+  const editingDisabled=blocked||!active||!me||query.isError||projects.isError;
+  const disabled=editingDisabled||uncertain;
   const paused=blocked||!active;
-  const closing=useDialogClose({busy,dirty:false,close:()=>setSource(null),open:Boolean(source),active});
+  const closing=useDialogClose({busy,dirty:false,close:closeConfirmation,open:Boolean(confirmation),active});
   const matrix=query.data?.matrices[warehouse],kind=tab===0?'raw':'adjusted',scale=Number(me?.ui_scale_css??1);
   const displayRows=useMemo(()=>{
     const rows=matrix?.[kind]??[];
@@ -217,11 +229,8 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const dirty=Object.keys(drafts).length>0,reason=uncertain?'先重读核对保存结果':busy?'正在保存':dirty?'先处理未保存输入':query.isError||projects.isError?'先重读资料':query.isFetching?'正在重读':'';
   const currentDrafts=Object.entries(drafts).filter(([,d])=>d.warehouse===warehouse);
   const errors=JSON.stringify(currentDrafts.filter(([,draft])=>draft.error).map(([key,draft])=>[key,draft.error]));
-  function cancel(key:string) {
-    saves.update(current=>{const next={...current};delete next[key];return next;});
-  }
-  const actions=useRef<CellActions>({change,save,cancel});
-  useLayoutEffect(()=>{actions.current={change,save,cancel};});
+  const source=confirmation?.kind==='save'?confirmation:null;
+  const activation=confirmation?.kind==='activate'?confirmation:null;
   const readState=readPhase(query,(query.data?.projects.length??0)===0);
   const settled=readState==='ready'||readState==='empty';
   const regionNote=!matrix&&settled?(readState==='empty'||Boolean(warehouse)?'暂无有数据的项目。':'请选择项目查看资料。'):'';
@@ -238,20 +247,25 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
       {(readState==='error'||readState==='stale')&&<ReadFailure read={query}/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}
     </ReadStatusLane>
-    {(error||uncertain)&&<div className="notice" role="alert">{error||'保存结果待核实，请重新核对；输入已保留。'}{(query.isError||uncertain)&&<Button disabled={paused||busy||query.isFetching} onClick={()=>void reread()}>重新核对</Button>}</div>}
+    {uncertain&&<div className="notice" role="alert">{error||'保存结果待核实，请重新核对；输入已保留。'}<Button disabled={paused||busy||query.isFetching} onClick={()=>void reread()}>重新核对</Button></div>}
     {uncertain&&<div className="notice process-uncertain" role="alert">{attempt.current&&<p>{name(attempt.current.warehouse)}，{attempt.current.ym} {matrixColumns.find(column=>column.field===attempt.current!.column)?.label}，本次输入：{attempt.current.value.trim()?displayAmount(attempt.current.value):'留空'}。</p>}<p>{query.isFetching?'正在重新核对…':verified?'已重读，请对照当前金额和本次输入核对结果。':'保存结果待核实，核对前暂停后续保存。'}</p><Button disabled={paused||!me||busy||!verified||query.isFetching||query.isError||projects.isError} onClick={confirmResult}>已核对，保留输入继续</Button></div>}
     <FirstReadRegion className={pageLayout === 'fill' ? 'page-fill-stage' : undefined} phase={query.data !== undefined ? 'content' : readState==='error' ? 'error' : 'pending'} canPublish={!query.data?.projects.length || Boolean(warehouse)} placeholder={<div className={readBodyClass}><ReadPlaceholder rows={6} quiet={readState==='error'} /></div>}>
     {matrix?<>
       {tab===2?<DifferenceGrid matrix={matrix} warehouse={warehouse} scale={scale} active={active} />:<>
-      <ProcessCells.Provider value={{drafts,warehouse,disabled,source:detailSource,actions}}>
+      <ProcessCells.Provider value={{saves,warehouse,disabled:editingDisabled,detail:detailSource,actions:{change,save,beforeActivate}}}>
         <MatrixGrid matrix={matrix} rows={displayRows} kind={kind} warehouse={warehouse} scale={scale} sources={query.data?.sources[warehouse]} errors={errors}/>
       </ProcessCells.Provider></>}
     </>:<div className={readBodyClass}>{regionBody}</div>}
     </FirstReadRegion>
-    <DialogPresence>{source&&<BusinessModal open={active&&!blocked} titleId="process-source-title" requestClose={closing.requestClose} className="process-source-dialog"><DialogContents title="确认保存机械费" titleId="process-source-title" closing={closing}>
-      <p>{name(source.draft.warehouse)}，{source.draft.ym} {mechLabels[mechKeys.indexOf(source.draft.column)]}</p><p>该项目本月已有机械明细。此格将采用手填金额，原明细保留。</p>
-      <p>原金额 {source.draft.expected===null?'未录入':show(source.draft.expected)+' 元'} → 新金额 {source.draft.value.trim()?show(source.draft.value)+' 元':'留空'}</p>
-      <div className="dialog-actions"><Button disabled={busy} onClick={closing.requestClose}>取消</Button><Button type="primary" loading={busy} disabled={disabled} onClick={confirmSave}>确认保存</Button></div>
+    <DialogPresence>{confirmation&&<BusinessModal open={active&&!blocked} titleId="process-source-title" requestClose={closing.requestClose} className="process-source-dialog"><DialogContents title={source?'确认保存机械费':'确认手填机械费'} titleId="process-source-title" closing={closing}>
+      <p>{name(warehouse)}，{source?.draft.ym??activation?.ym} {matrixColumnByField.get(source?.draft.column??activation?.column??'')?.label}</p>
+      <p>该项目本月已有机械明细。保存手填金额后，原明细保留。</p>
+      {source&&<p>原金额 {source.draft.expected===null?'未录入':show(source.draft.expected)+' 元'} → 新金额 {source.draft.value.trim()?show(source.draft.value)+' 元':'留空'}</p>}
+      {activation&&<p>原金额 {activation.amount===null?'未录入':show(activation.amount)+' 元'}</p>}
+      <div className="dialog-actions"><Button disabled={busy} onClick={closing.requestClose}>取消</Button>
+        {source?<Button type="primary" loading={busy} disabled={disabled} onClick={confirmSave}>确认保存</Button>
+          :<Button type="primary" disabled={disabled} onClick={()=>closeConfirmation(true)}>继续编辑</Button>}
+      </div>
     </DialogContents></BusinessModal>}</DialogPresence>
   </section>;
 }
@@ -282,7 +296,7 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
       if (pinned) return JSON.stringify(row);
       if (column === companyRentalColumn && row.mech_0_source === 'unconfirmed') return unconfirmedRentalHint;
       if (column === companyRentalColumn || !column.startsWith('mech_') && row.materialEditable!=='yes') return row[column]==null?'empty':'amount';
-      return JSON.stringify(['input',messages.get(keyOf(warehouse,row.ym,column))??'',sources?.[row.ym]?.[column]?.mode==='detail']);
+      return JSON.stringify(['amount',messages.get(keyOf(warehouse,row.ym,column))??'',sources?.[row.ym]?.[column]?.mode==='detail']);
     }};
   },[errors,warehouse,sources,rows]);
   const totals=useMemo<MatrixRow[]>(()=>[
@@ -298,15 +312,15 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
     };
     return [
       {field:'ym',headerName:'核算月',pinned:'left',...fixedWidth(112,scale)},
-      ...([['入库',0,5],['出库',5,10],['机械',10,14],['机械（不含税）',14,16]] as const).map(([name,start,end])=>({
-        headerName:name,headerClass:'process-segment',
+      ...([['入库',0,5,''],['出库',5,10,' process-group-tint'],['机械',10,14,''],['机械（不含税）',14,16,' process-group-tint']] as const).map(([name,start,end,tint])=>({
+        headerName:name,headerClass:'process-segment'+tint,
         children:matrixColumns.slice(start,end).map((column,index):ColDef<MatrixRow>=>({
-          field:column.field,headerName:column.header,headerTooltip:column.label,headerClass:column.segment?'process-segment':'',
+          field:column.field,headerName:column.header,headerTooltip:column.label,headerClass:(column.segment?'process-segment':'')+tint,
           headerComponentParams:{innerHeaderComponent:MatrixHeader},
           ...numberColumnWidth([...rows.map(row=>column.field===companyRentalColumn && row.mech_0_source==='unconfirmed'
             ? unconfirmedRentalHint : show(row[column.field])),show(matrix.totals[kind][column.field])],scale,column.field!==companyRentalColumn,1),
           wrapText:false,
-          cellClass:p=>'money'+(column.segment?' process-segment':'')+(isAdjusted(p.data,column.field)?' process-adjusted':''),
+          cellClass:p=>'money'+tint+(column.segment?' process-segment':'')+(isAdjusted(p.data,column.field)?' process-adjusted':''),
           colSpan:layoutCallback(p=>p.data?.rowkind==='segments'&&index===0?end-start:1),
           cellRenderer:MatrixCell,
           cellRendererParams:{adjusted:isAdjusted},
@@ -314,7 +328,7 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
       })),
     ];
   },[matrix,rows,kind,scale]);
-  return <div className="process-matrix-scroll page-fill-stage" role="region" aria-label="过程资料月度表，可横向滚动"><BusinessGrid table="process-matrix" className="process-matrix-view" gridClassName="process-matrix" label={tabLabels[kind==='raw'?0:1]+'，金额单位：元'} domLayout="normal" rows={rows} totals={totals} columns={columns} measurement={measurement} rowId={matrixRowId} scope={warehouse+':'+kind} scale={scale} rowMinimum={56*scale} style={{height:'100%'}} grid={{overlayNoRowsTemplate:'当前项目没有月度记录',groupHeaderHeight:34*scale,rowBuffer:25}}/></div>;
+  return <div className="process-matrix-scroll page-fill-stage" role="region" aria-label="过程资料月度表，可横向滚动"><BusinessGrid table="process-matrix" className="process-matrix-view" gridClassName="process-matrix" label={tabLabels[kind==='raw'?0:1]+'，金额单位：元'} domLayout="normal" rows={rows} totals={totals} columns={columns} measurement={measurement} rowId={matrixRowId} scope={warehouse+':'+kind} scale={scale} rowMinimum={56*scale} style={{height:'100%'}} grid={{overlayNoRowsTemplate:'当前项目没有月度记录',groupHeaderHeight:34*scale,rowBuffer:1}}/></div>;
 });
 function DifferenceGrid({matrix,warehouse,scale,active}: {
   matrix: ProcessData['matrices'][string]; warehouse: string; scale: number; active: boolean;
