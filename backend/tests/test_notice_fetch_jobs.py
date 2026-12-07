@@ -101,7 +101,7 @@ def install_payable_snapshot(monkeypatch, fake, rows):
 
 
 @pytest.mark.parametrize("period", [MONTH, "2026", "全部"])
-def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api, monkeypatch, period):
+def test_fetched_batch_matches_new_and_existing_eligible_notices(job_api, monkeypatch, period):
     api, fake, queued = job_api
     with session_scope() as s:
         project = _project(s, "__新通知书集采__")
@@ -110,7 +110,7 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
         exact = contract(s, project, "CGHT1")
         existing = [
             notice(s, project, "NEWLY", supplier="甲", approve_status="未批"),
-            notice(s, project, "ALREADY", supplier="甲"),
+            notice(s, project, "OLD", supplier="甲"),
             notice(s, project, "UNBOUND", supplier="甲", approve_status="未批"),
             notice(s, project, "LINKED", supplier="甲", approve_status="未批"),
             notice(s, project, "REVOKED", supplier="甲", approve_status="未批", i8_revoked=True),
@@ -124,7 +124,7 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
         fetched_row("LOCAL", "CGHT100材料款"),
         fetched_row("AMOUNT", "甲钢材款"),
         fetched_row("NEWLY", "甲钢材款"),
-        fetched_row("ALREADY", "CGHT1材料款"),
+        fetched_row("OLD", "CGHT1材料款"),
         fetched_row("UNBOUND", "CGHT1材料款"),
         fetched_row("LINKED", "CGHT100材料款"),
         fetched_row("REVOKED", "CGHT1材料款"),
@@ -132,7 +132,7 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
         fetched_row("EXCLUDED", "CGHT1材料款", biz_type="付劳务公司款"),
         fetched_row("NO_AMOUNT", "CGHT1材料款", amount_approved="0"),
         fetched_row("MATERIAL", "CGHT1材料款", payee="普通材料"),
-        fetched_row("REVIEW", "普通钢材款"),
+        fetched_row("REVIEW", "普通钢材款", amount_approved="99.01"),
         fetched_row("UNRESOLVED", "缺少关键词", project="待指定小微"),
     ]
     monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_month", lambda *args: rows)
@@ -150,16 +150,16 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
     assert [result[k] for k in ("fetched", "saved", "upserted", "created", "updated",
                                "ignored_count", "excluded", "unresolved")] == [13, 12, 12, 7, 5, 1, 1, 1]
     assert result["ignored"][0]["bill_no"] == "UNRESOLVED"
-    assert result["notices_saved"] and result["auto_linked"] == 3 and len(reads) == 1
+    assert result["notices_saved"] and result["auto_linked"] == 4 and len(reads) == 1
     assert {r["code"]: r["target"]["contract_id"] for r in result["auto_linked_items"]} == {
-        "LOCAL": local_id, "AMOUNT": exact_id, "NEWLY": exact_id,
+        "LOCAL": local_id, "AMOUNT": exact_id, "NEWLY": exact_id, "OLD": exact_id,
     }
     assert result["manual_review"] == 1 and result["manual_review_items"][0]["code"] == "REVIEW"
     assert result["manual_review_items"][0]["candidates"] and not result["payable_source_failed"]
     with session_scope() as s:
         stored = {n.id: n for n in s.scalars(select(PaymentNotice))}
         assert {stored[nid].ph_id: ids for nid, ids in jc.links_by_notice(s, list(stored)).items()} == {
-            "LOCAL": [local_id], "AMOUNT": [exact_id], "NEWLY": [exact_id], "LINKED": [exact_id],
+            "LOCAL": [local_id], "AMOUNT": [exact_id], "NEWLY": [exact_id], "OLD": [exact_id], "LINKED": [exact_id],
         }
         assert next(n for n in stored.values() if n.ph_id == "UNBOUND").jc_auto_link_blocked
 
@@ -167,8 +167,64 @@ def test_fetched_batch_limits_automatic_matching_to_new_or_just_approved(job_api
     assert second["id"] != accepted["id"]
     queued.pop()()
     result = api.get(f"{JOB_PATH}/{second['id']}").json()["result"]
-    assert result["upserted"] == result["auto_linked"] == result["manual_review"] == result["excluded"] == 0
+    assert result["upserted"] == result["auto_linked"] == result["excluded"] == 0
+    assert [r["code"] for r in result["manual_review_items"]] == ["REVIEW"]
+    assert len(reads) == 2
+
+
+def test_monthly_refetch_resolves_old_notice_by_payable_and_keeps_skips_out_of_receipt(job_api, monkeypatch):
+    api, fake, queued = job_api
+    supplier = "洛阳尚坤物资有限公司"
+    title = "洛阳尚坤钢材款"
+    with session_scope() as s:
+        project = _project(s, "__旧通知书同额应付__")
+        project.name_full = "项目全名"
+        target = contract(s, project, "CGHT1", supplier=supplier)
+        other = contract(s, project, "CGHT2", supplier="洛阳尚坤商贸有限公司")
+        contract(s, project, "CGHT3", supplier=supplier)
+        items = {
+            code: notice(s, project, code, title=title, doc_date="2026-10-04", payee="资产处集中采购")
+            for code in ("OLD", "LINKED", "UNBOUND", "EXCLUDED", "REVOKED")
+        }
+        ids = {code: item.id for code, item in items.items()}
+        target_id, other_id = target.id, other.id
+        links.act_link_notice(s, notice_id=ids["LINKED"], contract_id=other_id)
+        links.act_link_notice(s, notice_id=ids["UNBOUND"], contract_id=target_id)
+        links.act_unlink_notice(s, notice_id=ids["UNBOUND"])
+        items["EXCLUDED"].excluded = True
+        items["REVOKED"].i8_revoked = True
+
+    rows = [fetched_row(code, title) for code in ids]
+    monkeypatch.setattr(notice_executors.NoticeFetcher, "fetch_month", lambda *_: rows)
+    reads = install_payable_snapshot(monkeypatch, fake, [
+        source(supplier=supplier),
+        source("CGHT2", supplier="洛阳尚坤商贸有限公司", project="另一个项目", code="CGYF2"),
+    ])
+
+    def refetch():
+        job = start(api)
+        queued.pop()()
+        completed = api.get(f"{JOB_PATH}/{job['id']}").json()
+        assert completed["status"] == "completed"
+        result = completed["result"]
+        assert (result["saved"], result["upserted"], result["manual_review"]) == (len(ids), 0, 0)
+        assert result["manual_review_items"] == [] and not result["matching_error"]
+        return result
+
+    result = refetch()
+    assert result["auto_linked"] == 1 and len(reads) == 1
+    linked, = result["auto_linked_items"]
+    assert (linked["code"], linked["rule_code"], linked["target"]["contract_id"]) == (
+        "OLD", "payable_resolves_supplier", target_id,
+    )
+
+    result = refetch()
+    assert result["auto_linked"] == 0 and result["auto_linked_items"] == []
     assert len(reads) == 1
+    with session_scope() as s:
+        assert jc.links_by_notice(s, list(ids.values())) == {ids["OLD"]: [target_id], ids["LINKED"]: [other_id]}
+        assert s.get(PaymentNotice, ids["OLD"]).jc_supplier == supplier
+        assert s.get(PaymentNotice, ids["UNBOUND"]).jc_auto_link_blocked
 
 
 def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_api, monkeypatch):
@@ -245,8 +301,10 @@ def test_fetch_job_distinguishes_saved_notices_and_source_failures(job_api, monk
         project.name_full = "项目全名"
         contract(s, project, "CGHT1")
     rows = [] if mode == "empty" else [fetched_row("LOCAL", "CGHT1材料款")]
-    if mode in ("no_match", "payable_failure"):
+    if mode == "no_match":
         rows.append(fetched_row("AMOUNT", "甲材料款"))
+    if mode == "payable_failure":
+        rows.append(fetched_row("AMOUNT", "普通钢材款"))
 
     def read_notices(*args):
         if mode == "fetch_failure":

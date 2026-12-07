@@ -82,7 +82,7 @@ def test_preview_reads_payables_once_and_confirm_uses_local_facts_only(rollback_
         items = [
             notice(s, project, "明确合同", remark="合同CGHT1"),
             notice(s, project, "同额应付", title="甲的钢材款"),
-            notice(s, project, "人工选择", title="钢材款"),
+            notice(s, project, "人工选择", title="钢材款", amount_approved=Decimal("99.01")),
             notice(s, project, "已关联", supplier="乙"),
             notice(s, project, "已剔除", excluded=True),
             notice(s, project, "未审批", approve_status="未批"),
@@ -131,6 +131,36 @@ def test_preview_reads_payables_once_and_confirm_uses_local_facts_only(rollback_
                                             ids[2]: [other_id], ids[3]: [other_id]}
         assert s.get(PaymentNotice, ids[1]).jc_supplier == "甲"
         assert s.get(PaymentNotice, ids[2]).jc_supplier == "乙"
+
+
+@pytest.mark.parametrize("title", ["甲与乙钢材款", "钢材款"])
+def test_preview_requests_payables_when_only_notice_supplier_is_unresolved(rollback_db, matching_api, title):
+    client, reads = matching_api
+    with session_scope() as s:
+        project = _project(s, "__应付确定供应商__")
+        target = contract(s, project, "CGHT1")
+        contract(s, project, "CGHT2", supplier="乙")
+        item = notice(s, project, "待确定供应商", title=title)
+        nid, cid = item.id, target.id
+
+    payload = {"notice_ids": [nid]}
+    assert client.post("/api/m11/auto-link-preview", json=payload).json() == {"ok": True, "needs_payables": True}
+    assert reads == {"sessions": 0, "payables": 0}
+    response = client.post("/api/m11/auto-link-preview",
+                           json=payload | {"session_mode": "browser", "device_id": "test"})
+    assert response.status_code == 200
+    row, = response.json()["rows"]
+    assert (row["bucket"], row["rule_code"]) == ("auto_ready", "payable_resolves_supplier")
+    assert row["target"]["contract_id"] == cid
+    assert row["payable_codes"] == ["CGYF1", "CGYF2"]
+    assert row["expected_jc_supplier"] == ""
+
+    result = client.post("/api/m11/auto-link", json={"selections": [selection(row)]}).json()
+    assert result["linked"] == 1
+    assert reads == {"sessions": 1, "payables": 1}
+    with session_scope() as s:
+        assert R.links_by_notice(s, [nid]) == {nid: [cid]}
+        assert s.get(PaymentNotice, nid).jc_supplier == "甲"
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -203,10 +233,8 @@ def test_explicit_number_precedes_payable_and_protects_excluded_or_conflicting_c
 
 
 @pytest.mark.parametrize("title, supplier, payable, expected", [
-    ("甲方物资钢材", "", source(supplier="甲方物资有限公司"), "sole_supplier_contract"),
-    ("甲方物资 乙方建材", "", source(supplier="甲方物资有限公司"), "supplier_unresolved"),
-    ("钢材", "", source(supplier="甲方物资有限公司"), "supplier_unresolved"),
-    ("乙方建材", "甲方物资有限公司", source(supplier="甲方物资有限公司"), "sole_supplier_contract"),
+    ("甲方物资钢材", "", source(supplier="甲方物资有限公司"), "unique_payable_contract"),
+    ("乙方建材", "甲方物资有限公司", source(supplier="甲方物资有限公司"), "unique_payable_contract"),
     ("甲方物资", "", source(supplier="甲方物资有限公司", project="其他项目"), "no_exact_payable"),
     ("甲方物资", "", source(supplier="乙方建材有限公司"), "no_exact_payable"),
     ("甲方物资", "", source(supplier="甲方物资有限公司", amount="110.01"), "no_exact_payable"),
@@ -215,16 +243,76 @@ def test_amount_match_uses_unique_supplier_project_and_exact_amount(rollback_db,
     with session_scope() as s:
         project = _project(s, "__付款应付范围__")
         first = contract(s, project, "CGHT1", supplier="甲方物资有限公司")
-        other = contract(s, project, "CGHT2", supplier="乙方建材有限公司")
+        contract(s, project, "CGHT2", supplier="乙方建材有限公司")
         item = notice(s, project, "供应商判断", title=title, supplier=supplier)
         row = S.auto_link_plan(s, [item.id], [payable])[0].as_row()
         assert row["rule_code"] == expected
-        if expected == "sole_supplier_contract":
+        if expected == "unique_payable_contract":
             assert row["target"]["contract_id"] == first.id
         else:
             assert row["bucket"] == "needs_review"
-            expected_ids = {first.id, other.id} if expected == "supplier_unresolved" else {first.id}
-            assert {c["contract_id"] for c in row["candidates"]} == expected_ids
+            assert {c["contract_id"] for c in row["candidates"]} == {first.id}
+
+
+@pytest.mark.parametrize("title, payables, source_failed, expected, target_id", [
+    ("洛阳尚坤钢材款", None, False, "payable_required", None),
+    ("钢材款", None, True, "payable_source_failed", None),
+    ("钢材款", [], False, "supplier_unresolved", None),
+    ("洛阳尚坤钢材款", [
+        source(supplier="洛阳尚坤物资有限公司"),
+        source("cght1", supplier="洛阳尚坤物资有限公司", code="CGYF2"),
+    ], False, "payable_resolves_supplier", 1),
+    ("钢材款", [source(supplier="洛阳尚坤物资有限公司")], False, "payable_resolves_supplier", 1),
+    ("洛阳尚坤钢材款", [source("CGHT3", supplier="乙方建材有限公司")], False, "supplier_unresolved", None),
+    ("洛阳尚坤钢材款", [
+        source(supplier="洛阳尚坤物资有限公司"),
+        source("CGHT3", supplier="乙方建材有限公司"),
+    ], False, "supplier_unresolved", None),
+    ("钢材款", [
+        source(supplier="洛阳尚坤物资有限公司"),
+        source("CGHT99", supplier="台账外供应商"),
+    ], False, "supplier_unresolved", None),
+    ("钢材款", [source("CGHT4", supplier="未纳入供应商")], False, "supplier_unresolved", None),
+])
+def test_unresolved_supplier_requires_one_project_wide_payable_pair(
+    title, payables, source_failed, expected, target_id,
+):
+    contracts = [
+        dict(id=1, contract_no="CGHT1", supplier="洛阳尚坤物资有限公司", tag=D.TAG_IN),
+        dict(id=2, contract_no="CGHT2", supplier="洛阳尚坤商贸有限公司", tag=D.TAG_IN),
+        dict(id=3, contract_no="CGHT3", supplier="乙方建材有限公司", tag=D.TAG_IN),
+        dict(id=4, contract_no="CGHT4", supplier="未纳入供应商", tag=D.TAG_OUT),
+    ]
+    outcome = D.match_notice_contract(
+        amount=Decimal("100.01"), project_key="甲仓库", supplier="", title=title, remark="",
+        contracts=[dict(c, project_key="甲仓库", trade_co="", material="钢材") for c in contracts],
+        invoices={}, payables=payables, payable_source_failed=source_failed,
+    )
+    assert outcome.rule_code == expected
+    if target_id is None:
+        assert outcome.bucket == "needs_review" and outcome.target is None
+        assert {c.contract_id for c in outcome.candidates} == {1, 2, 3}
+    else:
+        assert outcome.bucket == "auto_ready" and outcome.target.contract_id == target_id
+        assert outcome.payable_codes == [p["code"] for p in payables]
+
+
+@pytest.mark.parametrize("contract_no, payables", [
+    ("", None),
+    ("", [source(no="")]),
+    ("CGHT1", [source()]),
+])
+def test_unresolved_supplier_needs_one_numbered_contract_target(contract_no, payables):
+    contracts = [
+        dict(id=cid, contract_no=contract_no, supplier="甲", tag=D.TAG_IN,
+             project_key="甲仓库", trade_co="", material="钢材")
+        for cid in (1, 2)
+    ]
+    outcome = D.match_notice_contract(
+        amount=Decimal("100.01"), project_key="甲仓库", supplier="", title="钢材款", remark="",
+        contracts=contracts, invoices={}, payables=payables,
+    )
+    assert (outcome.bucket, outcome.rule_code, outcome.target) == ("needs_review", "supplier_unresolved", None)
 
 
 def test_title_matched_supplier_without_included_contracts_has_no_review_candidates(rollback_db):
@@ -240,12 +328,12 @@ def test_title_matched_supplier_without_included_contracts_has_no_review_candida
 
 
 @pytest.mark.parametrize("target_side, other_side, second_payable, expected", [
-    ("trade", None, False, "unique_payment_invoice"),
-    ("supplier", None, False, "insufficient_corroboration"),
-    ("trade", "supplier", False, "insufficient_corroboration"),
+    (None, None, False, "unique_payable_contract"),
+    ("supplier", None, False, "unique_payable_contract"),
+    ("trade", "supplier", False, "unique_payable_contract"),
     ("trade", None, True, "payable_contract_unresolved"),
 ])
-def test_amount_match_checks_unique_payment_side_invoice_across_project(
+def test_same_supplier_with_multiple_contracts_needs_unique_payable_target(
     rollback_db, target_side, other_side, second_payable, expected,
 ):
     with session_scope() as s:
@@ -255,8 +343,12 @@ def test_amount_match_checks_unique_payment_side_invoice_across_project(
         competitor = contract(s, project, "CGHT3", supplier="乙")
         excluded = contract(s, project, "CGHT4", tag=D.TAG_OUT)
         item = notice(s, project, "付款侧发票校验", supplier="甲")
-        invoice = R.insert_invoice(s, contract_id=target.id, kind=target_side, invoice_date="2026-09-18",
-                                  amount=Decimal("100.01"))
+        invoice_ids = []
+        if target_side:
+            invoice = R.insert_invoice(s, contract_id=target.id, kind=target_side, invoice_date="2026-09-18",
+                                       amount=Decimal("100.01"))
+            if target_side == "trade":
+                invoice_ids.append(invoice.id)
         R.insert_invoice(s, contract_id=excluded.id, kind="supplier", invoice_date="2026-09-18",
                          amount=Decimal("100.01"))
         if other_side:
@@ -267,9 +359,10 @@ def test_amount_match_checks_unique_payment_side_invoice_across_project(
             payables.append(source("CGHT2", code="CGYF2"))
         row = S.auto_link_plan(s, [item.id], payables)[0].as_row()
         assert row["rule_code"] == expected
-        if expected == "unique_payment_invoice":
+        if expected == "unique_payable_contract":
+            assert row["bucket"] == "auto_ready"
             assert row["target"]["contract_id"] == target.id
-            assert row["target"]["invoice_ids"] == [invoice.id]
+            assert row["target"]["invoice_ids"] == invoice_ids
         else:
             assert {c["contract_id"] for c in row["candidates"]} == {target.id, same_supplier.id}
             evidence = next(c for c in row["candidates"] if c["contract_id"] == target.id)
@@ -341,11 +434,16 @@ def test_source_pagination_and_money():
                      WfFlag=6 if i == 201 else 2, PhidFcur_EXName='人民币', ExchRate=1, AppAmtVatFc='0.10')
                 for i in range(start, min(start+200, 202))
             ]}
-    client=Client(); rows=fetch_payables(client)
+    client = Client()
+    rows = fetch_payables(client)
     assert len(rows)==201 and rows[0]['amount']==Decimal('0.10')
     assert rows[-1]['code'] == 'CGYF200'
     assert 'CGYF201' not in {r['code'] for r in rows}
     assert [r['start'] for r in client.calls]==['0','200']
+
     class Broken:
-        def post_json(self,*a,**kw):return {'Success':True,'totalRows':'3','Record':[]}
-    with pytest.raises(ExternalServiceError):fetch_payables(Broken())
+        def post_json(self, *args, **kwargs):
+            return {'Success': True, 'totalRows': '3', 'Record': []}
+
+    with pytest.raises(ExternalServiceError):
+        fetch_payables(Broken())

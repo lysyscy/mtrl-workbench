@@ -26,7 +26,7 @@ from app.mod02_i8.client import I8Client, I8OnlineConflictError, serialize_fetch
 from app.mod02_i8.fetch_receipt import fetch_receipt
 from app.mod02_i8.notice_source import NoticeDetailFetcher, NoticeFetcher
 from app.mod02_i8.payable_source import fetch_payables
-from app.mod03_notice.domain import APPROVE_STATUS_DONE, StatTrace
+from app.mod03_notice.domain import StatTrace
 from app.mod03_notice.classify import DEFAULT_RULES, Placement, decide_placement, rows_needing_ownership
 from app.mod03_notice.fetch_changes import (
     CreatedNoticeItem, ExcludedNoticeItem, NoticeChangeItem, NoticeFetchChanges, UpdatedNoticeItem,
@@ -136,7 +136,6 @@ class FetchedNoticeWrite:
     notice: PaymentNotice
     placement: Placement | None = None
     merge: MergePlan | None = None
-    newly_approved: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,13 +149,12 @@ FetchProgress = Callable[[Session, FetchJobStage, FetchResponse, NoticeFetchChan
 
 def apply_fetched_row(session, row: dict, *, existing: PaymentNotice | None,
                       ownership_id: int | None, rules, traces: list[StatTrace] | None) -> FetchedNoticeWrite:
-    """落一条通知书，保留原归属和人工字段，记录审批状态是否转为已批。"""
+    """落一条通知书，保留原归属和人工字段。"""
     if existing is None:
         placement = decide_placement(row, rules=rules if rules is not None else DEFAULT_RULES)
         notice = upsert_notice(session, **apply_placement_to_new(placement, row, ownership_id=ownership_id))
         return FetchedNoticeWrite(notice, placement=placement)
 
-    was_approved = existing.approve_status == APPROVE_STATUS_DONE
     plan = plan_merge(notice_as_dict(existing), row, traces, notice_id=existing.id)
     for key, value in plan.values.items():
         setattr(existing, key, value)
@@ -167,10 +165,7 @@ def apply_fetched_row(session, row: dict, *, existing: PaymentNotice | None,
         logger.warning(
             "再次导入提醒（单 {}）：{}", existing.bill_no or existing.ph_id, "；".join(plan.alerts)
         )
-    return FetchedNoticeWrite(
-        existing, merge=plan,
-        newly_approved=not was_approved and existing.approve_status == APPROVE_STATUS_DONE,
-    )
+    return FetchedNoticeWrite(existing, merge=plan)
 
 
 def _fetch_and_save(period: NoticeFetchPeriod, client: I8Client, progress: FetchProgress | None) -> SavedNoticeBatch:
@@ -303,7 +298,6 @@ def _save_fetched_rows(session: Session, rows: list[tuple[int, dict]], ownership
     existing = lock_fetched_notices(session, list({row["ph_id"] for _, row in rows}))
     traces = stat_trace_index_of(session, [notice.id for notice in existing.values()])
     changes = NoticeFetchChanges()
-    match_ids: set[int] = set()
     touched = {}
     for index, row in rows:
         ph_id = row["ph_id"]
@@ -314,13 +308,12 @@ def _save_fetched_rows(session: Session, rows: list[tuple[int, dict]], ownership
         )
         notice = write.notice
         existing[ph_id] = touched[notice.id] = notice
-        if notice.category == "jc" and (write.placement is not None or write.newly_approved):
-            match_ids.add(notice.id)
         if write.placement is not None or (write.merge is not None and write.merge.business_changed):
             _record_notice_change(changes, write)
 
     refill = refill_ownership(session, [n.id for n in touched.values() if n.excluded and n.ownership_id is None])
-    return NoticesWritten(len(touched), changes, len(refill.filled), sorted(match_ids))
+    match_ids = sorted(n.id for n in touched.values() if n.category == "jc")
+    return NoticesWritten(len(touched), changes, len(refill.filled), match_ids)
 
 
 def _record_notice_change(changes: NoticeFetchChanges, write: FetchedNoticeWrite) -> None:
@@ -349,17 +342,19 @@ def run_notice_fetch(period: NoticeFetchPeriod | str, client: I8Client, *, progr
         saved = _fetch_and_save(period, client, progress)
     result = saved.result
     payables = None
+    match_ids = saved.match_ids
     try:
-        if saved.match_ids:
+        if match_ids:
             with session_scope() as session:
-                initial = jc.auto_link_plan(session, saved.match_ids)
+                initial = jc.auto_link_plan(session, match_ids)
+            match_ids = [row.notice_id for row in initial if row.outcome.bucket != "skipped"]
             if any(row.outcome.rule_code == "payable_required" for row in initial):
                 try:
                     payables = fetch_payables(client)
                 except Exception as exc:
                     message = exc.message if isinstance(exc, AppError) else human_reason("读取采购应付失败", exc)
                     result = result.model_copy(update={"payable_source_failed": True, "payable_source_error": message})
-        return _match_saved_notices(saved.match_ids, result, payables, progress)
+        return _match_saved_notices(match_ids, result, payables, progress)
     except Exception as exc:
         message = exc.message if isinstance(exc, AppError) else human_reason("自动关联集采合同失败", exc)
         result = result.model_copy(update={"matching_error": message})

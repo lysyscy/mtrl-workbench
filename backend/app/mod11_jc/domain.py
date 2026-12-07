@@ -434,7 +434,6 @@ def match_notice_contract(
     text = f"{title}\n{remark}".upper()
     mentions = _contract_mentions(text)
     mentioned = {c["id"] for c in contracts if _mentions_number(text, mentions, c["contract_no"])}
-    included = [c for c in contracts if c["tag"] == TAG_IN]
     matched_suppliers = [supplier] if supplier else match_of(title, pool_of(contracts, project_key=project_key))["cands"]
     exact_payables: dict[tuple[str, str], list[str]] = defaultdict(list)
     for payable in payables or ():
@@ -485,31 +484,37 @@ def match_notice_contract(
             return review("supplier_conflict", "通知书提及的合同与已填供应商不一致", candidates)
         return MatchOutcome("auto_ready", "explicit_contract", "通知书明确提及本合同号", target=target)
 
-    if not included:
+    if not candidates:
         return review("no_contracts", "本项目没有纳入台账的合同", candidates)
-    if len(matched_suppliers) != 1:
-        return review("supplier_unresolved", "单据名称命中多家供应商" if matched_suppliers else "未能确定实际供应商", candidates)
-    selected_supplier = matched_suppliers[0]
-    supplier_contracts = [c for c in candidates if c.selectable and c.supplier_name == selected_supplier]
-    if not any(c.contract_no.strip() for c in supplier_contracts):
-        return review("no_supplier_contract", "本项目没有该供应商带合同号的纳入合同", supplier_contracts)
-    if payables is None:
-        if payable_source_failed:
-            return review("payable_source_failed", "采购应付读取失败，需人工核对", supplier_contracts)
-        return review("payable_required", "需核对采购应付", supplier_contracts)
 
+    selected_supplier = matched_suppliers[0] if len(matched_suppliers) == 1 else ""
+    if selected_supplier:
+        candidates = [c for c in candidates if c.selectable and c.supplier_name == selected_supplier]
+    numbered = [c for c in candidates if c.selectable and c.contract_no.strip()]
+    if numbered and payables is None:
+        if payable_source_failed:
+            return review("payable_source_failed", "采购应付读取失败，需人工核对", candidates)
+        return review("payable_required", "需核对采购应付", candidates)
+
+    targets = [c for c in numbered if c.payable_codes]
+    if not selected_supplier:
+        if len(exact_payables) == 1 and len(targets) == 1:
+            target = targets[0]
+            if not matched_suppliers or target.supplier_name in matched_suppliers:
+                return MatchOutcome("auto_ready", "payable_resolves_supplier",
+                                    "本项目同额采购应付唯一确定供应商和纳入合同", target=target)
+        reason = "单据名称命中多家供应商" if matched_suppliers else "未能确定实际供应商"
+        return review("supplier_unresolved", reason, candidates)
+
+    if not numbered:
+        return review("no_supplier_contract", "本项目没有该供应商带合同号的纳入合同", candidates)
     numbers = {number for name, number in exact_payables if name == selected_supplier}
-    targets = [c for c in supplier_contracts if c.contract_no.strip() and c.payable_codes]
+    if not numbers:
+        return review("no_exact_payable", "未找到同项目、同供应商且金额一致的采购应付", candidates)
     if len(numbers) != 1 or len(targets) != 1:
-        if not numbers:
-            return review("no_exact_payable", "未找到同项目、同供应商且金额一致的采购应付", supplier_contracts)
-        return review("payable_contract_unresolved", "同额采购应付无法唯一对应一份纳入台账的合同", supplier_contracts)
-    target = targets[0]
-    if len(supplier_contracts) == 1:
-        return MatchOutcome("auto_ready", "sole_supplier_contract", "同额采购应付对应本项目该供应商的唯一纳入合同", target=target)
-    if target.invoice_match and sum(c.invoice_match for c in candidates) == 1:
-        return MatchOutcome("auto_ready", "unique_payment_invoice", "同额采购应付与本项目唯一同额付款侧发票对应同一合同", target=target)
-    return review("insufficient_corroboration", "同额采购应付有对应合同，仍需核对付款侧发票或合同", supplier_contracts)
+        return review("payable_contract_unresolved", "同额采购应付无法唯一对应一份纳入台账的合同", candidates)
+    return MatchOutcome("auto_ready", "unique_payable_contract",
+                        "同项目、同供应商的同额采购应付唯一对应一份纳入合同", target=targets[0])
 
 
 def _invoice_combination(rows, target: Decimal):

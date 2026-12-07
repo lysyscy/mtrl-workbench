@@ -118,12 +118,14 @@ test('分组保留候选依据，只提交高置信结果或明确选中的有�
     material: '钢材', selectable: true, evidence: ['发票同额'], payable_codes: ['YF1'],
     invoice_side: 'trade', invoice_match: true, invoice_ids: [8] };
   const row = { notice_id: 1, code: 'FK1', title: '钢材付款', project_name: '甲项目',
-    bucket: 'auto_ready', rule_code: 'unique_payment_invoice', reason: '同额发票唯一',
+    bucket: 'auto_ready', rule_code: 'unique_payable_contract', reason: '同额采购应付唯一对应一份纳入合同',
     expected_amount: '15.00', expected_jc_supplier: '供应商甲', expected_warehouse_key: '甲仓库',
     target, payable_codes: ['YF1'], candidates: [] };
   const review = { ...row, notice_id: 2, bucket: 'needs_review', target: null,
+    rule_code: 'payable_contract_unresolved', reason: '同额采购应付无法唯一对应一份纳入台账的合同',
     candidates: [target, { ...target, contract_id: 46, selectable: false }] };
-  const skipped = { ...row, notice_id: 3, bucket: 'skipped', target: null, reason: '已有合同关联' };
+  const skipped = { ...row, notice_id: 3, bucket: 'skipped', target: null,
+    rule_code: 'already_linked', reason: '已有合同关联' };
   const preview = readMatchPreview({ ok: true, rows: [review, skipped, row] }, [1, 2, 3]);
   assert.deepEqual(preview.groups.auto_ready, [row]);
   assert.equal(preview.groups.needs_review[0].candidates[0].invoice_side, 'trade');
