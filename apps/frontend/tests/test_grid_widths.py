@@ -58,6 +58,8 @@ def test_first_real_amounts_replace_placeholder_widths(server, browser_page, api
         }return {checked,bad};}''')
         assert result['checked']>0,'真实副本没有金额代表'
         assert not result['bad'],result
+        if route=='big':
+            expect(page.locator(grid).locator('input')).to_have_count(0)
     finally:
         page.unroute_all(behavior='ignoreErrors')
         assert api.post('/api/m15/ui-scale',json={'ui_scale':original['ui_scale']}).is_success
@@ -158,6 +160,28 @@ def test_account_isolation_and_width_reset_preserve_filter_sort_and_selection(se
     expect(page.locator('.contracts-page').get_by_role('button', name='恢复自动列宽', exact=True)).to_be_disabled()
     expect(header(page, '.contracts-grid', 'material')).to_have_css('width', automatic_width)
     assert page.evaluate('key=>localStorage.getItem(key)', storage_key(me, 'contracts')) is None
+
+
+def test_big_manual_width_survives_edit_reload_and_reset(server, browser_page):
+    page, _ = browser_page
+    grid = '.big-month:not([hidden]) .big-grid[data-layout-state]'
+    open_page(page, server, 'big', '月度会大表')
+    expect(page.locator(grid)).to_have_attribute('data-layout-state', 'ready')
+    column = header(page, grid, 'mech_est')
+    automatic = column.bounding_box()['width']
+    manual = resize(page, grid, 'mech_est', 86-automatic)
+    cell = page.locator(grid + ' .ag-row:not(.ag-row-pinned) [col-id="mech_est"] .read-mode-cell').first
+    cell.locator('.read-mode-cell-trigger').click()
+    field = cell.locator('input')
+    expect(field).to_be_focused()
+    expect(column).to_have_css('width', manual)
+    field.press('Escape')
+    page.reload()
+    expect(page.locator(grid)).to_have_attribute('data-layout-state', 'ready')
+    expect(column).to_have_css('width', manual)
+    page.locator(grid).get_by_role('button', name='恢复自动列宽', exact=True).click()
+    expect(column).to_have_css('width', f'{automatic:g}px')
+    expect(page.locator(grid).locator('input')).to_have_count(0)
 
 
 def test_notice_amount_click_keeps_automatic_and_manual_widths(server, browser_page, preview_screenshot):

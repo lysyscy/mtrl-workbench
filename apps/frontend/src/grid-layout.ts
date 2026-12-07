@@ -13,6 +13,7 @@ export interface TextGridColumn<T> {
   className?: string;
   render?: (row: T, pinned: boolean) => ReactNode;
   signature?: (row: T, pinned: boolean) => string;
+  remeasureOnValueChange?: boolean;
   span?: (row: T, pinned: boolean) => number;
 }
 
@@ -194,6 +195,10 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
         return wrapping.some(column=>{
           if (!column.wrap) return false;
           const prior=priorColumns.get(column.id);if(!prior)return true;
+          if (column.remeasureOnValueChange) {
+            const previousValue = (prior.signature ?? prior.text)(old[index]!, pinned);
+            return previousValue !== (column.signature ?? column.text)(row, pinned);
+          }
           const before=prior.text(old[index]!,pinned),after=column.text(row,pinned);
           return before!==after&&!(/^[\d\s,.%¥￥()+−+—-]*$/.test(before)&&/^[\d\s,.%¥￥()+−+—-]*$/.test(after));
         });
@@ -367,6 +372,8 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
         }
         headerSize.current = { grid, key: headerKey, height: header };
         if (cancelled(run) || waitForEditor()) return;
+        // constraint: AG Grid applies these heights before the next animation frame can be canceled.
+        prepared.current = null;
         const previousHeights = heights.current;
         heights.current = { minimum, rows: nextRows, totals: footer.heights };
         if (Math.abs((grid.getGridOption('headerHeight') ?? headerMinimum) - header) >= .5) grid.setGridOption('headerHeight', header);

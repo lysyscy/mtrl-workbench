@@ -3,6 +3,7 @@ import { ApiError, body, confirmWrite, record, requestJson } from './api';
 
 export const manualKeys = ['open_ym','mech_est','contract','output_cum','oil','note'] as const;
 export type ManualKey = typeof manualKeys[number];
+export type EditableManualKey = Exclude<ManualKey, 'oil'>;
 export const autoKeys = ['hw_cum','hw_mon','qt_cum','qt_mon','rent_cum','rent_mon','lease_cum','lease_mon'] as const;
 export type AutoKey = typeof autoKeys[number];
 export const derivedKeys = ['total_cum','use_rate','output_rate','mat_cum'] as const;
@@ -61,7 +62,7 @@ export function readBig(value: unknown, ym: string): BigData {
   return value;
 }
 export const getBig = async (ym: string, signal?: AbortSignal) => readBig(await requestJson(`/api/m07/big?${new URLSearchParams({period:ym})}`, signal ? {signal} : {}),ym);
-export async function saveBigCell(ym: string, warehouse: string, key: ManualKey, raw: string, signal: AbortSignal) {
+export async function saveBigCell(ym: string, warehouse: string, key: EditableManualKey, raw: string, signal: AbortSignal) {
   const result = await requestJson('/api/m07/big/cell', {method:'POST',signal,...body({month:ym,warehouse,key,raw})});
   confirmWrite(record(result) && result.ok === true && 'value' in result, '保存回执未确认，请重读核对，勿重复提交。');
 }
