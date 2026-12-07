@@ -13,7 +13,7 @@ export function ProjectSignals({ project }: { project: RentalProject }) {
     {project.pendingCount > 0 && <span className="status-tag status-pending">{project.pendingCount} 项待定</span>}
     {project.saveErrorCount > 0 && <span className="status-tag status-negative">保存失败</span>}
     {project.savingCount > 0 && <span className="status-tag status-neutral">保存中</span>}
-    {project.unlinked && <span className="status-tag status-neutral">未关联</span>}
+    {project.unlinked && <span className="status-tag status-neutral" title="未关联系统项目档案，月度确认时不计入项目机械费汇总">未建档</span>}
   </>;
 }
 

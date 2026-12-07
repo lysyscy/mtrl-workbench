@@ -206,10 +206,10 @@ export function RentalConfirmationDialog({ confirmation, data, busy, canConfirm,
       <p>本月合计 {data.grand_total === null ? '留空' : formatMoney(data.grand_total) + ' 元'}</p>
       <p>已关联 {data.linked_project_count} 个项目，待确认 {data.pending_count} 条。</p>
       {(data.pending_count > 0 || data.unlinked_positive.length > 0) && <div className="equipment-receipt" role="alert">
-        请核对待确认条目和未关联位置。仍可确认，报表只计入已关联项目的金额。
+        请核对待确认条目和未建档位置。仍可确认，报表只计入已建档项目的金额。
       </div>}
       {data.unlinked_positive.length > 0 && <>
-        <p>未关联且小计为正的位置</p>
+        <p>未建档且小计为正的位置</p>
         <ul>{data.unlinked_positive.map(({ name, amount, line_count }) =>
           <li key={name}>{name} · {formatMoney(amount)} 元 · {line_count} 条</li>
         )}</ul>
