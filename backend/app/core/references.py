@@ -2,7 +2,7 @@
 from sqlalchemy import or_, select, text
 
 
-def project_references(session, models, project_id, warehouse, *, lock=False):
+def project_references(session, models, project_id, warehouse, *, lock=False, filters=None):
     groups = []
     for model, label in models:
         table = model.__table__
@@ -26,6 +26,9 @@ def project_references(session, models, project_id, warehouse, *, lock=False):
             'old_value', 'new_value', 'item_name', 'contract_no', 'notice_id',
             'bill_no', 'doc_date', 'contract_date', 'supplier',
         }]
-        rows = [dict(r) for r in session.execute(select(*columns).where(or_(*predicates))).mappings()]
+        stmt = select(*columns).where(or_(*predicates))
+        if filters and model in filters:
+            stmt = stmt.where(filters[model])
+        rows = [dict(r) for r in session.execute(stmt).mappings()]
         groups.append({'table': table.name, 'label': label, 'count': len(rows), 'rows': rows})
     return groups

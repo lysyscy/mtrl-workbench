@@ -14,6 +14,7 @@ import { readHistory } from './history';
 import { reportMonth } from './ledger-controls';
 import { TimePicker } from './time-picker';
 import { useCellSaveQueue } from './use-cell-save';
+import { OilCellEditor, commitOilCellOnEnter } from './oilcard-cell-editor';
 import { enableOilBigLinkage, enableOilFeeLinkage, getOilLinkage, saveOilBigCustom, saveOilFeeCustom } from './oilcard-linkage-api';
 import type { OilFeeMonth, OilLinkage } from './oilcard-linkage-api';
 import type { OilAccount } from './oilcard-api';
@@ -24,28 +25,40 @@ type Draft = { projectId: number; ym: string; field: Field; original: string; va
 const labels: Record<Field, string> = { custom_amount: '特殊费用自定义额', remark: '特殊费用用油备注', big_amount: '大表额外自定义额', big_remark: '大表用油独立备注' };
 const isBig = (field: Field) => field === 'big_amount' || field === 'big_remark';
 const valueOf = (row: OilFeeMonth, field: Field) => (field === 'big_amount' ? row.big.extra_amount : field === 'big_remark' ? row.big.remark : row[field]) ?? '';
-const keyOf = (row: OilFeeMonth, field: Field) => `${row.project_id}:${row.ym}:${field}`;
+const keyOf = (row: OilFeeMonth, field: string) => `${row.project_id}:${row.ym}:${field}`;
 const bigAutoAmount = (row: OilFeeMonth) => decimal(cents(row.big.recharge_amount) + cents(row.big.fee_custom_amount));
-function linkageMoneyWidth(rows: OilFeeMonth[], value: (row: OilFeeMonth) => string, scale: number) {
-  const { minWidth } = fullTextWidth(rows.map(row => money(value(row))), scale);
+function bigSourceLabel(row: OilFeeMonth) {
+  const source = row.big.source_ym;
+  return source === row.ym ? '本月' : source ? `沿用 ${source}` : '';
+}
+function linkageMoneyWidth(rows: OilFeeMonth[], value: (row: OilFeeMonth) => string | null, scale: number) {
+  const amounts = rows.map(value).filter(amount => amount !== null);
+  const { minWidth } = fullTextWidth(amounts.map(money), scale);
   return contentWidth(Math.max(108, minWidth / scale), 200, scale, 0.8);
 }
 interface Cells { rows: ReadonlyMap<number, OilFeeMonth>; projectNames: ReadonlyMap<number, string>; drafts: Record<string, Draft>; disabled: boolean; change: (row: OilFeeMonth, field: Field, value: string) => void; save: (key: string) => void }
 const LinkageCells = createContext<Cells | null>(null);
-function Editor({ data: rendered, colDef }: ICellRendererParams<OilFeeMonth>) {
-  const state = useContext(LinkageCells)!, [focused, setFocused] = useState(false);
-  const row = rendered && state.rows.get(rendered.project_id);
-  if (!row) return null;
-  const field = (colDef?.colId ?? colDef?.field) as Field, key = keyOf(row, field), draft = state.drafts[key], original = valueOf(row, field), numeric = field === 'custom_amount' || field === 'big_amount';
+function Editor({ data: rendered, editField: field }: ICellRendererParams<OilFeeMonth> & { editField: Field }) {
+  const state = useContext(LinkageCells);
+  const row = rendered && state?.rows.get(rendered.project_id);
+  if (!state || !row) return null;
+  const key = keyOf(row, field), draft = state.drafts[key], original = valueOf(row, field), numeric = field === 'custom_amount' || field === 'big_amount';
   const label = `${row.ym} ${state.projectNames.get(row.project_id) ?? `项目 #${row.project_id}`} ${labels[field]}`;
   if (!(isBig(field) ? row.big.enabled : row.enabled)) return <span className="muted">—</span>;
-  return <div className="oilcard-cell"><Input aria-label={label} value={draft?.value ?? (numeric && original && !focused ? money(original) : original)}
-    className={numeric ? 'record-value oilcard-amount' : 'record-value'} disabled={state.disabled} status={draft?.error ? 'error' : ''}
-    onFocus={() => setFocused(true)} onChange={e => state.change(row, field, e.target.value)} onBlur={() => { setFocused(false); state.save(key); }}
-    onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />
-    {field === 'big_amount' && <span className="big-origin" title="清空本月额外值恢复更早快照；填0终止旧值沿用">{row.big.source_ym === row.ym ? '本月' : row.big.source_ym ? `沿用 ${row.big.source_ym}` : '未维护'}</span>}
+  const value = draft?.value ?? (numeric && original ? money(original) : original);
+  const source = field === 'big_amount' ? bigSourceLabel(row) : '';
+  return <div className={numeric ? 'oilcard-linkage-cell oilcard-amount' : 'oilcard-linkage-cell'}>
+    <OilCellEditor key={key} label={label} value={value} disabled={state.disabled} invalid={Boolean(draft?.error)} save={() => state.save(key)}>
+      {() => <Input aria-label={label} value={draft?.value ?? original} autoFocus
+        className={numeric ? 'record-value oilcard-amount' : 'record-value'} status={draft?.error ? 'error' : ''}
+        onChange={e => state.change(row, field, e.target.value)} onKeyDown={commitOilCellOnEnter} />}
+    </OilCellEditor>
+    {source && <span className="big-origin" title="清空本月额外值恢复更早快照；填0终止旧值沿用">{source}</span>}
     {draft?.error && <p role="alert" className="oilcard-cell-error">{draft.error}</p>}</div>;
 }
+const editCell = (editField: Field) => ({
+  cellRendererSelector: () => ({ component: Editor, params: { editField } }),
+});
 
 type LinkageActions = { disabled: boolean; enable: (row: OilFeeMonth, big: boolean) => void };
 function syncLinkageState(gui: HTMLDivElement, { data: row, colDef, context }: ICellRendererParams<OilFeeMonth, unknown, LinkageActions>) {
@@ -53,7 +66,7 @@ function syncLinkageState(gui: HTMLDivElement, { data: row, colDef, context }: I
   const big = colDef?.colId === 'big_state', value = big ? row.big : row;
   gui.className = value.enabled || value.can_enable ? 'grid-dom-cell' : 'grid-dom-cell muted';
   if (value.enabled || !value.can_enable) {
-    gui.textContent = value.enabled ? '已启用' : big && !row.enabled ? '先核对特殊费用' : '待接续核对';
+    gui.textContent = value.enabled ? '已启用' : big && !row.enabled ? '先接续费用' : '待接续核对';
     return;
   }
   const child = gui.firstElementChild;
@@ -111,7 +124,7 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
   const measurement = useMemo(() => {
     const multiline = new Set(Object.values(drafts).filter(draft => draft.error).map(draft => draft.field));
     return { fixedHeight: ['linkage_state', 'big_state', ...(['custom_amount', 'remark', 'big_remark'] as const).filter(field => !multiline.has(field))],
-      signature: (row: OilFeeMonth, column: string) => JSON.stringify([row.enabled, row.big.enabled, row.big.source_ym, drafts[keyOf(row, column as Field)]?.error]) };
+      signature: (row: OilFeeMonth, column: string) => JSON.stringify([row.enabled, row.big.enabled, row.big.source_ym, drafts[keyOf(row, column)]?.error]) };
   }, [drafts]);
   const visibleRows = useMemo(() => {
     if (status === 'all') return rows;
@@ -124,16 +137,18 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
     { headerName: '当月特殊费用', marryChildren: true, children: [
       { colId: 'linkage_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(104, 140, scale) },
       { field: 'recharge_amount', headerName: '当月充值', cellClass: 'money', valueFormatter: p => money(p.value), ...linkageMoneyWidth(rows, row => row.recharge_amount, scale) },
-      { field: 'custom_amount', headerName: '特殊费用自定义额', cellRenderer: Editor, ...contentWidth(116, 180, scale, 0.8) },
-      { field: 'remark', headerName: '特殊费用用油备注', cellRenderer: Editor, ...contentWidth(140, 340, scale, 1.4) },
+      { field: 'custom_amount', headerName: '特殊费用自定义额', ...editCell('custom_amount'), ...linkageMoneyWidth(rows, row => row.custom_amount, scale) },
+      { field: 'remark', headerName: '特殊费用用油备注', ...editCell('remark'), ...contentWidth(140, 340, scale, 1.4) },
       { field: 'fee_amount', headerName: '特殊费用用油', cellClass: 'money', valueFormatter: p => p.data?.enabled ? money(p.value) : '待接续核对', ...linkageMoneyWidth(rows, row => row.fee_amount, scale) },
     ] },
     { headerName: '截至月会议大表', marryChildren: true, children: [
       { colId: 'big_state', headerName: '联动状态', cellRenderer: LinkageState, ...contentWidth(104, 140, scale) },
       { colId: 'big_auto', headerName: '累计自动金额', cellClass: 'money', valueGetter: layoutCallback(p => p.data ? bigAutoAmount(p.data) : ''),
         tooltipValueGetter: p => p.data ? `累计充值 ${money(p.data.big.recharge_amount)}＋累计特殊费用自定义额 ${money(p.data.big.fee_custom_amount)}` : '', valueFormatter: p => money(p.value), ...linkageMoneyWidth(rows, bigAutoAmount, scale) },
-      { colId: 'big_amount', headerName: '额外自定义额', autoHeight: true, cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.extra_amount), ...contentWidth(116, 180, scale, 0.8) },
-      { colId: 'big_remark', headerName: '独立备注', cellRenderer: Editor, valueGetter: layoutCallback(p => p.data?.big.remark), ...contentWidth(140, 340, scale, 1.4) },
+      { colId: 'big_amount', headerName: '额外自定义额', autoHeight: true, ...editCell('big_amount'), valueGetter: layoutCallback(p => p.data?.big.extra_amount),
+        valueFormatter: ({ data, value }) => data && value != null ? `${money(value)} ${bigSourceLabel(data)}` : '',
+        ...linkageMoneyWidth(rows, row => row.big.extra_amount, scale) },
+      { colId: 'big_remark', headerName: '独立备注', ...editCell('big_remark'), valueGetter: layoutCallback(p => p.data?.big.remark), ...contentWidth(140, 340, scale, 1.4) },
       { colId: 'big_total', headerName: '大表工程用油', cellClass: 'money', valueGetter: layoutCallback(p => p.data?.big.amount), valueFormatter: p => p.data?.big.enabled ? money(p.value) : '待接续核对', ...linkageMoneyWidth(rows, row => row.big.amount, scale) },
     ] },
   ], [projectNames, rows, scale]);
@@ -141,7 +156,8 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
   return <section className="oilcard-flow-sheet" aria-label="用油联动"><div data-page-chrome className="oilcard-toolbar"><label>核算月<TimePicker label="用油联动核算月" modes={['月']} value={ym} onChange={setYm} disabled={blocked || busy || dirty || uncertain} /></label>
     <label>账户状态<Select aria-label="用油联动账户状态" value={status} onChange={setStatus} disabled={blocked || busy || dirty || uncertain} options={[{ value: 'active', label: '在用' }, { value: 'archived', label: '归档' }, { value: 'all', label: '全部' }]} /></label></div>
-    {visibleRows.some(row => !row.enabled) && <p className="muted">待接续项目仅显示当月充值供核对，原特殊费用和导出仍取旧记录；核对旧用油总额后启用联动。</p>}
+    <p className="muted oilcard-linkage-hint">新建正式项目自动启用两项联动。历史未启用项目需核对后手动启用。选择「全部」可查看尚无用卡账户的项目。</p>
+    {visibleRows.some(row => !row.enabled || !row.big.enabled) && <p className="muted oilcard-linkage-hint">待接续项目仍按旧记录出报表，核对旧用油总额后再启用。</p>}
     {error && <p role="alert" className="notice">{error}<Button disabled={blocked || busy || !active} onClick={() => void saves.reread()}>重读核对</Button></p>}
     {uncertain && <p role="alert" className="notice">核对刚才的用油自定义额后再继续。<Button disabled={blocked || busy || !verified} onClick={() => saves.confirm()}>已核对，保留输入继续</Button></p>}
     {Object.entries(drafts).filter(([, draft]) => draft.error).map(([key, draft]) => <p key={key} className="oilcard-draft-error">{draft.ym} {labels[draft.field]}：{draft.error}<Button size="small" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => saves.save(key, true)}>重试保存</Button><Button size="small" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[key]; return next; })}>还原该字段</Button></p>)}

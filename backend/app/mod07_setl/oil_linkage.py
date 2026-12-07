@@ -1,7 +1,7 @@
 """大表用油接续身份；保留旧完整金额，不推定额外值或备注。"""
 import json
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
@@ -10,6 +10,22 @@ from app.mod01_projects import service as projects
 from app.mod09_fee import service as fees
 from app.mod13_oilcard import service as oilcards
 from .models import AnalysisBigManual, BigOilBinding
+
+_PROJECT_CREATION_REVIEW = '{"origin":"project_creation"}'
+
+
+def add_initial_binding(session, project_id, *, source_note, enabled_by):
+    session.add(BigOilBinding(project_id=project_id, reviewed_json=_PROJECT_CREATION_REVIEW,
+        source_note=source_note, enabled_by=enabled_by))
+
+
+def historical_binding():
+    return BigOilBinding.reviewed_json != _PROJECT_CREATION_REVIEW
+
+
+def remove_initial_binding(session, project_id):
+    session.execute(delete(BigOilBinding).where(
+        BigOilBinding.project_id == project_id, ~historical_binding()))
 
 
 def _project(session, project_id):

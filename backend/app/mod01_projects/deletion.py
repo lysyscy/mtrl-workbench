@@ -49,10 +49,15 @@ def impact(session, project_id, *, lock=False):
 
 
 def delete_project(session, project_id):
+    from app.mod07_setl import service as setl
+    from app.mod09_fee import service as fee
+
     session.flush()
     preview = impact(session, project_id, lock=True)
     if not preview['can_delete']:
         raise MustReportError(preview['message'])
+    fee.remove_initial_oil_binding(session, project_id)
+    setl.remove_initial_oil_binding(session, project_id)
     row = session.get(Project, project_id)
     session.delete(row)
     session.flush()

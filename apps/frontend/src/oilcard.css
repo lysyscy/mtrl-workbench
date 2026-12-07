@@ -31,8 +31,8 @@
 .oilcard-opening-summary strong { font-variant-numeric: tabular-nums; }
 .oilcard-toolbar label { display: flex; align-items: center; gap: 8px; }
 .oilcard-toolbar label > .ant-select { min-width: calc(100px * var(--fscale, 1)); }
-.oilcard-cell { width: 100%; padding-block: 2px; }
-.oilcard-cell > .ant-input, .oilcard-cell > .ant-select { width: 100%; }
+.oilcard-linkage-cell { display: flex; flex-direction: column; width: 100%; min-width: 0; padding-block: 2px; }
+.oilcard-linkage-hint { margin: 4px 0 8px; }
 .oilcard-page .ant-select.ant-select-disabled {
   --ant-select-color: var(--tx2);
   --ant-select-background-color: var(--sf2);
@@ -144,7 +144,7 @@
 .oilcard-grid-slot :is(.first-read-content, .oilcard-read-reserve, .oilcard-grid-frame, .business-grid-view, .business-grid) { height: 100%; }
 .oilcard-ledger-pane h2 { margin: 0; font-size: inherit; font-weight: 600; }
 .oilcard-ledger-pane .ant-select { width: 100%; }
-.oilcard-ledger-pane .oilcard-amount { text-align: right; font-variant-numeric: tabular-nums; }
+.oilcard-page .oilcard-amount { text-align: right; font-variant-numeric: tabular-nums; }
 .oilcard-invoice-detail:not(:empty) { max-height: 22dvh; overflow: auto; margin-top: 8px; }
 .oilcard-invoice-detail > p { margin-block: 4px; }
 .oilcard-invoice-detail label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

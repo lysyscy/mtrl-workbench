@@ -7,6 +7,8 @@ import pytest
 
 from app.core.db import session_scope
 from app.core.errors import DataConflictError, MustReportError
+from app.mod01_projects.models import Project
+from app.mod07_setl.models import BigOilBinding
 from app.mod09_fee import oil_linkage, service as fees
 from app.mod09_fee.models import FeeItem, FeeManualItem, FeeOilBinding
 from app.mod09_fee.oil_linkage import OIL_NAME
@@ -34,6 +36,81 @@ def enable(client, project):
     result = client.post(f'/api/m13/linkage/{project}/enable')
     assert result.status_code == 200, result.text
     assert result.json()['enabled']
+
+
+def test_new_formal_projects_link_for_every_month_and_unused_normal_project_can_be_deleted(scene):
+    client, (historical_id, _) = scene
+    name = '__new_oil_project_' + uuid4().hex
+
+    def new_project(project_type, **fields):
+        result = client.post('/api/m01/projects', json={'project_type': project_type, 'name_full': name, **fields})
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    normal = new_project('normal')
+    shell = new_project('shell')
+    small = new_project('small', parent_shell_id=shell['id'], warehouse_name=name + '_small')
+    assert normal['is_placeholder']
+    assert shell['warehouse_name'] is None
+    for ym in ('2025-01', '2026-10'):
+        for project in (normal, small):
+            current = row(client, project['id'], ym)
+            assert current['enabled'] and current['big']['enabled']
+            assert not current['can_enable'] and not current['big']['can_enable']
+        historical = row(client, historical_id, ym)
+        assert not historical['enabled'] and not historical['big']['enabled']
+    response = client.get('/api/m13/linkage', params={'ym': '2026-10'})
+    assert response.status_code == 200
+    assert all(current['project_id'] != shell['id'] for current in response.json()['rows'])
+
+    promoted = client.post('/api/m01/promote', json={'project_id': normal['id'], 'warehouse_name': name, 'full_name': name})
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()['id'] == normal['id']
+    current = row(client, normal['id'])
+    assert current['enabled'] and current['big']['enabled']
+
+    with session_scope() as session:
+        for model in (FeeOilBinding, BigOilBinding):
+            assert session.query(model).filter(model.project_id.in_([normal['id'], small['id']])).count() == 2
+            assert not session.query(model).filter(model.project_id.in_([shell['id'], historical_id])).count()
+        assert session.query(FeeOilBinding).filter_by(project_id=normal['id']).one().fee_item_id is None
+
+    deleted = client.delete(f"/api/m01/projects/{normal['id']}", params={'confirmed': 'true'})
+    assert deleted.status_code == 200 and deleted.json()['ok'], deleted.text
+    with session_scope() as session:
+        assert session.get(Project, normal['id']) is None
+        for model in (FeeOilBinding, BigOilBinding):
+            assert not session.query(model).filter_by(project_id=normal['id']).count()
+            assert session.query(model).filter_by(project_id=small['id']).count() == 1
+    history = client.get('/api/history/status').json()
+    assert history['undo'] is None and history['redo'] is None
+    assert '暂不支持撤销' in history['notice']
+
+
+def test_promoting_a_historical_placeholder_does_not_enable_linkage(scene):
+    client, _ = scene
+    name = '__historical_oil_project_' + uuid4().hex
+    with session_scope() as session:
+        project = Project(project_type='normal', name_full=name, warehouse_name='未建仓-旧项目')
+        session.add(project)
+        session.flush()
+        pid = project.id
+
+    promoted = client.post('/api/m01/promote', json={'project_id': pid, 'warehouse_name': name, 'full_name': name})
+    assert promoted.status_code == 200, promoted.text
+    current = row(client, pid)
+    assert not current['enabled'] and not current['big']['enabled']
+
+
+def test_manual_historical_linkage_remains_a_project_deletion_reference(scene):
+    client, (project, _) = scene
+    enable(client, project)
+    big_enabled = client.post(f'/api/m13/linkage/{project}/big/enable')
+    assert big_enabled.status_code == 200, big_enabled.text
+    deleted = client.delete(f'/api/m01/projects/{project}', params={'confirmed': 'true'})
+    assert deleted.status_code >= 400, deleted.text
+    current = row(client, project)
+    assert current['enabled'] and current['big']['enabled']
 
 
 def test_rejected_conversion_keeps_callers_transaction_and_leaves_no_partial_binding(scene):

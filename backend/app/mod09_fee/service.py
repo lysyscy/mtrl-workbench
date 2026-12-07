@@ -159,7 +159,17 @@ def project_references(session, project_id, warehouse, *, lock=False):
     from app.core.references import project_references as read
     from .models import FeeItem, FeeManualItem, FeeOilBinding, LegacyFeeManualItem
 
-    return read(session, ((FeeItem, '特殊费用项'), (FeeManualItem, '特殊费用'), (FeeOilBinding, '用油接续依据'), (LegacyFeeManualItem, '特殊费用原始记录')), project_id, warehouse, lock=lock)
+    return read(session, ((FeeItem, '特殊费用项'), (FeeManualItem, '特殊费用'),
+        (FeeOilBinding, '用油接续依据'), (LegacyFeeManualItem, '特殊费用原始记录')),
+        project_id, warehouse, lock=lock, filters={FeeOilBinding: O.historical_binding()})
+
+
+def add_initial_oil_binding(session, project_id, *, source_note, enabled_by):
+    O.add_initial_binding(session, project_id, source_note=source_note, enabled_by=enabled_by)
+
+
+def remove_initial_oil_binding(session, project_id):
+    O.remove_initial_binding(session, project_id)
 
 
 def oil_linkage_statuses(session, project_ids):

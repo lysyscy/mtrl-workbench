@@ -23,6 +23,7 @@ from app.mod01_projects.models import (
     PLACEHOLDER_PREFIX,
     STATUS_ACTIVE,
     STATUS_ARCHIVED,
+    TYPE_NORMAL,
     TYPE_SHELL,
     TYPE_SMALL,
     Project,
@@ -152,8 +153,12 @@ def create_project(
         parent_shell_id=parent_shell_id,
         match_keywords=list(match_keywords or []),
     )
-    session.add(project)
-    session.flush()
+    with session.begin_nested():
+        session.add(project)
+        session.flush()
+        if project_type in (TYPE_NORMAL, TYPE_SMALL):
+            from app.mod13_oilcard import service as oilcard
+            oilcard.add_project_linkage(session, project.id)
     return project
 
 

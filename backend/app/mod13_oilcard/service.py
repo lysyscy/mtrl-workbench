@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from sqlalchemy import case, cast, func, or_, select, text, union_all
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
@@ -12,6 +12,10 @@ from app.core.references import project_references as collect_references
 from app.mod01_projects import service as projects
 from .models import (OilAccount, OilAccountAssignment, OilCard, OilEntry, OilOpeningBalance,
     OilInvoice, OilInvoiceAllocation, OilInvoiceOriginal, OilFeeCustom, OilBigCustom)
+
+def add_project_linkage(session: Session, project_id: int) -> None:
+    from .linkage import add_project_linkage as add
+    add(session, project_id)
 
 
 def _lock(session):
