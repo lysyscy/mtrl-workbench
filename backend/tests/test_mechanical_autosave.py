@@ -22,8 +22,6 @@ def test_missing_tax_never_masquerades_as_zero_or_partial_net(session):
     state = W.effective(session, '甲', '2026-09')['values']
     assert state['mech_2'] == '153.00'
     assert state['mech_4'] is None
-    from app.mod05_flow.service import mechanical_settlements
-    assert '153.00' in {str(amount) for months in mechanical_settlements(session).values() for amount in months.values()}
 
 
 def test_metadata_changes_keep_manual_override_until_amount_changes(session):

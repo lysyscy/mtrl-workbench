@@ -103,6 +103,7 @@ def test_集采欠款必须由装配层注入不许恒零(monkeypatch):
     # 把一个"没有通知书、没有期初、没有档案"的空场景喂进去 ⇒ 剩下唯一变量就是集采那一格
     monkeypatch.setattr(S, "notice_debt_views", lambda _s: [])
     monkeypatch.setattr(S, "opening_views", lambda _s: [])
+    monkeypatch.setattr(S.repo, "list_openings", lambda _s: [])
     monkeypatch.setattr(S, "project_index", lambda _s: {})
     monkeypatch.setattr(M11, "debt_of_ledger", lambda _s: to_money("123"))
 

@@ -47,10 +47,6 @@ CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_JC: "集采",
 }
 
-# 生产装配与台账、对账均读取过程资料的有效机械费外租含税两列。
-MECH_SETTLE_SOURCE_READY = True
-
-
 # ------------------------------------------------- 包间出口（`TAIL-195` 批 2a）
 # ⚠️⚠️ 跨包调用**只许经这一层**（计划 §2.3：「包间只经 `service` 调用，**不得跨包直查对方表**」）。
 #    ⛔ 别的包**别** `import app.mod05_flow.repository` —— 守卫 = `backend/tests/test_layering.py` **规则 C**。
@@ -86,7 +82,9 @@ def notice_debt_views(s: Session, *, project_id: int | None = None) -> list[Noti
 
 
 def opening_views(s: Session, project_id: int | None = None) -> list[OpeningView]:
-    return history.adjustments(repo.list_openings(s, project_id=project_id), notice_debt_views(s))
+    return history.adjustments(
+        repo.list_openings(s, project_id=project_id), notice_debt_views(s, project_id=project_id),
+        mechanical_settlements(s, project_id=project_id))
 
 
 def project_options(s: Session, projects: dict[int, Project] | None = None) -> list[dict]:
@@ -246,7 +244,7 @@ def build_debt(s: Session, *, jc_debt=None, mech_settle_total=Decimal("0"),
         ],
         "total": f"{dom.total_debt(by_cat):.2f}",
         "by_project": items,
-        "mech_settle_ready": MECH_SETTLE_SOURCE_READY,
+        "mech_settle_ready": True,
         # ⭐ 期初占位行**逐条**给前端：前端「按项目看欠款」的柱子要按期初并入（§4.5.2 用户裁定
         #    「卡片要并」）—— 只给 `by_category` 的聚合数，前端就没法按期初修正柱子 ⇒ **与 KPI 打架**。
         "openings": [
@@ -286,13 +284,18 @@ def build_debt_live(s: Session, *, facts: dom.DebtFacts | None = None, **kw) -> 
         kw.setdefault("mech_settle_total", sum_money(_mech_totals_of(facts.mech_by_month).values()))
         return build_debt(s, **kw)
     kw.setdefault("jc_debt", M11.debt_of_ledger(s))
-    kw.setdefault("mech_settle_total", sum_money(mechanical_totals(s).values()))
-    return build_debt(s, **kw)
+    rows = notice_debt_views(s)
+    index = project_index(s)
+    mech = mechanical_settlements(s, projects=index)
+    openings = history.adjustments(repo.list_openings(s), rows, mech)
+    kw.setdefault("mech_settle_total", sum_money(_mech_totals_of(mech).values()))
+    return build_debt(s, facts=dom.DebtFacts(rows=rows, openings=openings, index=index, mech_by_month=mech), **kw)
 
 
 def mechanical_settlements(
     s: Session, *, project_id: int | None = None, projects: dict[int, Project] | None = None,
 ) -> dict[int, dict[str, Decimal]]:
+    """读取历史机械结算的过程资料基础额。"""
     from app.mod06_proc import service as proc
     projects = project_index(s) if projects is None else projects
     index = {project_key(p): pid for pid, p in projects.items() if project_key(p)}
@@ -306,15 +309,15 @@ def mechanical_settlements(
     return _mechanical_settlements_of(index, proc.load_mech(s, with_sources=False, warehouse=warehouse))
 
 
-def _mechanical_settlements_of(index: dict, rows: list[dict]) -> dict[int, dict[str, Decimal]]:
-    """将已有机械事实按档案身份归集，供独立读取与请求内复用共用。"""
-    totals = {}
+def _mechanical_settlements_of(index: dict[str, int], rows: list[dict]) -> dict[int, dict[str, Decimal]]:
+    totals: dict[int, dict[str, Decimal]] = {}
     for row in rows:
         pid = index.get(row.get("warehouse"))
-        if pid is not None and row.get("ym"):
+        ym = str(row.get("ym") or "")
+        if pid is not None and ym and ym <= dom.HISTORY_CUTOFF:
             amounts = [row[column] for column in ("mech_2", "mech_3") if row.get(column) is not None]
             if amounts:
-                totals.setdefault(pid, {})[str(row["ym"])] = sum_money(amounts)
+                totals.setdefault(pid, {})[ym] = sum_money(amounts)
     return totals
 
 
@@ -336,10 +339,10 @@ def assemble_debt_facts(s: Session) -> dom.DebtFacts:
     from app.mod11_jc import service as M11
 
     rows = notice_debt_views(s)
-    openings = history.adjustments(repo.list_openings(s, project_id=None), rows)
     index = project_index(s)
     wh2pid = {project_key(p): pid for pid, p in index.items() if project_key(p)}
     mech = _mechanical_settlements_of(wh2pid, proc.load_mech(s, with_sources=False)) if wh2pid else {}
+    openings = history.adjustments(repo.list_openings(s, project_id=None), rows, mech)
     return dom.DebtFacts(rows=rows, openings=openings, index=index,
                          mech_by_month=mech, jc_rows=list(M11.build_list(s)["rows"]))
 
@@ -382,29 +385,17 @@ def total_debt_rows(s: Session, *, order: list[str] | None = None,
       · 集采 ⇒ `mod11_jc.service.build_list(...)` 的行
         —— 与**集采台账页**同一个函数（`debt` 就是那一页显示的欠款）。
 
-    机械结算与逐月台账同源，取有效机械费的外租含税两列。
+    机械结算与逐月台账同源，历史基础额取外租含税两列。
     ⚠️ 集采只计「**纳入台账**」的行（「待确认 / 不纳入」按定义不进台账）；
        排除了几条**一并回出来**（⛔ 禁静默少算）。
     ⚠️ 项目**只从名册里认**（`project_index`）—— 展示名的主人是档案，⛔ 不自己拼名字。
 
-    ⭐ `TAIL-467`：`facts` 给了就用**同一份**装配事实（欠款页一个请求只装配一次），
-       ⛔ 不再二次 `opening_views` / `mechanical_totals` / `build_list`；不给 = 老路径自取
-       （`export_total_debt` 与离线桩件走这一支，行为逐字不变）。
+    传入 `facts` 时复用本次请求已经读取的事实。
     """
-    if facts is not None:
-        rows, openings, index = facts.rows, facts.openings, facts.index
-        mechanical = _mech_totals_of(facts.mech_by_month)
-        jc_rows = facts.jc_rows
-    else:
-        rows = notice_debt_views(s)
-        openings = opening_views(s)
-        index = project_index(s)
-        mechanical = mechanical_totals(s)
-
-        # 集采：与集采台账页同一个函数（`build_list` 不给筛选 = 全量）
-        from app.mod11_jc import service as M11
-
-        jc_rows = M11.build_list(s)["rows"]
+    facts = facts if facts is not None else assemble_debt_facts(s)
+    rows, openings, index = facts.rows, facts.openings, facts.index
+    mechanical = _mech_totals_of(facts.mech_by_month)
+    jc_rows = facts.jc_rows
     by_wh = {str(getattr(p, "warehouse_name", "") or ""): pid for pid, p in index.items()}
     # ① 辅材 / 机械：**逐项目**复用 `debt_by_category`（⚠️ 是内存里切行，不是逐条查库 = 无 N+1）
     notices_by_project: dict[int | None, list[NoticeDebtView]] = defaultdict(list)
@@ -452,15 +443,7 @@ def total_debt_rows(s: Session, *, order: list[str] | None = None,
 
 
 def export_total_debt(s: Session, projects: str = "") -> tuple[Path, dict]:
-    """导出**总欠款表** ⇒ `(绝对路径, 回执说明)`。
-
-    ⚠️⚠️ 回的是 **`Path`**，⛔ **不是 `str`** —— 端点那边要 `path.name`：
-       `2026-09-20` **真机实测踩到**（回 `str` ⇒ 一调就 `AttributeError` ＋ **HTTP 500**，
-       而单测全绿，因为没人跨过"返回值 → 端点"这道缝）。
-
-    ⚠️ 回执里必须带三件事（禁静默）：① 出了几行；② 集采**排除了几条**（不是"纳入台账"的）；
-      ③ 机械口径**未接通**这件事（表尾也写了同一句 —— 文件离开页面后还得说清）。
-    """
+    """返回总欠款表路径、项目行数及集采排除条数。"""
     from app import export_registry
     from app.mod05_flow import debt_export as X
 
@@ -473,7 +456,7 @@ def export_total_debt(s: Session, projects: str = "") -> tuple[Path, dict]:
         raise MustReportError("总欠款：**一个项目的欠款都算不出来**（通知书与集采合同都还没数据）"
                               "—— 请先抓取 / 导入，再导出。")
     out_dir = exports.EXPORT_ROOT / X.FILE_PREFIX
-    path = Path(X.build_xlsx(data["items"], out_dir, mark_mech=not data["mech_settle_ready"]))
+    path = Path(X.build_xlsx(data["items"], out_dir))
     return path, {
         "rows": len(data["items"]),
         "jc_skipped": int(data["jc_skipped"]),
@@ -488,7 +471,7 @@ def build_ledger(
 
     - 历史自录行不截断正常月份；未填日期付款独立计入一次
     - 空月也出行（三列记 0）
-    - 机械侧「其他支出金额」= **派生只读**，**无手填入口**（`MECH_HAS_MANUAL_INPUT=False`）
+    - 机械历史月可覆盖过程资料结算，2025-12起取付款通知书统计结算
     """
     project_id = int(project_id)
     rows = notice_debt_views(s, project_id=project_id)
@@ -496,20 +479,28 @@ def build_ledger(
     projects = project_index(s)
     mech_settle = mechanical_settlements(s, project_id=project_id, projects=projects).get(project_id, {})
     remarks_by_category = repo.ledger_remarks(s, project_id)
+    month_overrides = history.month_overrides(records)
     sides = []
     for cat in dom.LEDGER_SIDES:
         monthly = dom.monthly_aggregate(rows, cat, int(project_id))
+        if cat == CATEGORY_MECH:
+            for ym, settle in mech_settle.items():
+                monthly.setdefault(ym, {"pay": to_money(0)})["settle"] = settle
         manual_months = {r.cutoff_ym for r in records if r.category == cat and history.kind(r) != "month"}
         for ym in manual_months:
             monthly.setdefault(ym, {"settle": to_money(0), "pay": to_money(0)})
         undated = [r for r in rows if not r.excluded and r.category == cat
                    and r.ownership_id == int(project_id) and not r.doc_date]
-        overrides = {r.cutoff_ym: r for r in records if r.category == cat and history.kind(r) == "month"}
+        overrides = {ym: r for (pid, category, ym), r in month_overrides.items()
+                     if pid == project_id and category == cat}
         for ym, record in overrides.items():
-            monthly[ym] = {"settle": to_money(record.settle_amount), "pay": to_money(record.paid_amount)}
+            slot = monthly.setdefault(ym, {})
+            settle = history.month_settlement_override(record)
+            if settle is not None:
+                slot["settle"] = settle
+            slot["pay"] = to_money(record.paid_amount)
         remarks = remarks_by_category.get(cat, {})
         ledger = dom.build_ledger(category=cat, monthly=monthly,
-                    mech_settle_by_month=mech_settle if cat == CATEGORY_MECH else None,
                     end_ym=end_ym or None, remarks=remarks,
                     opening_auto=sum_money(r.pay_stat for r in undated) if undated else None)
         shown = []
@@ -524,7 +515,7 @@ def build_ledger(
                           "is_opening": False, "row_kind": "month" if r.month else "undated",
                           "month_label": r.month_label, "counts_in_total": True,
                           "record_id": record.id if record else None,
-                          "editable": bool(r.month and r.month <= history.CUTOFF),
+                          "editable": bool(r.month and r.month <= dom.HISTORY_CUTOFF),
                           "token": history.cell_token(project_id, cat, r.month, r.other_expense,
                                                        r.payment, note, record.id if record else None)})
         for record in records:
@@ -543,7 +534,7 @@ def build_ledger(
                       "rows": shown, "display_rows": shown, "opening_id": None,
                       "has_manual_input": cat == CATEGORY_MATERIAL})
     return {"project_id": int(project_id), "project_options": project_options(s, projects), "sides": sides,
-            "historical_cutoff": history.CUTOFF, "shared_project_selector": dom.SHARED_PROJECT_SELECTOR,
+            "historical_cutoff": dom.HISTORY_CUTOFF, "shared_project_selector": dom.SHARED_PROJECT_SELECTOR,
             "shared_export_entry": dom.SHARED_EXPORT_ENTRY,
             "has_switch_caliber_button": dom.HAS_SWITCH_CALIBER_BUTTON}
 
@@ -627,7 +618,7 @@ def payment_stat_views(notices: list[NoticeDebtView], flows: list[PaymentFlow] |
 
 
 __all__ = ["project_references",
-    "CATEGORY_LABELS", "MECH_SETTLE_SOURCE_READY",
+    "CATEGORY_LABELS",
     "notice_debt_views", "opening_views", "project_index", "project_label", "project_options",
     "build_flows", "build_debt", "build_debt_live", "build_ledger", "build_stats",
     "total_debt_rows", "export_total_debt", "order_project_ids",

@@ -275,10 +275,9 @@ def apply_stat_change(
 
     debt = flow_service.build_debt_live(session)
     parts = " · ".join(f"{d['label']} {d['amount']}" for d in debt["by_category"])
-    note = "" if debt.get("mech_settle_ready") else "（机械侧结算额来自过程资料 MOD-06，尚未落地 ⇒ 按 0 计）"
     return trace, (
         f"{trace.label}已由 {trace.before} 改为 {trace.after}（改动人 {trace.changed_by}、已留痕）；"
-        f"欠款已实时重算：{parts} · 合计 {debt['total']}{note}"
+        f"欠款已实时重算：{parts} · 合计 {debt['total']}"
     )
 
 

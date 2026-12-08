@@ -33,7 +33,7 @@ def test_material_same_month_multiple_rows_edit_delete_and_export(session):
     from app.report_export.ledger_export import ledger_spec
     spec=ledger_spec("辅材",side(session,p),display=p.disp)
     assert spec["tail"][0][1]=={"C":D("2000.24"),"D":D("1900.24"),"E":D("100")}
-    assert [r[1]["B"] for r in spec["rows"]]==["2025-11","2025-11"]
+    assert [r[1]["B"] for r in spec["rows"]]==["2025-11及之前","2025-11及之前"]
     summary=next(r for r in service.total_debt_rows(session)["items"] if r["project"]==p.disp)
     assert summary["material"]==D("100")
     row=session.get(OpeningBalance,second["id"])

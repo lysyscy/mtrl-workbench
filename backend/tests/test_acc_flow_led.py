@@ -6,7 +6,6 @@ from app.core.money import to_money
 from app.mod05_flow.domain import (
     HAS_SWITCH_CALIBER_BUTTON,
     LEDGER_SIDES,
-    MECH_HAS_MANUAL_INPUT,
     SHARED_EXPORT_ENTRY,
     SHARED_PROJECT_SELECTOR,
     NoticeDebtView,
@@ -61,17 +60,15 @@ def test_付款列取同口径统计付款合计():
     assert led[0].debt == to_money("500")         # 欠款 = 其他支出 − 付款
 
 
-def test_机械其他支出为派生只读且无手填入口():
-    mech_monthly = {"2026-08": to_money("600"), "2026-09": to_money("400")}
-    led = build_ledger(
-        category=CATEGORY_MECH,
-        monthly={},
-        mech_settle_by_month=mech_monthly,
-        end_ym="2026-09",
-    )
-    assert [r.other_expense for r in led] == [to_money("600"), to_money("400")]   # 派生值
-    assert sum(r.other_expense for r in led) == to_money("1000")                  # 各月之和 = 该项目机械费结算额
-    assert MECH_HAS_MANUAL_INPUT is False                                        # **无手填入口**
+def test_机械通知书仅从2025年12月起计入结算():
+    monthly = monthly_aggregate([
+        _view("2025-11", "600", "30", cat=CATEGORY_MECH),
+        _view("2025-12", "400", "50", cat=CATEGORY_MECH),
+    ], CATEGORY_MECH, 1)
+    led = build_ledger(category=CATEGORY_MECH, monthly=monthly)
+    assert [(r.other_expense, r.payment) for r in led] == [
+        (to_money("0"), to_money("30")), (to_money("400"), to_money("50")),
+    ]
 
 
 def test_两侧共用同一选择器与导出入口且无切换按钮():

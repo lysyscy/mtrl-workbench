@@ -59,9 +59,9 @@ def test_no_opening_preserves_old_months_and_export(session, cat, auto, tmp_path
         assert historical[0]["month_label"] == "未填单据日期付款"
         assert historical[0]["other_expense"] == "0.00"
     spec = ledger_export.ledger_spec(ledger_export.SHEET_OF_CATEGORY[cat], side, display=p.disp)
-    assert spec["tail"][0][1]["C"] == (D(250) if cat == "mechanical" else D(200))
+    assert spec["tail"][0][1]["C"] == D(200)
     assert spec["tail"][0][1]["D"] == D(30) + D(auto or 0)
-    assert spec["tail"][0][1]["E"] == (D(220) if cat == "mechanical" else D(170)) - D(auto or 0)
+    assert spec["tail"][0][1]["E"] == D(170) - D(auto or 0)
     assert "2024-07" in [r[1]["B"] for r in spec["rows"]]
     opposite = next(s for s in data["sides"] if s["category"] != cat)
     assert opposite["rows"] == [] and opposite["display_rows"] == []

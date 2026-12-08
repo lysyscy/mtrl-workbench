@@ -78,7 +78,7 @@ class PaymentFlow(Base):
 
 
 class OpeningBalance(Base):
-    """历史台账编辑记录；manual为辅材独立行，month为历史月份金额覆盖。"""
+    """历史台账记录。manual 为独立行，month 为月份编辑，month_override 同时覆盖机械结算。"""
 
     __tablename__ = "opening_balance"
 

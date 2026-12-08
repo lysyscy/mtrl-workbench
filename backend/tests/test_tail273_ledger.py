@@ -1,43 +1,89 @@
-"""机械台账读过程资料有效含税两列：项目、月份、期初及其他四列不得混入。"""
+"""机械在新旧口径交界处逐月取数，历史覆盖同步进入公司及项目欠款。"""
 from decimal import Decimal
+
+import pytest
+from sqlalchemy import text
+
+from app.core.errors import MustReportError
 from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
-from app.mod05_flow import service
+from app.mod05_flow import history, service
 from app.mod05_flow.models import CATEGORY_MECH, OpeningBalance
 from app.mod06_proc import repository
-from app.mod06_proc.models import ProcMechManual
 from tests.test_proc_split_cutoffs import session as session
 
 
-def test_mechanical_ledger_uses_effective_taxed_values(session):
-    p=Project(project_type='normal',name_full='__tail273_a__',warehouse_name='__tail273_a__',disp='甲')
-    q=Project(project_type='normal',name_full='__tail273_b__',warehouse_name='__tail273_b__',disp='乙')
-    session.add_all([p, q])
+def test_mechanical_settlement_switch_and_history_override(session):
+    project = Project(project_type="normal", name_full="普康", warehouse_name="_tail273_warehouse")
+    session.add(project)
     session.flush()
-    session.add(ProcMechManual(ym='2026-09', warehouse_name=p.warehouse_name, project_id=p.id, mech_0=1255))
+    for month, values in (
+        ("2025-10", {"mech_2": 100}),
+        ("2025-11", {"mech_1": 700, "mech_2": 52600, "mech_3": 33000, "mech_4": 51067.96, "mech_5": 32266.02}),
+        ("2025-12", {"mech_2": 900000}),
+        ("2026-02", {"mech_3": 800000}),
+    ):
+        repository.save_mech(session, ym=month, warehouse=project.warehouse_name,
+                             values=values, project_id=project.id)
+
+    for number, doc_date, settle, paid, excluded in (
+        (1, "2025-11-15", "999999", "5000", False),
+        (2, "2025-12-01", "110.10", "10.05", False),
+        (3, "2025-12-31", "220.20", "20.15", False),
+        (4, "2025-12-31", "444444", "9999", True),
+        (5, "", "999999", "12.00", False),
+    ):
+        session.add(PaymentNotice(ph_id=f"_tail273_{number}", doc_date=doc_date, category=CATEGORY_MECH,
+                                  ownership_id=project.id, stat_paid=Decimal(paid),
+                                  stat_settle=Decimal(settle), excluded=excluded, fields={}))
+    record_id = session.scalar(text("""
+        INSERT INTO opening_balance (project_id, category, cutoff_ym, entry_kind,
+            settle_amount, paid_amount, remark, created_at)
+        VALUES (:project_id, 'mechanical', '2025-11', 'month', 0, 4000, '', now())
+        RETURNING id
+    """), {"project_id": project.id})
     session.flush()
-    for ym,wh,values in [
-        ('2026-09',p.warehouse_name,dict(mech_1=777,mech_2=52600,mech_3=33000,mech_4=51067.96,mech_5=32266.02)),
-        ('2026-07',p.warehouse_name,dict(mech_2=99,mech_3=1)),
-        ('2026-11',p.warehouse_name,dict(mech_2=600)),
-        ('2026-09',q.warehouse_name,dict(mech_2=900000)),
-    ]:
-        repository.save_mech(session,ym=ym,warehouse=wh,values=values,project_id=p.id if wh==p.warehouse_name else q.id)
-    session.add(PaymentNotice(ph_id='__tail273_notice__',bill_no='__tail273_notice__',doc_date='2026-09-15',category=CATEGORY_MECH,ownership_id=p.id,stat_paid=Decimal('5000'),stat_settle=Decimal('999999'),excluded=False,fields={}))
-    session.add(OpeningBalance(category=CATEGORY_MECH,project_id=p.id,cutoff_ym='2026-07',settle_amount=Decimal('50'),paid_amount=Decimal('10')))
-    session.flush()
-    def rows(end):
-        return next(x for x in service.build_ledger(session,project_id=p.id,end_ym=end)['sides'] if x['category']==CATEGORY_MECH)['display_rows']
-    current=rows('2026-09')
-    assert [(r['month'],r['other_expense'],r['payment'],r['debt']) for r in current]==[
-        ('2026-07','50.00','10.00','40.00'),
-        ('2026-07','100.00','0.00','100.00'),
-        ('2026-08','0.00','0.00','0.00'),
-        ('2026-09','85600.00','5000.00','80600.00'),
+
+    def ledger_rows():
+        data = service.build_ledger(session, project_id=project.id)
+        return next(side["rows"] for side in data["sides"] if side["category"] == CATEGORY_MECH)
+
+    def assert_debt(expected):
+        facts = service.assemble_debt_facts(session)
+        amount = next(item["amount"] for item in service.build_debt_live(session, facts=facts)["by_category"]
+                      if item["category"] == CATEGORY_MECH)
+        [row] = service.total_debt_rows(session, facts=facts, order=[project.warehouse_name])["items"]
+        assert Decimal(amount) == row["mech"] == Decimal(expected)
+        assert sum(Decimal(row["debt"]) for row in ledger_rows()) == Decimal(expected)
+
+    assert [(row["month"], row["other_expense"], row["payment"]) for row in ledger_rows()] == [
+        ("", "0.00", "12.00"),
+        ("2025-10", "100.00", "0.00"),
+        ("2025-11", "85600.00", "4000.00"),
+        ("2025-12", "330.30", "30.20"),
     ]
-    # 已存只有机械费、没有通知书的月份也须出现；手录覆盖后实时读回。
-    later=rows('')
-    assert later[-1]['month']=='2026-11' and later[-1]['other_expense']=='600.00'
-    repository.save_mech(session,ym='2026-09',warehouse=p.warehouse_name,values={'mech_2':0})
-    changed=rows('2026-09')[-1]
-    assert changed['other_expense']=='33000.00' and changed['debt']=='28000.00'
+    assert_debt("81988.10")
+
+    def save_month(month, settle, paid):
+        row = next(row for row in ledger_rows() if row["month"] == month)
+        return history.save(session, {
+            "id": row["record_id"], "project_id": project.id, "category": CATEGORY_MECH, "cutoff_ym": month,
+            "entry_kind": "month", "settle_amount": settle, "paid_amount": paid, "remark": "已核对",
+        }, row["token"])
+
+    assert save_month("2025-11", "85600", "4100")["id"] == record_id
+    assert session.get(OpeningBalance, record_id).entry_kind == "month"
+    repository.save_mech(session, ym="2025-11", warehouse=project.warehouse_name, values={"mech_2": 53000})
+    assert_debt("82288.10")
+
+    assert save_month("2025-11", "280000", "4100")["id"] == record_id
+    repository.save_mech(session, ym="2025-11", warehouse=project.warehouse_name, values={"mech_2": 1})
+    assert_debt("276288.10")
+
+    assert save_month("2025-11", "0", "4100")["id"] == record_id
+    assert session.get(OpeningBalance, record_id).settle_amount == 0
+    assert_debt("-3711.90")
+    assert save_month("2025-10", "25.50", "0")["ok"]
+    assert_debt("-3786.40")
+    with pytest.raises(MustReportError, match="2025-11"):
+        save_month("2025-12", "500", "30.20")

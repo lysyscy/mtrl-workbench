@@ -3,7 +3,7 @@
 
 > 总欠款可**整表导出**：每个项目一行（A 序号 · B 项目展示名 · C 集采 · D 辅材 · E 机械）；
 > 与页面/看板的欠款**同源**（同一份口径，⛔ 不得各算一套）；金额为**数值**（可再求和）；
-> 口径缺口（如「机械费结算」未接通）须**在文件内显式说明**
+> 文件表尾说明机械分期取数口径
 
 ⚠️ 一条 claim 拆成三条断言，是因为它管的是**四个互不相干的失效模式**：列序被改 / 字数变文本 /
    说明没落进文件 / 口径分叉。⛔ 合成一条会让人排不出到底是哪件坏了。
@@ -35,8 +35,6 @@ def test_总欠款表写出形态_金额是数值且带表尾说明(tmp_path: Pa
 
     ⚠️ ② 尤其要紧：写成**字符串**的话，用户在 Excel 里自己 `Σ` 会**静默得 0**
        （本项目在别处踩过"文本数字"的坑）—— 而"表里明明有数、加起来是 0"没人能立刻反应过来。
-    ⚠️ ③ 机械欠款**不含机械费结算**（来源未接通）⇒ 文件一旦离开页面，读到的人还得知道这件事
-       ⇒ 那句说明**必须落进文件**，⛔ 不能只挂在页面提示上。
     """
     items = [
         {"index": 1, "project": "甲项目", "jc": Decimal("10.5"), "material": Decimal("20"),
@@ -44,7 +42,7 @@ def test_总欠款表写出形态_金额是数值且带表尾说明(tmp_path: Pa
         {"index": 2, "project": "乙项目", "jc": Decimal("0"), "material": Decimal("1.25"),
          "mech": Decimal("0")},
     ]
-    out = X.build_xlsx(items, tmp_path, mark_mech=True)
+    out = X.build_xlsx(items, tmp_path)
     rows = list(openpyxl.load_workbook(out).active.iter_rows(values_only=True))
 
     assert rows[0] == X.COLUMNS, "表头要逐字一致（用户指定的那五个词）"
@@ -57,12 +55,9 @@ def test_总欠款表写出形态_金额是数值且带表尾说明(tmp_path: Pa
     assert rows[3][1] == "合计"
     assert (rows[3][2], rows[3][3], rows[3][4]) == (10.5, 21.25, -30)
     # ③ 说明落进文件
-    assert any(X.FOOTNOTE in str(c or "") for r in rows for c in r), "机械口径说明必须写进文件"
-
-    # `mark_mech=False` ⇒ 不写（= 将来机械结算接通后该有的样子）
-    out2 = X.build_xlsx(items, tmp_path, mark_mech=False)
-    rows2 = list(openpyxl.load_workbook(out2).active.iter_rows(values_only=True))
-    assert not any(X.FOOTNOTE in str(c or "") for r in rows2 for c in r)
+    note = rows[-1][0]
+    assert "自 2025-12 起取付款通知书" in note
+    assert "2025-11 及以前沿用过程资料和历史调整" in note
 
 
 def test_导出返回的是Path而不是str(monkeypatch, tmp_path):

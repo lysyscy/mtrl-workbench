@@ -268,7 +268,8 @@ def test_historical_manual_and_undated_payments_keep_all_normal_months(
                     for month in (early, late):
                         save_mech(session, warehouse=project.warehouse_name, ym=month,
                                   values={"mech_2": yuan(settle), "mech_3": yuan(1)})
-                monthly_settle = settle + int(category == "mechanical")
+                historical_mechanical = category == "mechanical" and year < 2025
+                monthly_settle = settle + int(historical_mechanical)
                 expected[project.id, category] = {
                     ("month", early, ""): (monthly_settle, paid),
                     ("month", late, ""): (monthly_settle, paid + 2),

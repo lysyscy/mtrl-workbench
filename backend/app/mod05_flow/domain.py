@@ -114,6 +114,9 @@ def empty_state_colspan(columns: list | tuple) -> int:
 # ============================================================ §4.5.1 / §4.5.2 欠款
 
 
+HISTORY_CUTOFF = "2025-11"
+
+
 @dataclass
 class NoticeDebtView:
     """欠款计算用的通知书行视图（**只读口径字段**；真实模型在 `MOD-03` 扩展）。"""
@@ -125,6 +128,12 @@ class NoticeDebtView:
     pay_stat: Decimal = _ZERO          # 统计付款金额
     excluded: bool = False             # 剔除记录**不计入欠款**
     ownership_id: int | None = None    # 归属（档案行 id）；None = 未判定
+
+    @property
+    def debt_settlement(self) -> Decimal:
+        if self.category == CATEGORY_MECH and self.doc_date[:7] <= HISTORY_CUTOFF:
+            return _ZERO
+        return self.settle_stat
 
 
 @dataclass
@@ -152,7 +161,6 @@ class DebtFacts:
     openings: list[OpeningView] = field(default_factory=list)
     #: `project_index(s)`：`{项目 id: 档案行}`（展示名与仓库键的唯一主人）
     index: dict = field(default_factory=dict)
-    #: `{项目 id: {YYYY-MM: 机械费结算金额}}` —— 与 `service.mechanical_settlements` 同口径
     mech_by_month: dict = field(default_factory=dict)
     #: `mod11_jc.service.build_list(s)["rows"]` —— 集采行（**数值口径留在集采域**）
     jc_rows: list = field(default_factory=list)
@@ -168,7 +176,7 @@ def debt_by_category(
     """三类欠款（§4.5.1）—— **各按自己的口径独立复算**（DEBT-001-01）。
 
     - 辅材 = Σ(辅材统计结算) − Σ(辅材统计付款) **＋ 辅材期初**
-    - 机械 = **机械费结算金额**（派生只读，外部注入）− Σ(机械统计付款) **＋ 机械期初**
+    - 机械 = 历史过程结算 + 2025-12起统计结算 − 统计付款 + 历史调整
     - 集采 = **不在本域计算**（由集采台账负责）⇒ 本域只作**合计展示**（DEBT-001-03）
     ⚠️ 期初占位行**按其分类并入**（DEBT-001-02）；**剔除记录不计入**（DEBT-001-05）。
     """
@@ -185,7 +193,8 @@ def debt_by_category(
 
     material = _sum(CATEGORY_MATERIAL, "settle_stat") - _sum(CATEGORY_MATERIAL, "pay_stat") + _opening(CATEGORY_MATERIAL)
     mech_pay = _sum(CATEGORY_MECH, "pay_stat")
-    mechanical = to_money(mech_settle_total) - mech_pay + _opening(CATEGORY_MECH)
+    mechanical = (to_money(mech_settle_total) + _sum(CATEGORY_MECH, "debt_settlement")
+                  - mech_pay + _opening(CATEGORY_MECH))
     return {
         CATEGORY_MATERIAL: material,
         CATEGORY_MECH: mechanical,
@@ -214,10 +223,8 @@ def debt_by_project(rows: list[NoticeDebtView]) -> dict:
             continue
         key = r.ownership_id if r.ownership_id is not None else UNASSIGNED
         out.setdefault(key, _ZERO)
-        if r.category == CATEGORY_MATERIAL:
-            out[key] += r.settle_stat - r.pay_stat
-        elif r.category == CATEGORY_MECH:
-            out[key] += -r.pay_stat     # 机械侧结算来自过程资料，不在通知书行上
+        if r.category in (CATEGORY_MATERIAL, CATEGORY_MECH):
+            out[key] += r.debt_settlement - r.pay_stat
     return out
 
 
@@ -280,7 +287,7 @@ def monthly_aggregate(
         if not ym:
             continue
         slot = out.setdefault(ym, {"settle": _ZERO, "pay": _ZERO})
-        slot["settle"] += r.settle_stat
+        slot["settle"] += r.debt_settlement
         slot["pay"] += r.pay_stat
     return out
 
@@ -290,7 +297,6 @@ def build_ledger(
     category: str,
     monthly: dict[str, dict],
     opening: OpeningView | None = None,
-    mech_settle_by_month: dict[str, Decimal] | None = None,
     end_ym: str | None = None,
     remarks: dict[str, str] | None = None,
     opening_auto: Decimal | None = None,
@@ -300,7 +306,7 @@ def build_ledger(
     - 有真实期初时按其截止月合并手动、自动付款；合计行不重复参与外层累计
     - 无期初时保留独立的未填日期付款，不改变正常月份起点
     - 其后从**期初次月**起**逐月连续**出行；**空月也出行**（三列记 0）
-    - 「其他支出金额」：辅材 = 该月统计结算合计；**机械 = 派生只读**（`mech_settle_by_month`）
+    - 「其他支出金额」取完成历史调整后的当月结算额
     - 「付款」：同分类的统计付款合计
     """
     remarks = remarks or {}
@@ -349,7 +355,7 @@ def build_ledger(
         seq += 1
         start_ym = next_month(opening.cutoff_ym) if opening.cutoff_ym else None
 
-    candidates = sorted(set(monthly or {}) | set(mech_settle_by_month or {}))
+    candidates = sorted(monthly)
     if not candidates and start_ym is None:
         return rows
     last = end_ym or (max(candidates) if candidates else None)
@@ -358,11 +364,9 @@ def build_ledger(
     first = start_ym or (min(candidates) if candidates else last)
 
     for ym in months_span(first, last):
-        if category == CATEGORY_MECH and mech_settle_by_month is not None:
-            other = to_money(mech_settle_by_month.get(ym, 0))     # 派生只读（001-04）
-        else:
-            other = to_money((monthly.get(ym) or {}).get("settle", 0))
-        pay = to_money((monthly.get(ym) or {}).get("pay", 0))
+        month = monthly.get(ym, {})
+        other = to_money(month.get("settle", 0))
+        pay = to_money(month.get("pay", 0))
         rows.append(
             LedgerRow(seq=seq, month=ym, other_expense=other, payment=pay, remark=remarks.get(ym, ""))
         )
@@ -375,7 +379,6 @@ LEDGER_SIDES = (CATEGORY_MATERIAL, CATEGORY_MECH)
 SHARED_PROJECT_SELECTOR = True     # 共用同一个「项目」选择器
 SHARED_EXPORT_ENTRY = True         # 共用同一个导出入口
 HAS_SWITCH_CALIBER_BUTTON = False  # **无**「切换口径」按钮
-MECH_HAS_MANUAL_INPUT = False      # 机械侧「其他支出金额」**无手填入口**（001-04）
 
 
 def ledger_remarks_key(category: str, project_id: int, ym: str) -> tuple:
@@ -490,7 +493,7 @@ __all__ = [
     "UNASSIGNED",
     "next_month", "prev_month", "months_span", "LedgerRow", "monthly_aggregate", "build_ledger",
     "LEDGER_SIDES", "SHARED_PROJECT_SELECTOR", "SHARED_EXPORT_ENTRY",
-    "HAS_SWITCH_CALIBER_BUTTON", "MECH_HAS_MANUAL_INPUT", "ledger_remarks_key", "opening_defaults",
+    "HAS_SWITCH_CALIBER_BUTTON", "ledger_remarks_key", "opening_defaults",
     "GRAN_MONTH", "GRAN_WEEK", "DEFAULT_GRANULARITY", "WINDOW", "LAYOUT",
     "bucket_of", "PaymentStatView", "payment_stats", "time_buckets", "project_labels", "is_date_like",
     "toggle_project_filter",
