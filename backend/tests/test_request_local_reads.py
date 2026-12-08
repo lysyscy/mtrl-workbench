@@ -5,19 +5,20 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 from app.mod05_flow import service as M5
-from app.mod05_flow.domain import OpeningView
-from app.mod05_flow.models import CATEGORY_MATERIAL
+from app.mod05_flow.models import CATEGORY_MATERIAL, OpeningBalance
 from app.mod11_jc import fetch_service as M11
 
 
 def test_m05_reuses_openings_and_keeps_ids_and_amounts(monkeypatch):
-    openings = [OpeningView(CATEGORY_MATERIAL, 7, "2026-01", Decimal("9"), Decimal("4"), 31)]
+    openings = [OpeningBalance(id=31, category=CATEGORY_MATERIAL, project_id=7,
+                               cutoff_ym="2026-01", settle_amount=Decimal("9"), paid_amount=Decimal("4"))]
     calls = []
     monkeypatch.setattr(M5, "notice_debt_views", lambda _s: [])
-    monkeypatch.setattr(M5, "opening_views", lambda _s, project_id=None: calls.append(project_id) or openings)
+    monkeypatch.setattr(M5.repo, "list_openings", lambda _s, project_id=None: calls.append(project_id) or openings)
+    monkeypatch.setattr("app.mod11_jc.service.build_list", lambda _s: {"rows": []})
     monkeypatch.setattr(M5, "project_index", lambda _s: {})
 
-    debt = M5.build_debt(None)
+    debt = M5.build_debt_live(None)
 
     assert calls == [None]
     assert debt["openings"] == [{
@@ -133,7 +134,7 @@ def test_debt_projection_keeps_all_facts_and_reads_fresh_values():
         original = [NoticeDebtView(notice_id=int(n.id), doc_date=str(n.doc_date or ""),
                     category=str(n.category or "").strip() or CATEGORY_MATERIAL,
                     settle_stat=to_money(n.stat_settle), pay_stat=to_money(n.stat_paid),
-                    excluded=bool(n.excluded), ownership_id=n.ownership_id)
+                    excluded=bool(n.excluded), ownership_id=n.ownership_id, payee=n.payee)
                     for n in M5.repo.notice_rows(session)]
         statements = []
         conn = session.connection()

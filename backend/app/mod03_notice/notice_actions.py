@@ -250,12 +250,11 @@ def apply_stat_change(
     分三层，各有各的主人（本函数只做"接线"）：
       · **判定**：`domain.adjust_stat` —— 四种拒绝（非法金额 / 非旁路字段 / **超上限** / 值没变）；
       · **落库 + 留痕**：`repository.adjust_notice_stat`（留痕 = 壳判「黄底」的唯一事实来源）；
-      · **欠款重算**：MOD-05 的 `service.build_debt_live`（⛔ 不另写算法；⭐ `TAIL-100`：它顺带
-        **注入集采欠款** —— 原先回执里的「集采」一栏也是恒 0）。
+      · **欠款重算**：`mod05_flow.service.build_debt_live`，与欠款页共用当前余额。
 
     返回 `(trace, message)`：
       · `trace is None` ⇒ **值没变、什么都没做**（§4.2.7：不做无意义的重算，也不产生空留痕）；
-      · `message` 一律是**可直接给人看**的中文（改前改后 / 改动人 / 欠款重算结果 / 那条例外说明）。
+      · `message` 给出改前改后金额、改动人和欠款重算结果。
     """
     from app.mod03_notice import repository as repo
     from app.mod05_flow import service as flow_service

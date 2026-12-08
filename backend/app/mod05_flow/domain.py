@@ -128,6 +128,7 @@ class NoticeDebtView:
     pay_stat: Decimal = _ZERO          # 统计付款金额
     excluded: bool = False             # 剔除记录**不计入欠款**
     ownership_id: int | None = None    # 归属（档案行 id）；None = 未判定
+    payee: str = ""
 
     @property
     def debt_settlement(self) -> Decimal:
@@ -161,7 +162,7 @@ class DebtFacts:
     openings: list[OpeningView] = field(default_factory=list)
     #: `project_index(s)`：`{项目 id: 档案行}`（展示名与仓库键的唯一主人）
     index: dict = field(default_factory=dict)
-    mech_by_month: dict = field(default_factory=dict)
+    mech_by_month: dict[int, dict[str, Decimal]] = field(default_factory=dict)
     #: `mod11_jc.service.build_list(s)["rows"]` —— 集采行（**数值口径留在集采域**）
     jc_rows: list = field(default_factory=list)
 

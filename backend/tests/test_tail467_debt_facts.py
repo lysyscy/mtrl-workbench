@@ -44,12 +44,6 @@ def test_欠款页一个请求只装配一次(monkeypatch):
     monkeypatch.setattr(M5, "project_index", counted("project_index", M5.project_index))
     monkeypatch.setattr(proc, "load_mech", counted("load_mech", proc.load_mech))
     monkeypatch.setattr(M11, "build_list", counted("build_list", M11.build_list))
-    # ⛔ 老路径的这两个装配件若被再次调用，就等于重复装配 ⇒ 直接判红
-    monkeypatch.setattr(M5, "opening_views",
-                        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("重复装配期初")))
-    monkeypatch.setattr(M5, "mechanical_settlements",
-                        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("重复装配机械")))
-
     @contextmanager
     def borrowed():
         yield FakeSession(dataset())
@@ -65,9 +59,11 @@ def test_欠款页一个请求只装配一次(monkeypatch):
     assert [(c["category"], c["amount"]) for c in data["by_category"]] == [
         ("material", "1450.00"), ("mechanical", "-300.00"), ("jc", "0.00")]
     assert data["total"] == "1150.00"
+    assert [(row["key"], row["amount"]) for row in data["by_project"]] == [
+        ("11", "1100.00"), ("未判定", "50.00")]
     assert data["by_project_category"] == [
-        {"project": "甲公司项目", "jc": "0.00", "material": "1400.00", "mech": "-300.00"},
-        {"project": "待指定归属", "jc": "0.00", "material": "50.00", "mech": "0.00"},
+        {"project_id": 11, "project": "甲公司项目", "jc": "0.00", "material": "1400.00", "mech": "-300.00"},
+        {"project_id": None, "project": "待指定归属", "jc": "0.00", "material": "50.00", "mech": "0.00"},
     ]
 
 
@@ -111,8 +107,6 @@ def test_真库快照上事实路径与老路径逐值相等():
         assert new_total == old_total
         assert [r["project"] for r in new_total["items"]] == [r["project"] for r in old_total["items"]]
         assert new_total["jc_skipped"] == old_total["jc_skipped"]
-        # 机械两列同源：一次装配用的 `load_mech(with_sources=False)` 不能改变数值
-        assert M5._mech_totals_of(facts.mech_by_month) == M5.mechanical_totals(session)
         session.rollback()
 
 

@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import inspect
 from decimal import Decimal
 from pathlib import Path
 
@@ -84,22 +83,6 @@ def test_导出返回的是Path而不是str(monkeypatch, tmp_path):
     assert path.name.endswith(".xlsx")
     assert path.is_file(), "要真写出文件（端点直接把它流给浏览器）"
     assert note["rows"] == 1 and note["mech_settle_ready"] is False
-
-
-def test_总欠款的口径与页面同源():
-    """⚠️ `total_debt_rows` **必须**用现场那两个出口算，⛔ 不许自己另写一套算钱的。
-
-    ⚠️ 为什么这条值得一个**源码级**断言（本项目少见，但这里值）：
-       这张表是**外部交付物** —— 一旦它与页面上的欠款**对不上**，用户手上就是**两份都"看着对"的数**，
-       而他**没有任何办法**判断该信哪一份。⇒ 把"**同源**"钉死，比断言几个具体数字更有价值
-       （数字会随口径演进而变，"同源"这件事不该变）。
-    """
-    src = inspect.getsource(S.total_debt_rows)
-    assert "dom.debt_by_category" in src, "辅材 / 机械要走付款域**那个**出口（与页面同一份口径）"
-    assert "build_list" in src, "集采要走集采台账**那个**出口（与集采页同一个数）"
-    # ⚠️ 反例守卫：⛔ 不许在本函数里自己累加 `settle / pay`（那就是第二份口径）
-    assert "settle_stat" not in src and "pay_stat" not in src, \
-        "本函数只许**转交**给域内核，⛔ 不许自己算欠款"
 
 
 def test_total_debt_uses_shared_export_root(monkeypatch, tmp_path):

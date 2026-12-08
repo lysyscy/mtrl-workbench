@@ -64,8 +64,8 @@ def test_history_summary_and_dynamic_stat_payment(monkeypatch):
         assert flows.effective_total_of(s, n.id) == Decimal('30000')
         assert S.build_detail(s, c.id)['debt'] == Decimal('55000')
         assert S.debt_of_ledger(s) == baseline - Decimal('45000')
-        # MOD-05仍通过MOD-11注入，不产生第二份计算。
-        assert flow_service.build_debt_live(s) == flow_service.build_debt(s, jc_debt=S.debt_of_ledger(s))
+        jc = next(item for item in flow_service.build_debt_live(s)["by_category"] if item["category"] == "jc")
+        assert Decimal(jc["amount"]) == S.debt_of_ledger(s)
         c2 = R.insert_contract(s, project_id=p.id, material_name='普通合同', contract_date='2026-10-01')
         S.act_link_notice(s, notice_id=n.id, contract_id=c2.id)
         assert R.payments_of(s, c.id) == []

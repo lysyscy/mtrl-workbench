@@ -3,7 +3,7 @@
 ⚠️ 2026-09-19（`TAIL-27` · `§19` **批 3**）：本文件原先用 `TestClient` 打**四个旧服务端页**
    （`/m05` · `/m05/debt` · `/m05/ledger` · `/m05/stats`）来守"页面装配"这一层；旧页整体删除
    （授权 `D18`）⇒ **改守同一批事实的"数据出口"那一面** —— 页面原先也只是印它们 ✓：
-   `service.build_flows` / `build_debt` / `build_ledger` / `build_stats`（＋ `domain` 的口径）。
+   `service.build_flows` / `build_debt_live` / `build_ledger` / `build_stats`（＋ `domain` 的口径）。
    ⛔ 判据（本文件 8 条 `@acc()` **未绑定**守卫，非判据点）没删；**UI 形态**里仍然有意义的那几条
    （台账两侧共用一个选择器 / 机械侧无手填 / 空态跨列由表头派生 / 撤销入口只在生效行）已搬到
    `tests/test_wired_m05.py`（新壳侧 ✓）。
@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from app.mod05_flow.service import (
-    build_debt, build_flows, build_ledger, build_stats, order_project_ids,
+    build_debt_live, build_flows, build_ledger, build_stats, order_project_ids,
 )
 from tests.m05_helpers import TODAY, FakeSession, dataset
 
@@ -27,7 +27,7 @@ def _flows(**kw):
 
 
 def _debt():
-    return build_debt(FakeSession(dataset()))
+    return build_debt_live(FakeSession(dataset()))
 
 
 def _ledger():
@@ -82,7 +82,7 @@ def test_台账两侧共用同一个项目选择器且无切换口径按钮():
 def test_台账机械侧没有手填入口_辅材侧有():
     by = {s["category"]: s for s in _ledger()["sides"]}
     assert by["material"]["has_manual_input"] is True, "辅材侧少了手填入口"
-    assert by["mechanical"]["has_manual_input"] is False, "机械侧不该有手填入口（「其他支出金额」是派生只读）"
+    assert by["mechanical"]["has_manual_input"] is False, "机械侧不该有手填入口（只允许编辑已有历史月份）"
 
 
 def test_历史行不再占位且普通空月继续出行():

@@ -10,8 +10,10 @@
 from __future__ import annotations
 
 from typing import Callable
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Query
+from fastapi.responses import JSONResponse, Response
 # ⚠️ 2026-09-21：`HTMLResponse` 已无人用（本模块的服务端渲染页全清）⇒ 从 import 里去掉。
 from pydantic import BaseModel, Field
 
@@ -20,6 +22,7 @@ from app.core.errors import MustReportError
 from app.mod05_flow import repository as repo
 from app.mod05_flow import service as svc
 from app.mod05_flow import history
+from app.mod05_flow.debt_rollup import DebtCategory
 from app.mod05_flow.domain import default_flow_period
 # ⭐ `TAIL-283`：导出合计的基数判「生效 / 已撤销」用**域里的常量**（⛔ 别在本文件写 'effective' 字面）
 from app.mod05_flow.models import FLOW_EFFECTIVE
@@ -45,25 +48,9 @@ def get_flows_data() -> PageData:
 
 
 def get_debt_data() -> PageData:
-    def _load(**kw) -> dict:
+    def _load() -> dict:
         with session_scope() as s:
-            # 各欠款视图共用本次请求的事实，下一请求仍重新读取。
-            facts = svc.assemble_debt_facts(s)
-            # ⭐ `TAIL-100`：走 `build_debt_live`（＝ `build_debt` ＋ **注入集采欠款**）——
-            #   原先这里直接 `build_debt(s)` ⇒ `jc_debt` 恒 `None` ⇒ 「集采欠款」恒 ¥0.00。
-            data = svc.build_debt_live(s, facts=facts, **kw)
-            # Same project/category amounts as the existing total-debt export.
-            data["by_project_category"] = [
-                {"project": row["project"], **{key: f"{row[key]:.2f}" for key in ("jc", "material", "mech")}}
-                for row in svc.total_debt_rows(s, facts=facts)["items"]
-            ]
-            from app.mod05_flow import domain
-            unassigned = [row for row in facts.rows if row.ownership_id is None]
-            values = domain.debt_by_category(unassigned, [])
-            if any(values[c] for c in ("material", "mechanical")):
-                data["by_project_category"].append({"project": "待指定归属", "jc": "0.00",
-                    "material": f'{values["material"]:.2f}', "mech": f'{values["mechanical"]:.2f}'})
-            return data
+            return svc.build_debt_live(s)
 
     return _load
 
@@ -212,6 +199,31 @@ def api_flows(
 def api_debt(load: PageData = LoadDebt) -> dict:
     """欠款：三类合计 ＋ 按项目归集（集采只展示、**不在本域计算**）。"""
     return load()
+
+
+@router.get("/api/m05/debt/suppliers")
+def api_supplier_debt(
+    category: DebtCategory,
+    project_id: int | None = Query(None, ge=0, description="省略查看公司汇总，0 查看待指定归属"),
+) -> dict:
+    with session_scope() as s:
+        return svc.build_supplier_breakdown(s, category, project_id=project_id)
+
+
+class SupplierExportIn(BaseModel):
+    project_ids: list[int]
+
+
+@router.post("/api/m05/debt/export-by-supplier")
+def api_export_supplier_debt(payload: SupplierExportIn) -> Response:
+    try:
+        with session_scope() as s:
+            content, filename = svc.export_supplier_debt(s, payload.project_ids)
+    except MustReportError as exc:
+        return JSONResponse(content={"ok": False, "message": str(exc)})
+    encoded = quote(filename)
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"X-Export-Filename": encoded, "Content-Disposition": f"attachment; filename*=utf-8''{encoded}"})
 
 
 @router.get("/api/m05/ledger")

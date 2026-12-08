@@ -393,7 +393,7 @@ def debt_notice_rows(session: Session, *, project_id: int | None = None) -> list
     stmt = select(
         PaymentNotice.id, PaymentNotice.doc_date, PaymentNotice.category,
         PaymentNotice.stat_settle, PaymentNotice.stat_paid,
-        PaymentNotice.excluded, PaymentNotice.ownership_id,
+        PaymentNotice.excluded, PaymentNotice.ownership_id, PaymentNotice.payee,
     ).order_by(PaymentNotice.id.asc())
     if project_id is not None:
         stmt = stmt.where(PaymentNotice.ownership_id == project_id)
