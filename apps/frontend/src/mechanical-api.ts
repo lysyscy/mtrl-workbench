@@ -323,6 +323,7 @@ export function readReconciliationState(value: unknown): ReconciliationState {
   if (projects.size !== value.warehouses.length || value.projects.length !== projects.size
     || new Set(value.projects.map(p => p.warehouse)).size !== projects.size
     || value.projects.some(p => !projects.has(p.warehouse) || !Object.hasOwn(value.monthly, p.warehouse))
+    || new Set(value.shown).size !== projects.size || value.shown.length !== projects.size
     || value.shown.some(wh => !projects.has(wh)) || JSON.stringify(value.shown) !== JSON.stringify(value.settings.shown_projects)
     || value.warehouses.some(wh => reconciliationModes.some(mode => value.relations.filter(r => r.warehouse === wh && r.relation === mode).length !== 1))) throw invalid();
   return value;

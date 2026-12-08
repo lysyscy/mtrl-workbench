@@ -18,7 +18,13 @@ from app.mod06_proc.workbench_i8 import normalize
 from app.report_export import mechanical_export as export
 from app.report_export.save import workbook_bytes
 from tests.test_mechanical_export import sample
-from tests.test_mechanical_workbench import adopt_i8, save, session as session
+from tests.test_mechanical_workbench import adopt_i8, save, session as workbench_session
+
+
+@pytest.fixture
+def session(workbench_session):
+    W.action(workbench_session, 'settings', {'shown_projects': ['甲', '乙'], 'revision': 0})
+    return workbench_session
 
 
 def opening(s, amount='0.00', i6='0.00', **history):
@@ -73,6 +79,53 @@ def add_notice(s, bill, date, amount, *, warehouse='甲', **overrides):
     s.flush()
 
 
+def test_shown_projects_control_all_reconciliation_lines_and_keep_existing_data(session):
+    s = session
+    for wh, usage_amount, settlement, notice_amount in [('甲', '110', '120', '95'), ('乙', '90', '80', '135')]:
+        W.write(s, W.key('history', wh), {'warehouse': wh, 'base_month': '2025-11',
+                                         'report_total': '0.00', 'i6': '0.00'}, 0)
+        s.add(ProcMechManual(warehouse_name=wh, ym='2026-01', mech_2=100))
+        add_notice(s, 'scope-' + wh, '2026-02-02', notice_amount, warehouse=wh)
+        adopt_i8(s, [{'warehouse': wh, 'complete': dict.fromkeys(R.KINDS, True), 'sources': {
+            'usage': [{'id': 'u', 'amount': usage_amount, 'periodName': '2026-01'}],
+            'project': [{'id': 'p', 'amount': settlement, 'periodName': '2026-01'}], 'team': [],
+        }}], 'scope-' + wh)
+    W.write(s, W.key('reconciling-item', 'stored'), {
+        'id': 'stored', 'kind': 'permanent', 'warehouse': '乙', 'relation': 'report',
+        'origin_month': '2026-01', 'original_amount': '10.00', 'note': '历史抵扣'}, 0)
+
+    def get_rows(state):
+        return {(r['warehouse'], r['relation']): r['raw'] for r in state['relations']}
+
+    state = W.reconciliation_state(s, '2026-03')
+    assert get_rows(state) == {('甲', 'report'): '10.00', ('甲', 'internal'): '10.00', ('甲', 'notice'): '-5.00',
+                               ('乙', 'report'): '-10.00', ('乙', 'internal'): '-10.00', ('乙', 'notice'): '35.00'}
+    month, = state['monthly']['乙']['months']
+    assert (month['report_diff'], month['internal_diff']) == ('-10.00', '-10.00')
+    original_item, = state['reconciling_items']
+    assert original_item['original_amount'] == '-10.00'
+    settled = next(r for r in state['relations'] if (r['warehouse'], r['relation']) == ('乙', 'report'))
+    assert settled['unexplained'] == '0.00'
+    more = notice_relation(state, '乙')
+    assert (more['over_invoiced'], more['notice_tier']) == (True, 2)
+    assert_notice_partition(state, '乙')
+
+    W.action(s, 'settings', {'shown_projects': ['甲'], 'revision': 1})
+    hidden = W.reconciliation_state(s, '2026-03')
+    assert hidden['shown'] == hidden['warehouses'] == list(hidden['monthly']) == ['甲']
+    assert [p['warehouse'] for p in hidden['projects']] == ['甲']
+    assert [p['warehouse'] for p in hidden['history_bases']] == ['甲']
+    assert get_rows(hidden) == {key: amount for key, amount in get_rows(state).items() if key[0] == '甲'}
+    assert hidden['reconciling_items'] == []
+    assert '乙' in {p['warehouse'] for p in W.page_state(s, '2026-01')['projects']}
+
+    W.action(s, 'settings', {'shown_projects': ['甲', '乙'], 'revision': 2})
+    restored = W.reconciliation_state(s, '2026-03')
+    assert get_rows(restored) == get_rows(state)
+    assert restored['monthly']['乙'] == state['monthly']['乙']
+    assert restored['reconciling_items'] == [original_item]
+
+
 def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlement(session):
     s = session
     opening(s, amount='9000.00', i6='8000.00')
@@ -99,11 +152,11 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
     state = W.reconciliation_state(s, '2026-02')
     row = notice_relation(state)
     assert (row['left'], row['right'], row['raw'], row['unexplained'], row['clue_count']) == (
-        '120.25', '80.00', '40.25', '40.25', 0)
+        '120.25', '80.00', '-40.25', '-40.25', 0)
     assert (row['due_cutoff'], row['due_report_total'], row['grace_report_total'],
             row['overdue_amount'], row['notice_tier']) == ('2025-12', '100.25', '20.00', '20.25', 1)
     second = notice_relation(state, '乙')
-    assert (second['raw'], second['small_diff'], second['notice_tier']) == ('-8.00', True, 4)
+    assert (second['raw'], second['small_diff'], second['notice_tier']) == ('8.00', True, 4)
     comparison = state['monthly']['甲']['notice']
     months = comparison['unmatched_reports']
     assert [(m['month'], m['amount'], m['is_grace_period']) for m in months] == [
@@ -116,6 +169,7 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
     assert (excluded['doc_no'], excluded['amount_approved'], excluded['stat_settle'], excluded['exclude_reason']) == (
         'excluded', '999.00', '80.00', '人工批量剔除')
     assert comparison['supplier_hints'] == []
+    assert_notice_partition(state)
     assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
         r for r in before['relations'] if r['relation'] != 'notice']
     assert state['monthly']['甲']['months'] == before['monthly']['甲']['months']
@@ -131,7 +185,7 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
         item(s, relation='notice')
     with pytest.raises(MustReportError, match='发生月份'):
         item(s, 'permanent', relation='notice', origin_month='2025-11')
-    permanent = item(s, 'permanent', '25.00', relation='notice', origin_month='', note='个人报销')
+    permanent = item(s, 'permanent', '-25.00', relation='notice', origin_month='', note='个人报销')
     with pytest.raises(MustReportError, match='核对关系'):
         change(s, 'save', permanent, relation='internal')
     assert notice_relation(W.reconciliation_state(s, '2026-02'))['notice_tier'] == 3
@@ -140,7 +194,8 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     state = W.reconciliation_state(s, '2026-02')
     row = notice_relation(state)
     assert (row['raw'], row['permanent_total'], row['unexplained'], row['clue_count'], row['notice_tier']) == (
-        '100.00', '25.00', '75.00', 1, 2)
+        '-100.00', '-25.00', '-75.00', 1, 2)
+    assert_notice_partition(state)
     assert [m['month'] for m in state['monthly']['甲']['notice']['unmatched_reports']] == ['2026-01']
     assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
         r for r in initial['relations'] if r['relation'] != 'notice']
@@ -150,15 +205,15 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     add_notice(s, 'feb', '2026-02-01', '65.00')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
     assert (row['overdue_amount'], row['unexplained'], row['small_diff'], row['notice_tier']) == (
-        '10.00', '10.00', True, 4)
+        '10.00', '-10.00', True, 4)
     add_notice(s, 'remainder', '2026-02-02', '10.00')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
-    assert (row['raw'], row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('25.00', '0.00', '0.00', 4)
+    assert (row['raw'], row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('-25.00', '0.00', '0.00', 4)
     add_notice(s, 'duplicate', '2026-02-03', '10.01')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
-    assert (row['unexplained'], row['over_invoiced'], row['notice_tier']) == ('-10.01', True, 2)
+    assert (row['unexplained'], row['over_invoiced'], row['notice_tier']) == ('10.01', True, 2)
     assert change(s, 'delete', permanent)['deleted']
-    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '14.99'
+    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '-14.99'
 
 
 def test_notice_supplier_hints_require_matching_report_details(session):
@@ -182,8 +237,8 @@ def test_notice_supplier_hints_require_matching_report_details(session):
     assert november['is_grace_period'] and len(november['details']) == 2
     assert october['details'] and not september['details']
     assert comparison['supplier_hints'] == [
-        {'ym': '2026-11', 'supplier': '另一家机械', 'report_amount': '4500.00', 'notice_amount': '3500.00', 'diff': '1000.00'},
-        {'ym': '2026-11', 'supplier': '建春机械', 'report_amount': '3500.00', 'notice_amount': '4500.00', 'diff': '-1000.00'},
+        {'ym': '2026-11', 'supplier': '另一家机械', 'report_amount': '4500.00', 'notice_amount': '3500.00', 'diff': '-1000.00'},
+        {'ym': '2026-11', 'supplier': '建春机械', 'report_amount': '3500.00', 'notice_amount': '4500.00', 'diff': '1000.00'},
     ]
 
 
@@ -202,7 +257,9 @@ def assert_notice_partition(state, warehouse='甲'):
     matched = amount(groups, 'amount')
     assert amount(reports, 'amount') + matched == Decimal(relation['left'])
     assert amount(notices, 'stat_settle') + matched == Decimal(relation['right'])
-    assert amount(reports, 'amount') - amount(notices, 'stat_settle') - Decimal(relation['permanent_total']) == Decimal(relation['pending'])
+    pending = amount(notices, 'stat_settle') - amount(reports, 'amount') - Decimal(relation['permanent_total'])
+    assert pending == Decimal(relation['pending'])
+    assert pending - Decimal(relation['open_timing_total']) == Decimal(relation['unexplained'])
     ids = [n['id'] for n in notices] + [n['id'] for group in groups for n in group['notices']]
     keys = [row['item_key'] for row in reports] + [r['item_key'] for group in groups for r in group['report_items']]
     assert len(ids) == len(set(ids))
@@ -295,19 +352,24 @@ def test_existing_notice_timing_items_can_still_be_reconciled(session):
     save(s, ym='2026-01')
     entry = {'id': 'old-timing', 'warehouse': '甲', 'relation': 'notice', 'kind': 'timing',
              'origin_month': '2026-01', 'expected_month': '2026-02', 'original_amount': '75.00',
-             'note': '历史待补平项', 'clearings': []}
+             'note': '历史待补平项', 'clearings': [
+                 {'id': 'old-clearing', 'amount': '5.00', 'mode': 'retrospective', 'target_month': '2026-01',
+                  'note': '历史销账', 'created_at': '2026-02-03T12:00:00+08:00', 'operator': '核对员',
+                  'undone_at': None, 'undone_by': None}]}
     entry['revision'] = W.write(s, W.key('reconciling-item', entry['id']), entry.copy(), 0)
     state = W.reconciliation_state(s)
-    assert notice_relation(state)['unexplained'] == '28.00'
-    assert notice_relation(state)['pending'] == '103.00'
+    assert notice_relation(state)['unexplained'] == '-33.00'
+    assert notice_relation(state)['pending'] == '-103.00'
     assert_notice_partition(state)
-    cleared = clear(s, entry, '75.00', 'prospective')
+    old = state['reconciling_items'][0]
+    assert (old['original_amount'], old['remaining_amount'], old['clearings'][0]['amount']) == ('-75.00', '-70.00', '-5.00')
+    cleared = clear(s, entry, '70.00', 'prospective')
     assert cleared['status'] == 'cleared'
-    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '103.00'
+    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '-103.00'
 
 
 @pytest.mark.parametrize(('mode', 'target', 'adjusted', 'original'), [
-    ('retrospective', '2026-01', '100', '20.00'), ('prospective', '2026-02', '20', '-20.00')])
+    ('retrospective', '2026-01', '100', '-20.00'), ('prospective', '2026-02', '20', '20.00')])
 def test_signed_explicit_clear_and_undo_after_month_edit(session, mode, target, adjusted, original):
     s = session
     opening(s)
@@ -347,7 +409,7 @@ def test_permanent_explains_only_original_amount_and_aging_changes_priority(sess
     opening(s)
     usage(s, '100')
     edit_month(s, '2026-01', '120')
-    entry = item(s)
+    entry = item(s, amount='-20.00')
     feb = W.reconciliation_state(s, '2026-02')
     assert (feb['projects'][0]['tier'], feb['reconciling_items'][0]['aging_months']) == (3, 1)
     assert feb['reconciling_items'][0]['expected_month'] == '2026-02'
@@ -357,8 +419,8 @@ def test_permanent_explains_only_original_amount_and_aging_changes_priority(sess
     assert W.reconciliation_state(s, '2026-03')['projects'][0]['tier'] == 4
     edit_month(s, '2026-02', '0.01')
     state = W.reconciliation_state(s, '2026-02')
-    assert (report(state)['unexplained'], state['projects'][0]['tier']) == ('0.01', 1)
-    assert W.page_state(s, '2024-01')['reconciliations'][0]['pending'] == '0.01'
+    assert (report(state)['unexplained'], state['projects'][0]['tier']) == ('-0.01', 1)
+    assert W.page_state(s, '2024-01')['reconciliations'][0]['pending'] == '-0.01'
 
 
 def test_legacy_bridge_conversion_withdrawal_and_conflicts(session):
@@ -372,25 +434,25 @@ def test_legacy_bridge_conversion_withdrawal_and_conflicts(session):
     assert Decimal(row['unexplained']) == Decimal(row['raw']) - Decimal(row['ignored']) == 0
     ignore, clue = sorted(legacy['reconciling_items'], key=lambda i: i['legacy_kind'])
     assert (ignore['id'], ignore['kind'], ignore['note'], ignore['original_amount']) == (
-        'legacy-ignore:甲:report', 'permanent', '历史存量忽略', '-10.00')
+        'legacy-ignore:甲:report', 'permanent', '历史存量忽略', '10.00')
     assert (clue['id'], clue['relation'], clue['original_amount']) == ('legacy-matter:m1', 'report', None)
     assert legacy['projects'][0]['tier_label'] == 'attention'
     finished = change(s, 'save', clue, completed=True)
     assert W.state(s)['matters'][0]['completed'] and finished['metadata'] == {'凭据': ['A']}
     native = change(s, 'save', ignore, note='已核历史依据')
-    assert native['id'] != ignore['id'] and native['original_amount'] == '-10.00'
+    assert native['id'] != ignore['id'] and native['original_amount'] == '10.00'
     with pytest.raises(MustReportError):
         change(s, 'delete', ignore)
     assert W.read(s, W.key('ignore', '甲', 'report'))[0]['amount'] == '0.00'
     assert len(W.reconciliation_state(s)['reconciling_items']) == 2
-    recovered = change(s, 'save', finished, kind='timing', original_amount='-4.55', origin_month='2025-12')
+    recovered = change(s, 'save', finished, kind='timing', original_amount='4.55', origin_month='2025-12')
     assert recovered['expected_month'] == '2026-01' and recovered['metadata'] == {'凭据': ['A']}
     assert not W.page_state(s, '2026-03')['matters']
     with pytest.raises(MustReportError):
         W.matter_save(s, {'id': 'm1', 'revision': 3, 'warehouse': '甲', 'text': '旧页面重复提交'})
     change(s, 'delete', native)
     cleared = W.action(s, 'ignore', {'warehouse': '甲', 'relation': 'report', 'revision': 2})
-    assert cleared['amount'] == '-5.45'
+    assert cleared['amount'] == '5.45'
     change(s, 'delete', {**ignore, 'revision': cleared['revision']})
     assert W.read(s, W.key('ignore', '甲', 'report'))[0]['amount'] == '0.00'
     assert [i['id'] for i in W.reconciliation_state(s)['reconciling_items']] == [recovered['id']]
@@ -432,9 +494,9 @@ def test_preview_shows_both_relation_impacts_and_original_unmapped_period(sessio
     opening(s, '120.00')
     adopt(s, {'usage': [{'id': 'u', 'amount': '100', 'periodName': '2026-11'}],
               'project': [{'id': 'p', 'amount': '80', 'periodName': '2026-11'}], 'team': []})
-    item(s, amount='20.00')
+    item(s, amount='-20.00')
     W.action(s, 'reconciling-item-save', {'warehouse': '甲', 'relation': 'internal', 'kind': 'timing',
-             'original_amount': '20.00', 'origin_month': '2026-11', 'note': '内部差额跟踪', 'revision': 0})
+             'original_amount': '-20.00', 'origin_month': '2026-11', 'note': '内部差额跟踪', 'revision': 0})
     sources = {'usage': [{'id': 'u', 'amount': '109', 'periodName': '2026-12', 'periodKey': 'unverified'},
                          {'id': 'unknown', 'amount': '1', 'periodName': '未知', 'periodKey': 'unknown'}],
                'project': [{'id': 'p', 'amount': '95', 'periodName': '2026-11'}], 'team': []}
@@ -446,10 +508,10 @@ def test_preview_shows_both_relation_impacts_and_original_unmapped_period(sessio
     unknown, = project['unmapped_bills']
     assert (unknown['id'], unknown['amount'], unknown['periodName'], unknown['periodKey']) == (
         'unknown', '1.00', '未知', 'unknown')
-    assert project['impact'] == {'report': {'delta': '-10.00', 'needs_clearing_review': True},
-                                 'internal': {'delta': '-5.00', 'needs_clearing_review': True}}
+    assert project['impact'] == {'report': {'delta': '10.00', 'needs_clearing_review': True},
+                                 'internal': {'delta': '5.00', 'needs_clearing_review': True}}
     assert R.VERIFIED_CYCLES.get('unverified') is None
-    assert report(W.reconciliation_state(s))['raw'] == '20.00'
+    assert report(W.reconciliation_state(s))['raw'] == '-20.00'
 
 
 def test_cycle_and_bill_overrides_preserve_monthly_identity_and_real_details(session):
@@ -469,7 +531,7 @@ def test_cycle_and_bill_overrides_preserve_monthly_identity_and_real_details(ses
         monthly = state['monthly']['甲']
         hist, months, unknown = monthly['i6_history'], monthly['months'], monthly['unmapped_bills']
         assert (hist['opening_remainder'], hist['report_total'], hist['cutoff_month']) == ('69.51', '85.06', '2025-11')
-        assert Decimal(hist['diff']) + sum(Decimal(m['report_diff']) for m in months) - Decimal(
+        assert Decimal(hist['diff']) + sum(Decimal(m['report_diff']) for m in months) + Decimal(
             unknown['usage_total']) == Decimal(report(state)['raw'])
         return {m['ym']: m for m in months}, unknown
 
@@ -621,7 +683,7 @@ def test_seeded_accounting_across_revisions_and_reversals(session):
         state = W.reconciliation_state(s, '2026-03')
         assert {i['id'] for i in state['reconciling_items']} == set(ledger)
         row = report(state)
-        expected_raw = sum(month_values.values()) - usage_amount
+        expected_raw = usage_amount - sum(month_values.values())
         timing_sum = sum(v['amount'] - sum(v['active'].values()) for v in ledger.values() if v['kind'] == 'timing')
         permanent = sum(v['amount'] for v in ledger.values() if v['kind'] == 'permanent')
         assert [Decimal(row[k]) for k in ('raw', 'open_timing_total', 'permanent_total', 'unexplained')] == [
@@ -664,5 +726,5 @@ def test_old_amount_only_snapshot_carries_undated_remainder(session):
     monthly = state['monthly']['甲']
     assert monthly['unmapped_bills']['settlement_plus_approval_total'] is None
     assert monthly['unmapped_bills']['undetailed_totals'] == {'usage': '7.09'}
-    assert Decimal(monthly['i6_history']['diff']) - Decimal(monthly['unmapped_bills']['usage_total']) == Decimal(
+    assert Decimal(monthly['i6_history']['diff']) + Decimal(monthly['unmapped_bills']['usage_total']) == Decimal(
         report(state)['raw'])

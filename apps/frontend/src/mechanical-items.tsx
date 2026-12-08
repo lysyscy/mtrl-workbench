@@ -211,7 +211,7 @@ export function ClearingForm({item, disabled, write, cancel, saved, onDirty}: {
     }, '已登记销账。', saved);
   }}>
     <div className="recon-fields">
-      <ReconField label="销账金额" field={amountField} required>
+      <ReconField label="销账金额" field={amountField} hint="填写正数，系统按待补平项的方向登记销账。" required>
         <Input {...amountField.input} required inputMode="decimal" value={amount} disabled={disabled} onChange={e => setAmount(e.target.value)}/>
       </ReconField>
       <div className="recon-field">
@@ -278,7 +278,7 @@ export function ItemLedger({mode, items, selection, edit, editor, write, disable
     {item.kind==='timing' && item.clearings.map(c=><div className="recon-clearing" key={c.id}>
       <div className="recon-entry-meta">
         <span>{c.undone_at ? '已撤销销账' : '已销账'}</span><span>{modes[c.mode]}</span><span>{c.target_month}</span>
-        <Amount value={c.amount}/><span>{c.note}</span>
+        <Amount value={c.amount} gap/><span>{c.note}</span>
       </div>
       <div className="recon-entry-meta">
         <small>{c.operator} {c.created_at.slice(0,10)}</small>

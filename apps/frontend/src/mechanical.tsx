@@ -153,7 +153,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     queryFn: async ({signal}) => readReconciliationState(await requestJson('/api/m06/workbench/reconciliation', {signal})) });
   const currentRead = tab === 'work' ? reconciliation : state;
   const currentData = currentRead.data;
-  const candidates = useMemo(() => projects.data?.filter(project => currentData?.warehouses.includes(project.warehouse_name ?? '')) ?? [], [projects.data, currentData]);
+  const candidates = useMemo(() => projects.data?.filter(project => project.warehouse_name && (tab === 'work' || state.data?.warehouses.includes(project.warehouse_name))) ?? [], [projects.data, state.data, tab]);
   const selected = useMemo(() => ids ?? (currentData?.shown.flatMap(warehouse => candidates.filter(project => project.warehouse_name === warehouse).map(project => project.id)) ?? []), [ids, currentData, candidates]);
   const warehouses = useMemo(() => selected.flatMap(id => candidates.find(project => project.id === id)?.warehouse_name ?? []), [selected, candidates]);
   const summaryProjects = useMemo(() => selected.flatMap(id => { const warehouse = candidates.find(project => project.id === id)?.warehouse_name; return warehouse ? [{ warehouse, id }] : []; }), [selected, candidates]);
@@ -429,7 +429,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
       change={edit} save={warehouse=>saves.save(detailKey(warehouse,ym,category))}
       feedback={project=>project.draft?.error && draftFeedback(detailKey(project.warehouse,ym,category),project.draft,true)} />
       : <div className="mechanical-read-body">{readBody}</div>)}
-    {tab==='work'&&(reconciliation.data?<MechanicalWork me={me} data={reconciliation.data} warehouses={warehouses} label={label} writable={writable} busy={writing} paused={blocked||!active} operate={operate} refresh={refresh} needsRead={needsRead}
+    {tab==='work'&&(reconciliation.data?<MechanicalWork me={me} data={reconciliation.data} label={label} writable={writable} busy={writing} paused={blocked||!active} operate={operate} refresh={refresh} needsRead={needsRead}
       onDraftDirty={setWorkDirty} confirmDraftChange={confirmDraftChange} draftVersion={workDraftVersion}/>:<div className="mechanical-read-body">{readBody}</div>)}
     {scopeError && !error && <p className="notice" role="alert">{scopeError}</p>}
     {tab !== 'work' && (!ym ? <p className="state" role="status">暂无已保存月份，请在现有工作区保存后再查看。</p> : !warehouses.length && (monthRead==='ready'||monthRead==='empty') ? <p className="state" role="status">请选择项目查看报表。</p> : null)}

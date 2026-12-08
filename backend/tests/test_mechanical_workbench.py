@@ -85,7 +85,8 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
           'totals': {'usage': '1.00', 'project': '0.00', 'team': '4.00'}, 'unknown_documents': [document]}
     discovery = {'id': 'd', 'warehouse': '甲', 'kind': 'changed', 'status': 'pending',
                  'fetched_at': '2026-11-02T08:30:00+08:00', 'totals': i8['totals']}
-    payloads = [(W.key('details', '甲', '2026-09', 'zero'), detail),
+    payloads = [('settings', {'shown_projects': ['甲']}),
+                (W.key('details', '甲', '2026-09', 'zero'), detail),
                 (W.key('details', '甲', '2026-08', 'zero'), {**detail, 'ym': '2026-08'}),
                 (W.key('history', '甲'), history), (W.key('i8', '甲'), i8),
                 (W.key('discovery', '甲', 'd'), discovery),
@@ -252,7 +253,7 @@ def test_i8_single_project_independent_ignores_and_missing_old_project(session):
     adopt_i8(session, [i8_project(), i8_project('乙')])
     checks, bills = W.reconciliations(session, ['甲'])
     internal = next(r for r in checks if r['relation'] == 'internal')
-    assert internal['raw'] == '0.12'
+    assert internal['raw'] == '-0.12'
     assert bills[0]['difference'] == '-0.08'
     W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 0})
     assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '0.00'
@@ -261,7 +262,7 @@ def test_i8_single_project_independent_ignores_and_missing_old_project(session):
     old_other = W.read(session, W.key('i8', '乙'))
     preview = adopt_i8(session, [i8_project(usage='200.12', settlement='101.00')], 'changed')
     checks, bills = W.reconciliations(session, ['甲'])
-    assert checks[1]['pending'] == '100.00'
+    assert checks[1]['pending'] == '-100.00'
     assert not bills[0]['ignored']
     assert bills[0]['periodKey'] == 'unknown-old-key'
     assert W.read(session, W.key('i8', '乙')) == old_other
@@ -338,14 +339,14 @@ def test_ignore_negative_change_zero_and_undo_no_automatic_tolerance(session):
     adopt_i8(session, [i8_project(usage='99.88')])
     W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 0})
     adopt_i8(session, [i8_project(usage='0.88')], 'lower', allow_reduction=True, reduction_reason='核实减少')
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '-99.00'
+    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.00'
     with pytest.raises(MustReportError, match='已变化'):
-        W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 1, 'raw': '-0.12'})
+        W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 1, 'raw': '0.12'})
     W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 1, 'undo': True})
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '-99.12'
+    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.12'
     W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 2})
     adopt_i8(session, [i8_project(usage='100.00')], 'matched')
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.12'
+    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '-99.12'
 
 
 def test_i8_preview_shows_same_amount_replacement_but_ignores_order(session):
@@ -402,7 +403,7 @@ def test_new_project_details_opening_i8_and_reconciliation_form_one_chain(sessio
     effective_before = W.effective(session, '甲', '2026-10')
     W.action(session, 'history-initialize', opening(session), 'test-operator')
     report = W.reconciliations(session, ['甲'])[0][0]
-    assert (report['left'], report['right'], report['raw']) == ('9600.00', '9599.00', '1.00')
+    assert (report['left'], report['right'], report['raw']) == ('9600.00', '9599.00', '-1.00')
     assert report['missing_reasons'] == []
     assert W.cumulative(session, '甲', '2026-10')['zero'] == '9600.00'
     assert W.cumulative(session, '甲', '2026-08')['zero'] is None

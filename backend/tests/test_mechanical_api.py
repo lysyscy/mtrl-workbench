@@ -350,6 +350,7 @@ def test_complete_empty_fetch_keeps_omitted_old_project_out_of_adoption(api, mon
 
 def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts(api):
     url = '/api/m06/workbench/'
+    assert api.client.post(url + 'settings', json={'shown_projects': ['甲', '乙'], 'revision': 0}).status_code == 200
     read = api.client.get(url + 'reconciliation', params={'as_of': '2026-01', 'ym': '2024-01'})
     assert read.status_code == 200
     state = read.json()
@@ -384,6 +385,7 @@ def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):
     from app.mod06_proc import reconciling_items
 
     url = '/api/m06/workbench/'
+    assert api.client.post(url + 'settings', json={'shown_projects': ['甲'], 'revision': 0}).status_code == 200
     clue = api.client.post(url + 'matter-save', json={'warehouse': '甲', 'text': '跨月', 'id': 'old',
                            'metadata': {'source': '原单'}}).json()
     saved = reconciling_items.write
@@ -403,6 +405,7 @@ def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):
 
 def test_manual_notice_match_validates_scope_undo_and_stale_sources(api):
     url = '/api/m06/workbench'
+    assert api.client.post(url + '/settings', json={'shown_projects': ['甲'], 'revision': 0}).status_code == 200
     with api.factory.begin() as session:
         owner = session.scalar(select(Project.id).where(Project.warehouse_name == '甲'))
         other = session.scalar(select(Project.id).where(Project.warehouse_name == '乙'))

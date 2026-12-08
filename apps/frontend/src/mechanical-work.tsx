@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { App, Button, Checkbox, Input, Segmented } from 'antd';
 import { requestJson } from './api';
 import type { Identity } from './api';
@@ -14,8 +14,8 @@ import { I8Review } from './mechanical-i8-review';
 import { MonthPicker, ReconField, RequiredMark, useReconValidation, validMonth } from './mechanical-fields';
 import type { WorkWrite } from './mechanical-months';
 import { ProjectDesk, ProjectQueue } from './mechanical-project-desk';
-import type { ConfirmDraftChange, QueueScope } from './mechanical-project-desk';
-import { countPendingByMode, isDraftModified, projectRelationTier, reconciliationLabels, scopedProjects } from './mechanical-work-model';
+import type { ConfirmDraftChange } from './mechanical-project-desk';
+import { countPendingByMode, isDraftModified, projectRelationTier, reconciliationLabels } from './mechanical-work-model';
 import type { MonthItemDraft } from './mechanical-work-model';
 import { body } from './notices-api';
 import { randomUUID } from './random-id';
@@ -31,14 +31,13 @@ const initialHistory: HistoryBaseDraft = { base_month:'', zero:'', monthly:'', i
 const historyAmounts = [['zero','零租累计（元）'],['monthly','包月累计（元）'],['internal','租赁公司内租累计（元）'],['i6','固定i6（元）']] as const;
 const nonnegativeError = '请输入非负金额，最多两位小数（明确为零请填 0）';
 
-export function MechanicalWork({me, data, warehouses, label, writable, busy, paused, operate, refresh, needsRead, onDraftDirty, confirmDraftChange, draftVersion}: {
-  me: Identity | null; data: ReconciliationState; warehouses: string[]; label: (warehouse: string) => string; writable: boolean; busy: boolean; paused: boolean;
+export function MechanicalWork({me, data, label, writable, busy, paused, operate, refresh, needsRead, onDraftDirty, confirmDraftChange, draftVersion}: {
+  me: Identity | null; data: ReconciliationState; label: (warehouse: string) => string; writable: boolean; busy: boolean; paused: boolean;
   operate: (action: () => Promise<void>) => Promise<void>; refresh: () => Promise<boolean>; needsRead: boolean;
   onDraftDirty: (dirty: boolean) => void; confirmDraftChange: ConfirmDraftChange; draftVersion: number;
 }) {
   const { message: toast } = App.useApp();
   const [mode, setMode] = useState<ReconciliationMode>('report');
-  const [scope, setScope] = useState<QueueScope>('shown');
   const [query, setQuery] = useState(''), [current, setCurrent] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [warehouse, setWarehouse] = useState('');
@@ -53,7 +52,7 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
   const [feedback, setFeedback] = useState('');
   const [working, setWorking] = useState(false);
   const lock = useRef(false), mounted = useRef(true);
-  const scopeKey = JSON.stringify(warehouses), currentScope = useRef(scopeKey);
+  const scopeKey = JSON.stringify(data.shown), currentScope = useRef(scopeKey);
   currentScope.current = scopeKey;
   const fetchRefreshed = useRef(false);
   const fetchAction = useI8FetchAction({ me, paused, source:'mechanical', scopeKey:'all-projects', refresh: async () => {
@@ -76,8 +75,7 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
     });
   }
 
-  const ordered = useMemo(() => scopedProjects(data.projects, warehouses, scope), [data.projects, warehouses, scope]);
-  const ranked = ordered.map(project => ({ project, tier: projectRelationTier(data, project, mode) })).sort((a, b) => a.tier - b.tier).map(row => row.project);
+  const ranked = data.projects.map(project => ({ project, tier: projectRelationTier(data, project, mode) })).sort((a, b) => a.tier - b.tier).map(row => row.project);
   const visible = ranked.filter(p => (p.name+' '+p.warehouse).toLowerCase().includes(query.trim().toLowerCase()));
   const project = ranked.find(p => p.warehouse === current) ?? ranked[0];
   const activeWarehouse = project?.warehouse;
@@ -176,11 +174,10 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
     {feedback && <Button size="small" onClick={() => setFeedback('')}>关闭提示</Button>}
   </div> : null;
   const queueProps = {
-    data, projects:visible, current:activeWarehouse ?? '', mode, disabled:blocked, scope, query, onQuery:setQuery,
-    onScope: (next: QueueScope) => confirmDraftChange(() => { setScope(next); setFeedback(''); }),
+    data, projects:visible, current:activeWarehouse ?? '', mode, disabled:blocked, query, onQuery:setQuery,
   };
   const modeOptions = reconciliationModes.map(value => {
-    const { actionable } = countPendingByMode(data, ordered, value);
+    const { actionable } = countPendingByMode(data, value);
     const { name } = reconciliationLabels[value];
     return { value, label:<span className="recon-mode-option">{name}<span className="status-tag status-neutral" aria-label={`待处理 ${actionable} 个项目`}>{actionable}</span></span> };
   });
@@ -206,7 +203,7 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
       <aside aria-label="项目队列"><ProjectQueue {...queueProps} choose={choose}/></aside>
       <div className="recon-main">
         <Button className="recon-choose" disabled={blocked} onClick={() => open('queue')}>切换项目（{visible.length}）</Button>
-        {project ? <ProjectDesk key={JSON.stringify([project.warehouse, scope, mode, draftVersion])} data={data} project={project} mode={mode}
+        {project ? <ProjectDesk key={JSON.stringify([project.warehouse, mode, draftVersion])} data={data} project={project} mode={mode}
           disabled={!writable || blocked} write={write} initialize={() => initialize(project.warehouse)}
           drafts={drafts} updateDraft={updateDraft} feedback={!dialog && feedbackView}
           onDraftDirty={onDraftDirty} confirmDraftChange={confirmDraftChange}/>

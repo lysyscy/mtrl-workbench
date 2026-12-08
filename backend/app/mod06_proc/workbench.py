@@ -827,10 +827,11 @@ def i8_preview_impact(s, wh, old_totals, totals, grouped):
     before = reconciliation_amounts(report, i6, old_totals)
     after = reconciliation_amounts(report, i6, totals)
     impact = {}
-    for relation, (left, right) in after.items():
-        raw = recon.difference(left, right)
+    for relation, (baseline, comparison) in after.items():
+        raw = recon.difference(comparison, baseline)
         account = recon.account(raw, [item for item in grouped if item['relation'] == relation])
-        impact[relation] = {'delta': recon.difference(raw, recon.difference(*before[relation])),
+        old_baseline, old_comparison = before[relation]
+        impact[relation] = {'delta': recon.difference(raw, recon.difference(old_comparison, old_baseline)),
                             'needs_clearing_review': account['needs_clearing_review']}
     return impact
 
@@ -853,10 +854,10 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
         known = [money(getattr(r, column)) for r in rows for column in ('mech_1', 'mech_2', 'mech_3')
                  if getattr(r, column) is not None]
         recorded_months = sorted({r.ym for r in rows if any(getattr(r, c) is not None for c in ('mech_1', 'mech_2', 'mech_3'))})
-        for relation, (left, right) in reconciliation_amounts(report_left, i6, totals).items():
-            raw = money(Decimal(left) - Decimal(right), nonnegative=False) if left is not None and right is not None else None
+        for relation, (baseline, comparison) in reconciliation_amounts(report_left, i6, totals).items():
+            raw = recon.difference(comparison, baseline)
             ignored, ignore_revision = read(s, key('ignore', wh, relation), records=records)
-            ignored_amount = ignored.get('amount', '0.00')
+            ignored_amount = items.reverse_amount(ignored.get('amount', '0.00'))
             account = recon.account(raw, [i for i in grouped.get(wh, []) if i['relation'] == relation])
             missing = []
             if relation == 'report':
@@ -869,7 +870,7 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
                                '本次i8来源无记录' if check.get('source_status') == 'no-records' else
                                'i8本次取数待采用' if check.get('source_status') == 'available' else
                                '本次i8来源未齐' if check else 'i8尚未取得')
-            result.append({'warehouse': wh, 'relation': relation, 'left': left, 'right': right,
+            result.append({'warehouse': wh, 'relation': relation, 'left': baseline, 'right': comparison,
                            'raw': raw, 'ignored': ignored_amount, 'pending': account['unexplained'], **account,
                            'revision': ignore_revision, 'i8_revision': revision,
                            'fetched_at': snapshot.get('fetched_at'), 'scope': deepcopy(snapshot.get('scope')),
@@ -906,7 +907,7 @@ def ignore(s, data):
         raise MustReportError('来源不完整，不能忽略未知差额')
     amount = '0.00' if data.get('undo') else total([row['ignored'], row['unexplained']])
     revision = write(s, key('ignore', wh, relation), {'warehouse': wh, 'relation': relation,
-                                                    'amount': amount}, data.get('revision', -1))
+                                                    'amount': items.reverse_amount(amount)}, data.get('revision', -1))
     return {'amount': amount, 'revision': revision}
 
 
@@ -1155,8 +1156,13 @@ def undo_notice_match(s, warehouse_name, group_id):
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
     projects, records, manual_rows, by_project = workbench_inputs(s, reconciliation=True)
-    warehouses = [p['warehouse'] for p in projects]
     config = settings(s, records=records)
+    project_index = {p['warehouse']: p for p in projects}
+    warehouses = [wh for wh in config['shown_projects'] if wh in project_index]
+    config['shown_projects'] = warehouses
+    projects = [project_index[wh] for wh in warehouses]
+    shown = set(warehouses)
+    by_project = {project_id: wh for project_id, wh in by_project.items() if wh in shown}
     grouped = items.grouped_items(records, as_of)
     cycle_map = items.cycle_map(s, records=records)
     relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,

@@ -83,7 +83,7 @@ export function NoticeTotalComparison({data, warehouse, disabled, write}: {
         report_keys: checkedReports.map(row => row.item_key), notice_ids: checkedNotices.map(row => row.id),
       }, '已确认对平。', clearSelection);
     }}>
-      <span aria-live="polite">已选报表 {mechanicalMoney(selection.report)} 元（{checkedReports.length} 项）与通知书 {mechanicalMoney(selection.notice)} 元（{checkedNotices.length} 笔），差额 {mechanicalMoney(selection.difference)} 元</span>
+      <span aria-live="polite">已选通知书 {mechanicalMoney(selection.notice)} 元（{checkedNotices.length} 笔） − 已选报表 {mechanicalMoney(selection.report)} 元（{checkedReports.length} 项） = 差额 {signedMoney(selection.difference)} 元</span>
       <div className="recon-inline">
         <Input aria-label="对平备注" placeholder="备注（选填）" maxLength={200} disabled={disabled} value={note}
           onChange={event => setNote(event.target.value)}/>
@@ -294,7 +294,10 @@ export function MonthlyComparison({warehouse, data, diff, mode, revision, disabl
   }
   const labels = reconciliationLabels[mode];
   return <section className="recon-section"><h3>月度对账</h3><table className="wb-native-table recon-months" aria-label="月度对账"><thead><tr>
-    <th scope="col">月份</th><th scope="col">{report ? '报表金额' : labels.left}</th><th scope="col">{report ? 'i8 班组使用' : labels.right}</th><th scope="col">差额</th><th scope="col">操作</th>
+    <th scope="col">月份</th><th scope="col">{report ? '报表金额' : labels.left}</th>
+    <th scope="col">{report ? 'i8 班组使用' : labels.right}</th>
+    <th scope="col" title={labels.amountHint}>{report ? '差额（i8 − 报表）' : '差额（结算＋审批 − 班组使用）'}</th>
+    <th scope="col">操作</th>
   </tr></thead><tbody>{diffRows.map(month)}
     {balanced.length>0 && group('balanced','其余 '+balanced.length+' 个已对平月份',balanced.map(month),'0.00')}
     {unknown.length>0 && group('unknown','金额待补月份（'+unknown.length+'）',unknown.map(month))}

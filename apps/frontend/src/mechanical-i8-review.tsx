@@ -4,7 +4,7 @@ import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
 import type { I8Preview } from './mechanical-api';
 import { Amount } from './mechanical-months';
-import { sourceTotals, workTime } from './mechanical-work-model';
+import { reconciliationLabels, sourceTotals, workTime } from './mechanical-work-model';
 
 type Project = I8Preview['projects'][number];
 type SourceKind = keyof Project['totals'];
@@ -24,8 +24,8 @@ function ProjectChanges({ project }: { project: Project }) {
   const { diff, impact, unmapped_bills } = project;
   return <div className="recon-review-evidence">
     {impact && <div className="recon-review-meta">
-      <span>报表差额变化 <Amount value={impact.report.delta} gap/>{impact.report.needs_clearing_review && '，需核实销账'}</span>
-      <span>i8 内部差额变化 <Amount value={impact.internal.delta} gap/>{impact.internal.needs_clearing_review && '，需核实销账'}</span>
+      <span title={reconciliationLabels.report.amountHint}>报表差额变化 <Amount value={impact.report.delta} gap/>{impact.report.needs_clearing_review && '，需核实销账'}</span>
+      <span title={reconciliationLabels.internal.amountHint}>i8 内部差额变化 <Amount value={impact.internal.delta} gap/>{impact.internal.needs_clearing_review && '，需核实销账'}</span>
     </div>}
     {diff.affected_months.map(month => <section className="recon-review-month" key={month}>
       <h4>{monthLabel(month)}</h4>

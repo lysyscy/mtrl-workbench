@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Input, Popconfirm, Segmented } from 'antd';
+import { Button, Input, Popconfirm } from 'antd';
 import type { ReconciliationState, ReconciliationMode } from './mechanical-api';
 import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
 import { MonthlyComparison, NoticeMatched, NoticeTotalComparison, Amount } from './mechanical-months';
@@ -12,14 +12,13 @@ import { monthDraftKey, noticeAction, projectItems, projectQueueSignals, project
 import type { ItemDraftFields, MonthItemDraft } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
-export type QueueScope = 'shown' | 'all';
 export type ConfirmDraftChange = (change: () => void) => void;
 const tiers = ['有未解释差额', '超期或待核实', '待补平未超期', '已对平及其他'];
 const noticeTiers = ['催通知书', '核差 / 待核实', '宽限等待', '已对平 / 小额尾差'];
 
-export function ProjectQueue({data, projects, mode, current, choose, disabled, scope, onScope, query, onQuery, embedded}: {
+export function ProjectQueue({data, projects, mode, current, choose, disabled, query, onQuery, embedded}: {
   data: ReconciliationState; projects: Project[]; mode: ReconciliationMode; current: string; choose: (wh: string) => void; disabled: boolean;
-  scope: QueueScope; onScope: (scope: QueueScope) => void; query: string; onQuery: (query: string) => void; embedded?: boolean;
+  query: string; onQuery: (query: string) => void; embedded?: boolean;
 }) {
   const [i8Folded, setI8Folded] = useState<number[]>([4]);
   const [noticeFolded, setNoticeFolded] = useState<number[]>([4]);
@@ -29,8 +28,6 @@ export function ProjectQueue({data, projects, mode, current, choose, disabled, s
     {!embedded && <div className="recon-queue-head"><h2 className="recon-queue-title">项目</h2>
       <small>{mode === 'notice' ? '待跟进差额' : '未解释差额'}</small></div>}
     <div className="recon-queue-filters">
-      <Segmented<QueueScope> aria-label="项目范围" value={scope} disabled={disabled} onChange={onScope}
-        options={[{label:'显示名单',value:'shown'},{label:'全部项目',value:'all'}]}/>
       <Input aria-label="搜索项目" placeholder="搜索项目" allowClear value={query} disabled={disabled} onChange={e => onQuery(e.target.value)}/>
     </div>
     {(mode === 'notice' ? noticeTiers : tiers).map((name, index) => {
@@ -46,7 +43,7 @@ export function ProjectQueue({data, projects, mode, current, choose, disabled, s
           const rel = projectRelation(data, project.warehouse, mode);
           const summary = projectQueueSignals(data, project, mode);
           return <Button type="text" key={project.warehouse} className="recon-project" aria-current={current === project.warehouse} disabled={disabled} onClick={() => choose(project.warehouse)}>
-            <span className="recon-project-line"><strong title={project.name}>{project.name}</strong><Amount gap value={rel.unexplained}/></span>
+            <span className="recon-project-line"><strong title={project.name}>{project.name}</strong><Amount gap value={rel.relation === 'notice' ? rel.pending : rel.unexplained}/></span>
             <small title={summary.full}>{summary.text}</small>
           </Button>;
         })}
@@ -106,7 +103,7 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
     restored={drafts.get(monthKey)?.values} unexplained={r.unexplained} disabled={disabled} write={write}
     cancel={() => collapseMonth(monthEditor.ym, true)} saved={() => collapseMonth(monthEditor.ym, true)}
     onChange={values => updateDraft(monthKey, { initial: monthEditor.initial, values })}/>;
-  const editor = draft ? <ItemEditor key={version} warehouse={wh} mode={mode} draft={draft} unexplained={r.unexplained}
+  const editor = draft ? <ItemEditor key={version} warehouse={wh} mode={mode} draft={draft} unexplained={r.relation === 'notice' ? r.pending : r.unexplained}
     disabled={disabled} write={write} cancel={cancel} saved={saved} onDirty={onDraftDirty}/>
     : selection?.kind === 'clear' ? <ClearingForm key={version} item={selection.item} disabled={disabled}
       write={write} cancel={cancel} saved={saved} onDirty={onDraftDirty}/> : null;
@@ -142,17 +139,21 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
         </div>
         <dl className="recon-notice-metrics" aria-label="通知书核对累计金额（元）">
           {[
-            ['外租报表累计', r.left], ['通知书累计', r.right],
-            ['不再补平', r.permanent_total], ['待跟进差额', r.pending],
-          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd><Amount value={value ?? null}/></dd></div>)}
+            { label: '外租报表累计', value: r.left },
+            { label: '通知书累计', value: r.right },
+            { label: '不再补平', value: r.permanent_total, gap: true },
+            { label: '待跟进差额', value: r.pending, gap: true, formula: '通知书 − 报表 − 不再补平。' + labels.amountHint },
+          ].map(({label, value, gap = false, formula}) => <div key={label}>
+            <dt title={formula}>{label}</dt><dd><Amount value={value} gap={gap}/></dd>
+          </div>)}
         </dl>
-        {Number(r.open_timing_total) !== 0 && <small className="muted">项目队列另扣历史待补平 <Amount value={r.open_timing_total}/> 元。</small>}
+        {Number(r.open_timing_total) !== 0 && <small className="muted">项目队列另扣历史待补平 <Amount value={r.open_timing_total} gap/> 元。</small>}
       </> : <div className="recon-header-equation">
-        <div className="recon-equation" aria-label="累计核对等式">
-          {term(labels.left, r.left)} − {term(labels.right, r.right)} = {term('原始差额', r.raw, true)}
+        <div className="recon-equation" aria-label="累计核对等式" title={labels.amountHint}>
+          {term(labels.right, r.right)} − {term(labels.left, r.left)} = {term('原始差额', r.raw, true)}
           <span className="recon-allocation">
-            {term('待补平', r.open_timing_total)}
-            {term('不再补平', r.permanent_total)}{term('未解释', r.unexplained, true)}
+            {term('待补平', r.open_timing_total, true)}
+            {term('不再补平', r.permanent_total, true)}{term('未解释', r.unexplained, true)}
           </span>
         </div>
         <span className="recon-unit">单位：元</span>

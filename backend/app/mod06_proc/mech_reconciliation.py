@@ -192,8 +192,8 @@ def monthly_breakdown(wh, history, effective, full_report, snapshot, details, ov
         report_details = {cat: details.get(ym, {}).get(cat, []) for cat in ('zero', 'monthly')}
         report = {**parts, 'total': currency(amount) if full_report is not None or ym in report_months else None,
                   'detail_counts': {cat: len(rows) for cat, rows in report_details.items()}}
-        report_diff = difference(report['total'], totals['usage'])
-        internal_diff = difference(totals['usage'], settlement)
+        report_diff = difference(totals['usage'], report['total'])
+        internal_diff = difference(settlement, totals['usage'])
         months.append({'ym': ym, 'report': report, 'i8': {**totals, 'settlement_plus_approval': settlement},
                        'report_diff': report_diff, 'internal_diff': internal_diff,
                        'has_diff': report_diff not in (None, '0.00'),
@@ -205,7 +205,7 @@ def monthly_breakdown(wh, history, effective, full_report, snapshot, details, ov
     pre_usage = source_totals(historical_bills)['usage']
     hist = {'cutoff_month': CUTOFF, 'opening_remainder': opening, 'report_total': pre_report,
             'i6': currency(history.get('i6')), 'months': historical,
-            'diff': difference(pre_report, total([currency(history.get('i6')), pre_usage]))}
+            'diff': difference(total([currency(history.get('i6')), pre_usage]), pre_report)}
     if any(historical_bills.values()):
         hist.update(bills=historical_bills, i8_usage=pre_usage)
     unknown = {**source_totals(unmapped), **dict.fromkeys(missing_kinds)}
@@ -282,7 +282,7 @@ def supplier_discrepancies(ym, report_amounts, notice_amounts):
     hints = []
     for name in sorted(matched.keys() - ambiguous):
         report = to_money(reports[name])
-        diff = report - matched[name]
+        diff = matched[name] - report
         if abs(diff) > NOTICE_THRESHOLD:
             hints.append({'ym': ym, 'supplier': supplier_names[name], 'report_amount': currency(report),
                           'notice_amount': currency(matched[name]), 'diff': currency(diff)})
@@ -340,23 +340,25 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of, manual_ma
         report_months.append({'ym': ym, 'total': currency(amount), 'in_grace': in_grace, 'details': detail_rows})
 
     left = due + grace
-    raw = currency(left - right)
+    raw = difference(right, left)
     amounts = account(raw, items)
-    overdue = max(ZERO, due - right - Decimal(amounts['permanent_total']))
+    permanent = Decimal(amounts['permanent_total'])
+    pending = difference(raw, permanent)
+    overdue = max(ZERO, due - right + min(ZERO, permanent))
     unexplained = Decimal(amounts['unexplained'])
-    over_invoiced = unexplained < -NOTICE_THRESHOLD
-    small_diff = ZERO < abs(unexplained) <= NOTICE_THRESHOLD
+    over_invoiced = unexplained > NOTICE_THRESHOLD
+    small_diff = ZERO < abs(Decimal(pending)) <= NOTICE_THRESHOLD
     clues = sum(item['kind'] == 'clue' and item['status'] == 'open' for item in items)
     if overdue > NOTICE_THRESHOLD:
         tier = 1
     elif over_invoiced or (abs(unexplained) > NOTICE_THRESHOLD and grace == ZERO) or hints or clues:
         tier = 2
-    elif unexplained > NOTICE_THRESHOLD:
+    elif unexplained < -NOTICE_THRESHOLD:
         tier = 3
     else:
         tier = 4
     relation = {'warehouse': warehouse, 'relation': 'notice', 'left': currency(left), 'right': currency(right),
-                'raw': raw, 'pending': difference(raw, amounts['permanent_total']), **amounts, 'clue_count': clues,
+                'raw': raw, 'pending': pending, **amounts, 'clue_count': clues,
                 'due_cutoff': due_cutoff, 'due_report_total': currency(due), 'grace_report_total': currency(grace),
                 'overdue_amount': currency(overdue), 'over_invoiced': over_invoiced, 'small_diff': small_diff,
                 'notice_tier': tier, 'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None,

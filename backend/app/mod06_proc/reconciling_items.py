@@ -12,11 +12,23 @@ from app.mod06_proc import mech_reconciliation as recon
 from app.mod06_proc.workbench_records import key, money, read, warehouse, write
 
 
+def reverse_amount(amount):
+    return recon.difference(ZERO, amount)
+
+
+def reverse_item_amounts(item):
+    # 外部约束: 生产存量和旧版应用共用原符号，库内挂项与销账流水沿用原方向。
+    result = {**item, 'original_amount': reverse_amount(item['original_amount'])}
+    if 'clearings' in item:
+        result['clearings'] = [{**entry, 'amount': reverse_amount(entry['amount'])} for entry in item['clearings']]
+    return result
+
+
 def legacy_item(record_type, data):
     if not data or data.get('withdrawn') or data.get('migrated_to'):
         return None
     if record_type == 'reconciling-item':
-        return data
+        return reverse_item_amounts(data)
     wh = data['warehouse']
     if record_type == 'ignore':
         amount = data.get('amount', '0.00')
@@ -24,7 +36,7 @@ def legacy_item(record_type, data):
             return None
         relation = data['relation']
         return {'id': f'legacy-ignore:{wh}:{relation}', 'kind': 'permanent', 'warehouse': wh,
-                'relation': relation, 'origin_month': '', 'original_amount': amount,
+                'relation': relation, 'origin_month': '', 'original_amount': reverse_amount(amount),
                 'note': '历史存量忽略', 'legacy_kind': 'ignore'}
     return {'id': 'legacy-matter:' + data['id'], 'kind': 'clue', 'warehouse': wh, 'relation': 'report',
             'origin_month': data.get('origin_month', ''), 'original_amount': None, 'note': data['text'],
@@ -186,7 +198,7 @@ def item_action(s, name, data, operator):
                     retired['amount'] = '0.00'
                 write(s, record_key, retired, revision)
             record_key, revision = key('reconciling-item', item['id']), 0
-        revision = write(s, record_key, item, revision)
+        revision = write(s, record_key, reverse_item_amounts(item), revision)
     return recon.item_state({**item, 'revision': revision}, recon.as_of_month())
 
 

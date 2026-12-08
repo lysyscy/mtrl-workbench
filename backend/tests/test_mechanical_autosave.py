@@ -63,6 +63,7 @@ def test_last_amount_clear_suppresses_annual_history_reference(session):
         '2026-09':{'mech_2':'103'}}},0)
     saved=save(session)
     save(session,[],revision=saved['revision'])
+    W.action(session, 'settings', {'shown_projects': ['甲'], 'revision': 0})
     months = W.reconciliation_state(session)['monthly']['甲']['months']
     assert not any(r['ym'] == '2026-09' and r['report']['zero'] is not None for r in months)
 

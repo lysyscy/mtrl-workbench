@@ -6,9 +6,9 @@ type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
 
 export const reconciliationLabels = {
-  report: { name: '报表核对', left: '报表', right: 'i6与i8', amountHint: '正数=报表多，负数=i8多' },
-  internal: { name: 'i8 内部核对', left: '班组使用', right: '结算＋审批', amountHint: '正数=班组使用多，负数=结算+审批多' },
-  notice: { name: '通知书核对', left: '外租报表累计', right: '通知书结算累计', amountHint: '正数=外租报表多，负数=通知书结算多' },
+  report: { name: '报表核对', left: '报表', right: '固定 i6＋i8 班组使用', amountHint: '正数表示 i8 多做，负数表示 i8 少做' },
+  internal: { name: 'i8 内部核对', left: '班组使用', right: '结算＋审批', amountHint: '正数表示结算＋审批多做，负数表示结算＋审批少做' },
+  notice: { name: '通知书核对', left: '外租报表累计', right: '通知书结算累计', amountHint: '正数表示通知书多做，负数表示通知书少做或未开票' },
 } satisfies Record<ReconciliationMode, { name: string; left: string; right: string; amountHint: string }>;
 
 export function signedMoney(value: string | null) {
@@ -89,12 +89,6 @@ function groupByWarehouse<T extends { warehouse: string }>(rows: T[]) {
   return groups;
 }
 
-export function scopedProjects(projects: Project[], warehouses: string[], scope: 'shown' | 'all') {
-  if (scope === 'all') return projects;
-  const groups = groupByWarehouse(projects);
-  return warehouses.flatMap(warehouse => groups.get(warehouse) ?? []);
-}
-
 function indexQueue(data: ReconciliationState) {
   const byMode = (mode: ReconciliationMode) => ({
     items: groupByWarehouse(data.reconciling_items.filter(row => row.relation === mode)),
@@ -134,9 +128,9 @@ export function projectRelationTier(data: ReconciliationState, project: Project,
   return items.some(i => i.kind === 'timing' && i.status === 'open') ? 3 : 4;
 }
 
-export function countPendingByMode(data: ReconciliationState, projects: Project[], mode: ReconciliationMode) {
+export function countPendingByMode(data: ReconciliationState, mode: ReconciliationMode) {
   let actionable = 0, unexplained = 0;
-  for (const project of projects) {
+  for (const project of data.projects) {
     const tier = projectRelationTier(data, project, mode);
     if (tier <= 2) actionable++;
     if (tier === 1) unexplained++;
@@ -152,11 +146,11 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
     const { supplier_hints: hints, excluded_notices: excluded } = breakdown.notice;
     const signals = [
       noticeOverdueSignal(rel),
-      rel.over_invoiced && `通知超额 ${mechanicalMoney(rel.unexplained)}`,
+      rel.over_invoiced && `多做 ${signedMoney(rel.unexplained)}`,
       hints.length > 0 && `${hints.length} 处供应商差额`,
       rel.clue_count > 0 && `${rel.clue_count} 项待核实`,
-      rel.notice_tier === 3 && `宽限内 ${mechanicalMoney(rel.unexplained)}`,
-      rel.small_diff && `小额尾差 ${signedMoney(rel.unexplained)}`,
+      rel.notice_tier === 3 && `宽限内 ${signedMoney(rel.unexplained)}`,
+      rel.small_diff && `小额尾差 ${signedMoney(rel.pending)}`,
       excluded.length > 0 && `${excluded.length} 笔已剔除通知书`,
     ].filter(Boolean);
     const fallback = rel.notice_tier === 2 ? '累计差额待核对' : '已对平';
@@ -194,7 +188,7 @@ export function noticeOverdueSignal(relation: NoticeRelation) {
 export function noticeSelection(reports: NoticeComparison['unmatched_reports'], notices: NoticeComparison['unmatched_notices']) {
   const report = reports.reduce((sum, row) => sum.plus(row.amount), new Decimal(0));
   const notice = notices.reduce((sum, row) => sum.plus(row.stat_settle), new Decimal(0));
-  const difference = report.minus(notice);
+  const difference = notice.minus(report);
   return { report: report.toFixed(2), notice: notice.toFixed(2), difference: difference.toFixed(2),
     canConfirm: reports.length > 0 && notices.length > 0 && difference.isZero() };
 }
@@ -209,17 +203,20 @@ export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
     return { title: '需催通知书', tone: 'pending',
       text: `超期未出通知 ${mechanicalMoney(relation.overdue_amount)} 元${period}${grace.gt(0) ? `，另有 ${mechanicalMoney(grace.toFixed(2))} 元在宽限期内` : ''}` };
   }
+  if (relation.over_invoiced) {
+    return { title: '核差', tone: 'pending', text: `多做 ${signedMoney(relation.unexplained)} 元，请核对下方明细。` };
+  }
   if (relation.notice_tier === 2 || (relation.notice_tier === 4 && pending.abs().gt(10))) {
-    return { title: pending.isZero() ? '有明细待核对' : '存在差额', tone: 'pending',
-      text: pending.isZero() ? '请核对未对平明细和待核实事项。' : `待跟进差额 ${mechanicalMoney(relation.pending)} 元，请核对下方明细。` };
+    return { title: pending.isZero() ? '有明细待核对' : '核差', tone: 'pending',
+      text: pending.isZero() ? '请核对未对平明细和待核实事项。' : `待跟进差额 ${signedMoney(relation.pending)} 元，请核对下方明细。` };
   }
   if (relation.notice_tier === 3) {
     return { title: '宽限等待', tone: 'neutral',
       text: grace.gt(0) ? `近期报表有 ${mechanicalMoney(grace.toFixed(2))} 元在宽限期内，暂无需催办。`
-        : `待跟进差额 ${mechanicalMoney(relation.pending)} 元，暂无需催办。` };
+        : `待跟进差额 ${signedMoney(relation.pending)} 元，暂无需催办。` };
   }
   if (!pending.isZero()) {
-    return { title: `仅余小额尾差 ${mechanicalMoney(relation.pending)} 元`, tone: 'neutral', text: '' };
+    return { title: `仅余小额尾差 ${signedMoney(relation.pending)} 元`, tone: 'neutral', text: '' };
   }
   return { title: reports.length || data.unmatched_notices.length ? '累计已对平，仍有明细待核对'
     : data.matched_groups.length ? '已全部对平' : '暂无外租报表和通知书', tone: 'neutral', text: '' };

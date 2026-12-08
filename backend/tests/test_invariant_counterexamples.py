@@ -121,6 +121,7 @@ def test_db_invalid_clearing_month_keeps_open_balance(session, mode, target):
         change(session, 'clear', entry, mode=mode, target_month=target, amount='8', note='复核')
     saved, revision = workbench.read(session, workbench.key('reconciling-item', entry['id']))
     assert saved['clearings'] == [] and revision == entry['revision']
+    workbench.action(session, 'settings', {'shown_projects': ['甲'], 'revision': 0})
     assert workbench.reconciliation_state(session)['reconciling_items'][0]['remaining_amount'] == '20.00'
 
 

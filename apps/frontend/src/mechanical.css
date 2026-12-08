@@ -89,7 +89,6 @@
 .recon-queue-head { padding: .45rem .65rem .55rem; }
 .recon-queue-title { margin: 0; font-size: calc(15px * var(--fscale, 1)); font-weight: 600; }
 .recon-queue-filters { display: grid; gap: .45rem; padding: 0 .4rem .6rem; }
-.recon-queue-filters .ant-segmented { width: fit-content; max-width: 100%; }
 .recon-section h3 { margin: 0; font-size: 1.1rem; font-weight: 600; }
 .recon-queue section + section { margin-top: .65rem; border-top: 1px solid var(--bd2); padding-top: .35rem; }
 .recon-queue .ant-btn.recon-project { display: block; width: 100%; text-align: start; height: auto; min-height: 0; padding: .52rem .65rem; font: inherit; }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 import { nextMonth, normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
-import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, scopedProjects, signedMoney } from '../../src/mechanical-work-model.ts';
+import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
 
 test('回改原月须同月，后续月补报可跨年', () => {
   const origin = '2026-12';
@@ -181,8 +181,8 @@ test('reconciliation reads document labels and dates while retaining older recei
 test('notice queue reads cumulative supervision signals without monthly difference rows', () => {
   const warehouse = '甲';
   const ordinary = {
-    warehouse, revision: 0, i8_revision: 0, left: '100.00', right: '0.00', pending: '100.00',
-    raw: '100.00', unexplained: '100.00', recorded_total: null, i8_usage: null, i6: null,
+    warehouse, revision: 0, i8_revision: 0, left: '100.00', right: '0.00', pending: '-100.00',
+    raw: '-100.00', unexplained: '-100.00', recorded_total: null, i8_usage: null, i6: null,
     ignored: '0.00', open_timing_total: '0.00', permanent_total: '0.00', fetched_at: null,
     i8_checked_at: null, i8_source_status: null, recorded_months: [], missing_reasons: [], needs_clearing_review: false,
   };
@@ -202,17 +202,24 @@ test('notice queue reads cumulative supervision signals without monthly differen
   };
   const project = { warehouse, name: '甲项目', phid: null, has_data: true, tier: 1, tier_label: 'unexplained' };
   const snapshot = (relation) => readReconciliationState({
-    ...reconciliation, warehouses: [warehouse], projects: [project], monthly: { [warehouse]: breakdown },
+    ...reconciliation, shown: [warehouse], settings: { ...reconciliation.settings, shown_projects: [warehouse] },
+    warehouses: [warehouse], projects: [project], monthly: { [warehouse]: breakdown },
     relations: [{ ...ordinary, relation: 'report' }, { ...ordinary, relation: 'internal' }, relation],
   });
   const waiting = snapshot(notice);
   assert.equal(projectRelationTier(waiting, project, 'notice'), 3);
-  assert.equal(projectQueueSignals(waiting, project, 'notice').text, '宽限内 100.00');
-  assert.deepEqual(countPendingByMode(waiting, [project], 'notice'), { actionable: 0, unexplained: 0 });
+  assert.equal(projectQueueSignals(waiting, project, 'notice').text, '宽限内 -100.00');
+  assert.deepEqual(countPendingByMode(waiting, 'notice'), { actionable: 0, unexplained: 0 });
   const overdue = snapshot({ ...notice, notice_tier: 1, overdue_amount: '100.00' });
   assert.equal(projectQueueSignals(overdue, project, 'notice').text, '超期未出通知 100.00');
   assert.equal(noticeAction(notice, breakdown.notice).title, '宽限等待');
   assert.equal(noticeAction({ ...notice, notice_tier: 1, overdue_amount: '100.00' }, breakdown.notice).title, '需催通知书');
+  const excess = { ...notice, raw: '25.00', pending: '25.00', unexplained: '25.00', notice_tier: 2, over_invoiced: true };
+  assert.equal(projectQueueSignals(snapshot(excess), project, 'notice').text, '多做 +25.00');
+  assert.deepEqual(noticeAction(excess, breakdown.notice), {
+    title: '核差', tone: 'pending', text: '多做 +25.00 元，请核对下方明细。',
+  });
+  assert.throws(() => readReconciliationState({ ...waiting, shown: [], settings: reconciliation.settings }));
   const report = breakdown.notice.unmatched_reports[0];
   const settlement = { id: 1, doc_no: '机械-1', doc_date: '2026-11-05', title: '外租', payee: '供应商',
     stat_settle: '100.00', approve_status: '已批' };
@@ -237,7 +244,7 @@ test('queue tiers and actionable counts follow the selected relation and preserv
   Object.assign(relation('乙','report'), { unexplained:null, raw:null });
   Object.assign(relation('丙','internal'), { unexplained:null, needs_clearing_review:true });
   Object.assign(relation('己','report'), { unexplained:null, raw:null });
-  const data = { relations, billDifferences:[{warehouse:'戊',ignored:false},{warehouse:'己',ignored:true}], reconciling_items:[
+  const data = { projects, relations, billDifferences:[{warehouse:'戊',ignored:false},{warehouse:'己',ignored:true}], reconciling_items:[
     { warehouse:'丁', relation:'report', kind:'timing', status:'open', overdue:false },
     { warehouse:'丁', relation:'internal', kind:'timing', status:'open', overdue:true },
     { warehouse:'戊', relation:'report', kind:'clue', status:'completed', overdue:false },
@@ -245,18 +252,17 @@ test('queue tiers and actionable counts follow the selected relation and preserv
   ] };
   assert.deepEqual(projects.map(p => projectRelationTier(data, p, 'report')), [1,2,4,3,4,4]);
   assert.deepEqual(projects.map(p => projectRelationTier(data, p, 'internal')), [4,2,1,2,2,4]);
-  assert.deepEqual(countPendingByMode(data, projects, 'report'), {actionable:2,unexplained:1});
-  assert.deepEqual(countPendingByMode(data, projects, 'internal'), {actionable:4,unexplained:1});
-  const shown = scopedProjects(projects, ['丁','乙','甲','未纳入'], 'shown');
+  assert.deepEqual(countPendingByMode(data, 'report'), {actionable:2,unexplained:1});
+  assert.deepEqual(countPendingByMode(data, 'internal'), {actionable:4,unexplained:1});
+  const shown = ['丁','乙','甲'].map(warehouse => projects.find(p => p.warehouse === warehouse));
   const rank = (snapshot, rows, mode) => [...rows].sort((a,b) =>
     projectRelationTier(snapshot,a,mode) - projectRelationTier(snapshot,b,mode)).map(p => p.warehouse);
-  assert.equal(scopedProjects(projects, [], 'all'), projects);
   assert.deepEqual(rank(data, shown, 'report'), ['甲','乙','丁']);
   assert.deepEqual(rank(data, shown, 'internal'), ['丁','乙','甲']);
-  const refreshed = { ...data, relations: relations.map(r =>
+  const refreshed = { ...data, projects: shown, relations: relations.map(r =>
     r.warehouse === '丁' && r.relation === 'report' ? { ...r, unexplained:'5.00' } : r) };
   assert.deepEqual(rank(refreshed, shown, 'report'), ['丁','甲','乙']);
-  assert.deepEqual(countPendingByMode(refreshed, shown, 'report'), { actionable:3, unexplained:2 });
+  assert.deepEqual(countPendingByMode(refreshed, 'report'), { actionable:3, unexplained:2 });
 });
 
 test('queue signals deduplicate before shortening and keep the complete description', () => {
@@ -485,7 +491,10 @@ test('manual notice match requires selected rows on both sides and an exact cent
   });
   assert.equal(noticeSelection([report('0.00')], []).canConfirm, false);
   assert.equal(noticeSelection([], [notice('0.00')]).canConfirm, false);
-  assert.equal(noticeSelection([report('10.00')], [notice('9.99')]).canConfirm, false);
+  assert.deepEqual(noticeSelection([report('10.00')], [notice('9.99')]), {
+    report: '10.00', notice: '9.99', difference: '-0.01', canConfirm: false,
+  });
+  assert.equal(noticeSelection([report('10.00')], [notice('10.01')]).difference, '0.01');
   assert.doesNotThrow(() => readWorkResult({ ok: true, group_id: '12' }, 'notice-matches', {}));
   assert.throws(() => readWorkResult({ ok: true }, 'notice-matches', {}));
   assert.throws(() => readWorkResult({ ok: true, group_id: '13' }, 'notice-match-undo', { group_id: '12' }));

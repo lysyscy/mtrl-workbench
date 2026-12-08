@@ -246,17 +246,20 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
         expect(page.get_by_role('button', name=name, exact=True)).to_have_count(0)
     expect(page.get_by_role('button', name='来源发现')).to_have_count(0)
     queue = page.locator('.recon-shell > aside .recon-queue')
-    if queue.locator('.recon-project').count() < 2:
-        queue.get_by_text('全部项目', exact=True).click()
-        for tier in queue.locator('.recon-tier').all():
-            if tier.get_attribute('aria-expanded') == 'false':
-                tier.click()
-    expect(queue.locator('.recon-project').nth(1)).to_be_visible()
-    project = queue.locator('.recon-project').filter(has=page.get_by_text('兰考金不换', exact=True))
-    if not project.count():
-        queue.get_by_role('textbox', name='搜索项目').fill('兰考金不换')
-    project.click()
-    month = page.locator('.recon-month-row[data-month="2026-11"]')
+    for tier in queue.locator('.recon-tier').all():
+        if tier.get_attribute('aria-expanded') == 'false':
+            tier.click()
+    projects = queue.locator('.recon-project')
+    expect(projects.nth(1)).to_be_visible()
+    hang_button = page.get_by_role('button', name='挂项', exact=True)
+    hangable = page.locator('.recon-month-row[data-month]').filter(has=hang_button)
+    for project in projects.all():
+        project.click()
+        if hangable.count() >= 2:
+            break
+    else:
+        pytest.fail('显示名单内没有包含两个可挂项月份的项目')
+    month = hangable.first
     disclose = month.locator('.recon-disclose')
     if disclose.get_attribute('aria-expanded') == 'false':
         disclose.click()
@@ -343,16 +346,15 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
     hang.click()
     expect(note).to_have_value('验证按月保留临时草稿')
 
-    other_hang = page.locator('.recon-month-row[data-month]:not([data-month="2026-11"])').get_by_role('button', name='挂项', exact=True)
-    assert other_hang.count(), '真实副本没有第二个可挂项的月份'
-    other_hang.first.click()
+    other_hang = hangable.nth(1).get_by_role('button', name='挂项', exact=True)
+    other_hang.click()
     expect(disclose).to_have_attribute('aria-expanded', 'false')
     expect(note).to_have_value('')
     note.fill('另一个月份的临时草稿')
     hang.click()
     expect(note).to_have_value('验证按月保留临时草稿')
-    expect(other_hang.first).to_have_attribute('aria-expanded', 'false')
-    expect(other_hang.first.locator('xpath=ancestor::tr').get_by_text('草稿', exact=True)).to_be_visible()
+    expect(other_hang).to_have_attribute('aria-expanded', 'false')
+    expect(other_hang.locator('xpath=ancestor::tr').get_by_text('草稿', exact=True)).to_be_visible()
 
     queue.locator('.recon-project:not([aria-current="true"])').first.click()
     project.click()
@@ -400,7 +402,6 @@ def test_saved_month_difference_elimination_keeps_drilldown_and_ledger(server, b
     open_page(page, server, 'mechanical', '机械费')
     page.get_by_role('button', name='核对工作台', exact=True).click()
     queue = page.locator('.recon-shell > aside .recon-queue')
-    queue.get_by_text('全部项目', exact=True).click()
     queue.get_by_role('textbox', name='搜索项目').fill(name)
     queue.locator('.recon-project').filter(has=page.get_by_text(name, exact=True)).click()
     month = page.locator(f'.recon-month-row[data-month="{ym}"]')
@@ -442,7 +443,6 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
         page.get_by_role('button', name='核对工作台', exact=True).click()
         mode_switch.get_by_text('通知书核对').click()
         queue = page.locator('.recon-shell > aside .recon-queue')
-        queue.get_by_text('全部项目', exact=True).click()
         queue.get_by_role('textbox', name='搜索项目').fill(name)
         queue.locator('.recon-project').filter(has=page.get_by_text(name, exact=True)).click()
         expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
@@ -457,8 +457,9 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     expect(report_pick).to_be_visible()
     expect(notice_pick).to_be_visible()
     metrics = page.get_by_label('通知书核对累计金额（元）')
-    expect(metrics.locator('dd')).to_have_text([format(Decimal(relation[key]), ',.2f') for key in (
-        'left', 'right', 'permanent_total', 'pending')])
+    expect(metrics.locator('dd')).to_have_text([
+        format(Decimal(relation[key]), '+,.2f' if key in ('permanent_total', 'pending') and Decimal(relation[key]) > 0
+               else ',.2f') for key in ('left', 'right', 'permanent_total', 'pending')])
     drawer = page.locator('details.recon-notice-matched')
     expect(drawer).not_to_have_attribute('open', '')
     drawer.locator('summary').first.click()
