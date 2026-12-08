@@ -10,7 +10,7 @@ worktree_state: null
 branch: null
 managed_runs: []
 remaining_acceptance: []
-next_step: null
+next_step: "任务已完成，正式发布记录见 docs/status.md。"
 updated_at: "2026-12-07T21:14:42+08:00"
 ---
 
