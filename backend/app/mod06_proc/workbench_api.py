@@ -72,6 +72,18 @@ def undo_notice_match(group_id: int, warehouse: str):
         return workbench.undo_notice_match(session, warehouse, group_id)
 
 
+@router.post('/api/m06/workbench/month-offsets')
+def create_month_offset(payload: dict):
+    with session_scope() as session:
+        return workbench.create_month_offset(session, payload)
+
+
+@router.delete('/api/m06/workbench/month-offsets/{offset_id}')
+def undo_month_offset(offset_id: int, warehouse: str | None = None):
+    with session_scope() as session:
+        return workbench.undo_month_offset(session, offset_id, warehouse)
+
+
 @router.post('/api/m06/workbench/{name}')
 def perform_action(name: str, payload: dict, request: Request):
     if name == 'i8-fetch':

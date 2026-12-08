@@ -366,19 +366,50 @@ def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts
     }
     assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400
     assert api.client.post(url + 'i8-period-map', json={'revision': 0, 'periodKey': 'x', 'ym': '2026-11'}).json()['revision'] == 1
-    item = api.client.post(url + 'reconciling-item-save', json={'warehouse': '甲', 'relation': 'internal',
-                          'kind': 'timing', 'note': '使用费跨月', 'origin_month': '2025-12',
-                          'original_amount': '-8.91', 'revision': 0}).json()
+    payload = {'warehouse': '甲', 'note': '使用费跨月', 'origin_month': '2025-12',
+               'original_amount': '-8.91', 'revision': 0, 'kind': 'timing'}
+    for relation in ('report', 'internal', 'notice'):
+        assert api.client.post(url + 'reconciling-item-save', json={**payload, 'relation': relation}).status_code == 400
+    assert api.client.post(url + 'reconciling-item-clear', json={'id': 'legacy', 'revision': 1}).status_code == 400
+    item = api.client.post(url + 'reconciling-item-save', json={**payload, 'relation': 'internal', 'kind': 'permanent'}).json()
+    assert (item['original_amount'], item['revision']) == ('-8.91', 1)
     token = {'id': item['id'], 'revision': item['revision']}
-    paid = api.client.post(url + 'reconciling-item-clear', json={**token, 'amount': '8.91', 'mode': 'prospective',
-                           'target_month': '2026-01', 'note': '已补记', 'operator': '伪造操作人'}).json()
-    assert paid['clearings'][0]['operator'] == 'isolated-test' and paid['status'] == 'cleared'
-    assert api.client.post(url + 'reconciling-item-delete', json=token).status_code == 400
-    undone = api.client.post(url + 'reconciling-item-unclear', json={**token, 'revision': paid['revision'],
-                             'clearing_id': paid['clearings'][0]['id']}).json()
-    assert undone['remaining_amount'] == '-8.91'
-    assert api.client.post(url + 'reconciling-item-delete', json={**token, 'revision': undone['revision']}).json()['deleted']
+    assert api.client.post(url + 'reconciling-item-delete', json={**token, 'revision': 0}).status_code == 400
+    assert api.client.post(url + 'reconciling-item-delete', json=token).json()['deleted']
     assert api.client.get(url + 'reconciliation').json()['reconciling_items'] == []
+
+
+def test_month_offset_and_quick_permanent_routes(api):
+    url = '/api/m06/workbench/'
+    assert api.client.post(url + 'settings', json={'shown_projects': ['甲'], 'revision': 0}).status_code == 200
+    with api.factory.begin() as session:
+        workbench.write(session, workbench.key('history', '甲'), {
+            'warehouse': '甲', 'base_month': '2025-11', 'report_total': '0.00', 'i6': '0.00',
+        }, 0)
+        workbench.write(session, workbench.key('i8', '甲'), {
+            'warehouse': '甲', 'totals': {'usage': '10.00', 'project': '9.68', 'team': '0.00'},
+            'sources': {'usage': [{'id': 'u', 'amount': '10.00', 'periodName': '2026-01'}],
+                        'project': [{'id': 'p', 'amount': '9.68', 'periodName': '2026-02'}], 'team': []},
+        }, 0)
+    payload = {'warehouse': '甲', 'relation': 'internal', 'negative_ym': '2026-01', 'positive_ym': '2026-02'}
+    created = api.client.post(url + 'month-offsets', json=payload)
+    assert created.status_code == 200 and created.json()['amount'] == '9.68'
+    offset_id = created.json()['offset_id']
+    assert api.client.post(url + 'month-offsets', json=payload).status_code == 400
+    state = api.client.get(url + 'reconciliation').json()
+    assert [(r['ym'], r['internal_remaining']) for r in state['monthly']['甲']['months']] == [
+        ('2026-02', '0.00'), ('2026-01', '-0.32')]
+    assert api.client.delete(url + f'month-offsets/{offset_id}', params={'warehouse': '乙'}).status_code == 400
+    assert api.client.delete(url + f'month-offsets/{offset_id}').json()['offset_id'] == offset_id
+    assert api.client.get(url + 'reconciliation').json()['monthly']['甲']['month_offsets'] == []
+    quick = {'warehouse': '甲', 'relation': 'internal', 'kind': 'permanent', 'origin_month': '',
+             'original_amount': '-0.32', 'note': '小数尾差', 'revision': 0, 'quick': True}
+    saved = api.client.post(url + 'reconciling-item-save', json=quick)
+    assert saved.status_code == 200 and saved.json()['original_amount'] == '-0.32'
+    assert api.client.post(url + 'reconciling-item-save', json=quick).status_code == 400
+    state = api.client.get(url + 'reconciliation').json()
+    relation = next(r for r in state['relations'] if r['relation'] == 'internal')
+    assert (relation['raw'], relation['unexplained']) == ('-0.32', '0.00')
 
 
 def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):

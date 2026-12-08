@@ -185,10 +185,6 @@
 .recon-month-group { color: var(--mut); }
 .recon-month-group th { white-space: normal; }
 .recon-month-row:hover, .recon-month-group:hover, .recon-entry:hover, .recon-doc-table tbody tr:hover { background: var(--pri-l); }
-.recon-month-eliminated .recon-money { color: var(--mut); text-decoration-color: var(--del-line, var(--mut)); }
-.recon-month-eliminated .recon-disclose { color: var(--mut); }
-.recon-elimination-note { border-bottom: 1px solid var(--bd2); margin-block-end: .7rem; padding-block-end: .5rem; overflow-wrap: anywhere; }
-.recon-elimination-note ul { margin: .25rem 0 0; padding-inline-start: 1.3rem; }
 .recon-month-label { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; }
 .recon-months > thead th:last-child { width: 5em; }
 .recon-months > tbody > tr > td.recon-inset { text-align: start; padding: .85rem 1rem; background: var(--sf2); }
@@ -323,35 +319,10 @@ details.recon-notice-matched > summary { padding: .65rem .75rem; }
 .recon-entry-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .65rem; min-width: 0; overflow-wrap: anywhere; }
 .recon-balance { text-align: end; }
 .recon-editor { margin-block: .5rem; padding: .85rem 1rem; background: var(--sf2); border-block: 1px solid var(--bd); }
-.recon-editor > :is(.recon-kind-grid, .recon-fields, .recon-preview) { max-width: 68rem; }
+.recon-editor > :is(.recon-fields, .recon-preview) { max-width: 68rem; }
 .recon-item-editor h4 { margin: 0; }
 .recon-ctx-tag { padding: .15rem .45rem; border: 1px solid var(--bd2); border-radius: var(--radius-input); background: var(--sf); color: var(--tx2); font-size: .9rem; }
-.recon-kind-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; margin-block: .75rem; }
-@container (width > 40rem) {
-  .recon-kind-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .recon-kind-grid-notice { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-.recon-kind-card {
-  display: grid;
-  align-content: start;
-  gap: .35rem;
-  min-width: 0;
-  padding: .6rem .7rem;
-  border: 1px solid var(--bd);
-  border-radius: var(--radius-input);
-  background: var(--sf);
-  color: var(--tx);
-  text-align: start;
-}
-.recon-kind-card:not(:disabled):hover { border-color: var(--pri); }
-.recon-kind-card[aria-checked=true] { border-color: var(--pri-bd); background: var(--pri-l); }
-.recon-kind-card:focus-visible { outline: 2px solid var(--pri-d); outline-offset: 2px; }
-.recon-kind-card:disabled { color: var(--mut); cursor: not-allowed; }
-.recon-kind-top { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .4rem; }
-.recon-kind-radio { flex: 0 0 .9em; height: .9em; border: 1px solid var(--mut); border-radius: 50%; }
-.recon-kind-card[aria-checked=true] .recon-kind-radio { border: .25em solid var(--pri-d); background: var(--sf); }
-.recon-kind-pill { margin-inline-start: auto; padding-inline: .35em; border: 1px solid var(--bd2); border-radius: var(--radius-input); color: var(--tx2); }
-.recon-kind-desc { color: var(--tx2); font-size: .9rem; overflow-wrap: anywhere; }
+.recon-reason-form > .ant-input { width: min(100%, 16rem); }
 .recon-fields { align-items: start; margin-block: .65rem .9rem; }
 .recon-field { display: grid; align-content: start; gap: .25rem; min-width: 0; text-align: start; }
 .recon-fields .recon-field { flex: 0 1 auto; }

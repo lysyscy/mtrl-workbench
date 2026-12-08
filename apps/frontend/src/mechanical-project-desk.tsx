@@ -5,16 +5,15 @@ import type { ReconciliationState, ReconciliationMode } from './mechanical-api';
 import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
 import { MonthlyComparison, NoticeMatched, NoticeTotalComparison, Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
-import { ClearingForm, ItemEditor, ItemLedger, newItem } from './mechanical-items';
+import { ItemEditor, ItemLedger, PermanentReasonForm } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
 import { validMonth } from './mechanical-fields';
-import { monthDraftKey, noticeAction, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, workTime } from './mechanical-work-model';
-import type { ItemDraftFields, MonthItemDraft } from './mechanical-work-model';
+import { gapClass, monthDraftKey, monthGap, noticeAction, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, signedMoney, workTime } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
 export type ConfirmDraftChange = (change: () => void) => void;
-const tiers = ['有未解释差额', '超期或待核实', '待补平未超期', '已对平及其他'];
-const noticeTiers = ['催通知书', '核差 / 待核实', '宽限等待', '已对平 / 小额尾差'];
+const tiers = ['有未解释差额', '超期或待核实', '历史待补平', '已对平及其他'];
+const noticeTiers = ['催通知书', '核差 / 待核实', '宽限等待', '已对平'];
 
 export function ProjectQueue({data, projects, mode, current, choose, disabled, query, onQuery, embedded}: {
   data: ReconciliationState; projects: Project[]; mode: ReconciliationMode; current: string; choose: (wh: string) => void; disabled: boolean;
@@ -43,7 +42,7 @@ export function ProjectQueue({data, projects, mode, current, choose, disabled, q
           const rel = projectRelation(data, project.warehouse, mode);
           const summary = projectQueueSignals(data, project, mode);
           return <Button type="text" key={project.warehouse} className="recon-project" aria-current={current === project.warehouse} disabled={disabled} onClick={() => choose(project.warehouse)}>
-            <span className="recon-project-line"><strong title={project.name}>{project.name}</strong><Amount gap value={rel.relation === 'notice' ? rel.pending : rel.unexplained}/></span>
+            <span className="recon-project-line"><strong title={project.name}>{project.name}</strong><Amount gap value={rel.unexplained}/></span>
             <small title={summary.full}>{summary.text}</small>
           </Button>;
         })}
@@ -57,11 +56,12 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   data: ReconciliationState; project: Project; mode: ReconciliationMode; disabled: boolean; write: WorkWrite;
   initialize: () => void; feedback: ReactNode;
   confirmDraftChange: ConfirmDraftChange; onDraftDirty: (dirty: boolean) => void;
-  drafts: Map<string, MonthItemDraft>; updateDraft: (key: string, draft?: MonthItemDraft) => void;
+  drafts: Map<string, string>; updateDraft: (key: string, draft?: string) => void;
 }) {
   const [editing, setEditing] = useState<{ selection: ItemSelection | null; version: number }>({ selection: null, version: 0 });
-  const [monthEditor, setMonthEditor] = useState<{ ym: string; initial: ItemDraftFields }>();
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [editingMonth, setEditingMonth] = useState<string>();
+  const [projectEditor, setProjectEditor] = useState(false);
+  const [projectReason, setProjectReason] = useState('');
   const [allMonths, setAllMonths] = useState(false);
   const wh = project.warehouse, report = mode === 'report';
   const notice = mode === 'notice';
@@ -79,34 +79,40 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   function select(selection: ItemSelection | null) {
     onDraftDirty(false);
     setEditing(previous => ({ selection, version: previous.version + 1 }));
+    setProjectEditor(false);
+    setProjectReason('');
+    setEditingMonth(undefined);
   }
-  function edit(selection: ItemSelection | null, after?: () => void) { confirmDraftChange(() => { select(selection); after?.(); }); }
+  const edit = (selection: ItemSelection | null) => confirmDraftChange(() => select(selection));
   const cancel = () => edit(null);
   const saved = () => select(null);
   const { selection, version } = editing;
   const draft = selection?.kind === 'edit' ? selection.draft : null;
-  const editingMonth = monthEditor?.ym;
-  function collapseMonth(ym: string, discard = false) {
-    if (discard) updateDraft(monthDraftKey(wh, mode, ym));
-    setExpanded(previous => new Set([...previous].filter(key => key !== ym)));
-    setMonthEditor(undefined);
+  const editor = draft && <ItemEditor key={version} warehouse={wh} mode={mode} draft={draft} unexplained={r.unexplained}
+    disabled={disabled} write={write} cancel={cancel} saved={saved} onDirty={onDraftDirty}/>;
+  const monthRow = breakdown.months.find(row => row.ym === editingMonth);
+  const monthAmount = monthRow && mode !== 'notice' ? monthGap(monthRow, mode) : null;
+  const monthKey = editingMonth && monthDraftKey(wh, mode, editingMonth);
+  function editMonth(ym: string) {
+    confirmDraftChange(() => {
+      select(null);
+      if (ym !== editingMonth) setEditingMonth(ym);
+    });
   }
-  function editMonth(ym: string, gap: string) {
-    if (ym === editingMonth) { collapseMonth(ym); return; }
-    const openMonth = () => setMonthEditor({ ym, initial: drafts.get(monthDraftKey(wh, mode, ym))?.initial ?? newItem(ym, gap) });
-    if (selection) edit(null, openMonth);
-    else openMonth();
-  }
-  const monthKey = monthEditor && monthDraftKey(wh, mode, monthEditor.ym);
-  const monthForm = monthEditor && monthKey && <ItemEditor key={monthKey} warehouse={wh} mode={mode}
-    draft={{ ...monthEditor.initial, sourceMonth: monthEditor.ym, sourceAmount: monthEditor.initial.amount }}
-    restored={drafts.get(monthKey)?.values} unexplained={r.unexplained} disabled={disabled} write={write}
-    cancel={() => collapseMonth(monthEditor.ym, true)} saved={() => collapseMonth(monthEditor.ym, true)}
-    onChange={values => updateDraft(monthKey, { initial: monthEditor.initial, values })}/>;
-  const editor = draft ? <ItemEditor key={version} warehouse={wh} mode={mode} draft={draft} unexplained={r.relation === 'notice' ? r.pending : r.unexplained}
-    disabled={disabled} write={write} cancel={cancel} saved={saved} onDirty={onDraftDirty}/>
-    : selection?.kind === 'clear' ? <ClearingForm key={version} item={selection.item} disabled={disabled}
-      write={write} cancel={cancel} saved={saved} onDirty={onDraftDirty}/> : null;
+  const monthForm = editingMonth && monthKey && monthAmount !== null && <PermanentReasonForm
+    warehouse={wh} mode={mode} origin={editingMonth} amount={monthAmount} note={drafts.get(monthKey) ?? ''}
+    setNote={note => updateDraft(monthKey, note)} disabled={disabled} write={write}
+    cancel={() => { updateDraft(monthKey); setEditingMonth(undefined); }}
+    saved={() => { updateDraft(monthKey); setEditingMonth(undefined); }}/>;
+  const projectActions = <div className="recon-actions">
+    {gapClass(r.unexplained) !== 'recon-gap-neutral' && <Button disabled={disabled} aria-expanded={projectEditor}
+      onClick={() => confirmDraftChange(() => { select(null); setProjectEditor(!projectEditor); })}>
+      一键不再补平（{signedMoney(r.unexplained)}）
+    </Button>}
+    <Button disabled={disabled} onClick={() => edit({ kind: 'edit', draft: { kind: 'clue', origin: '', amount: '', note: '' } })}>
+      记一条待核实
+    </Button>
+  </div>;
   const canInitialize = data.history_bases.some(b => b.warehouse === wh && b.can_initialize);
   const needsInitialize = canInitialize && r.missing_reasons.includes('累计起点待补');
   const needsI8 = r.missing_reasons.some(reason => ['i8尚未取得', 'i8本次取数待采用', '本次i8来源未齐'].includes(reason));
@@ -114,9 +120,8 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   const months = r.recorded_months;
   const shortMonths = months.length > 4 && !allMonths;
   const action = r.relation === 'notice' ? noticeAction(r, breakdown.notice) : null;
-  const ledger = <ItemLedger mode={mode} items={items} selection={selection} editor={editor} edit={next => edit(next, () => {
-    if (editingMonth) collapseMonth(editingMonth);
-  })} write={write} disabled={disabled} cancel={cancel} saved={saved}/>;
+  const ledger = <ItemLedger mode={mode} items={items} selection={selection} editor={editor} edit={edit}
+    write={write} disabled={disabled} cancel={cancel} saved={saved}/>;
   const term = (name: string, value: string | null, gap = false) => <span className="recon-term">{name} <Amount value={value} gap={gap}/></span>;
   return <div className="recon-desk">
     <header className="recon-header">
@@ -132,34 +137,36 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {r.relation === 'notice' && action ? <>
         <div className={`recon-notice-banner recon-notice-banner-${action.tone}`}>
           <div><strong>{action.title}</strong>{action.text && <p>{action.text}</p>}</div>
-          <div className="recon-actions">
-            <Button disabled={disabled} onClick={() => edit({ kind: 'edit', draft: { ...newItem('', ''), kind: 'permanent' } })}>登记不再补平</Button>
-            <Button disabled={disabled} onClick={() => edit({ kind: 'edit', draft: { ...newItem('', ''), kind: 'clue' } })}>记一条待核实</Button>
-          </div>
+          {projectActions}
         </div>
         <dl className="recon-notice-metrics" aria-label="通知书核对累计金额（元）">
           {[
             { label: '外租报表累计', value: r.left },
             { label: '通知书累计', value: r.right },
             { label: '不再补平', value: r.permanent_total, gap: true },
-            { label: '待跟进差额', value: r.pending, gap: true, formula: '通知书 − 报表 − 不再补平。' + labels.amountHint },
+            { label: '待跟进差额', value: r.unexplained, gap: true, formula: labels.amountHint },
           ].map(({label, value, gap = false, formula}) => <div key={label}>
             <dt title={formula}>{label}</dt><dd><Amount value={value} gap={gap}/></dd>
           </div>)}
         </dl>
-        {Number(r.open_timing_total) !== 0 && <small className="muted">项目队列另扣历史待补平 <Amount value={r.open_timing_total} gap/> 元。</small>}
+        {Number(r.open_timing_total) !== 0 && <small className="muted">已扣历史待补平 <Amount value={r.open_timing_total} gap/> 元。</small>}
       </> : <div className="recon-header-equation">
         <div className="recon-equation" aria-label="累计核对等式" title={labels.amountHint}>
           {term(labels.right, r.right)} − {term(labels.left, r.left)} = {term('原始差额', r.raw, true)}
           <span className="recon-allocation">
-            {term('待补平', r.open_timing_total, true)}
+            {Number(r.open_timing_total) !== 0 && term('历史待补平', r.open_timing_total, true)}
             {term('不再补平', r.permanent_total, true)}{term('未解释', r.unexplained, true)}
           </span>
         </div>
+        {projectActions}
         <span className="recon-unit">单位：元</span>
       </div>}
     </header>
     {feedback}
+    {projectEditor && r.unexplained !== null && gapClass(r.unexplained) !== 'recon-gap-neutral' &&
+      <PermanentReasonForm warehouse={wh} mode={mode} origin="" amount={r.unexplained} note={projectReason}
+        setNote={note => { setProjectReason(note); onDraftDirty(Boolean(note.trim())); }}
+        disabled={disabled} write={write} cancel={cancel} saved={saved}/>}
     {r.missing_reasons.length > 0 && <div className="recon-missing">
       {r.missing_reasons.map(reason => <span className="status-tag status-pending" key={reason}>{reason}</span>)}
       {report && r.left === null && r.recorded_total !== null && <>
@@ -171,14 +178,13 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {needsInitialize && <Button size="small" disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
       {needsI8 && <span>请用右上角「抓取 i8」取得并核对数据。</span>}
     </div>}
-    {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，仍有待补平项未销账。请核实入账月份并逐笔确认销账。</p>}
-    {notice && selection && ledger}
-    {r.relation === 'notice' ? <NoticeTotalComparison data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>
+    {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，请复核下方历史待补平记录。</p>}
+    {selection && ledger}
+    {mode === 'notice' ? <NoticeTotalComparison data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>
     : <MonthlyComparison warehouse={wh} mode={mode} data={breakdown} diff={data.i8_diffs[wh]} revision={data.cycle_map.revision}
       disabled={disabled} write={write} counts={counts} editingMonth={editingMonth} editor={monthForm}
-      expanded={expanded} setExpanded={setExpanded} collapseEditor={collapseMonth} create={editMonth}
-      items={items} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>}
-    {(!notice || !selection) && ledger}
+      create={editMonth} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>}
+    {!selection && ledger}
     {notice && <NoticeMatched data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>}
     {!notice && docs.length > 0 && <section className="recon-section"><h3>单据两额不同</h3>
       <div className="recon-table-scroll"><table className="wb-native-table recon-doc-table" aria-label="单据两额不同">

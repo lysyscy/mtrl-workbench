@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, NoticeComparison, NoticeRelation, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, NoticeComparison, NoticeRelation, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
@@ -20,63 +20,26 @@ export function gapClass(value: string | null) {
   return amount > 0 ? 'recon-gap-pos' : amount < 0 ? 'recon-gap-neg' : 'recon-gap-neutral';
 }
 
-export type ItemDraftFields = {
-  kind: ReconcilingItem['kind'];
-  origin: string;
-  expected: string;
-  amount: string;
-  note: string;
-};
-export type MonthItemDraft = { initial: ItemDraftFields; values: ItemDraftFields };
-
 export function monthDraftKey(warehouse: string, mode: ReconciliationMode, ym: string) {
   return `${warehouse}\0${mode}\0${ym}`;
 }
 
-export function isDraftModified(draft: ItemDraftFields, initial: ItemDraftFields) {
-  return (['kind', 'origin', 'expected', 'amount', 'note'] as const).some(key => draft[key] !== initial[key]);
-}
-
-type Clearing = Extract<ReconcilingItem, {kind: 'timing'}>['clearings'][number];
-
-export function clearingMonthError(mode: Clearing['mode'], origin: string, target: string) {
-  if (mode === 'retrospective' && target !== origin) return '回改原月的入账月份须等于发生月份';
-  if (mode === 'prospective' && target <= origin) return '后续月补报的入账月份须晚于发生月份';
-  return undefined;
-}
-
 const MonthAmount = Decimal.clone({ precision: 32 });
 
-export function monthGap(row: MonthComparison, mode: ReconciliationMode) {
-  return mode === 'report' ? row.report_diff : row.internal_diff;
+export function monthGap(row: MonthComparison, mode: 'report' | 'internal') {
+  return mode === 'report' ? row.report_remaining : row.internal_remaining;
 }
 
-export function monthElimination(row: MonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {
-  const gap = monthGap(row, mode);
-  if (gap === null || new MonthAmount(gap).isZero()) return null;
-  let activeAssigned = new MonthAmount(0), prospectiveOrigin = new MonthAmount(0), prospectiveTarget = new MonthAmount(0);
-  const assigned: { id: string; note: string; amount: string }[] = [];
-  const clearings: { id: string; itemNote: string; note: string; amount: string; from: string; to: string }[] = [];
-  for (const item of items) {
-    const origin = item.origin_month === row.ym;
-    if (origin && (item.kind === 'permanent' || (item.kind === 'timing' && item.status === 'open'))) {
-      activeAssigned = activeAssigned.plus(item.remaining_amount);
-      assigned.push({ id: item.id, note: item.note, amount: item.remaining_amount });
-    }
-    if (item.kind !== 'timing') continue;
-    for (const clearing of item.clearings) {
-      if (clearing.undone_at || clearing.mode !== 'prospective') continue;
-      const target = clearing.target_month === row.ym;
-      if (origin) prospectiveOrigin = prospectiveOrigin.plus(clearing.amount);
-      if (target) prospectiveTarget = prospectiveTarget.plus(clearing.amount);
-      if (origin !== target) clearings.push({ id: clearing.id, note: clearing.note, itemNote: item.note,
-        amount: origin ? clearing.amount : new MonthAmount(clearing.amount).negated().toFixed(2),
-        from: item.origin_month, to: clearing.target_month });
-    }
-  }
-  if (!activeAssigned.plus(prospectiveOrigin).minus(prospectiveTarget).equals(gap)) return null;
-  return { reason: activeAssigned.isZero() && (!prospectiveOrigin.isZero() || !prospectiveTarget.isZero())
-    ? '已销账' : '已挂平', assigned, clearings };
+export function monthOffsetSelection(months: MonthComparison[], mode: 'report' | 'internal') {
+  if (months.length !== 2) return null;
+  const negative = months.find(row => gapClass(monthGap(row, mode)) === 'recon-gap-neg');
+  const positive = months.find(row => gapClass(monthGap(row, mode)) === 'recon-gap-pos');
+  if (!negative || !positive) return null;
+  const debit = new MonthAmount(monthGap(negative, mode)!).negated();
+  const credit = new MonthAmount(monthGap(positive, mode)!);
+  const amount = MonthAmount.min(debit, credit);
+  return { negative_ym: negative.ym, positive_ym: positive.ym, amount: amount.toFixed(2),
+    negative_after: amount.minus(debit).toFixed(2), positive_after: credit.minus(amount).toFixed(2) };
 }
 
 function groupByWarehouse<T extends { warehouse: string }>(rows: T[]) {
@@ -119,7 +82,8 @@ export function projectItems(data: ReconciliationState, warehouse: string, mode:
 export function projectRelationTier(data: ReconciliationState, project: Project, mode: ReconciliationMode): Tier {
   const rel = projectRelation(data, project.warehouse, mode);
   if (rel.relation === 'notice') return rel.notice_tier;
-  if ((rel.unexplained !== null && Number(rel.unexplained) !== 0) || rel.needs_clearing_review) return 1;
+  const hasStaleOffset = data.monthly[project.warehouse]?.month_offsets?.some(row => row.relation === mode && row.stale);
+  if (hasStaleOffset || (rel.unexplained !== null && Number(rel.unexplained) !== 0) || rel.needs_clearing_review) return 1;
 
   const items = projectItems(data, project.warehouse, mode);
   if (items.some(i => i.overdue || (i.kind === 'clue' && i.status === 'open'))
@@ -132,7 +96,7 @@ export function countPendingByMode(data: ReconciliationState, mode: Reconciliati
   let actionable = 0, unexplained = 0;
   for (const project of data.projects) {
     const tier = projectRelationTier(data, project, mode);
-    if (tier <= 2) actionable++;
+    if (tier <= 2 || (mode === 'notice' && tier === 3)) actionable++;
     if (tier === 1) unexplained++;
   }
   return { actionable, unexplained };
@@ -150,7 +114,6 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
       hints.length > 0 && `${hints.length} 处供应商差额`,
       rel.clue_count > 0 && `${rel.clue_count} 项待核实`,
       rel.notice_tier === 3 && `宽限内 ${signedMoney(rel.unexplained)}`,
-      rel.small_diff && `小额尾差 ${signedMoney(rel.pending)}`,
       excluded.length > 0 && `${excluded.length} 笔已剔除通知书`,
     ].filter(Boolean);
     const fallback = rel.notice_tier === 2 ? '累计差额待核对' : '已对平';
@@ -159,10 +122,11 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
   const other = projectRelation(data, warehouse, mode === 'report' ? 'internal' : 'report');
   const items = projectItems(data, warehouse, mode);
   const clues = rel.clue_count ?? items.filter(i => i.kind === 'clue' && i.status === 'open').length;
-  const months = breakdown.months.filter(m => mode === 'report' ? m.has_diff : m.has_internal_diff).length;
+  const months = breakdown.months.filter(m => gapClass(monthGap(m, rel.relation)) !== 'recon-gap-neutral').length;
   const docs = mode === 'internal' ? (queueIndex(data).differences.get(warehouse)?.length ?? 0) : 0;
   const signals = [...new Set([
-    rel.needs_clearing_review && '待确认销账',
+    breakdown.month_offsets.some(row => row.relation === mode && row.stale) && '跨月抵消待复核',
+    rel.needs_clearing_review && '历史待补平需复核',
     items.some(i => i.overdue) && '待补平已超期',
     rel.i8_source_status === 'no-records' && '本次i8来源无记录',
     ...rel.missing_reasons,
@@ -194,7 +158,7 @@ export function noticeSelection(reports: NoticeComparison['unmatched_reports'], 
 }
 
 export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
-  const pending = new Decimal(relation.pending);
+  const pending = new Decimal(relation.unexplained);
   const reports = data.unmatched_reports;
   const grace = reports.filter(row => row.is_grace_period).reduce((sum, row) => sum.plus(row.amount), new Decimal(0));
   if (relation.notice_tier === 1) {
@@ -206,17 +170,14 @@ export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
   if (relation.over_invoiced) {
     return { title: '核差', tone: 'pending', text: `多做 ${signedMoney(relation.unexplained)} 元，请核对下方明细。` };
   }
-  if (relation.notice_tier === 2 || (relation.notice_tier === 4 && pending.abs().gt(10))) {
+  if (relation.notice_tier === 2) {
     return { title: pending.isZero() ? '有明细待核对' : '核差', tone: 'pending',
-      text: pending.isZero() ? '请核对未对平明细和待核实事项。' : `待跟进差额 ${signedMoney(relation.pending)} 元，请核对下方明细。` };
+      text: pending.isZero() ? '请核对未对平明细和待核实事项。' : `待跟进差额 ${signedMoney(relation.unexplained)} 元，请核对下方明细。` };
   }
   if (relation.notice_tier === 3) {
     return { title: '宽限等待', tone: 'neutral',
       text: grace.gt(0) ? `近期报表有 ${mechanicalMoney(grace.toFixed(2))} 元在宽限期内，暂无需催办。`
-        : `待跟进差额 ${signedMoney(relation.pending)} 元，暂无需催办。` };
-  }
-  if (!pending.isZero()) {
-    return { title: `仅余小额尾差 ${signedMoney(relation.pending)} 元`, tone: 'neutral', text: '' };
+        : `待跟进差额 ${signedMoney(relation.unexplained)} 元，暂无需催办。` };
   }
   return { title: reports.length || data.unmatched_notices.length ? '累计已对平，仍有明细待核对'
     : data.matched_groups.length ? '已全部对平' : '暂无外租报表和通知书', tone: 'neutral', text: '' };

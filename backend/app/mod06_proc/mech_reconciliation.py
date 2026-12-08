@@ -13,7 +13,7 @@ from app.mod06_proc.workbench_view import source_row
 
 CUTOFF = '2025-11'
 NOTICE_START_MONTH = '2025-12'
-NOTICE_THRESHOLD = Decimal('10.00')
+SUPPLIER_HINT_THRESHOLD = Decimal('10.00')
 RELATIONS = ('report', 'internal', 'notice')
 KINDS = ('usage', 'project', 'team')
 COLUMNS = {'zero': 'mech_2', 'monthly': 'mech_3', 'internal': 'mech_1'}
@@ -283,7 +283,7 @@ def supplier_discrepancies(ym, report_amounts, notice_amounts):
     for name in sorted(matched.keys() - ambiguous):
         report = to_money(reports[name])
         diff = matched[name] - report
-        if abs(diff) > NOTICE_THRESHOLD:
+        if abs(diff) > SUPPLIER_HINT_THRESHOLD:
             hints.append({'ym': ym, 'supplier': supplier_names[name], 'report_amount': currency(report),
                           'notice_amount': currency(matched[name]), 'diff': currency(diff)})
     return hints
@@ -346,21 +346,20 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of, manual_ma
     pending = difference(raw, permanent)
     overdue = max(ZERO, due - right + min(ZERO, permanent))
     unexplained = Decimal(amounts['unexplained'])
-    over_invoiced = unexplained > NOTICE_THRESHOLD
-    small_diff = ZERO < abs(Decimal(pending)) <= NOTICE_THRESHOLD
+    over_invoiced = unexplained > ZERO
     clues = sum(item['kind'] == 'clue' and item['status'] == 'open' for item in items)
-    if overdue > NOTICE_THRESHOLD:
+    if overdue > ZERO:
         tier = 1
-    elif over_invoiced or (abs(unexplained) > NOTICE_THRESHOLD and grace == ZERO) or hints or clues:
+    elif over_invoiced or (unexplained != ZERO and grace == ZERO) or hints or clues:
         tier = 2
-    elif unexplained < -NOTICE_THRESHOLD:
+    elif unexplained < ZERO:
         tier = 3
     else:
         tier = 4
     relation = {'warehouse': warehouse, 'relation': 'notice', 'left': currency(left), 'right': currency(right),
                 'raw': raw, 'pending': pending, **amounts, 'clue_count': clues,
                 'due_cutoff': due_cutoff, 'due_report_total': currency(due), 'grace_report_total': currency(grace),
-                'overdue_amount': currency(overdue), 'over_invoiced': over_invoiced, 'small_diff': small_diff,
+                'overdue_amount': currency(overdue), 'over_invoiced': over_invoiced,
                 'notice_tier': tier, 'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None,
                 'scope': None, 'recorded_total': None, 'recorded_months': [], 'unknown_documents': [],
                 'i8_usage': None, 'missing_reasons': [], 'i8_checked_at': None, 'i8_source_status': None, 'i6': None}

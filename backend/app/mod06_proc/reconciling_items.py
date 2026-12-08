@@ -9,6 +9,7 @@ from app.core.errors import MustReportError
 from app.core.identity import current_operator
 from app.core.money import ZERO
 from app.mod06_proc import mech_reconciliation as recon
+from app.mod06_proc.repository import lock_mech_month
 from app.mod06_proc.workbench_records import key, money, read, warehouse, write
 
 
@@ -77,30 +78,14 @@ def note_text(value):
     return value.strip()
 
 
-def validate_clearing_month(mode, origin, target):
-    if mode == 'retrospective' and target != origin:
-        raise MustReportError('回改原月的入账月份须等于发生月份')
-    if mode == 'prospective' and target <= origin:
-        raise MustReportError('后续月补报的入账月份须晚于发生月份')
-
-
 def edit_item(old, data):
     kind = data.get('kind', old.get('kind'))
-    if kind not in ('timing', 'permanent', 'clue'):
-        raise MustReportError('挂项处理方式无效')
-    if old['relation'] == 'notice' and kind == 'timing' and old.get('kind') != 'timing':
-        raise MustReportError('通知书核对无需登记待补平，通知书入账后差额会自动更新；永久不走通知书的请登记不再补平')
-    origin = recon.month(data.get('origin_month', old.get('origin_month')), optional=kind != 'timing')
+    if kind not in ('permanent', 'clue') or old.get('kind') == 'timing':
+        raise MustReportError('待补平已停用，请登记不再补平或待核实事项')
+    origin = recon.month(data.get('origin_month', old.get('origin_month')), optional=True)
     if old['relation'] == 'notice' and origin and origin < recon.NOTICE_START_MONTH:
         raise MustReportError(f'通知书核对的发生月份须为 {recon.NOTICE_START_MONTH} 或以后')
     item = {**old, 'kind': kind, 'origin_month': origin, 'note': note_text(data.get('note', old.get('note')))}
-    clearings = old.get('clearings', [])
-    active = [c for c in clearings if not c.get('undone_at')]
-    if active and kind != 'timing':
-        raise MustReportError('请先撤销有效销账再更改处理方式')
-    if origin != old.get('origin_month'):
-        for clearing in active:
-            validate_clearing_month(clearing['mode'], origin, clearing['target_month'])
     if kind == 'clue':
         completed = data.get('completed', old.get('completed', False))
         if type(completed) is not bool:
@@ -112,19 +97,8 @@ def edit_item(old, data):
         amount = money(data.get('original_amount', old.get('original_amount')), nullable=False, nonnegative=False)
         if Decimal(amount) == 0:
             raise MustReportError('差异金额不能为零')
-        used = sum((Decimal(c['amount']) for c in active), ZERO)
-        if used and (used * Decimal(amount) < 0 or abs(used) > abs(Decimal(amount))):
-            raise MustReportError('差异金额与有效销账不符，请先撤销销账')
         item['original_amount'] = amount
         item.pop('completed', None)
-    if kind == 'timing':
-        expected = recon.month(data.get('expected_month', old.get('expected_month')), optional=True)
-        if not expected:
-            year, m = map(int, origin.split('-'))
-            expected = recon.month(f'{year + (m == 12):04d}-{m % 12 + 1:02d}')
-        item.update(expected_month=expected, clearings=clearings)
-    else:
-        item.pop('expected_month', None)
     if 'metadata' in data and not isinstance(data['metadata'], dict):
         raise MustReportError('事项附注格式无效')
     if kind == 'clue' or 'metadata' in data:
@@ -132,29 +106,14 @@ def edit_item(old, data):
     return item
 
 
-def change_clearing(item, data, *, undo, operator):
+def undo_clearing(item, data, operator):
     if item['kind'] != 'timing':
-        raise MustReportError('只有待补平项可以销账')
-    now = datetime.now(recon.BEIJING)
+        raise MustReportError('这笔历史销账不存在')
     entries = list(item['clearings'])
-    if undo:
-        pos = next((i for i, c in enumerate(entries) if c['id'] == data.get('clearing_id')), None)
-        if pos is None or entries[pos].get('undone_at'):
-            raise MustReportError('该销账记录不存在或已撤销')
-        entries[pos] = {**entries[pos], 'undone_at': now.isoformat(), 'undone_by': operator}
-    else:
-        amount = Decimal(money(data.get('amount'), nullable=False))
-        remaining = Decimal(recon.item_state(item, now.strftime('%Y-%m'))['remaining_amount'])
-        if amount <= 0 or amount > abs(remaining):
-            raise MustReportError('销账金额须大于零且不能超过未销账余额')
-        mode = data.get('mode')
-        if mode not in ('retrospective', 'prospective'):
-            raise MustReportError('请选择回改原月或后续月补报')
-        target_month = recon.month(data.get('target_month'))
-        validate_clearing_month(mode, item['origin_month'], target_month)
-        entries.append({'id': str(uuid4()), 'amount': recon.currency(amount.copy_sign(remaining)), 'mode': mode,
-                        'target_month': target_month, 'note': note_text(data.get('note')),
-                        'created_at': now.isoformat(), 'operator': operator, 'undone_at': None, 'undone_by': None})
+    pos = next((i for i, c in enumerate(entries) if c['id'] == data.get('clearing_id')), None)
+    if pos is None or entries[pos].get('undone_at'):
+        raise MustReportError('该销账记录不存在或已撤销')
+    entries[pos] = {**entries[pos], 'undone_at': datetime.now(recon.BEIJING).isoformat(), 'undone_by': operator}
     return {**item, 'clearings': entries}
 
 
@@ -168,6 +127,7 @@ def item_action(s, name, data, operator):
     old = legacy_item(record_type, original)
     if revision != current or (item_id and not old) or (not item_id and name != 'reconciling-item-save'):
         raise MustReportError('挂项已变化，请刷新后重试')
+    lock_mech_month(s, 'reconciliation', warehouse(s, old['warehouse'] if old else data.get('warehouse')))
     if name == 'reconciling-item-delete':
         if any(not c.get('undone_at') for c in old.get('clearings', [])):
             raise MustReportError('请先撤销有效销账再撤回')
@@ -181,8 +141,7 @@ def item_action(s, name, data, operator):
             raise MustReportError('核对关系或项目不正确')
         item = edit_item(old or {'warehouse': wh, 'relation': relation}, data)
     else:
-        item = change_clearing(old, data, undo=name == 'reconciling-item-unclear',
-                               operator=operator or current_operator())
+        item = undo_clearing(old, data, operator or current_operator())
     if record_type == 'matter' and item['kind'] == 'clue':
         payload = {**original, 'text': item['note'], 'origin_month': item['origin_month'],
                    'metadata': item['metadata'], 'completed': item['completed']}

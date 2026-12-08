@@ -57,9 +57,12 @@ def change(s, action, entry, **fields):
                     operator='核对员')
 
 
-def clear(s, entry, amount, mode='retrospective'):
-    return change(s, 'clear', entry, amount=amount, mode=mode, target_month='2026-01' if mode == 'retrospective'
-                  else '2026-02', note='已核实调账')
+def legacy_timing(s, amount, *, name='legacy', relation='report', clearings=()):
+    entry = {'id': name, 'warehouse': '甲', 'relation': relation, 'kind': 'timing', 'note': '历史待补平',
+             'origin_month': '2026-01', 'expected_month': '2026-02', 'original_amount': R.currency(-Decimal(amount)),
+             'clearings': list(clearings)}
+    entry['revision'] = W.write(s, W.key('reconciling-item', name), entry.copy(), 0)
+    return entry
 
 
 def report(state):
@@ -156,7 +159,7 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
     assert (row['due_cutoff'], row['due_report_total'], row['grace_report_total'],
             row['overdue_amount'], row['notice_tier']) == ('2025-12', '100.25', '20.00', '20.25', 1)
     second = notice_relation(state, '乙')
-    assert (second['raw'], second['small_diff'], second['notice_tier']) == ('8.00', True, 4)
+    assert (second['raw'], second['over_invoiced'], second['notice_tier']) == ('8.00', True, 2)
     comparison = state['monthly']['甲']['notice']
     months = comparison['unmatched_reports']
     assert [(m['month'], m['amount'], m['is_grace_period']) for m in months] == [
@@ -181,7 +184,7 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     save(s, ym='2026-01')
     add_notice(s, 'jan', '2026-01-30', '3.00')
     initial = W.reconciliation_state(s)
-    with pytest.raises(MustReportError, match='通知书核对无需登记待补平'):
+    with pytest.raises(MustReportError, match='待补平已停用'):
         item(s, relation='notice')
     with pytest.raises(MustReportError, match='发生月份'):
         item(s, 'permanent', relation='notice', origin_month='2025-11')
@@ -204,8 +207,7 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
 
     add_notice(s, 'feb', '2026-02-01', '65.00')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
-    assert (row['overdue_amount'], row['unexplained'], row['small_diff'], row['notice_tier']) == (
-        '10.00', '-10.00', True, 4)
+    assert (row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('10.00', '-10.00', 1)
     add_notice(s, 'remainder', '2026-02-02', '10.00')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
     assert (row['raw'], row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('-25.00', '0.00', '0.00', 4)
@@ -363,45 +365,63 @@ def test_existing_notice_timing_items_can_still_be_reconciled(session):
     assert_notice_partition(state)
     old = state['reconciling_items'][0]
     assert (old['original_amount'], old['remaining_amount'], old['clearings'][0]['amount']) == ('-75.00', '-70.00', '-5.00')
-    cleared = clear(s, entry, '70.00', 'prospective')
-    assert cleared['status'] == 'cleared'
+    with pytest.raises(MustReportError, match='停止新增销账'):
+        change(s, 'clear', entry, amount='70.00')
+    with pytest.raises(MustReportError, match='先撤销'):
+        change(s, 'delete', entry)
+    undone = change(s, 'unclear', entry, clearing_id='old-clearing')
+    assert undone['remaining_amount'] == '-75.00'
+    assert undone['clearings'][0]['undone_by'] == '核对员'
+    assert change(s, 'delete', undone)['deleted']
     assert notice_relation(W.reconciliation_state(s))['unexplained'] == '-103.00'
 
 
-@pytest.mark.parametrize(('mode', 'target', 'adjusted', 'original'), [
-    ('retrospective', '2026-01', '100', '-20.00'), ('prospective', '2026-02', '20', '20.00')])
-def test_signed_explicit_clear_and_undo_after_month_edit(session, mode, target, adjusted, original):
+@pytest.mark.parametrize('relation', ['report', 'internal'])
+def test_month_offsets_preserve_cumulative_gap_and_surface_stale_pairs(session, relation):
     s = session
     opening(s)
-    usage(s, '100')
-    edit_month(s, '2026-01', '120' if mode == 'retrospective' else '80')
-    entry = item(s, amount=original)
-    assert report(W.reconciliation_state(s))['unexplained'] == '0.00'
-    edit_month(s, target, adjusted)
-    state = W.reconciliation_state(s)
-    row = report(state)
-    assert (row['raw'], row['needs_clearing_review'], row['unexplained']) == (
-        '0.00', True, R.currency(-Decimal(original)))
-    assert state['reconciling_items'][0]['status'] == 'open'
-    partial = clear(s, entry, '8', mode)
-    assert partial['remaining_amount'] == ('12.00' if original == '20.00' else '-12.00')
-    for invalid in ('0', '12.01', '-1'):
+    edit_month(s, '2026-01', '104')
+    edit_month(s, '2026-02', '94.69')
+    sources = {
+        'usage': [{'id': ym, 'amount': '100', 'periodName': ym} for ym in ('2026-01', '2026-02')],
+        'project': [{'id': ym, 'amount': value, 'periodName': ym} for ym, value in
+                    [('2026-01', '96'), ('2026-02', '105.31')]],
+        'team': [],
+    }
+    adopt(s, sources)
+
+    def balances(expected, stale=None):
+        result = W.reconciliation_state(s)
+        monthly = result['monthly']['甲']
+        field = f'{relation}_remaining'
+        assert {m['ym']: m[field] for m in monthly['months']} == expected
+        net = next(r['unexplained'] for r in result['relations']
+                   if (r['warehouse'], r['relation']) == ('甲', relation))
+        assert sum(map(Decimal, expected.values())) == Decimal(net)
+        assert [o['stale'] for o in monthly['month_offsets']] == ([] if stale is None else [stale])
+
+    payload = {'warehouse': '甲', 'relation': relation, 'negative_ym': '2026-01', 'positive_ym': '2026-02'}
+    balances({'2026-01': '-4.00', '2026-02': '5.31'})
+    for invalid in ({'amount': '4.01'}, {'amount': '0.001'}, {'amount': '0'}, {'positive_ym': '2026-01'},
+                    {'negative_ym': '2026-02', 'positive_ym': '2026-01'}, {'relation': 'notice'}):
         with pytest.raises(MustReportError):
-            clear(s, partial, invalid, mode)
-    with pytest.raises(MustReportError, match='撤销'):
-        change(s, 'delete', partial)
-    paid = clear(s, partial, '12', mode)
-    assert (paid['remaining_amount'], paid['status']) == ('0.00', 'cleared')
-    ledger = paid['clearings']
-    assert [(c['target_month'], c['mode'], c['operator']) for c in ledger] == [(target, mode, '核对员')] * 2
-    assert sum(Decimal(c['amount']) for c in ledger) == Decimal(original)
-    assert report(W.reconciliation_state(s))['unexplained'] == '0.00'
-    reopened = change(s, 'unclear', paid, clearing_id=ledger[0]['id'])
-    assert reopened['status'] == 'open' and abs(Decimal(reopened['remaining_amount'])) == 8
-    assert reopened['clearings'][0]['undone_by'] == '核对员'
-    assert reopened['clearings'][0]['undone_at'] >= ledger[0]['created_at']
-    with pytest.raises(MustReportError):
-        change(s, 'unclear', reopened, clearing_id=ledger[0]['id'])
+            W.create_month_offset(s, {**payload, **invalid})
+    first = W.create_month_offset(s, {**payload, 'amount': '1.25'})
+    balances({'2026-01': '-2.75', '2026-02': '4.06'}, False)
+    W.undo_month_offset(s, int(first['offset_id']), '甲')
+    final = W.create_month_offset(s, payload)
+    assert final['amount'] == '4.00'
+    balances({'2026-01': '0.00', '2026-02': '1.31'}, False)
+    if relation == 'report':
+        edit_month(s, '2026-01', '103.50')
+    else:
+        sources['project'][0]['amount'] = '96.50'
+        adopt(s, sources, 'changed')
+    balances({'2026-01': '-3.50', '2026-02': '5.31'}, True)
+    W.undo_month_offset(s, int(final['offset_id']), '甲')
+    balances({'2026-01': '-3.50', '2026-02': '5.31'})
+    item(s, 'permanent', '-3.50', relation=relation, quick=True)
+    balances({'2026-01': '0.00', '2026-02': '5.31'})
 
 
 def test_permanent_explains_only_original_amount_and_aging_changes_priority(session):
@@ -409,13 +429,16 @@ def test_permanent_explains_only_original_amount_and_aging_changes_priority(sess
     opening(s)
     usage(s, '100')
     edit_month(s, '2026-01', '120')
-    entry = item(s, amount='-20.00')
+    entry = legacy_timing(s, '-20.00')
     feb = W.reconciliation_state(s, '2026-02')
     assert (feb['projects'][0]['tier'], feb['reconciling_items'][0]['aging_months']) == (3, 1)
     assert feb['reconciling_items'][0]['expected_month'] == '2026-02'
     march = W.reconciliation_state(s, '2026-03')
     assert (march['projects'][0]['tier'], march['reconciling_items'][0]['overdue']) == (2, True)
-    change(s, 'save', entry, kind='permanent')
+    with pytest.raises(MustReportError, match='待补平已停用'):
+        change(s, 'save', entry, kind='permanent')
+    change(s, 'delete', entry)
+    item(s, 'permanent', '-20.00')
     assert W.reconciliation_state(s, '2026-03')['projects'][0]['tier'] == 4
     edit_month(s, '2026-02', '0.01')
     state = W.reconciliation_state(s, '2026-02')
@@ -445,8 +468,8 @@ def test_legacy_bridge_conversion_withdrawal_and_conflicts(session):
         change(s, 'delete', ignore)
     assert W.read(s, W.key('ignore', '甲', 'report'))[0]['amount'] == '0.00'
     assert len(W.reconciliation_state(s)['reconciling_items']) == 2
-    recovered = change(s, 'save', finished, kind='timing', original_amount='4.55', origin_month='2025-12')
-    assert recovered['expected_month'] == '2026-01' and recovered['metadata'] == {'凭据': ['A']}
+    recovered = change(s, 'save', finished, kind='permanent', original_amount='4.55', origin_month='2025-12')
+    assert recovered['origin_month'] == '2025-12' and recovered['metadata'] == {'凭据': ['A']}
     assert not W.page_state(s, '2026-03')['matters']
     with pytest.raises(MustReportError):
         W.matter_save(s, {'id': 'm1', 'revision': 3, 'warehouse': '甲', 'text': '旧页面重复提交'})
@@ -494,9 +517,8 @@ def test_preview_shows_both_relation_impacts_and_original_unmapped_period(sessio
     opening(s, '120.00')
     adopt(s, {'usage': [{'id': 'u', 'amount': '100', 'periodName': '2026-11'}],
               'project': [{'id': 'p', 'amount': '80', 'periodName': '2026-11'}], 'team': []})
-    item(s, amount='-20.00')
-    W.action(s, 'reconciling-item-save', {'warehouse': '甲', 'relation': 'internal', 'kind': 'timing',
-             'original_amount': '-20.00', 'origin_month': '2026-11', 'note': '内部差额跟踪', 'revision': 0})
+    legacy_timing(s, '-20.00')
+    legacy_timing(s, '-20.00', name='legacy-internal', relation='internal')
     sources = {'usage': [{'id': 'u', 'amount': '109', 'periodName': '2026-12', 'periodKey': 'unverified'},
                          {'id': 'unknown', 'amount': '1', 'periodName': '未知', 'periodKey': 'unknown'}],
                'project': [{'id': 'p', 'amount': '95', 'periodName': '2026-11'}], 'team': []}
@@ -621,15 +643,7 @@ def test_seeded_accounting_across_revisions_and_reversals(session):
     month_values, ledger, seen = {}, {}, set()
     for step in range(110):
         operations = ['new', 'month', 'adopt']
-        timing = [k for k, v in ledger.items() if v['kind'] == 'timing']
-        available = [k for k in timing if ledger[k]['amount'] != sum(ledger[k]['active'].values())]
-        reversible = [k for k in timing if ledger[k]['active']]
-        editable = [k for k, v in ledger.items() if not v['active']]
-        if available:
-            operations += ['partial', 'full']
-        if reversible:
-            operations.append('undo')
-        if editable:
+        if ledger:
             operations += ['convert', 'delete', 'edit']
         if ledger:
             operations.append('conflict')
@@ -639,8 +653,8 @@ def test_seeded_accounting_across_revisions_and_reversals(session):
         value = Decimal(rng.randint(1, 19000)).scaleb(-2)
         if op == 'new':
             value *= rng.choice((-1, 1))
-            entry = item(s, amount=str(value))
-            ledger[entry['id']] = {'kind': 'timing', 'amount': value, 'active': {}, 'receipt': entry}
+            entry = item(s, 'permanent', str(value))
+            ledger[entry['id']] = {'kind': 'permanent', 'amount': value, 'receipt': entry}
         elif op == 'month':
             ym = f'2026-{rng.randint(1, 3):02}'
             edit_month(s, ym, str(value))
@@ -653,28 +667,14 @@ def test_seeded_accounting_across_revisions_and_reversals(session):
             stale = {**model['receipt'], 'revision': model['receipt']['revision'] - 1}
             with pytest.raises(MustReportError):
                 change(s, 'save', stale, note='过期版本')
-        elif op in ('partial', 'full', 'undo'):
-            k = rng.choice(reversible if op == 'undo' else available)
-            model = ledger[k]
-            if op == 'undo':
-                cid = rng.choice(list(model['active']))
-                model['receipt'] = change(s, 'unclear', model['receipt'], clearing_id=cid)
-                del model['active'][cid]
-            else:
-                balance = model['amount'] - sum(model['active'].values())
-                cents = int(abs(balance) * 100)
-                size = rng.randint(1, max(1, cents - 1)) if op == 'partial' else cents
-                used = Decimal(size).scaleb(-2)
-                model['receipt'] = clear(s, model['receipt'], str(used))
-                model['active'][model['receipt']['clearings'][-1]['id']] = used.copy_sign(balance)
         else:
-            k = rng.choice(editable)
+            k = rng.choice(list(ledger))
             model = ledger[k]
             if op == 'delete':
                 change(s, 'delete', model['receipt'])
                 del ledger[k]
             else:
-                kind = (rng.choice([v for v in ('permanent', 'timing', 'clue') if v != model['kind']])
+                kind = (rng.choice([v for v in ('permanent', 'clue') if v != model['kind']])
                         if op == 'convert' else model['kind'])
                 amount = None if kind == 'clue' else value * rng.choice((-1, 1))
                 receipt = change(s, 'save', model['receipt'], kind=kind,
@@ -684,17 +684,16 @@ def test_seeded_accounting_across_revisions_and_reversals(session):
         assert {i['id'] for i in state['reconciling_items']} == set(ledger)
         row = report(state)
         expected_raw = usage_amount - sum(month_values.values())
-        timing_sum = sum(v['amount'] - sum(v['active'].values()) for v in ledger.values() if v['kind'] == 'timing')
         permanent = sum(v['amount'] for v in ledger.values() if v['kind'] == 'permanent')
         assert [Decimal(row[k]) for k in ('raw', 'open_timing_total', 'permanent_total', 'unexplained')] == [
-            expected_raw, timing_sum, permanent, expected_raw - timing_sum - permanent]
+            expected_raw, 0, permanent, expected_raw - permanent]
         for relation in state['relations']:
             if relation['raw'] is None:
                 assert relation['unexplained'] is None
             else:
                 assert Decimal(relation['raw']) == sum(Decimal(relation[k]) for k in
                                                         ('open_timing_total', 'permanent_total', 'unexplained'))
-    assert seen == {'new', 'month', 'adopt', 'partial', 'full', 'undo', 'convert', 'delete', 'edit', 'conflict'}
+    assert seen == {'new', 'month', 'adopt', 'convert', 'delete', 'edit', 'conflict'}
 
 
 def test_missing_basis_empty_warehouse_and_bill_attention(session):

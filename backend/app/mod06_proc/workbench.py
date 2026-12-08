@@ -31,10 +31,11 @@ from app.mod06_proc import repository as repo
 from app.mod06_proc import workbench_view as view
 from app.mod06_proc import mech_reconciliation as recon
 from app.mod06_proc import reconciling_items as items
+from app.mod06_proc.month_offsets import RELATIONS as OFFSET_RELATIONS, apply_month_offsets, load_offsets, offset_limit
 from app.mod06_proc.notice_matching import manual_selection
 from app.mod06_proc.mech_reconciliation import total, source_totals
 from app.mod06_proc.workbench_records import key, read, write, money, warehouse
-from app.mod06_proc.workbench_models import MechanicalNoticeMatch
+from app.mod06_proc.workbench_models import MechanicalMonthOffset, MechanicalNoticeMatch
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord as Record
 from app.mod06_proc.workbench_models import MechanicalWorkbenchPreview as Preview
 
@@ -1153,6 +1154,97 @@ def undo_notice_match(s, warehouse_name, group_id):
     return {'ok': True, 'group_id': str(group_id)}
 
 
+def project_monthly(wh, history, rows, report, snapshot, details, cycle_map, diff):
+    effective_rows = [{'ym': row.ym, 'values': {col: getattr(row, col) for col in recon.COLUMNS.values()},
+                       'sources': (row.source_batches or {}).get('__detail_sources', {})} for row in rows]
+    return recon.monthly_breakdown(wh, history, effective_rows, report, snapshot, details, cycle_map, diff)
+
+
+def current_month_balances(s, wh, project_id):
+    offsets = load_offsets(s, [project_id])[project_id]
+    rows = list(s.scalars(select(ProcMechManual).where(ProcMechManual.warehouse_name == wh)))
+    report = report_total(s, wh, manual_rows={wh: rows})
+    history, _ = read(s, key('history', wh))
+    snapshot, _ = read(s, key('i8', wh))
+    breakdown = project_monthly(wh, history, rows, report, snapshot, {}, items.cycle_map(s), {})
+    apply_month_offsets(breakdown['months'], reconciliation_items(s)[wh], offsets)
+    return {row['ym']: row for row in breakdown['months']}
+
+
+def check_quick_permanent(s, payload):
+    if payload.get('id') or payload.get('kind') != 'permanent':
+        raise MustReportError('快捷登记仅用于新增不再补平')
+    wh = warehouse(s, payload.get('warehouse'))
+    project_id = project_service.warehouse_index(s)[wh].id
+    relation = payload.get('relation')
+    origin = recon.month(payload.get('origin_month'), optional=True)
+    repo.lock_mech_month(s, 'reconciliation', wh)
+    if origin and relation in OFFSET_RELATIONS:
+        current = current_month_balances(s, wh, project_id).get(origin, {}).get(f'{relation}_remaining')
+    elif not origin and relation in OFFSET_RELATIONS:
+        checks, _ = reconciliations(s, [wh])
+        current = next(row['unexplained'] for row in checks if row['relation'] == relation)
+    elif not origin and relation == 'notice':
+        rows = list(s.scalars(select(ProcMechManual).where(
+            ProcMechManual.warehouse_name == wh, ProcMechManual.ym >= recon.NOTICE_START_MONTH)))
+        documents = notices.mechanical_settlement_rows(
+            s, project_ids=[project_id], from_date=f'{recon.NOTICE_START_MONTH}-01')
+        entries = [item for item in reconciliation_items(s)[wh] if item['relation'] == relation]
+        check, _ = recon.notice_comparison(wh, rows, documents, {}, entries, recon.as_of_month())
+        current = check['unexplained']
+    else:
+        raise MustReportError('快捷登记的项目、月份或核对关系不正确')
+    amount = money(payload.get('original_amount'), nullable=False, nonnegative=False)
+    if current is None or Decimal(current) == 0 or Decimal(current) != Decimal(amount):
+        raise MustReportError('剩余差额已变化，请刷新后核对')
+
+
+def create_month_offset(s, payload):
+    wh = warehouse(s, payload.get('warehouse'))
+    relation = payload.get('relation')
+    if relation not in OFFSET_RELATIONS:
+        raise MustReportError('只有报表核对和 i8 内部核对可以跨月抵消')
+    negative = recon.month(payload.get('negative_ym'))
+    positive = recon.month(payload.get('positive_ym'))
+    if negative == positive:
+        raise MustReportError('请选择两个不同月份')
+    note = payload.get('note')
+    if note is not None and not isinstance(note, str):
+        raise MustReportError('抵消备注须为文本')
+    project_id = project_service.warehouse_index(s)[wh].id
+    repo.lock_mech_month(s, 'reconciliation', wh)
+    balances = current_month_balances(s, wh, project_id)
+    field = f'{relation}_remaining'
+    left, right = (balances.get(ym, {}).get(field) for ym in (negative, positive))
+    limit = offset_limit(Decimal(left) if left is not None else None, Decimal(right) if right is not None else None)
+    amount = limit if payload.get('amount') is None else Decimal(money(payload['amount'], nullable=False))
+    if not 0 < amount <= limit or amount >= Decimal('1000000000000'):
+        raise MustReportError('抵消金额须大于零且不超过两个月可抵消的余额，请刷新后核对')
+    offset = MechanicalMonthOffset(project_id=project_id, relation=relation, negative_ym=negative,
+                                   positive_ym=positive, amount=amount, note=(note or '').strip() or None)
+    s.add(offset)
+    s.flush()
+    return {'ok': True, 'offset_id': str(offset.id), 'relation': relation, 'negative_ym': negative,
+            'positive_ym': positive, 'amount': recon.currency(amount)}
+
+
+def undo_month_offset(s, offset_id, warehouse_name=None):
+    offset = s.get(MechanicalMonthOffset, offset_id)
+    if offset is None:
+        raise MustReportError('这笔跨月抵消已不存在，请刷新后核对')
+    projects = project_service.warehouse_index(s)
+    wh = next((name for name, project in projects.items() if project.id == offset.project_id), None)
+    if not wh or (warehouse_name is not None and wh != warehouse_name):
+        raise MustReportError('这笔跨月抵消不属于当前项目')
+    repo.lock_mech_month(s, 'reconciliation', wh)
+    offset = s.get(MechanicalMonthOffset, offset_id, populate_existing=True)
+    if offset is None:
+        raise MustReportError('这笔跨月抵消已不存在，请刷新后核对')
+    s.delete(offset)
+    s.flush()
+    return {'ok': True, 'offset_id': str(offset_id)}
+
+
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
     projects, records, manual_rows, by_project = workbench_inputs(s, reconciliation=True)
@@ -1170,6 +1262,7 @@ def reconciliation_state(s, as_of=''):
     notices_by_warehouse = defaultdict(list)
     project_ids = {wh: project_id for project_id, wh in by_project.items()}
     manual_matches = _notice_matches(s, list(by_project)) if by_project else {}
+    offsets = load_offsets(s, list(by_project)) if by_project else {}
     if by_project:
         for notice in notices.mechanical_settlement_rows(
             s, project_ids=list(by_project), from_date=f'{recon.NOTICE_START_MONTH}-01'
@@ -1185,11 +1278,16 @@ def reconciliation_state(s, as_of=''):
         diff, rev = read(s, key('i8-diff', wh), records=records)
         if rev:
             diffs[wh] = diff
-        effective_rows = [{'ym': row.ym, 'values': {col: getattr(row, col) for col in recon.COLUMNS.values()},
-                           'sources': (row.source_batches or {}).get('__detail_sources', {})}
-                          for row in manual_rows.get(wh, [])]
-        monthly[wh] = recon.monthly_breakdown(wh, history, effective_rows, checks[0]['left'], snapshot,
-                                              details.get(wh, {}), cycle_map, diff)
+        breakdown = monthly[wh] = project_monthly(wh, history, manual_rows.get(wh, []), checks[0]['left'], snapshot,
+                                                  details.get(wh, {}), cycle_map, diff)
+        breakdown['month_offsets'] = apply_month_offsets(breakdown['months'], grouped.get(wh, []),
+                                                        offsets.get(project_ids[wh], ()))
+        breakdown['outside_months'] = {
+            row['relation']: recon.difference(row['unexplained'], sum(
+                (Decimal(month.get(f"{row['relation']}_remaining") or '0.00') for month in breakdown['months']),
+                Decimal(0)))
+            for row in checks
+        }
         notice_items = [item for item in grouped.get(wh, []) if item['relation'] == 'notice']
         relation, monthly[wh]['notice'] = recon.notice_comparison(
             wh, manual_rows.get(wh, []), notices_by_warehouse[wh], details.get(wh, {}), notice_items, as_of,
@@ -1229,7 +1327,11 @@ def action(s, name, payload, operator=''):
         value = {'shown_projects': list(dict.fromkeys(shown)), 'plate_keywords': keywords}
         revision = write(s, 'settings', value, payload.get('revision', -1))
         return {'ok': True, **value, 'revision': revision}
-    if name in ('reconciling-item-save', 'reconciling-item-clear', 'reconciling-item-unclear', 'reconciling-item-delete'):
+    if name == 'reconciling-item-clear':
+        raise MustReportError('已停止新增销账')
+    if name in ('reconciling-item-save', 'reconciling-item-unclear', 'reconciling-item-delete'):
+        if name == 'reconciling-item-save' and payload.get('quick') is True:
+            check_quick_permanent(s, payload)
         return {'ok': True, **items.item_action(s, name, payload, operator)}
     handlers = {'i8-period-map': items.period_map_save, 'details-save': save_details, 'source-manual': source_manual,
                 'empty-month-remove': empty_month_remove,

@@ -251,28 +251,24 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
             tier.click()
     projects = queue.locator('.recon-project')
     expect(projects.nth(1)).to_be_visible()
-    hang_button = page.get_by_role('button', name='挂项', exact=True)
+    hang_button = page.get_by_role('button', name='不再补平', exact=True)
     hangable = page.locator('.recon-month-row[data-month]').filter(has=hang_button)
     for project in projects.all():
         project.click()
         if hangable.count() >= 2:
             break
     else:
-        pytest.fail('显示名单内没有包含两个可挂项月份的项目')
+        pytest.fail('显示名单内没有包含两个未对平月份的项目')
     month = hangable.first
     disclose = month.locator('.recon-disclose')
-    if disclose.get_attribute('aria-expanded') == 'false':
-        disclose.click()
-    hang = month.get_by_role('button', name='挂项', exact=True)
+    hang = month.get_by_role('button', name='不再补平', exact=True)
     hang.click()
-    editor = page.get_by_role('form', name='挂项', exact=True)
-    expect(editor.get_by_role('button', name='填入当前未解释差额', exact=True)).to_have_count(0)
-    labels = ['发生月份', '预计补平月', '差异金额（元）']
-    for label in labels:
-        expect(editor.get_by_role('textbox', name=label, exact=True)).to_be_visible()
+    editor = page.get_by_role('form', name=re.compile(r'^202[0-9]-[0-9]{2} 不再补平$'))
+    expect(editor.get_by_role('group', name='常用原因')).to_be_visible()
+    expect(editor.get_by_role('textbox', name='自定义原因')).to_be_visible()
     page.evaluate('document.fonts.ready')
 
-    issues = page.evaluate('''labels => {
+    issues = page.evaluate('''() => {
       const work = document.querySelector('.mechanical-work');
       const box = element => element.getBoundingClientRect();
       const visible = element => element.getClientRects().length > 0;
@@ -307,35 +303,18 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
       for (const element of [document.documentElement, ...work.querySelectorAll('.recon-shell, .recon-main, .recon-desk')]) {
         if (element.scrollWidth > element.clientWidth + 1) issues.push(`${element.className}: horizontal overflow`);
       }
-      const fields = work.querySelector('.recon-item-editor .recon-fields');
-      const tops = labels.map(label => {
-        const caption = Array.from(fields.querySelectorAll('label')).find(el => el.textContent.replace('*', '') === label);
-        const input = document.getElementById(caption.htmlFor);
-        return box(input.closest('.ant-picker') ?? input).top;
-      });
-      if (Math.max(...tops) - Math.min(...tops) > 2) {
-        issues.push(`misaligned editor input tops: ${tops.join(', ')}`);
-      }
-      for (const group of [fields, ...fields.querySelectorAll('.recon-field, .recon-field-head, .recon-field-control')]) {
-        const parent = box(group);
-        const children = Array.from(group.children).filter(visible).map(box);
-        for (const [index, child] of children.entries()) {
-          if (child.top < parent.top - 1 || child.bottom > parent.bottom + 1 ||
-              child.left < parent.left - 1 || child.right > parent.right + 1) {
-            issues.push(`${group.className}: child outside field`);
-          }
-          if (children.slice(index + 1).some(other =>
-            Math.min(child.right, other.right) - Math.max(child.left, other.left) > 1 &&
-            Math.min(child.bottom, other.bottom) - Math.max(child.top, other.top) > 1
-          )) {
-            issues.push(`${group.className}: overlapping controls`);
-          }
+      const form = work.querySelector('.recon-reason-form');
+      const bounds = box(form);
+      for (const control of form.querySelectorAll('button, input')) {
+        const child = box(control);
+        if (child.left < bounds.left || child.right > bounds.right) {
+          issues.push(`${control.textContent || control.placeholder}: outside reason form`);
         }
       }
       return issues;
-    }''', labels)
+    }''')
     assert not issues, issues
-    note = editor.get_by_role('textbox', name='原因 / 说明')
+    note = editor.get_by_role('textbox', name='自定义原因')
     expect(hang).to_have_attribute('aria-expanded', 'true')
     note.fill('验证按月保留临时草稿')
     hang.click()
@@ -346,7 +325,7 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
     hang.click()
     expect(note).to_have_value('验证按月保留临时草稿')
 
-    other_hang = hangable.nth(1).get_by_role('button', name='挂项', exact=True)
+    other_hang = hangable.nth(1).get_by_role('button', name='不再补平', exact=True)
     other_hang.click()
     expect(disclose).to_have_attribute('aria-expanded', 'false')
     expect(note).to_have_value('')
@@ -383,51 +362,89 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
         assert all(item['matches'] and item['text'].startswith(prefix) for item in colors[sign]), colors[sign]
 
 
-def test_saved_month_difference_elimination_keeps_drilldown_and_ledger(server, browser_page, api, disposable):
-    state = get(api, '/api/m06/workbench/reconciliation')
-    candidates = []
-    for project in state['projects']:
-        wh = project['warehouse']
-        items = [item for item in state['reconciling_items'] if item['warehouse'] == wh and item['relation'] == 'report']
-        for month in state['monthly'][wh]['months']:
-            ym = month['ym']
-            related = any(item['origin_month'] == ym or any(
-                clearing['target_month'] == ym and not clearing['undone_at']
-                for clearing in item.get('clearings', [])) for item in items)
-            if month['has_diff'] and not related:
-                candidates.append((project['name'], ym))
-    assert candidates, '真实副本没有尚未挂项的报表差额月份'
-    name, ym = candidates[0]
+def test_report_month_offset_quick_exception_and_cent_residuals(server, browser_page, api, disposable):
     page, _ = browser_page
     open_page(page, server, 'mechanical', '机械费')
     page.get_by_role('button', name='核对工作台', exact=True).click()
     queue = page.locator('.recon-shell > aside .recon-queue')
-    queue.get_by_role('textbox', name='搜索项目').fill(name)
-    queue.locator('.recon-project').filter(has=page.get_by_text(name, exact=True)).click()
-    month = page.locator(f'.recon-month-row[data-month="{ym}"]')
-    month.get_by_role('button', name='挂项', exact=True).click()
-    editor = page.get_by_role('form', name='挂项', exact=True)
-    editor.get_by_role('radio', name='不再补平', exact=False).click()
-    note = '隔离回归核对整月差额'
-    editor.get_by_role('textbox', name='不再补平的原因', exact=False).fill(note)
-    editor.get_by_role('button', name='保存不再补平项', exact=True).click()
-    expect(month.get_by_text('已挂平', exact=True)).to_be_visible()
-    expect(month.get_by_role('button', name='挂项', exact=True)).to_have_count(0)
-    expect(month.locator('del').last).to_have_css('text-decoration-line', 'line-through')
-    expect(month.locator('.recon-gap-pos, .recon-gap-neg')).to_have_count(0)
-    month.get_by_role('button', name=ym, exact=True).click()
-    expect(page.locator('.recon-elimination-note').get_by_text(note, exact=False)).to_be_visible()
-    ledger = page.get_by_role('region',name='已挂差异与待查')
-    ledger.locator('.recon-entry').filter(has_text=note).get_by_role('button', name='撤回', exact=True).click()
-    ledger.get_by_role('button', name='确认撤回', exact=True).click()
-    expect(month.get_by_role('button', name='挂项', exact=True)).to_be_visible()
-    expect(month.locator('del')).to_have_count(0)
+    active = queue.get_by_role('button', name=re.compile(r'^有未解释差额')).locator('xpath=..')
+    for name, amount in [('兰考金不换', '-1.00'), ('内蒙宜化项目', '-0.32')]:
+        expect(active.locator('.recon-project').filter(has=page.get_by_text(name, exact=True))).to_contain_text(amount)
+
+    def select(name):
+        queue.get_by_role('textbox', name='搜索项目').fill(name)
+        queue.locator('.recon-project').filter(has=page.get_by_text(name, exact=True)).click()
+        expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
+
+    table = page.get_by_role('table', name='月度对账', exact=True)
+    select('龙源纸业项目')
+    september = table.locator('[data-month="2026-09"]')
+    october = table.locator('[data-month="2026-10"]')
+    expect(table.get_by_role('checkbox')).to_have_count(2)
+    expect(september).to_contain_text('-4,000.00')
+    expect(october).to_contain_text('+5,300.00')
+    for month in (september, october):
+        month.get_by_role('checkbox').check()
+    expect(page.get_by_role('status').filter(has_text='可跨月抵消 4,000.00 元')).to_contain_text('2026-10 余 +1,300.00')
+    with page.expect_response('**/api/m06/workbench/month-offsets') as created:
+        page.get_by_role('button', name='跨月抵消', exact=True).click()
+    assert created.value.ok and created.value.json()['amount'] == '4000.00'
+    expect(september).to_have_count(0)
+    expect(october).to_contain_text('+1,300.00')
+    drawer = page.get_by_text(re.compile(r'^已对平 / 已抵消月份')).locator('xpath=..')
+    expect(drawer).not_to_have_attribute('open', '')
+    drawer.locator('summary').click()
+    expect(drawer.locator('[data-month="2026-09"]')).to_contain_text('0.00')
+    with page.expect_response(lambda response: response.request.method == 'DELETE'
+                              and '/api/m06/workbench/month-offsets/' in response.url) as undone:
+        drawer.get_by_role('button', name='撤销抵消', exact=True).click()
+    assert undone.value.ok
+    expect(september).to_contain_text('-4,000.00')
+    expect(october).to_contain_text('+5,300.00')
+
+    select('广东茂名项目')
+    october = table.locator('[data-month="2026-10"]')
+    expect(october).to_contain_text('-1,500.00')
+    expect(table.locator('[data-month="2026-11"]')).to_contain_text('+4,500.00')
+    october.get_by_role('button', name='不再补平', exact=True).click()
+    with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
+        page.get_by_role('form', name='2026-10 不再补平').get_by_role('button', name='个人报销', exact=True).click()
+    receipt = saved.value.json()
+    assert saved.value.ok and (receipt['origin_month'], receipt['original_amount'], receipt['note']) == (
+        '2026-10', '-1500.00', '个人报销')
+    expect(october).to_have_count(0)
+    expect(table.locator('[data-month="2026-11"]')).to_contain_text('+4,500.00')
+    ledger = page.get_by_role('region', name='已挂差异与待查')
+    entry = ledger.locator('.recon-entry').filter(has_text='个人报销')
+    entry.get_by_role('button', name='撤回', exact=True).click()
+    entry.get_by_role('button', name='确认撤回', exact=True).click()
+    expect(october).to_contain_text('-1,500.00')
+
+    select('内蒙宜化项目')
+    expect(table.get_by_role('checkbox')).to_have_count(4)
+    page.get_by_role('button', name='一键不再补平（-0.32）', exact=True).click()
+    with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
+        page.get_by_role('form', name='项目净差不再补平').get_by_role('button', name='小数尾差', exact=True).click()
+    receipt = saved.value.json()
+    assert saved.value.ok and (receipt['origin_month'], receipt['original_amount']) == ('', '-0.32')
+    expect(page.get_by_role('button', name=re.compile(r'^一键不再补平'))).to_have_count(0)
+    state = get(api, '/api/m06/workbench/reconciliation')
+    relation = next(row for row in state['relations'] if row['warehouse'] == receipt['warehouse']
+                    and row['relation'] == 'report')
+    assert relation['unexplained'] == '0.00'
+    entry = ledger.locator('.recon-entry').filter(has_text='小数尾差')
+    entry.get_by_role('button', name='撤回', exact=True).click()
+    entry.get_by_role('button', name='确认撤回', exact=True).click()
+    expect(page.get_by_role('button', name='一键不再补平（-0.32）', exact=True)).to_be_visible()
 
 
 def test_notice_reconciliation_filters_references_and_saves_permanent_exception(server, browser_page, api, disposable):
     state = get(api, '/api/m06/workbench/reconciliation')
     comparisons = state['monthly']
-    candidates = [p for p in state['projects'] if comparisons[p['warehouse']]['notice']['unmatched_reports']
+    pending = {row['warehouse'] for row in state['relations'] if row['relation'] == 'notice'
+               and Decimal(row['unexplained']) != 0}
+    candidates = [p for p in state['projects'] if p['warehouse'] in pending
+                  and comparisons[p['warehouse']]['notice']['unmatched_reports']
                   and comparisons[p['warehouse']]['notice']['unmatched_notices']]
     assert candidates, '真实副本没有同时具备外租报表与机械付款通知书的项目'
     project = candidates[0]
@@ -458,8 +475,8 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     expect(notice_pick).to_be_visible()
     metrics = page.get_by_label('通知书核对累计金额（元）')
     expect(metrics.locator('dd')).to_have_text([
-        format(Decimal(relation[key]), '+,.2f' if key in ('permanent_total', 'pending') and Decimal(relation[key]) > 0
-               else ',.2f') for key in ('left', 'right', 'permanent_total', 'pending')])
+        format(Decimal(relation[key]), '+,.2f' if key in ('permanent_total', 'unexplained') and Decimal(relation[key]) > 0
+               else ',.2f') for key in ('left', 'right', 'permanent_total', 'unexplained')])
     drawer = page.locator('details.recon-notice-matched')
     expect(drawer).not_to_have_attribute('open', '')
     drawer.locator('summary').first.click()
@@ -477,17 +494,15 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     expect(report_pick).to_be_visible()
 
     ledger = page.get_by_role('region', name='不再补平与待核实事项', exact=True)
-    page.get_by_role('button', name='登记不再补平', exact=True).click()
-    editor = ledger.get_by_role('form', name='挂项', exact=True)
-    expect(editor.get_by_role('radio')).to_have_count(2)
-    expect(editor.get_by_role('radio', name=re.compile('^不再补平'))).to_be_checked()
-    editor.get_by_label('差异金额（元）', exact=False).fill('0.01')
-    editor.get_by_label('不再补平的原因', exact=False).fill(note)
+    page.get_by_role('button', name=re.compile(r'^一键不再补平')).click()
+    editor = page.get_by_role('form', name='项目净差不再补平', exact=True)
+    expect(editor.get_by_role('button', name='个人报销', exact=True)).to_be_visible()
+    editor.get_by_role('textbox', name='自定义原因').fill(note)
     with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
-        editor.get_by_role('button', name='保存不再补平项', exact=True).click()
+        editor.get_by_role('button', name='确认不再补平', exact=True).click()
     receipt = saved.value.json()
     assert saved.value.ok and receipt['relation'] == 'notice' and receipt['kind'] == 'permanent'
-    assert (receipt['original_amount'], receipt['origin_month']) == ('0.01', '')
+    assert (receipt['original_amount'], receipt['origin_month']) == (relation['unexplained'], '')
 
     page.reload()
     select_notice_project()

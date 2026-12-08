@@ -1,24 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
-import { nextMonth, normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
-import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
-
-test('回改原月须同月，后续月补报可跨年', () => {
-  const origin = '2026-12';
-  assert.equal(clearingMonthError('retrospective', origin, origin), undefined);
-  assert.ok(clearingMonthError('retrospective', origin, '2027-01'));
-  assert.ok(clearingMonthError('prospective', origin, origin));
-  assert.ok(clearingMonthError('prospective', origin, '2026-11'));
-  assert.equal(clearingMonthError('prospective', origin, '2027-01'), undefined);
-});
-
-test('default make-up month advances across years and preserves the fallback for a missing or invalid month', () => {
-  assert.equal(nextMonth('2026-08'), '2026-09');
-  assert.equal(nextMonth('2026-12'), '2027-01');
-  assert.equal(nextMonth(''), '次月');
-  assert.equal(nextMonth('2026-13'), '次月');
-});
+import { normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
+import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
 
 test('new difference items reduce the gap by the signed amount while an inquiry leaves it unchanged', () => {
   assert.deepEqual(previewUnexplained('100.30', 'timing', '0.10'), {
@@ -188,11 +172,11 @@ test('notice queue reads cumulative supervision signals without monthly differen
   };
   const notice = {
     ...ordinary, relation: 'notice', clue_count: 0, notice_tier: 3, due_cutoff: '2026-09', due_report_total: '0.00',
-    grace_report_total: '100.00', overdue_amount: '0.00', over_invoiced: false, small_diff: false,
+    grace_report_total: '100.00', overdue_amount: '0.00', over_invoiced: false,
   };
   const bills = { usage: [], project: [], team: [] };
   const breakdown = {
-    months: [], i6_history: { cutoff_month: '2025-11', opening_remainder: null, report_total: null, i6: null, diff: null, months: [] },
+    months: [], month_offsets: [], outside_months: { report: '0.00', internal: '0.00' }, i6_history: { cutoff_month: '2025-11', opening_remainder: null, report_total: null, i6: null, diff: null, months: [] },
     unmapped_bills: { ...bills, usage_total: null, settlement_plus_approval_total: null, undetailed_totals: {} },
     notice: {
       unmatched_reports: [{ item_key: 'month:2026-10', month: '2026-10', kind: 'month_total',
@@ -209,7 +193,7 @@ test('notice queue reads cumulative supervision signals without monthly differen
   const waiting = snapshot(notice);
   assert.equal(projectRelationTier(waiting, project, 'notice'), 3);
   assert.equal(projectQueueSignals(waiting, project, 'notice').text, '宽限内 -100.00');
-  assert.deepEqual(countPendingByMode(waiting, 'notice'), { actionable: 0, unexplained: 0 });
+  assert.deepEqual(countPendingByMode(waiting, 'notice'), { actionable: 1, unexplained: 0 });
   const overdue = snapshot({ ...notice, notice_tier: 1, overdue_amount: '100.00' });
   assert.equal(projectQueueSignals(overdue, project, 'notice').text, '超期未出通知 100.00');
   assert.equal(noticeAction(notice, breakdown.notice).title, '宽限等待');
@@ -240,11 +224,11 @@ test('queue tiers and actionable counts follow the selected relation and preserv
     warehouse, relation, unexplained:'0.00', raw:'0.00', needs_clearing_review:false,
   })));
   const relation = (warehouse, mode) => relations.find(r => r.warehouse === warehouse && r.relation === mode);
-  Object.assign(relation('甲','report'), { unexplained:'100.00' });
+  Object.assign(relation('甲','report'), { unexplained:'-0.32' });
   Object.assign(relation('乙','report'), { unexplained:null, raw:null });
-  Object.assign(relation('丙','internal'), { unexplained:null, needs_clearing_review:true });
+  Object.assign(relation('丙','internal'), { unexplained:'-1.00' });
   Object.assign(relation('己','report'), { unexplained:null, raw:null });
-  const data = { projects, relations, billDifferences:[{warehouse:'戊',ignored:false},{warehouse:'己',ignored:true}], reconciling_items:[
+  const data = { projects, relations, monthly: {}, billDifferences:[{warehouse:'戊',ignored:false},{warehouse:'己',ignored:true}], reconciling_items:[
     { warehouse:'丁', relation:'report', kind:'timing', status:'open', overdue:false },
     { warehouse:'丁', relation:'internal', kind:'timing', status:'open', overdue:true },
     { warehouse:'戊', relation:'report', kind:'clue', status:'completed', overdue:false },
@@ -270,7 +254,7 @@ test('queue signals deduplicate before shortening and keep the complete descript
   const data = { relations:[
     { warehouse,relation:'report',unexplained:'0.00',i8_source_status:'no-records', missing_reasons:['本次i8来源无记录','累计起点待补'] },
     { warehouse,relation:'internal',unexplained:'0.00' },
-  ], reconciling_items:[], billDifferences:[], monthly:{甲:{months:[{has_diff:true}]}} };
+  ], reconciling_items:[], billDifferences:[], monthly:{甲:{month_offsets: [], months:[{report_remaining:'0.01'}]}} };
   assert.deepEqual(projectQueueSignals(data, {warehouse,has_data:true}, 'report'), {
     text:'本次i8来源无记录，累计起点待补 等 3 项', full:'本次i8来源无记录，累计起点待补，1 个月有差',
   });
@@ -279,14 +263,12 @@ test('queue signals deduplicate before shortening and keep the complete descript
 test('reconciliation receipts identify the exact revision, amount, clearing and mapped month',()=>{
   const item={ok:true,id:'i',kind:'timing',relation:'report',warehouse:'甲',revision:1,origin_month:'2026-09',
     expected_month:'2026-10',note:'核实',aging_months:2,overdue:true,original_amount:'-100.00',remaining_amount:'-100.00',status:'open',clearings:[]};
-  const save={revision:0,warehouse:'甲',relation:'report',kind:'timing',origin_month:'2026-09',original_amount:'-100',note:'核实'};
-  readWorkResult(item,'reconciling-item-save',save);
-  assert.throws(()=>readWorkResult(item,'reconciling-item-save',{...save,original_amount:'100'}));
+  const permanent = {...item,kind:'permanent',status:'permanent'};
+  const save={revision:0,warehouse:'甲',relation:'report',kind:'permanent',origin_month:'2026-09',original_amount:'-100',note:'核实'};
+  readWorkResult(permanent,'reconciling-item-save',save);
+  assert.throws(()=>readWorkResult(permanent,'reconciling-item-save',{...save,original_amount:'100'}));
   const c={id:'c',amount:'-60.00',mode:'prospective',target_month:'2026-11',note:'补记',operator:'甲',created_at:'2026-11-02',undone_at:null,undone_by:null};
   const partial={...item,revision:2,remaining_amount:'-40.00',clearings:[c]};
-  const clear={id:'i',revision:1,amount:'60',mode:c.mode,target_month:c.target_month,note:c.note};
-  readWorkResult(partial,'reconciling-item-clear',clear);
-  assert.throws(()=>readWorkResult(partial,'reconciling-item-clear',{...clear,id:'j'}));
   assert.throws(()=>readWorkResult(partial,'reconciling-item-unclear',{id:'i',revision:1,clearing_id:'c'}));
   readWorkResult({...item,revision:3,clearings:[{...c,undone_at:'2026-11-03',undone_by:'甲'}]},'reconciling-item-unclear',{id:'i',revision:2,clearing_id:'c'});
   readWorkResult({ok:true,id:'i',deleted:true,revision:4},'reconciling-item-delete',{id:'i',revision:3});
@@ -425,17 +407,11 @@ test('i8 previews read month moves, relation impact and both exceptions without 
   assert.throws(() => readI8Preview({...preview, projects:[{...row, impact:null}]}));
 });
 
-test('draft keys preserve project, relation and month and compare only editable fields', () => {
-  const initial = { kind:'timing', origin:'2026-11', expected:'', amount:'-1.00', note:'' };
-  assert.equal(monthDraftKey('甲','report','2026-11'), '甲\0report\x002026-11');
+test('draft keys preserve project, relation and month', () => {
   assert.equal(new Set([
     monthDraftKey('甲','report','2026-11'), monthDraftKey('乙','report','2026-11'),
     monthDraftKey('甲','internal','2026-11'), monthDraftKey('甲','report','2026-12'),
   ]).size, 4);
-  assert.equal(isDraftModified({...initial,sourceMonth:'2026-11'}, initial), false);
-  for (const field of Object.keys(initial)) {
-    assert.equal(isDraftModified({...initial,[field]:'changed'}, initial), true, field);
-  }
 });
 
 test('signed differences use positive, negative and neutral classes', () => {
@@ -446,42 +422,29 @@ test('signed differences use positive, negative and neutral classes', () => {
   assert.equal(signedMoney('-0.01'), '-0.01');
 });
 
-test('month differences are eliminated only when signed month assignments and live prospective clearings match', () => {
-  const month = (ym, report_diff, internal_diff = null) => ({ ym, report_diff, internal_diff });
-  const origin = month('2026-11', '0.30', '-0.30'), target = month('2026-12', '-0.30');
-  const timing = { id:'i', kind:'timing', status:'open', remaining_amount:'0.30', origin_month:origin.ym, note:'待补记', clearings:[] };
-  const permanent = { ...timing, id:'p', kind:'permanent', remaining_amount:'0.20' };
-  const clue = { ...timing, kind:'clue', remaining_amount:null };
-  const clear = { id:'c', mode:'prospective', amount:'0.30', target_month:target.ym, note:'后月补录', undone_at:null };
-  const cleared = { ...timing, status:'cleared', remaining_amount:'0.00', clearings:[clear] };
-  assert.equal(monthElimination(origin, [timing], 'report').reason, '已挂平');
-  assert.equal(monthElimination(origin, [{...permanent,remaining_amount:'0.30'}], 'report').reason, '已挂平');
-  assert.equal(monthElimination(origin, [{...timing,remaining_amount:'0.10'},permanent], 'report').assigned.length, 2);
-  assert.equal(monthElimination(origin, [permanent,clue], 'report'), null);
-  assert.equal(monthElimination(origin, [clue], 'report'), null);
-  assert.equal(monthElimination(origin, [], 'report'), null);
-  assert.equal(monthElimination(target, [], 'report'), null);
-  assert.equal(monthElimination(origin, [timing], 'internal'), null);
-  assert.equal(monthElimination(origin, [cleared], 'report').reason, '已销账');
-  assert.equal(monthElimination(target, [cleared], 'report').clearings[0].amount, '-0.30');
-  const partial = { ...timing, remaining_amount:'0.20', clearings:[{...clear,amount:'0.10'}] };
-  assert.equal(monthElimination(origin, [partial], 'report').reason, '已挂平');
-  assert.equal(monthElimination(target, [partial], 'report'), null);
-  assert.equal(monthElimination(target, [{...cleared, clearings:[{...clear,undone_at:'2026-12-03'}]}], 'report'), null);
-  assert.equal(monthElimination(origin, [{...cleared, clearings:[{...clear,mode:'retrospective'}]}], 'report'), null);
-  assert.equal(monthElimination(month('2026-11','0.00'), [cleared], 'report'), null);
-  assert.equal(monthElimination(month('2026-11',null), [timing], 'report'), null);
+test('month offset previews only an opposite-signed pair and preserves exact cents', () => {
+  const month = (ym, report_remaining, internal_remaining = null) => ({ ym, report_remaining, internal_remaining });
+  const sep = month('2026-09', '-47800.00', '-4000.00');
+  const oct = month('2026-10', '47799.67', '5300.00');
+  assert.deepEqual(monthOffsetSelection([oct, sep], 'report'), {
+    negative_ym: sep.ym, positive_ym: oct.ym, amount: '47799.67', negative_after: '-0.33', positive_after: '0.00',
+  });
+  assert.deepEqual(monthOffsetSelection([sep, oct], 'internal'), {
+    negative_ym: sep.ym, positive_ym: oct.ym, amount: '4000.00', negative_after: '0.00', positive_after: '1300.00',
+  });
+  assert.equal(monthOffsetSelection([sep], 'report'), null);
+  assert.equal(monthOffsetSelection([sep, month('2026-11', '-1.00')], 'report'), null);
+  assert.equal(monthOffsetSelection([sep, month('2026-11', null)], 'report'), null);
 });
 
-test('large offsetting month assignments preserve cent precision', () => {
-  const ym = '2026-11';
-  const assignment = (id, remaining_amount) => ({ id, kind:'permanent', origin_month:ym, note:'核对', remaining_amount });
-  const items = [assignment('cent','0.01'),
-    ...Array.from({length:110}, (_, i) => assignment('p'+i,'9999999999999999.99')),
-    ...Array.from({length:110}, (_, i) => assignment('n'+i,'-9999999999999999.99'))];
-  assert.equal(monthElimination({ym,report_diff:'0.01'}, items, 'report').reason, '已挂平');
+test('month offset receipts match the selected pair and amount', () => {
+  const payload = { relation: 'report', negative_ym: '2026-09', positive_ym: '2026-10', amount: '4000.00' };
+  const receipt = { ok: true, offset_id: '42', ...payload };
+  readWorkResult(receipt, 'month-offsets', payload);
+  assert.throws(() => readWorkResult({ ...receipt, amount: '3.00' }, 'month-offsets', payload));
+  readWorkResult(receipt, 'month-offset-undo', { offset_id: '42' });
+  assert.throws(() => readWorkResult(receipt, 'month-offset-undo', { offset_id: '43' }));
 });
-
 
 test('manual notice match requires selected rows on both sides and an exact cent balance', () => {
   const report = amount => ({ amount });

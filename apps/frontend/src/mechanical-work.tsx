@@ -15,8 +15,7 @@ import { MonthPicker, ReconField, RequiredMark, useReconValidation, validMonth }
 import type { WorkWrite } from './mechanical-months';
 import { ProjectDesk, ProjectQueue } from './mechanical-project-desk';
 import type { ConfirmDraftChange } from './mechanical-project-desk';
-import { countPendingByMode, isDraftModified, projectRelationTier, reconciliationLabels } from './mechanical-work-model';
-import type { MonthItemDraft } from './mechanical-work-model';
+import { countPendingByMode, projectRelationTier, reconciliationLabels } from './mechanical-work-model';
 import { body } from './notices-api';
 import { randomUUID } from './random-id';
 import { DialogPresence } from './workspace-motion';
@@ -43,7 +42,7 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
   const [warehouse, setWarehouse] = useState('');
   const [preview, setPreview] = useState<I8Preview | null>(null);
   const [changedOnly, setChangedOnly] = useState(true);
-  const [drafts, setDrafts] = useState<Map<string, MonthItemDraft>>(() => new Map());
+  const [drafts, setDrafts] = useState<Map<string, string>>(() => new Map());
   const [selected, setSelected] = useState<string[]>([]);
   const [allowReduction, setAllowReduction] = useState(false), [reason, setReason] = useState('');
   const [historyBase, setHistoryBase] = useState<HistoryBase | null>(null);
@@ -64,12 +63,11 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
   function closeFetch() { fetchAction.cancelWaiting(); fetchAction.cancelKick(); setDialog(null); }
   useHistoryGuard('mechanical-history-base', () => working ? '机械费正在保存，请稍候。' : historyDirty ? '请先处理累计起点未保存的修改。' : '');
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  function updateDraft(key: string, draft?: MonthItemDraft) {
-    const modified = draft && isDraftModified(draft.values, draft.initial);
+  function updateDraft(key: string, draft?: string) {
     setDrafts(previous => {
-      if (!modified && !previous.has(key)) return previous;
+      if (previous.get(key) === (draft || undefined)) return previous;
       const next = new Map(previous);
-      if (draft && modified) next.set(key, draft);
+      if (draft) next.set(key, draft);
       else next.delete(key);
       return next;
     });
@@ -104,8 +102,10 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
   }
   async function post(action: string, payload: Record<string, unknown>) {
     const path = '/api/m06/workbench/';
-    const result = action === 'notice-match-undo'
-      ? await requestJson(path + 'notice-matches/' + encodeURIComponent(String(payload.group_id)) +
+    const undo = action === 'notice-match-undo' ? ['notice-matches', payload.group_id]
+      : action === 'month-offset-undo' ? ['month-offsets', payload.offset_id] : null;
+    const result = undo
+      ? await requestJson(path + undo[0] + '/' + encodeURIComponent(String(undo[1])) +
         '?' + new URLSearchParams({ warehouse: String(payload.warehouse) }), { method: 'DELETE' })
       : await requestJson(path + action, { method: 'POST', ...body(payload) });
     readWorkResult(result, action, payload);

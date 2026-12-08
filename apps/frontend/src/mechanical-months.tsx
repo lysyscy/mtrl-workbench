@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
-import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Checkbox, Input } from 'antd';
 import { detailSum, mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, MonthlyBreakdown, NoticeComparison, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, MonthlyBreakdown, NoticeComparison, ReconciliationMode, ReconciliationState } from './mechanical-api';
 import { MonthPicker } from './mechanical-fields';
-import { gapClass, monthElimination, monthGap, noticeSelection, reconciliationLabels, signedMoney } from './mechanical-work-model';
+import { gapClass, monthGap, monthOffsetSelection, noticeSelection, reconciliationLabels, signedMoney } from './mechanical-work-model';
 
 export type WorkWrite = (action: string, payload: Record<string,unknown>, message: string, after?: () => void) => void;
 const kinds = {usage:'班组使用', project:'项目结算', team:'班组审批'} as const;
@@ -12,9 +12,8 @@ const categories = {zero:'零租', monthly:'包月', internal:'内租'} as const
 const sourceKinds = ['usage','project','team'] as const;
 type BillSet = MonthComparison['bills'];
 type Diff = ReconciliationState['i8_diffs'][string];
-export function Amount({value, gap = false, eliminated = false}: {value: string | null; gap?: boolean; eliminated?: boolean}) {
+export function Amount({value, gap = false}: {value: string | null; gap?: boolean}) {
   const text = gap ? signedMoney(value) : mechanicalMoney(value);
-  if (eliminated) return <del className="recon-money">{text}</del>;
   return <span className={gap ? 'recon-money ' + gapClass(value) : 'recon-money'}>{text}</span>;
 }
 
@@ -230,76 +229,96 @@ function MapBill({onSave, disabled}: {onSave: (ym: string, after: () => void) =>
     <Button size="small" disabled={!ym || disabled} onClick={()=>onSave(ym,()=>setOpen(false))}>保存归月</Button><Button size="small" type="text" disabled={disabled} onClick={()=>setOpen(false)}>取消</Button></div>
     : <Button size="small" disabled={disabled} onClick={()=>setOpen(true)}>指定月份</Button>;
 }
-export function MonthlyComparison({warehouse, data, diff, mode, revision, disabled, create, write, counts, items, hasDraft,
-  editingMonth, editor, collapseEditor, expanded, setExpanded}: {
-  warehouse:string; data:MonthlyBreakdown; diff:Diff | undefined; mode:ReconciliationMode; revision:number; disabled:boolean;
-  create:(ym:string, amount:string)=>void; write:WorkWrite;
-  counts: Map<string, number>; items: ReconcilingItem[]; hasDraft: (ym: string) => boolean;
-  editingMonth: string | undefined; editor: ReactNode; collapseEditor: (ym: string) => void;
-  expanded: Set<string>; setExpanded: Dispatch<SetStateAction<Set<string>>>;
+export function MonthlyComparison({warehouse, mode, data, diff, revision, disabled, write, create, counts, hasDraft,
+  editingMonth, editor}: {
+  warehouse: string; mode: 'report' | 'internal'; data: MonthlyBreakdown; diff: Diff | undefined;
+  revision: number; disabled: boolean; write: WorkWrite; create: (ym: string) => void;
+  counts: Map<string, number>; hasDraft: (ym: string) => boolean;
+  editingMonth: string | undefined; editor: ReactNode;
 }) {
-  function toggle(key:string) {
-    setExpanded(prev=>{const next=new Set(prev); if(next.has(key)) next.delete(key); else next.add(key); return next;});
-  }
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [selected, setSelected] = useState<string[]>([]);
   const report = mode === 'report';
   const rows = data.months;
   const difference = (row: MonthComparison) => monthGap(row, mode);
-  const diffRows = rows.filter(row=>row.ym === editingMonth || (report ? row.has_diff : row.has_internal_diff));
-  const balanced = rows.filter(row=>row.ym !== editingMonth && difference(row) != null && Number(difference(row)) === 0);
-  const unknown = rows.filter(row=>row.ym !== editingMonth && difference(row) === null);
+  const diffRows = rows.filter(row => gapClass(difference(row)) !== 'recon-gap-neutral');
+  const balanced = rows.filter(row => difference(row) !== null && gapClass(difference(row)) === 'recon-gap-neutral');
+  const unknown = rows.filter(row => difference(row) === null);
+  const offsets = data.month_offsets.filter(row => row.relation === mode);
+  const checked = diffRows.filter(row => selected.includes(row.ym));
+  const selection = monthOffsetSelection(checked, mode);
   const history = data.i6_history, unmapped = data.unmapped_bills;
-  const hasUnmapped = sourceKinds.some(k=>unmapped[k].length>0) || Object.keys(unmapped.undetailed_totals).length>0;
-  const showing = (key: string) => expanded.has(key) || key === editingMonth;
+  const hasUnmapped = sourceKinds.some(k => unmapped[k].length > 0) || Object.keys(unmapped.undetailed_totals).length > 0;
+  const showing = (key: string) => expanded.has(key);
   function disclose(key: string) {
-    if (key === editingMonth) collapseEditor(key);
-    else toggle(key);
+    setExpanded(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   }
-  function toggleButton(key:string, label:string) {
-    return <Button type="text" className="recon-disclose" aria-expanded={showing(key)} onClick={e=>{e.stopPropagation();disclose(key);}}>{label}</Button>;
+  function toggleButton(key: string, label: string) {
+    return <Button type="text" className="recon-disclose" aria-expanded={showing(key)} onClick={e => {
+      e.stopPropagation(); disclose(key);
+    }}>{label}</Button>;
   }
   function month(row: MonthComparison) {
     const gap = difference(row);
+    const raw = report ? row.report_diff : row.internal_diff;
     const left = report ? row.report.total : row.i8.usage;
     const right = report ? row.i8.usage : row.i8.settlement_plus_approval;
+    const unmatched = gapClass(gap) !== 'recon-gap-neutral';
+    const picked = checked.some(month => month.ym === row.ym);
     const count = counts.get(row.ym) ?? 0;
-    const elimination = monthElimination(row, items, mode);
-    const eliminated = elimination !== null;
-    return <Fragment key={row.ym}><tr className={'recon-month-row' + (eliminated ? ' recon-month-eliminated' : '')} data-month={row.ym} onClick={()=>disclose(row.ym)}>
-      <th scope="row"><div className="recon-month-label">{toggleButton(row.ym,row.ym)}
-        {elimination ? <span className="status-tag status-neutral">{elimination.reason}</span>
-          : count > 0 && <span className="status-tag status-info">已挂 {count} 项</span>}
-        {!eliminated && hasDraft(row.ym) && <span className="status-tag status-neutral">草稿</span>}</div>
-        {row.has_recent_change && <small>本次抓取变动</small>}
-      </th>
-      <td><Amount value={left} eliminated={eliminated}/></td>
-      <td><Amount value={right} eliminated={eliminated}/></td>
-      <td><Amount value={gap} gap eliminated={eliminated}/></td>
-      <td>{!eliminated && gap != null && gapClass(gap) !== 'recon-gap-neutral' &&
-        <Button size="small" disabled={disabled} aria-expanded={editingMonth === row.ym}
-          onClick={e=>{e.stopPropagation();create(row.ym,gap);}}>挂项</Button>}</td>
-    </tr>{showing(row.ym) && <tr><td className="recon-inset" colSpan={5}>
-      {elimination && <div className="recon-elimination-note">
-        <strong>{elimination.reason}依据</strong>
-        <ul>
-          {elimination.assigned.map(item => <li key={item.id}>{item.note} <Amount value={item.amount} gap/></li>)}
-          {elimination.clearings.map(c => <li key={c.id}>{c.itemNote}，{c.from} → {c.to}，{c.note} <Amount value={c.amount} gap/></li>)}
-        </ul>
-      </div>}
-      <MonthDetail row={row} diff={diff} mode={mode}/>
-      {editingMonth === row.ym && editor}</td></tr>}</Fragment>;
+    return <Fragment key={row.ym}>
+      <tr className="recon-month-row" data-month={row.ym} onClick={() => disclose(row.ym)}>
+        <th scope="row">
+          <div className="recon-month-label">
+            {unmatched && <Checkbox aria-label={`选择 ${row.ym} 跨月抵消`} checked={picked}
+              disabled={disabled || (!picked && checked.length === 2)} onClick={e => e.stopPropagation()}
+              onChange={e => setSelected(e.target.checked ? [...checked.map(month => month.ym), row.ym]
+                : checked.filter(month => month.ym !== row.ym).map(month => month.ym))}/>}
+            {toggleButton(row.ym, row.ym)}
+            {count > 0 && <span className="status-tag status-info">{count} 项记录</span>}
+            {hasDraft(row.ym) && <span className="status-tag status-neutral">草稿</span>}
+          </div>
+          {row.has_recent_change && <small>本次抓取变动</small>}
+        </th>
+        <td><Amount value={left}/></td><td><Amount value={right}/></td><td><Amount value={gap} gap/></td>
+        <td>{unmatched && <Button size="small" disabled={disabled} aria-expanded={editingMonth === row.ym}
+          onClick={e => { e.stopPropagation(); create(row.ym); }}>不再补平</Button>}</td>
+      </tr>
+      {unmatched && editingMonth === row.ym && <tr><td className="recon-inset" colSpan={5}>{editor}</td></tr>}
+      {showing(row.ym) && <tr><td className="recon-inset" colSpan={5}>
+        {raw !== gap && <p>原始差额 <Amount value={raw} gap/> 元</p>}
+        <MonthDetail row={row} diff={diff} mode={mode}/>
+      </td></tr>}
+    </Fragment>;
   }
   function group(key:string, title:string, content:ReactNode, value?: string | null) {
     return <><tr className="recon-month-group" onClick={()=>disclose(key)}><th colSpan={3} scope="row">{toggleButton(key,title)}</th><td>{value !== undefined && <Amount value={value} gap/>}</td><td/></tr>
       {showing(key) && content}</>;
   }
   const labels = reconciliationLabels[mode];
-  return <section className="recon-section"><h3>月度对账</h3><table className="wb-native-table recon-months" aria-label="月度对账"><thead><tr>
+  return <section className="recon-section"><h3>月度对账</h3>
+    {checked.length > 0 && <div className="recon-inline recon-preview" role="status">
+      {selection ? <>
+        <span>可跨月抵消 {mechanicalMoney(selection.amount)} 元（
+          {selection.negative_ym} {selection.negative_after === '0.00' ? '归零' : '余 ' + signedMoney(selection.negative_after)}，
+          {selection.positive_ym} {selection.positive_after === '0.00' ? '归零' : '余 ' + signedMoney(selection.positive_after)}）</span>
+        <Button type="primary" disabled={disabled} onClick={() => write('month-offsets', {
+          warehouse, relation: mode, negative_ym: selection.negative_ym, positive_ym: selection.positive_ym, amount: selection.amount,
+        }, '已跨月抵消。', () => setSelected([]))}>跨月抵消</Button>
+      </> : <span>请选择一个负差额月份和一个正差额月份。</span>}
+      <Button size="small" disabled={disabled} onClick={() => setSelected([])}>取消选择</Button>
+    </div>}
+    <table className="wb-native-table recon-months" aria-label="月度对账"><thead><tr>
     <th scope="col">月份</th><th scope="col">{report ? '报表金额' : labels.left}</th>
     <th scope="col">{report ? 'i8 班组使用' : labels.right}</th>
-    <th scope="col" title={labels.amountHint}>{report ? '差额（i8 − 报表）' : '差额（结算＋审批 − 班组使用）'}</th>
+    <th scope="col" title={labels.amountHint}>剩余差额</th>
     <th scope="col">操作</th>
   </tr></thead><tbody>{diffRows.map(month)}
-    {balanced.length>0 && group('balanced','其余 '+balanced.length+' 个已对平月份',balanced.map(month),'0.00')}
     {unknown.length>0 && group('unknown','金额待补月份（'+unknown.length+'）',unknown.map(month))}
     {group('history','i6 历史期（截至 '+history.cutoff_month+'）',<>
       <tr><td colSpan={5} className="recon-inset"><div className="recon-inline">报表期初 <Amount value={history.opening_remainder}/>　历史报表 <Amount value={history.report_total}/>　固定 i6 <Amount value={history.i6}/>
@@ -312,5 +331,25 @@ export function MonthlyComparison({warehouse, data, diff, mode, revision, disabl
       <BillList bills={unmapped} diff={diff} mode={mode} map={(kind,id)=><MapBill disabled={disabled} onSave={(ym,after)=>write('i8-period-map',{revision,bills:{[warehouse+':'+kind+':'+id]:ym}},'已指定单据归属月份。',after)}/>}/>
       {sourceKinds.map(k=>unmapped.undetailed_totals[k] != null && <p key={k}>{kinds[k]}未附单据余额 <Amount value={unmapped.undetailed_totals[k] ?? null}/></p>)}
     </td></tr>)}
-  </tbody></table></section>;
+  </tbody></table>
+    {gapClass(data.outside_months[mode]) !== 'recon-gap-neutral' && <p className="muted">
+      未分摊到月的净差 <Amount value={data.outside_months[mode]} gap/> 元
+    </p>}
+    {(balanced.length > 0 || offsets.length > 0) && <details className="recon-section">
+      <summary>已对平 / 已抵消月份（{balanced.length} 个月）{offsets.some(offset => offset.stale) && '，有抵消待复核'}</summary>
+      {offsets.map(offset => <div className="recon-entry recon-inline" key={offset.offset_id}>
+        <span>{offset.negative_ym} 与 {offset.positive_ym} 抵消 <Amount value={offset.amount}/> 元</span>
+        {offset.note && <span>{offset.note}</span>}
+        {offset.stale && <span className="status-tag status-pending">余额已变化，抵消未生效</span>}
+        <Button size="small" disabled={disabled} onClick={() => write('month-offset-undo', {
+          warehouse, offset_id: offset.offset_id,
+        }, '已撤销抵消。')}>撤销抵消</Button>
+      </div>)}
+      {balanced.length > 0 && <table className="wb-native-table recon-months" aria-label="已对平或已抵消月份">
+        <thead><tr><th scope="col">月份</th><th scope="col">{report ? '报表金额' : labels.left}</th>
+          <th scope="col">{report ? 'i8 班组使用' : labels.right}</th><th scope="col">剩余差额</th><th scope="col">操作</th>
+        </tr></thead><tbody>{balanced.map(month)}</tbody>
+      </table>}
+    </details>}
+  </section>;
 }

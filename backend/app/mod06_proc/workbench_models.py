@@ -1,7 +1,8 @@
 """机械费工作稿、来源事实及确认预览；有效金额仍只有 ProcMechManual。"""
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -34,4 +35,23 @@ class MechanicalNoticeMatch(Base):
     report_keys: Mapped[list[str]] = mapped_column(JSON)
     notice_ids: Mapped[list[int]] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+
+class MechanicalMonthOffset(Base):
+    __tablename__ = "mechanical_month_offset"
+    __table_args__ = (
+        CheckConstraint("relation IN ('report', 'internal')", name="ck_mechanical_month_offset_relation"),
+        CheckConstraint("negative_ym <> positive_ym", name="ck_mechanical_month_offset_months"),
+        CheckConstraint("amount > 0", name="ck_mechanical_month_offset_amount"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    relation: Mapped[str] = mapped_column(String(8))
+    negative_ym: Mapped[str] = mapped_column(String(7))
+    positive_ym: Mapped[str] = mapped_column(String(7))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

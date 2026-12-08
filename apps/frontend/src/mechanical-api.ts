@@ -143,10 +143,16 @@ const itemSchema = v.variant('kind', [
 const bill = v.object({ ...sourceRow.entries, title: v.string(), month: ymOrUnknown, cross_month_hint: v.string() });
 const bills = v.object(v.entriesFromList(sourceKinds, v.array(bill)));
 const parts = v.entriesFromList(['zero','monthly','internal','total'], maybeMoney);
+const monthOffset = v.object({
+  offset_id: v.pipe(id, v.regex(/^[1-9]\d*$/)), relation: v.picklist(['report', 'internal']),
+  negative_ym: ymSchema, positive_ym: ymSchema, amount: v.pipe(moneySchema, v.check(value => new Decimal(value).gt(0))),
+  note: v.nullable(v.string()), created_at: id, stale: v.boolean(),
+});
 const monthRow = v.object({
   ym: ymSchema, report: v.object({ ...parts, detail_counts: v.object(v.entriesFromList(['zero','monthly'], natural)) }),
   i8: v.object({ ...v.entriesFromList(sourceKinds, maybeMoney), settlement_plus_approval: maybeMoney }),
   report_diff: maybeMoney, internal_diff: maybeMoney, has_diff: v.boolean(), has_internal_diff: v.boolean(),
+  report_remaining: maybeMoney, internal_remaining: maybeMoney,
   has_recent_change: v.boolean(), bills, report_details: v.object(v.entriesFromList(['zero','monthly'], v.array(v.looseObject({ id })))),
 });
 const noticeReport = v.object({
@@ -179,7 +185,8 @@ const noticeComparison = v.object({
     report_amount: moneySchema, notice_amount: moneySchema, diff: moneySchema })),
 });
 const breakdown = v.object({
-  months: v.array(monthRow), notice: noticeComparison,
+  months: v.array(monthRow), month_offsets: v.array(monthOffset), notice: noticeComparison,
+  outside_months: v.object({ report: maybeMoney, internal: maybeMoney }),
   i6_history: v.object({ cutoff_month: v.literal('2025-11'), opening_remainder: maybeMoney, report_total: maybeMoney,
     i6: maybeMoney, diff: maybeMoney, months: v.array(v.object({ ym: ymSchema, ...parts })),
     bills: v.optional(bills), i8_usage: v.optional(maybeMoney) }),
@@ -241,7 +248,7 @@ const relationFields = {
 const noticeRelation = v.object({
   ...relationFields, relation: v.literal('notice'), clue_count: natural, notice_tier: tiers, due_cutoff: ymSchema,
   ...v.entriesFromList(['left','right','pending','raw','unexplained','due_report_total','grace_report_total','overdue_amount'], moneySchema),
-  over_invoiced: v.boolean(), small_diff: v.boolean(),
+  over_invoiced: v.boolean(),
 });
 const reconciliationSchema = v.object({
   ok: v.literal(true), as_of_month: ymSchema,
@@ -267,13 +274,6 @@ type PreviewUnexplained =
   | { kind: 'clue'; unchanged: string | null }
   | { kind: 'invalid' }
   | { kind: 'valid'; before: string | null; after: string | null; signReversed: boolean };
-
-export function nextMonth(ym: string): string {
-  if (!v.is(ymSchema, ym) || ym.startsWith('0000') || ym === '9999-12') return '次月';
-  const year = ym.slice(0, 4);
-  const month = Number(ym.slice(5));
-  return month === 12 ? `${String(Number(year) + 1).padStart(4, '0')}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
-}
 
 export function validAmount(value: string): boolean {
   return parseSignedAmount(value) !== null;
@@ -341,11 +341,8 @@ function itemReceipt(value: Record<string,unknown>, action: string, payload: Rec
       && (payload.note === undefined || value.note === String(payload.note).trim())
       && (payload.original_amount === undefined || (payload.original_amount === null ? value.original_amount === null : detailSum([payload.original_amount]) === value.original_amount));
   }
-  if (value.kind !== 'timing') return false;
-  if (action === 'reconciling-item-unclear') return value.clearings.some(c => c.id === payload.clearing_id && !!c.undone_at);
-  const last = value.clearings.at(-1);
-  return action === 'reconciling-item-clear' && !!last && !last.undone_at && last.mode === payload.mode && last.target_month === payload.target_month
-    && last.note === String(payload.note).trim() && last.amount.replace(/^-/, '') === detailSum([payload.amount]);
+  return action === 'reconciling-item-unclear' && value.kind === 'timing'
+    && value.clearings.some(c => c.id === payload.clearing_id && !!c.undone_at);
 }
 
 function mappingReceipt(value: unknown, payload: Record<string,unknown>) {
@@ -368,6 +365,10 @@ export function readWorkResult(value: unknown, action: string, payload: Record<s
     : action === 'notice-matches' || action === 'notice-match-undo'
       ? typeof value.group_id === 'string' && /^[1-9]\d*$/.test(value.group_id)
         && (action === 'notice-matches' || value.group_id === payload.group_id)
+    : action === 'month-offset-undo' ? typeof value.offset_id === 'string' && value.offset_id === payload.offset_id
+    : action === 'month-offsets' ? typeof value.offset_id === 'string' && /^[1-9]\d*$/.test(value.offset_id)
+      && value.relation === payload.relation && value.negative_ym === payload.negative_ym
+      && value.positive_ym === payload.positive_ym && value.amount === payload.amount
     : action === 'i8-period-map' ? mappingReceipt(value,payload)
     : action === 'i8-confirm' ? strings(warehouses) && strings(payload.warehouses) && payload.warehouses.every(wh => warehouses.includes(wh))
     : action === 'ignore' ? revision(value.revision) && amount(value.amount)
