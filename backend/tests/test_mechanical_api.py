@@ -16,6 +16,7 @@ from app.core import app_settings, db
 from app.core.session import set_current_name
 from app.core.errors import AppError, MustReportError
 from app.mod01_projects.models import Project
+from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord, MechanicalWorkbenchPreview
 from app.mod06_proc import workbench, workbench_api as API, workbench_i8
@@ -359,7 +360,8 @@ def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts
     notice = next(row for row in state['relations'] if row['warehouse'] == '甲' and row['relation'] == 'notice')
     assert (notice['due_cutoff'], notice['notice_tier'], notice['clue_count']) == ('2025-11', 4, 0)
     assert state['monthly']['甲']['notice'] == {
-        'report_months': [], 'notices': [], 'excluded_notices': [], 'supplier_hints': [],
+        'matched_groups': [], 'unmatched_reports': [], 'unmatched_notices': [],
+        'stale_manual_matches': [], 'excluded_notices': [], 'supplier_hints': [],
     }
     assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400
     assert api.client.post(url + 'i8-period-map', json={'revision': 0, 'periodKey': 'x', 'ym': '2026-11'}).json()['revision'] == 1
@@ -397,3 +399,65 @@ def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):
     assert failed.status_code == 400 and '模拟新项写入失败' in failed.json()['message']
     rows = api.client.get(url + 'reconciliation').json()['reconciling_items']
     assert [(r['id'], r['revision'], r['metadata']) for r in rows] == [('legacy-matter:old', 1, {'source': '原单'})]
+
+
+def test_manual_notice_match_validates_scope_undo_and_stale_sources(api):
+    url = '/api/m06/workbench'
+    with api.factory.begin() as session:
+        owner = session.scalar(select(Project.id).where(Project.warehouse_name == '甲'))
+        other = session.scalar(select(Project.id).where(Project.warehouse_name == '乙'))
+        session.add_all([
+            ProcMechManual(warehouse_name='甲', ym='2026-09', mech_2=20),
+            ProcMechManual(warehouse_name='甲', ym='2026-10', mech_2=31),
+        ])
+        manual = PaymentNotice(ph_id='manual', bill_no='人工核对', doc_date='2026-11-05', stat_settle=20,
+                               ownership_id=owner, category='mechanical', excluded=False)
+        auto = PaymentNotice(ph_id='auto', bill_no='同月对平', doc_date='2026-10-05', stat_settle=31,
+                             ownership_id=owner, category='mechanical', excluded=False)
+        foreign = PaymentNotice(ph_id='foreign', bill_no='外项目', doc_date='2026-11-05', stat_settle=20,
+                                ownership_id=other, category='mechanical', excluded=False)
+        session.add_all([manual, auto, foreign])
+        session.flush()
+        manual_id, auto_id, foreign_id = manual.id, auto.id, foreign.id
+    payload = {'warehouse': '甲', 'report_keys': ['month:2026-09'], 'notice_ids': [manual_id], 'note': ' 核对依据 '}
+    for patch in (
+        {'report_keys': []}, {'notice_ids': []}, {'notice_ids': [True]}, {'notice_ids': [manual_id, manual_id]},
+        {'notice_ids': [foreign_id]}, {'notice_ids': [auto_id]}, {'report_keys': ['month:2026-10']},
+        {'report_keys': ['month:2026-08']}, {'report_keys': ['month:2026-09', 'month:2026-09']}, {'note': '超' * 201},
+    ):
+        assert api.client.post(url + '/notice-matches', json={**payload, **patch}).status_code == 400
+
+    def comparison():
+        return api.client.get(url + '/reconciliation').json()['monthly']['甲']['notice']
+
+    initial = comparison()
+    reply = api.client.post(url + '/notice-matches', json=payload)
+    assert reply.status_code == 200
+    group_id = reply.json()['group_id']
+    matched = comparison()
+    group = next(g for g in matched['matched_groups'] if g['group_id'] == group_id)
+    assert (group['match_type'], group['can_undo'], group['amount'], group['note']) == ('manual', True, '20.00', '核对依据')
+    assert matched['unmatched_reports'] == matched['unmatched_notices'] == []
+    assert api.client.post(url + '/notice-matches', json=payload).status_code == 400
+
+    deletion = url + '/notice-matches/' + group_id
+    assert api.client.delete(deletion, params={'warehouse': '乙'}).status_code == 400
+    assert api.client.delete(deletion, params={'warehouse': '甲'}).json()['group_id'] == group_id
+    assert comparison() == initial
+
+    group_id = api.client.post(url + '/notice-matches', json=payload).json()['group_id']
+    with api.factory.begin() as session:
+        session.get(PaymentNotice, manual_id).stat_settle = 19
+    stale = comparison()
+    assert stale['stale_manual_matches'][0]['group_id'] == group_id
+    assert stale['unmatched_reports'][0]['amount'] == '20.00'
+    assert stale['unmatched_notices'][0]['stat_settle'] == '19.00'
+    assert api.client.post(url + '/notice-matches', json=payload).status_code == 400
+    with api.factory.begin() as session:
+        session.get(PaymentNotice, manual_id).excluded = True
+    stale = comparison()
+    assert stale['stale_manual_matches'][0]['group_id'] == group_id
+    assert stale['unmatched_reports'][0]['amount'] == '20.00'
+    assert stale['unmatched_notices'] == []
+    assert api.client.delete(url + '/notice-matches/' + group_id, params={'warehouse': '甲'}).status_code == 200
+    assert comparison()['stale_manual_matches'] == []

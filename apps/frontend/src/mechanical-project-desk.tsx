@@ -3,12 +3,12 @@ import type { ReactNode } from 'react';
 import { Button, Input, Popconfirm, Segmented } from 'antd';
 import type { ReconciliationState, ReconciliationMode } from './mechanical-api';
 import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
-import { MonthlyComparison, NoticeTotalComparison, Amount } from './mechanical-months';
+import { MonthlyComparison, NoticeMatched, NoticeTotalComparison, Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { ClearingForm, ItemEditor, ItemLedger, newItem } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
 import { validMonth } from './mechanical-fields';
-import { monthDraftKey, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, workTime } from './mechanical-work-model';
+import { monthDraftKey, noticeAction, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, workTime } from './mechanical-work-model';
 import type { ItemDraftFields, MonthItemDraft } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
@@ -116,6 +116,10 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   const recentTime = r.fetched_at || r.i8_checked_at;
   const months = r.recorded_months;
   const shortMonths = months.length > 4 && !allMonths;
+  const action = r.relation === 'notice' ? noticeAction(r, breakdown.notice) : null;
+  const ledger = <ItemLedger mode={mode} items={items} selection={selection} editor={editor} edit={next => edit(next, () => {
+    if (editingMonth) collapseMonth(editingMonth);
+  })} write={write} disabled={disabled} cancel={cancel} saved={saved}/>;
   const term = (name: string, value: string | null, gap = false) => <span className="recon-term">{name} <Amount value={value} gap={gap}/></span>;
   return <div className="recon-desk">
     <header className="recon-header">
@@ -128,20 +132,31 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
           {!notice && canInitialize && <Button type={needsInitialize ? 'primary' : 'default'} disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
         </div>
       </div>
-      <div className="recon-header-equation">
+      {r.relation === 'notice' && action ? <>
+        <div className={`recon-notice-banner recon-notice-banner-${action.tone}`}>
+          <div><strong>{action.title}</strong>{action.text && <p>{action.text}</p>}</div>
+          <div className="recon-actions">
+            <Button disabled={disabled} onClick={() => edit({ kind: 'edit', draft: { ...newItem('', ''), kind: 'permanent' } })}>登记不再补平</Button>
+            <Button disabled={disabled} onClick={() => edit({ kind: 'edit', draft: { ...newItem('', ''), kind: 'clue' } })}>记一条待核实</Button>
+          </div>
+        </div>
+        <dl className="recon-notice-metrics" aria-label="通知书核对累计金额（元）">
+          {[
+            ['外租报表累计', r.left], ['通知书累计', r.right],
+            ['不再补平', r.permanent_total], ['待跟进差额', r.pending],
+          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd><Amount value={value ?? null}/></dd></div>)}
+        </dl>
+        {Number(r.open_timing_total) !== 0 && <small className="muted">项目队列另扣历史待补平 <Amount value={r.open_timing_total}/> 元。</small>}
+      </> : <div className="recon-header-equation">
         <div className="recon-equation" aria-label="累计核对等式">
           {term(labels.left, r.left)} − {term(labels.right, r.right)} = {term('原始差额', r.raw, true)}
           <span className="recon-allocation">
-            {(!notice || Number(r.open_timing_total) !== 0) && term(notice ? '历史待补平' : '待补平', r.open_timing_total)}
-            {term('不再补平', r.permanent_total)}{term(notice ? '待跟进差额' : '未解释', r.unexplained, true)}
+            {term('待补平', r.open_timing_total)}
+            {term('不再补平', r.permanent_total)}{term('未解释', r.unexplained, true)}
           </span>
-          {r.relation === 'notice' && <>
-            {Number(r.grace_report_total) > 0 && term('宽限等待', r.grace_report_total)}
-            <span>待核实 {r.clue_count} 项</span>
-          </>}
         </div>
         <span className="recon-unit">单位：元</span>
-      </div>
+      </div>}
     </header>
     {feedback}
     {r.missing_reasons.length > 0 && <div className="recon-missing">
@@ -156,15 +171,14 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {needsI8 && <span>请用右上角「抓取 i8」取得并核对数据。</span>}
     </div>}
     {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，仍有待补平项未销账。请核实入账月份并逐笔确认销账。</p>}
-    {r.relation === 'notice' ? <NoticeTotalComparison data={breakdown.notice} relation={r}/>
+    {notice && selection && ledger}
+    {r.relation === 'notice' ? <NoticeTotalComparison data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>
     : <MonthlyComparison warehouse={wh} mode={mode} data={breakdown} diff={data.i8_diffs[wh]} revision={data.cycle_map.revision}
       disabled={disabled} write={write} counts={counts} editingMonth={editingMonth} editor={monthForm}
       expanded={expanded} setExpanded={setExpanded} collapseEditor={collapseMonth} create={editMonth}
       items={items} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>}
-    <ItemLedger mode={mode} items={items} selection={selection} editor={editor} edit={next => edit(next, () => {
-      if (editingMonth) collapseMonth(editingMonth);
-    })} write={write}
-      disabled={disabled} cancel={cancel} saved={saved}/>
+    {(!notice || !selection) && ledger}
+    {notice && <NoticeMatched data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>}
     {!notice && docs.length > 0 && <section className="recon-section"><h3>单据两额不同</h3>
       <div className="recon-table-scroll"><table className="wb-native-table recon-doc-table" aria-label="单据两额不同">
         <thead><tr>{['单号', '单据标题', '归属周期', '结算金额', '审批金额', '差额（审批−结算）', '操作'].map(col => <th scope="col" key={col}>{col}</th>)}</tr></thead>

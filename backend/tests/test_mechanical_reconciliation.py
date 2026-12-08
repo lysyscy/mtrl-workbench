@@ -13,6 +13,7 @@ from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc import mech_reconciliation as R, workbench as W
 from app.mod06_proc.models import ProcMechManual
+from app.mod06_proc.notice_matching import title_month
 from app.mod06_proc.workbench_i8 import normalize
 from app.report_export import mechanical_export as export
 from app.report_export.save import workbook_bytes
@@ -104,16 +105,15 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
     second = notice_relation(state, '乙')
     assert (second['raw'], second['small_diff'], second['notice_tier']) == ('-8.00', True, 4)
     comparison = state['monthly']['甲']['notice']
-    months = comparison['report_months']
-    assert [(m['ym'], m['total'], m['in_grace']) for m in months] == [
+    months = comparison['unmatched_reports']
+    assert [(m['month'], m['amount'], m['is_grace_period']) for m in months] == [
         ('2026-01', '20.00', True), ('2025-12', '100.25', False),
     ]
-    assert (months[-1]['zero'], months[-1]['monthly']) == ('30.20', '70.05')
-    assert [(n['bill_no'], n['doc_date'], n['stat_settle']) for n in comparison['notices']] == [
+    assert [(n['doc_no'], n['doc_date'], n['stat_settle']) for n in comparison['unmatched_notices']] == [
         ('first', '2025-12-01', '20.00'), ('last', '2025-12-31', '50.00'), ('late', '2026-02-01', '10.00')]
-    assert (comparison['notices'][0]['title'], comparison['notices'][0]['approve_status']) == ('零租付款', '已审批')
+    assert (comparison['unmatched_notices'][0]['title'], comparison['unmatched_notices'][0]['approve_status']) == ('零租付款', '已审批')
     excluded, = comparison['excluded_notices']
-    assert (excluded['bill_no'], excluded['amount_approved'], excluded['stat_settle'], excluded['exclude_reason']) == (
+    assert (excluded['doc_no'], excluded['amount_approved'], excluded['stat_settle'], excluded['exclude_reason']) == (
         'excluded', '999.00', '80.00', '人工批量剔除')
     assert comparison['supplier_hints'] == []
     assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
@@ -141,7 +141,7 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     row = notice_relation(state)
     assert (row['raw'], row['permanent_total'], row['unexplained'], row['clue_count'], row['notice_tier']) == (
         '100.00', '25.00', '75.00', 1, 2)
-    assert [m['ym'] for m in state['monthly']['甲']['notice']['report_months']] == ['2026-01']
+    assert [m['month'] for m in state['monthly']['甲']['notice']['unmatched_reports']] == ['2026-01']
     assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
         r for r in initial['relations'] if r['relation'] != 'notice']
     change(s, 'save', clue, completed=True)
@@ -177,13 +177,117 @@ def test_notice_supplier_hints_require_matching_report_details(session):
     state = W.reconciliation_state(s, '2026-12')
     assert (notice_relation(state)['unexplained'], notice_relation(state)['notice_tier']) == ('0.00', 2)
     comparison = state['monthly']['甲']['notice']
-    november, october, september = comparison['report_months']
-    assert november['in_grace'] and len(november['details']) == 2
+    assert comparison['unmatched_reports'] == []
+    november, october, september = (g['report_items'][0] for g in comparison['matched_groups'])
+    assert november['is_grace_period'] and len(november['details']) == 2
     assert october['details'] and not september['details']
     assert comparison['supplier_hints'] == [
         {'ym': '2026-11', 'supplier': '另一家机械', 'report_amount': '4500.00', 'notice_amount': '3500.00', 'diff': '1000.00'},
         {'ym': '2026-11', 'supplier': '建春机械', 'report_amount': '3500.00', 'notice_amount': '4500.00', 'diff': '-1000.00'},
     ]
+
+
+
+def assert_notice_partition(state, warehouse='甲'):
+    relation = notice_relation(state, warehouse)
+    comparison = state['monthly'][warehouse]['notice']
+    reports, notices = comparison['unmatched_reports'], comparison['unmatched_notices']
+    groups = comparison['matched_groups']
+
+    def amount(rows, field):
+        return sum(Decimal(row[field]) for row in rows)
+
+    for group in groups:
+        assert Decimal(group['amount']) == amount(group['report_items'], 'amount') == amount(group['notices'], 'stat_settle')
+    matched = amount(groups, 'amount')
+    assert amount(reports, 'amount') + matched == Decimal(relation['left'])
+    assert amount(notices, 'stat_settle') + matched == Decimal(relation['right'])
+    assert amount(reports, 'amount') - amount(notices, 'stat_settle') - Decimal(relation['permanent_total']) == Decimal(relation['pending'])
+    ids = [n['id'] for n in notices] + [n['id'] for group in groups for n in group['notices']]
+    keys = [row['item_key'] for row in reports] + [r['item_key'] for group in groups for r in group['report_items']]
+    assert len(ids) == len(set(ids))
+    assert len(keys) == len(set(keys))
+    return comparison
+
+
+@pytest.mark.parametrize(('title', 'expected'), [
+    ('2025年12月外租', '2025-12'), ('26年3月 外租', '2026-03'), ('2026年3月外租', '2026-03'),
+    ('3月吊车', '2026-03'), ('10月份机械费', '2026-10'), ('12月机械费', None),
+    ('9-10月', None), ('9、10月', None), ('9至10月', None), ('9/10月', None), ('9月到10月', None),
+    ('2026年9月至2026年10月', None), ('2026年13月', None), ('2026年4月', None), ('吊车机械费', None),
+])
+def test_title_month_requires_one_unambiguous_report_month(title, expected):
+    report_months = {'2025-12', '2026-03', '2026-09', '2026-10', '2026-12'}
+    assert title_month(title, report_months, '2026-12') == expected
+
+
+def test_notice_matching_folds_whole_months_and_supplier_slices_without_guessing(session):
+    s = session
+    for ym, zero, monthly, detail in [
+        ('2025-12', 100, None, {}),
+        ('2026-03', 200, None, {}),
+        ('2026-08', 99, None, {}),
+        ('2026-09', 100, None, {'zero': [('北方机械', 20), ('其他供应商', 80)]}),
+        ('2026-10', 65, 45, {'zero': [('甲机械（租赁）', 40), ('泽茗', 25)], 'monthly': [('甲机械(租赁)', 20)]}),
+        ('2026-11', 90, None, {'zero': [('北方机械', 30), ('其他供应商', 60)]}),
+    ]:
+        s.add(ProcMechManual(warehouse_name='甲', ym=ym, mech_2=zero, mech_3=monthly))
+        for category, lines in detail.items():
+            W.write(s, W.key('details', '甲', ym, category), {
+                'warehouse': '甲', 'ym': ym, 'category': category,
+                'rows': [{'id': str(i), 'vendor': name, 'amount': str(amount)} for i, (name, amount) in enumerate(lines)],
+            }, 0)
+
+    add_notice(s, 'dec-a', '2025-12-02', '70.00')
+    add_notice(s, 'dec-b', '2025-12-05', '30.00')
+    add_notice(s, 'dec-extra', '2026-01-01', '4.00', fields={'BillName': '2025年12月租赁'})
+    add_notice(s, 'mar-title', '2026-04-01', '200.00', fields={'BillName': '26年3月零租'})
+    add_notice(s, 'ambiguous', '2026-04-02', '99.00', fields={'BillName': '8/9月零租'})
+    add_notice(s, 'same-supplier', '2026-10-02', '60.00', payee='甲机械 (租赁)')
+    add_notice(s, 'similar-spelling', '2026-10-03', '25.00', payee='茗泽')
+    add_notice(s, 'cross-month-supplier', '2026-05-01', '50.00', payee='北方机械')
+    add_notice(s, 'other-project', '2026-09-02', '140.00', payee='其他供应商', warehouse='乙')
+    item(s, 'permanent', '8.50', relation='notice')
+
+    state = W.reconciliation_state(s, '2026-12')
+    result = assert_notice_partition(state)
+    assert [(g['match_type'], g['amount']) for g in result['matched_groups']] == [
+        ('same_month_total', '100.00'), ('title_month_total', '200.00'),
+        ('supplier_detail', '60.00'), ('supplier_detail', '50.00'),
+    ]
+    assert [n['doc_no'] for n in result['unmatched_notices']] == ['dec-extra', 'ambiguous', 'similar-spelling']
+    assert [(r['month'], r['kind'], r['supplier'], r['amount'], r['status_tag']) for r in result['unmatched_reports']] == [
+        ('2026-11', 'supplier_detail', '其他供应商', '60.00', '宽限内'),
+        ('2026-10', 'supplier_detail', '泽茗', '25.00', '已超期'),
+        ('2026-10', 'month_remainder', None, '25.00', '已超期'),
+        ('2026-09', 'supplier_detail', '其他供应商', '80.00', '已超期'),
+        ('2026-08', 'month_total', None, '99.00', '已超期'),
+    ]
+    assert result['matched_groups'] == W.reconciliation_state(s, '2026-12')['monthly']['甲']['notice']['matched_groups']
+    assert_notice_partition(state, '乙')
+
+
+def test_manual_remainder_keeps_the_already_matched_supplier_separate(session):
+    s = session
+    s.add(ProcMechManual(warehouse_name='甲', ym='2026-01', mech_2=100))
+    W.write(s, W.key('details', '甲', '2026-01', 'zero'), {
+        'warehouse': '甲', 'ym': '2026-01', 'category': 'zero',
+        'rows': [{'id': 'a', 'vendor': '甲机械', 'amount': '60.00'}],
+    }, 0)
+    add_notice(s, 'title-supplier', '2026-03-01', '60.00', payee='甲机械', fields={'BillName': '26年1月零租'})
+    add_notice(s, 'other-month', '2026-04-01', '40.00', payee='乙机械')
+    add_notice(s, 'title-reject-global', '2026-05-01', '2.00', payee='甲机械')
+    initial = assert_notice_partition(W.reconciliation_state(s))
+    assert [(g['match_type'], g['amount']) for g in initial['matched_groups']] == [('supplier_detail', '60.00')]
+    remainder, = initial['unmatched_reports']
+    assert (remainder['item_key'], remainder['amount']) == ('remainder:2026-01', '40.00')
+    notice = next(n for n in initial['unmatched_notices'] if n['doc_no'] == 'other-month')
+    group = W.create_notice_match(s, {'warehouse': '甲', 'report_keys': [remainder['item_key']], 'notice_ids': [notice['id']]})
+    result = assert_notice_partition(W.reconciliation_state(s))
+    assert result['unmatched_reports'] == []
+    assert [g['match_type'] for g in result['matched_groups']] == ['manual', 'supplier_detail']
+    W.undo_notice_match(s, '甲', int(group['group_id']))
+    assert assert_notice_partition(W.reconciliation_state(s)) == initial
 
 
 def test_existing_notice_timing_items_can_still_be_reconciled(session):
@@ -193,7 +297,10 @@ def test_existing_notice_timing_items_can_still_be_reconciled(session):
              'origin_month': '2026-01', 'expected_month': '2026-02', 'original_amount': '75.00',
              'note': '历史待补平项', 'clearings': []}
     entry['revision'] = W.write(s, W.key('reconciling-item', entry['id']), entry.copy(), 0)
-    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '28.00'
+    state = W.reconciliation_state(s)
+    assert notice_relation(state)['unexplained'] == '28.00'
+    assert notice_relation(state)['pending'] == '103.00'
+    assert_notice_partition(state)
     cleared = clear(s, entry, '75.00', 'prospective')
     assert cleared['status'] == 'cleared'
     assert notice_relation(W.reconciliation_state(s))['unexplained'] == '103.00'

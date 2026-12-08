@@ -8,6 +8,7 @@ from openpyxl.utils import get_column_letter
 
 from app.core.errors import MustReportError
 from app.core.money import ZERO, to_money
+from app.mod06_proc.notice_matching import match_notices
 from app.mod06_proc.workbench_view import source_row
 
 CUTOFF = '2025-11'
@@ -288,7 +289,7 @@ def supplier_discrepancies(ym, report_amounts, notice_amounts):
     return hints
 
 
-def notice_comparison(warehouse, rows, notices, details, items, as_of):
+def notice_comparison(warehouse, rows, notices, details, items, as_of, manual_matches=()):
     year, current = map(int, as_of.split('-'))
     cutoff_year, cutoff_month = divmod(year * 12 + current - 3, 12)
     due_cutoff = f'{cutoff_year:04d}-{cutoff_month + 1:02d}'
@@ -297,7 +298,7 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of):
     right = ZERO
     for notice in notices:
         settled = to_money(notice.stat_settle)
-        entry = {'id': notice.id, 'bill_no': notice.bill_no, 'doc_date': notice.doc_date,
+        entry = {'id': notice.id, 'doc_no': notice.bill_no, 'doc_date': notice.doc_date,
                  'title': str((notice.fields or {}).get('BillName') or ''), 'payee': notice.payee,
                  'stat_settle': currency(settled)}
         if notice.excluded:
@@ -336,8 +337,7 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of):
                     supplier_amounts[name] += value
         if complete and supplier_amounts:
             hints.extend(supplier_discrepancies(ym, supplier_amounts, notice_amounts.get(ym, {})))
-        report_months.append({'ym': ym, 'zero': currency(zero), 'monthly': currency(monthly),
-                              'total': currency(amount), 'in_grace': in_grace, 'details': detail_rows})
+        report_months.append({'ym': ym, 'total': currency(amount), 'in_grace': in_grace, 'details': detail_rows})
 
     left = due + grace
     raw = currency(left - right)
@@ -356,14 +356,14 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of):
     else:
         tier = 4
     relation = {'warehouse': warehouse, 'relation': 'notice', 'left': currency(left), 'right': currency(right),
-                'raw': raw, 'pending': amounts['unexplained'], **amounts, 'clue_count': clues,
+                'raw': raw, 'pending': difference(raw, amounts['permanent_total']), **amounts, 'clue_count': clues,
                 'due_cutoff': due_cutoff, 'due_report_total': currency(due), 'grace_report_total': currency(grace),
                 'overdue_amount': currency(overdue), 'over_invoiced': over_invoiced, 'small_diff': small_diff,
                 'notice_tier': tier, 'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None,
                 'scope': None, 'recorded_total': None, 'recorded_months': [], 'unknown_documents': [],
                 'i8_usage': None, 'missing_reasons': [], 'i8_checked_at': None, 'i8_source_status': None, 'i6': None}
-    return relation, {'report_months': report_months, 'notices': included, 'excluded_notices': excluded,
-                      'supplier_hints': hints}
+    return relation, {**match_notices(report_months, included, manual_matches),
+                      'excluded_notices': excluded, 'supplier_hints': hints}
 
 
 def urgency(relations, items, unignored_bills, has_data):

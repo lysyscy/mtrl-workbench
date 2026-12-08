@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 import { nextMonth, normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
-import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, projectQueueSignals, projectRelationTier, scopedProjects, signedMoney } from '../../src/mechanical-work-model.ts';
+import { clearingMonthError, countPendingByMode, gapClass, isDraftModified, monthDraftKey, monthElimination, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, scopedProjects, signedMoney } from '../../src/mechanical-work-model.ts';
 
 test('回改原月须同月，后续月补报可跨年', () => {
   const origin = '2026-12';
@@ -195,8 +195,9 @@ test('notice queue reads cumulative supervision signals without monthly differen
     months: [], i6_history: { cutoff_month: '2025-11', opening_remainder: null, report_total: null, i6: null, diff: null, months: [] },
     unmapped_bills: { ...bills, usage_total: null, settlement_plus_approval_total: null, undetailed_totals: {} },
     notice: {
-      report_months: [{ ym: '2026-10', zero: '100.00', monthly: null, total: '100.00', in_grace: true, details: [] }],
-      notices: [], excluded_notices: [], supplier_hints: [],
+      unmatched_reports: [{ item_key: 'month:2026-10', month: '2026-10', kind: 'month_total',
+        label: '整月外租报表', supplier: null, amount: '100.00', is_grace_period: true, status_tag: '宽限内', details: [] }],
+      unmatched_notices: [], matched_groups: [], stale_manual_matches: [], excluded_notices: [], supplier_hints: [],
     },
   };
   const project = { warehouse, name: '甲项目', phid: null, has_data: true, tier: 1, tier_label: 'unexplained' };
@@ -210,6 +211,19 @@ test('notice queue reads cumulative supervision signals without monthly differen
   assert.deepEqual(countPendingByMode(waiting, [project], 'notice'), { actionable: 0, unexplained: 0 });
   const overdue = snapshot({ ...notice, notice_tier: 1, overdue_amount: '100.00' });
   assert.equal(projectQueueSignals(overdue, project, 'notice').text, '超期未出通知 100.00');
+  assert.equal(noticeAction(notice, breakdown.notice).title, '宽限等待');
+  assert.equal(noticeAction({ ...notice, notice_tier: 1, overdue_amount: '100.00' }, breakdown.notice).title, '需催通知书');
+  const report = breakdown.notice.unmatched_reports[0];
+  const settlement = { id: 1, doc_no: '机械-1', doc_date: '2026-11-05', title: '外租', payee: '供应商',
+    stat_settle: '100.00', approve_status: '已批' };
+  const group = { group_id: '1', match_type: 'manual', evidence_label: '人工确认已对平', can_undo: true,
+    amount: '100.00', report_items: [report], notices: [settlement], note: '已核对' };
+  assert.doesNotThrow(() => readReconciliationState({ ...waiting, monthly: {
+    [warehouse]: { ...breakdown, notice: { ...breakdown.notice, matched_groups: [group], unmatched_reports: [] } },
+  } }));
+  assert.throws(() => readReconciliationState({ ...waiting, monthly: { [warehouse]: {
+    ...breakdown, notice: { ...breakdown.notice, matched_groups: [{ ...group, can_undo: false }] },
+  } } }));
   assert.throws(() => snapshot({ ...notice, notice_tier: undefined }));
 });
 
@@ -460,4 +474,19 @@ test('large offsetting month assignments preserve cent precision', () => {
     ...Array.from({length:110}, (_, i) => assignment('p'+i,'9999999999999999.99')),
     ...Array.from({length:110}, (_, i) => assignment('n'+i,'-9999999999999999.99'))];
   assert.equal(monthElimination({ym,report_diff:'0.01'}, items, 'report').reason, '已挂平');
+});
+
+
+test('manual notice match requires selected rows on both sides and an exact cent balance', () => {
+  const report = amount => ({ amount });
+  const notice = stat_settle => ({ stat_settle });
+  assert.deepEqual(noticeSelection([report('0.10'), report('0.20')], [notice('0.30')]), {
+    report: '0.30', notice: '0.30', difference: '0.00', canConfirm: true,
+  });
+  assert.equal(noticeSelection([report('0.00')], []).canConfirm, false);
+  assert.equal(noticeSelection([], [notice('0.00')]).canConfirm, false);
+  assert.equal(noticeSelection([report('10.00')], [notice('9.99')]).canConfirm, false);
+  assert.doesNotThrow(() => readWorkResult({ ok: true, group_id: '12' }, 'notice-matches', {}));
+  assert.throws(() => readWorkResult({ ok: true }, 'notice-matches', {}));
+  assert.throws(() => readWorkResult({ ok: true, group_id: '13' }, 'notice-match-undo', { group_id: '12' }));
 });

@@ -31,8 +31,10 @@ from app.mod06_proc import repository as repo
 from app.mod06_proc import workbench_view as view
 from app.mod06_proc import mech_reconciliation as recon
 from app.mod06_proc import reconciling_items as items
+from app.mod06_proc.notice_matching import manual_selection
 from app.mod06_proc.mech_reconciliation import total, source_totals
 from app.mod06_proc.workbench_records import key, read, write, money, warehouse
+from app.mod06_proc.workbench_models import MechanicalNoticeMatch
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord as Record
 from app.mod06_proc.workbench_models import MechanicalWorkbenchPreview as Preview
 
@@ -1098,6 +1100,58 @@ def page_state(s, ym):
     return result
 
 
+def _notice_matches(s, project_ids):
+    by_project = defaultdict(list)
+    for match in s.scalars(select(MechanicalNoticeMatch).where(MechanicalNoticeMatch.project_id.in_(project_ids))
+                           .order_by(MechanicalNoticeMatch.id.desc())):
+        by_project[match.project_id].append(match)
+    return by_project
+
+
+def _report_details(records):
+    details = {}
+    fields = ('id', 'device', 'spec', 'unit', 'qty', 'used', 'plan', 'rate', 'amount', 'date',
+              'tax', 'vendor', 'team', 'plate', 'memo')
+    for record in records:
+        payload = record.payload
+        if record.key.startswith('details:') and payload.get('rows'):
+            rows = [{field: row[field] for field in fields if field in row} for row in payload['rows']]
+            details.setdefault(payload['warehouse'], {}).setdefault(payload['ym'], {})[payload['category']] = rows
+    return details
+
+
+def create_notice_match(s, payload):
+    wh = warehouse(s, payload.get('warehouse'))
+    project = project_service.warehouse_index(s)[wh]
+    repo.lock_mech_month(s, 'notice-match', str(project.id))
+    matches = _notice_matches(s, [project.id])[project.id]
+    rows = list(s.scalars(select(ProcMechManual).where(
+        ProcMechManual.warehouse_name == wh, ProcMechManual.ym >= recon.NOTICE_START_MONTH)))
+    documents = notices.mechanical_settlement_rows(s, project_ids=[project.id],
+                                                   from_date=f'{recon.NOTICE_START_MONTH}-01')
+    details = _report_details(s.scalars(select(Record).where(
+        Record.key.startswith(key('details', wh)[:-1] + ',', autoescape=True))))
+    _, comparison = recon.notice_comparison(wh, rows, documents, details.get(wh, {}), [],
+                                             recon.as_of_month(), matches)
+    match = manual_selection(comparison, payload.get('report_keys'), payload.get('notice_ids'), payload.get('note', ''))
+    match.project_id = project.id
+    s.add(match)
+    s.flush()
+    return {'ok': True, 'group_id': str(match.id)}
+
+
+def undo_notice_match(s, warehouse_name, group_id):
+    wh = warehouse(s, warehouse_name)
+    project = project_service.warehouse_index(s)[wh]
+    repo.lock_mech_month(s, 'notice-match', str(project.id))
+    match = s.get(MechanicalNoticeMatch, group_id)
+    if match is None or match.project_id != project.id:
+        raise MustReportError('这组人工对平已不存在，请刷新后核对')
+    s.delete(match)
+    s.flush()
+    return {'ok': True, 'group_id': str(group_id)}
+
+
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
     projects, records, manual_rows, by_project = workbench_inputs(s, reconciliation=True)
@@ -1108,19 +1162,14 @@ def reconciliation_state(s, as_of=''):
     relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,
                                        grouped=grouped, cycle_map=cycle_map, page_only=True)
     notices_by_warehouse = defaultdict(list)
+    project_ids = {wh: project_id for project_id, wh in by_project.items()}
+    manual_matches = _notice_matches(s, list(by_project)) if by_project else {}
     if by_project:
         for notice in notices.mechanical_settlement_rows(
             s, project_ids=list(by_project), from_date=f'{recon.NOTICE_START_MONTH}-01'
         ):
             notices_by_warehouse[by_project[notice.ownership_id]].append(notice)
-    details = {}
-    for r in records.values():
-        p = r.payload
-        if r.key.startswith('details:') and p.get('rows'):
-            fields = ('id', 'device', 'spec', 'unit', 'qty', 'used', 'plan', 'rate', 'amount', 'date',
-                      'tax', 'vendor', 'team', 'plate', 'memo')
-            rows = [{f: row[f] for f in fields if f in row} for row in p['rows']]
-            details.setdefault(p['warehouse'], {}).setdefault(p['ym'], {})[p['category']] = rows
+    details = _report_details(records.values())
     monthly, diffs = {}, {}
     for p in projects:
         wh = p['warehouse']
@@ -1137,7 +1186,8 @@ def reconciliation_state(s, as_of=''):
                                               details.get(wh, {}), cycle_map, diff)
         notice_items = [item for item in grouped.get(wh, []) if item['relation'] == 'notice']
         relation, monthly[wh]['notice'] = recon.notice_comparison(
-            wh, manual_rows.get(wh, []), notices_by_warehouse[wh], details.get(wh, {}), notice_items, as_of)
+            wh, manual_rows.get(wh, []), notices_by_warehouse[wh], details.get(wh, {}), notice_items, as_of,
+            manual_matches.get(project_ids[wh], ()))
         relations.append(relation)
         has_data = bool(history or snapshot or wh in details or any(
             getattr(r, col) is not None for r in manual_rows.get(wh, []) for col in repo.MECH_KEYS))

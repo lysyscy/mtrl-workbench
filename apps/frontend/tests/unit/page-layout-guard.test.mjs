@@ -113,7 +113,7 @@ test('native table markup opts into sticky column headers', () => {
   const tableCounts = new Map([
     ['equipment-dialogs.tsx', 1],
     ['history-details.tsx', 1],
-    ['mechanical-months.tsx', 5],
+    ['mechanical-months.tsx', 2],
     ['mechanical-project-desk.tsx', 1],
     ['oilcard-receive-detail.tsx', 2],
   ]);
@@ -137,4 +137,12 @@ test('length-limited differences have a virtual viewport and short reports retai
   assert.match(process, /scroll = diffRows\.length > autoHeightDiffLimit/);
   assert.match(process, /scroll \? 'process-grid page-fill-stage' : 'process-grid'/);
   assert.match(process, /domLayout:scroll \? 'normal' : 'autoHeight'/);
+});
+
+
+test('mechanical notice reconciliation keeps matched records in a closed disclosure', () => {
+  const months = read('mechanical-months.tsx');
+  assert.match(months, /<details className="recon-section recon-notice-matched">\s*<summary>/);
+  const styles = css('mechanical.css');
+  assert.match(styles, /\.recon-notice-tables\s*\{[^{}]*grid-template-columns:\s*repeat\(auto-fit, minmax\(min\(100%, 23rem\), 1fr\)\)/);
 });

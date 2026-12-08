@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, NoticeRelation, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, NoticeComparison, NoticeRelation, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
@@ -189,6 +189,40 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
 
 export function noticeOverdueSignal(relation: NoticeRelation) {
   return relation.notice_tier === 1 ? `超期未出通知 ${mechanicalMoney(relation.overdue_amount)}` : '';
+}
+
+export function noticeSelection(reports: NoticeComparison['unmatched_reports'], notices: NoticeComparison['unmatched_notices']) {
+  const report = reports.reduce((sum, row) => sum.plus(row.amount), new Decimal(0));
+  const notice = notices.reduce((sum, row) => sum.plus(row.stat_settle), new Decimal(0));
+  const difference = report.minus(notice);
+  return { report: report.toFixed(2), notice: notice.toFixed(2), difference: difference.toFixed(2),
+    canConfirm: reports.length > 0 && notices.length > 0 && difference.isZero() };
+}
+
+export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
+  const pending = new Decimal(relation.pending);
+  const reports = data.unmatched_reports;
+  const grace = reports.filter(row => row.is_grace_period).reduce((sum, row) => sum.plus(row.amount), new Decimal(0));
+  if (relation.notice_tier === 1) {
+    const months = [...new Set(reports.filter(row => !row.is_grace_period && Number(row.amount) > 0).map(row => row.month))];
+    const period = months.length ? `（${months.join('、')}）` : '';
+    return { title: '需催通知书', tone: 'pending',
+      text: `超期未出通知 ${mechanicalMoney(relation.overdue_amount)} 元${period}${grace.gt(0) ? `，另有 ${mechanicalMoney(grace.toFixed(2))} 元在宽限期内` : ''}` };
+  }
+  if (relation.notice_tier === 2 || (relation.notice_tier === 4 && pending.abs().gt(10))) {
+    return { title: pending.isZero() ? '有明细待核对' : '存在差额', tone: 'pending',
+      text: pending.isZero() ? '请核对未对平明细和待核实事项。' : `待跟进差额 ${mechanicalMoney(relation.pending)} 元，请核对下方明细。` };
+  }
+  if (relation.notice_tier === 3) {
+    return { title: '宽限等待', tone: 'neutral',
+      text: grace.gt(0) ? `近期报表有 ${mechanicalMoney(grace.toFixed(2))} 元在宽限期内，暂无需催办。`
+        : `待跟进差额 ${mechanicalMoney(relation.pending)} 元，暂无需催办。` };
+  }
+  if (!pending.isZero()) {
+    return { title: `仅余小额尾差 ${mechanicalMoney(relation.pending)} 元`, tone: 'neutral', text: '' };
+  }
+  return { title: reports.length || data.unmatched_notices.length ? '累计已对平，仍有明细待核对'
+    : data.matched_groups.length ? '已全部对平' : '暂无外租报表和通知书', tone: 'neutral', text: '' };
 }
 
 export const sourceTotals = [['usage', '班组使用'], ['project', '项目结算'], ['team', '班组审批']] as const;

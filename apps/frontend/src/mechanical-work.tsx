@@ -105,7 +105,12 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
     setHistoryBase(base); setHistoryDraft(initialHistory); historyValidation.reset(); open('initialize', wh);
   }
   async function post(action: string, payload: Record<string, unknown>) {
-    readWorkResult(await requestJson('/api/m06/workbench/'+action, { method:'POST', ...body(payload) }), action, payload);
+    const path = '/api/m06/workbench/';
+    const result = action === 'notice-match-undo'
+      ? await requestJson(path + 'notice-matches/' + encodeURIComponent(String(payload.group_id)) +
+        '?' + new URLSearchParams({ warehouse: String(payload.warehouse) }), { method: 'DELETE' })
+      : await requestJson(path + action, { method: 'POST', ...body(payload) });
+    readWorkResult(result, action, payload);
   }
   async function commit(action: () => Promise<unknown>, message: string, after?: () => void) {
     if (!writable || blocked || lock.current) return;

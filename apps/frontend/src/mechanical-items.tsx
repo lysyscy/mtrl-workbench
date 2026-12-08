@@ -293,12 +293,11 @@ export function ItemLedger({mode, items, selection, edit, editor, write, disable
     </div>;
   }
   const title = notice ? '不再补平与待核实事项' : '已挂差异与待查';
+  if (notice && !items.length && !selection) return null;
   return <section className="recon-section" aria-label={title}>
-    {notice ? <div className="recon-notice-ledger-head"><h3>{title}</h3>
-      <Button size="small" disabled={disabled} onClick={() => edit({kind:'edit', draft:{...newItem('', ''), kind:'permanent'}})}>登记事项</Button>
-    </div> : <h3>{title}</h3>}
+    <h3>{title}</h3>
     {selection?.kind==='edit'&&editor}
-    {active.map(entry)}{!active.length && <p className="recon-empty">{notice ? '暂无不再补平项或待核实事项。' : '暂无待补平项、不再补平项或待核实事项。'}</p>}
+    {active.map(entry)}{!notice && !active.length && <p className="recon-empty">暂无待补平项、不再补平项或待核实事项。</p>}
     {archived.length>0&&<details><summary>已销账（{archived.length}）</summary>{archived.map(entry)}</details>}
     {completed.length>0&&<details><summary>已完成事项（{completed.length}）</summary>{completed.map(entry)}</details>}
   </section>;

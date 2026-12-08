@@ -60,6 +60,18 @@ def export_report(ym: str = '', projects: str = ''):
                         filename=path.name, headers={'X-Export-Filename': quote(path.name)})
 
 
+@router.post('/api/m06/workbench/notice-matches')
+def create_notice_match(payload: dict):
+    with session_scope() as session:
+        return workbench.create_notice_match(session, payload)
+
+
+@router.delete('/api/m06/workbench/notice-matches/{group_id}')
+def undo_notice_match(group_id: int, warehouse: str):
+    with session_scope() as session:
+        return workbench.undo_notice_match(session, warehouse, group_id)
+
+
 @router.post('/api/m06/workbench/{name}')
 def perform_action(name: str, payload: dict, request: Request):
     if name == 'i8-fetch':

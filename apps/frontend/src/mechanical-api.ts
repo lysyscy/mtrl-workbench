@@ -149,16 +149,31 @@ const monthRow = v.object({
   report_diff: maybeMoney, internal_diff: maybeMoney, has_diff: v.boolean(), has_internal_diff: v.boolean(),
   has_recent_change: v.boolean(), bills, report_details: v.object(v.entriesFromList(['zero','monthly'], v.array(v.looseObject({ id })))),
 });
-const noticeMonthRow = v.object({
-  ym: noticeMonthSchema, zero: maybeMoney, monthly: maybeMoney, total: moneySchema, in_grace: v.boolean(),
+const noticeReport = v.object({
+  item_key: id, month: noticeMonthSchema, label: id, amount: moneySchema, supplier: v.nullable(id),
+  kind: v.picklist(['month_total', 'supplier_detail', 'month_remainder']),
+  is_grace_period: v.boolean(), status_tag: v.picklist(['宽限内', '已超期']),
   details: v.array(v.object({ category: v.picklist(['zero', 'monthly']), supplier: v.string(), amount: moneySchema })),
 });
 const noticeFields = {
-  id: natural, bill_no: v.string(), doc_date: v.string(), title: v.string(), payee: v.string(), stat_settle: moneySchema,
+  id: natural, doc_no: v.string(), doc_date: v.string(), title: v.string(), payee: v.string(), stat_settle: moneySchema,
+};
+const settlementNotice = v.object({ ...noticeFields, approve_status: v.string() });
+const matchFields = {
+  group_id: id, amount: moneySchema, report_items: v.pipe(v.array(noticeReport), v.minLength(1)),
+  notices: v.pipe(v.array(settlementNotice), v.minLength(1)),
 };
 const noticeComparison = v.object({
-  report_months: v.array(noticeMonthRow),
-  notices: v.array(v.object({ ...noticeFields, approve_status: v.string() })),
+  matched_groups: v.array(v.variant('match_type', [
+    v.object({ ...matchFields, match_type: v.literal('manual'), evidence_label: v.literal('人工确认已对平'),
+      can_undo: v.literal(true), note: v.string() }),
+    v.object({ ...matchFields, match_type: v.picklist(['same_month_total', 'title_month_total', 'supplier_detail']),
+      evidence_label: v.picklist(['同月整月相等', '标题月份整月相等', '同供应商明细相等']),
+      can_undo: v.literal(false), note: v.null() }),
+  ])),
+  unmatched_reports: v.array(noticeReport),
+  unmatched_notices: v.array(settlementNotice),
+  stale_manual_matches: v.array(v.object({ group_id: id, note: v.string(), report_keys: v.array(id), notice_ids: v.array(natural) })),
   excluded_notices: v.array(v.object({ ...noticeFields, amount_approved: moneySchema, exclude_reason: v.string() })),
   supplier_hints: v.array(v.object({ ym: noticeMonthSchema, supplier: id,
     report_amount: moneySchema, notice_amount: moneySchema, diff: moneySchema })),
@@ -225,7 +240,7 @@ const relationFields = {
 };
 const noticeRelation = v.object({
   ...relationFields, relation: v.literal('notice'), clue_count: natural, notice_tier: tiers, due_cutoff: ymSchema,
-  ...v.entriesFromList(['left','right','raw','unexplained','due_report_total','grace_report_total','overdue_amount'], moneySchema),
+  ...v.entriesFromList(['left','right','pending','raw','unexplained','due_report_total','grace_report_total','overdue_amount'], moneySchema),
   over_invoiced: v.boolean(), small_diff: v.boolean(),
 });
 const reconciliationSchema = v.object({
@@ -349,6 +364,9 @@ export function readWorkResult(value: unknown, action: string, payload: Record<s
   if (!record(value) || value.ok !== true) throw receiptInvalid();
   const warehouses=value.warehouses;
   const valid = action.startsWith('reconciling-item-') ? itemReceipt(value, action, payload)
+    : action === 'notice-matches' || action === 'notice-match-undo'
+      ? typeof value.group_id === 'string' && /^[1-9]\d*$/.test(value.group_id)
+        && (action === 'notice-matches' || value.group_id === payload.group_id)
     : action === 'i8-period-map' ? mappingReceipt(value,payload)
     : action === 'i8-confirm' ? strings(warehouses) && strings(payload.warehouses) && payload.warehouses.every(wh => warehouses.includes(wh))
     : action === 'ignore' ? revision(value.revision) && amount(value.amount)

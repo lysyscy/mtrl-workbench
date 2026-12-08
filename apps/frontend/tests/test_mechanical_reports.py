@@ -426,14 +426,14 @@ def test_saved_month_difference_elimination_keeps_drilldown_and_ledger(server, b
 def test_notice_reconciliation_filters_references_and_saves_permanent_exception(server, browser_page, api, disposable):
     state = get(api, '/api/m06/workbench/reconciliation')
     comparisons = state['monthly']
-    candidates = [p for p in state['projects'] if comparisons[p['warehouse']]['notice']['report_months']
-                  and comparisons[p['warehouse']]['notice']['notices']]
+    candidates = [p for p in state['projects'] if comparisons[p['warehouse']]['notice']['unmatched_reports']
+                  and comparisons[p['warehouse']]['notice']['unmatched_notices']]
     assert candidates, '真实副本没有同时具备外租报表与机械付款通知书的项目'
     project = candidates[0]
     name, wh = project['name'], project['warehouse']
     comparison = comparisons[wh]['notice']
     relation = next(r for r in state['relations'] if r['relation'] == 'notice' and r['warehouse'] == wh)
-    month, notice = comparison['report_months'][0], comparison['notices'][0]
+    month, notice = comparison['unmatched_reports'][0], comparison['unmatched_notices'][0]
     note = '隔离验证通知书核对不再补平'
     page, _ = browser_page
     mode_switch = page.locator('.recon-toolbar')
@@ -450,23 +450,33 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     open_page(page, server, 'mechanical', '机械费')
     select_notice_project()
     expect(page.get_by_role('table', name='月度对账', exact=True)).to_have_count(0)
-    reports = page.get_by_role('table', name='外租报表明细（自 2025-12 起）', exact=True)
-    notices = page.get_by_role('table', name='机械付款通知书明细（自 2025-12 起）', exact=True)
-    expect(reports.get_by_role('rowheader', name=re.compile(month['ym']))).to_be_visible()
-    expect(notices.get_by_role('rowheader', name=notice['doc_date'], exact=True).first).to_be_visible()
-    for table, key in ((reports, 'left'), (notices, 'right')):
-        total = table.get_by_role('row').filter(has=page.get_by_role('rowheader', name='合计', exact=True))
-        expect(total.get_by_role('cell')).to_have_text(format(Decimal(relation[key]), ',.2f'))
+    reports = page.get_by_role('region', name='未对平外租报表', exact=True)
+    notices = page.get_by_role('region', name='未对平机械通知书', exact=True)
+    report_pick = reports.get_by_role('checkbox', name=f"选择报表 {month['month']} {month['label']}", exact=True)
+    notice_pick = notices.get_by_role('checkbox', name=f"选择通知书 {notice['doc_no'] or notice['title'] or notice['id']}", exact=True)
+    expect(report_pick).to_be_visible()
+    expect(notice_pick).to_be_visible()
+    metrics = page.get_by_label('通知书核对累计金额（元）')
+    expect(metrics.locator('dd')).to_have_text([format(Decimal(relation[key]), ',.2f') for key in (
+        'left', 'right', 'permanent_total', 'pending')])
+    drawer = page.locator('details.recon-notice-matched')
+    expect(drawer).not_to_have_attribute('open', '')
+    drawer.locator('summary').first.click()
+    expect(drawer).to_have_attribute('open', '')
+    drawer.locator('summary').first.click()
+    report_pick.check()
+    expect(page.get_by_role('button', name='确认已对平', exact=True)).to_be_disabled()
+    page.get_by_role('button', name='清除选择', exact=True).click()
+
     keyword = page.get_by_role('textbox', name='筛选报表和通知书', exact=True)
     keyword.fill('隔离验证无匹配关键字')
-    for table in (reports, notices):
-        expect(table.get_by_text('没有匹配的记录。', exact=True)).to_be_visible()
-        expect(table.get_by_role('rowheader', name='合计（全部）', exact=True)).to_be_visible()
+    expect(reports.get_by_text('没有符合筛选条件的报表', exact=True)).to_be_visible()
+    expect(notices.get_by_text('没有符合筛选条件的通知书', exact=True)).to_be_visible()
     keyword.fill('')
-    expect(reports.get_by_role('rowheader', name=re.compile(month['ym']))).to_be_visible()
+    expect(report_pick).to_be_visible()
 
     ledger = page.get_by_role('region', name='不再补平与待核实事项', exact=True)
-    ledger.get_by_role('button', name='登记事项', exact=True).click()
+    page.get_by_role('button', name='登记不再补平', exact=True).click()
     editor = ledger.get_by_role('form', name='挂项', exact=True)
     expect(editor.get_by_role('radio')).to_have_count(2)
     expect(editor.get_by_role('radio', name=re.compile('^不再补平'))).to_be_checked()

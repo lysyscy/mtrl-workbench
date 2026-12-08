@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
-import { Button, Input } from 'antd';
-import { detailSum, mechanicalMoney, noticeStartMonth } from './mechanical-api';
-import type { MonthComparison, MonthlyBreakdown, NoticeComparison, NoticeRelation, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import { Button, Checkbox, Input } from 'antd';
+import { detailSum, mechanicalMoney } from './mechanical-api';
+import type { MonthComparison, MonthlyBreakdown, NoticeComparison, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
 import { MonthPicker } from './mechanical-fields';
-import { gapClass, monthElimination, monthGap, noticeOverdueSignal, reconciliationLabels, signedMoney } from './mechanical-work-model';
+import { gapClass, monthElimination, monthGap, noticeSelection, reconciliationLabels, signedMoney } from './mechanical-work-model';
 
 export type WorkWrite = (action: string, payload: Record<string,unknown>, message: string, after?: () => void) => void;
 const kinds = {usage:'班组使用', project:'项目结算', team:'班组审批'} as const;
@@ -18,98 +18,158 @@ export function Amount({value, gap = false, eliminated = false}: {value: string 
   return <span className={gap ? 'recon-money ' + gapClass(value) : 'recon-money'}>{text}</span>;
 }
 
-type NoticeTableRow = NoticeComparison['notices'][number] | NoticeComparison['excluded_notices'][number];
-function NoticeRows({rows, empty}: {rows: NoticeTableRow[]; empty: string}) {
-  return <tbody>{rows.map(row => <tr key={row.id}>
-    <th scope="row">{row.doc_date}</th>
-    <td>{row.bill_no || `#${row.id}`}{row.title && <small>{row.title}</small>}</td>
-    <td>{row.payee || '—'}{'exclude_reason' in row && <small>{row.exclude_reason}</small>}</td>
-    <td className="recon-notice-amount"><Amount value={row.stat_settle}/>
-      {'amount_approved' in row && <small>审批 <Amount value={row.amount_approved}/></small>}</td>
-  </tr>)}
-    {!rows.length && <tr><td className="muted" colSpan={4}>{empty}</td></tr>}
-  </tbody>;
+type ReportItem = NoticeComparison['unmatched_reports'][number];
+type SettlementNotice = NoticeComparison['unmatched_notices'][number];
+
+function NoticeReportLabel({row, withStatus = false}: {row: ReportItem; withStatus?: boolean}) {
+  return <>
+    <strong>{row.month} · {row.label}</strong>
+    {withStatus && <span className={`status-tag ${row.is_grace_period ? 'status-neutral' : 'status-negative'}`}>{row.status_tag}</span>}
+  </>;
 }
 
-const noticeColumns = ['单据日期', '单号 / 标题', '收款单位', '统计结算'];
+function NoticeReportDetails({row}: {row: ReportItem}) {
+  if (!row.details.length) return null;
+  return <details>
+    <summary>表二、表三明细（{row.details.length} 项）</summary>
+    <ul className="recon-notice-lines">{row.details.map(detail => <li key={detail.category + ':' + detail.supplier}>
+      <span>{categories[detail.category]} · {detail.supplier || '未填供应商'}</span><Amount value={detail.amount}/>
+    </li>)}</ul>
+  </details>;
+}
+
+function NoticeDocumentLabel({row}: {row: SettlementNotice | NoticeComparison['excluded_notices'][number]}) {
+  return <>
+    <strong>{row.title || row.doc_no || `#${row.id}`}</strong>
+    <small>{[row.doc_date, row.title && row.doc_no, row.payee].filter(Boolean).join(' · ')}</small>
+  </>;
+}
+
+function toggleSelection<T>(selected: Set<T>, value: T, checked: boolean) {
+  const next = new Set(selected);
+  if (checked) next.add(value);
+  else next.delete(value);
+  return next;
+}
+
 const normalizeSearch = (value: string) => value.toLowerCase().replace(/[,，]/g, '');
-export function NoticeTotalComparison({data, relation}: {data: NoticeComparison; relation: NoticeRelation}) {
+
+export function NoticeTotalComparison({data, warehouse, disabled, write}: {
+  data: NoticeComparison; warehouse: string; disabled: boolean; write: WorkWrite;
+}) {
   const [query, setQuery] = useState('');
+  const [reportKeys, setReportKeys] = useState(new Set<string>());
+  const [noticeIds, setNoticeIds] = useState(new Set<number>());
+  const [note, setNote] = useState('');
   const keyword = normalizeSearch(query.trim());
-  const matches = (...fields: (string | null)[]) => fields.some(field => normalizeSearch(field ?? '').includes(keyword));
-  const reportMonths = data.report_months.flatMap(row => {
-    if (!keyword || matches(row.ym, row.zero, row.monthly, row.total)) return [row];
-    const details = row.details.filter(detail => matches(detail.supplier, detail.amount));
-    return details.length ? [{ ...row, details }] : [];
-  });
-  const byNotice = (row: NoticeTableRow) => !keyword || matches(row.doc_date, row.bill_no, row.title, row.payee, row.stat_settle,
-    ...('exclude_reason' in row ? [row.amount_approved, row.exclude_reason] : []));
-  const notices = data.notices.filter(byNotice);
-  const excluded = data.excluded_notices.filter(byNotice);
-  const overdue = noticeOverdueSignal(relation);
-  const reportTitle = `外租报表明细（自 ${noticeStartMonth} 起）`;
-  const noticeTitle = `机械付款通知书明细（自 ${noticeStartMonth} 起）`;
-  const totalLabel = keyword ? '合计（全部）' : '合计';
-  const noMatch = '没有匹配的记录。';
-  const noticeHeader = <thead><tr>{noticeColumns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>;
-  return <section className="recon-section recon-notice-comparison" aria-label="外租报表与付款通知书">
-    {overdue && <p className="recon-warning">{overdue} 元（截至 {relation.due_cutoff} 的报表）</p>}
-    {data.supplier_hints.length > 0 && <div className="recon-warning recon-notice-hints">
-      <strong>供应商差额（同月明细与通知书）</strong>
-      <ul>{data.supplier_hints.map(hint => <li key={hint.ym + hint.supplier}>
-        {hint.ym} {hint.supplier} · 报表 <Amount value={hint.report_amount}/> · 通知书 <Amount value={hint.notice_amount}/>
-        {' · 差额 '}<Amount value={hint.diff} gap/>
-      </li>)}</ul>
-    </div>}
-    {data.excluded_notices.length > 0 && <p className="recon-notice-excluded-note">有 {data.excluded_notices.length} 笔已剔除通知书，详见通知书明细下方。</p>}
-    <Input aria-label="筛选报表和通知书" placeholder="筛选供应商、标题、月份或金额" allowClear value={query}
-      onChange={event => setQuery(event.target.value)}/>
+  const matches = (...fields: string[]) => fields.some(field => normalizeSearch(field).includes(keyword));
+  const reports = data.unmatched_reports.filter(row => matches(row.month, row.label, row.amount) ||
+    row.details.some(detail => matches(detail.supplier, detail.amount)));
+  const notices = data.unmatched_notices.filter(row => matches(row.doc_date, row.doc_no, row.title, row.payee, row.stat_settle));
+  const checkedReports = data.unmatched_reports.filter(row => reportKeys.has(row.item_key));
+  const checkedNotices = data.unmatched_notices.filter(row => noticeIds.has(row.id));
+  const selection = noticeSelection(checkedReports, checkedNotices);
+  function clearSelection() {
+    setReportKeys(new Set());
+    setNoticeIds(new Set());
+    setNote('');
+  }
+  return <section className="recon-section recon-notice-comparison" aria-label="未对平明细">
+    <Input aria-label="筛选报表和通知书" placeholder="筛选月份、金额、供应商或通知书" allowClear
+      value={query} onChange={event => setQuery(event.target.value)}/>
+    {checkedReports.length + checkedNotices.length > 0 && <form className="recon-notice-selection" onSubmit={event => {
+      event.preventDefault();
+      if (!disabled && selection.canConfirm) write('notice-matches', { warehouse, note,
+        report_keys: checkedReports.map(row => row.item_key), notice_ids: checkedNotices.map(row => row.id),
+      }, '已确认对平。', clearSelection);
+    }}>
+      <span aria-live="polite">已选报表 {mechanicalMoney(selection.report)} 元（{checkedReports.length} 项）与通知书 {mechanicalMoney(selection.notice)} 元（{checkedNotices.length} 笔），差额 {mechanicalMoney(selection.difference)} 元</span>
+      <div className="recon-inline">
+        <Input aria-label="对平备注" placeholder="备注（选填）" maxLength={200} disabled={disabled} value={note}
+          onChange={event => setNote(event.target.value)}/>
+        <Button type="primary" htmlType="submit" disabled={disabled || !selection.canConfirm}>确认已对平</Button>
+        <Button disabled={disabled} onClick={clearSelection}>清除选择</Button>
+      </div>
+      {!selection.canConfirm && <small>两边都需勾选，差额为 0.00 元时可确认。</small>}
+    </form>}
     <div className="recon-notice-tables">
-      <div className="recon-table-scroll" role="region" aria-label={reportTitle} tabIndex={0}>
-        <table className="wb-native-table recon-notice-table recon-notice-report">
-          <caption>{reportTitle}</caption>
-          <thead><tr>{['月份', '含税零租', '含税包月', '外租小计'].map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
-          <tbody>{reportMonths.map(row => <Fragment key={row.ym}>
-            <tr>
-              <th scope="row">{row.ym}{row.in_grace && <span className="status-tag status-neutral">宽限内</span>}</th>
-              <td className="recon-notice-amount"><Amount value={row.zero}/></td>
-              <td className="recon-notice-amount"><Amount value={row.monthly}/></td>
-              <td className="recon-notice-amount"><Amount value={row.total}/></td>
-            </tr>
-            {row.details.length > 0 && <tr><td colSpan={4}>
-              <details key={keyword ? 'filtered' : 'all'} open={Boolean(keyword)}>
-                <summary>{row.ym} 供应商明细（{row.details.length}）</summary>
-                <ul>{row.details.map(detail => <li key={detail.category + detail.supplier}>
-                  <span>{categories[detail.category]} · {detail.supplier || '未填供应商'}</span><Amount value={detail.amount}/>
-                </li>)}</ul>
-              </details>
-            </td></tr>}
-          </Fragment>)}
-            {!reportMonths.length && <tr><td className="muted" colSpan={4}>{keyword ? noMatch : '暂无外租报表。'}</td></tr>}
-          </tbody>
-          <tfoot><tr><th scope="row" colSpan={3}>{totalLabel}</th><td className="recon-notice-amount"><Amount value={relation.left}/></td></tr></tfoot>
-        </table>
-      </div>
-      <div>
-        <div className="recon-table-scroll" role="region" aria-label={noticeTitle} tabIndex={0}>
-          <table className="wb-native-table recon-notice-table">
-            <caption>{noticeTitle}</caption>
-            {noticeHeader}
-            <NoticeRows rows={notices} empty={keyword ? noMatch : '暂无纳入核对的通知书。'}/>
-            <tfoot><tr><th scope="row" colSpan={3}>{totalLabel}</th><td className="recon-notice-amount"><Amount value={relation.right}/></td></tr></tfoot>
-          </table>
-        </div>
-        {data.excluded_notices.length > 0 && <details className="recon-notice-excluded">
-          <summary>已剔除通知书（{keyword ? `${excluded.length} / ` : ''}{data.excluded_notices.length}）</summary>
-          <div className="recon-table-scroll" role="region" aria-label="已剔除通知书" tabIndex={0}>
-            <table className="wb-native-table recon-notice-table" aria-label="已剔除通知书">{noticeHeader}
-              <NoticeRows rows={excluded} empty={noMatch}/>
-            </table>
-          </div>
-        </details>}
-      </div>
+      <section className="recon-notice-card" aria-label="未对平外租报表">
+        <h3>未对平外租报表 <small>{data.unmatched_reports.length} 项</small></h3>
+        {reports.map(row => <div className="recon-notice-entry" key={row.item_key}>
+          <Checkbox aria-label={`选择报表 ${row.month} ${row.label}`} checked={reportKeys.has(row.item_key)} disabled={disabled}
+            onChange={event => setReportKeys(prev => toggleSelection(prev, row.item_key, event.target.checked))}/>
+          <div className="recon-notice-record"><NoticeReportLabel row={row} withStatus/><NoticeReportDetails row={row}/></div>
+          <Amount value={row.amount}/>
+        </div>)}
+        {!reports.length && <p className="recon-empty">{data.unmatched_reports.length ? '没有符合筛选条件的报表' : '无未对平报表'}</p>}
+      </section>
+      <section className="recon-notice-card" aria-label="未对平机械通知书">
+        <h3>未对平机械通知书 <small>{data.unmatched_notices.length} 笔</small></h3>
+        {notices.map(row => <div className="recon-notice-entry" key={row.id}>
+          <Checkbox aria-label={`选择通知书 ${row.doc_no || row.title || row.id}`} checked={noticeIds.has(row.id)} disabled={disabled}
+            onChange={event => setNoticeIds(prev => toggleSelection(prev, row.id, event.target.checked))}/>
+          <div className="recon-notice-record"><NoticeDocumentLabel row={row}/></div>
+          <Amount value={row.stat_settle}/>
+        </div>)}
+        {!notices.length && <p className="recon-empty">{data.unmatched_notices.length ? '没有符合筛选条件的通知书' : '无未对平通知书'}</p>}
+      </section>
     </div>
+    {data.excluded_notices.length > 0 && <details className="recon-notice-excluded">
+      <summary>已剔除 {data.excluded_notices.length} 笔通知书</summary>
+      <ul className="recon-notice-lines">{data.excluded_notices.map(row => <li key={row.id}>
+        <div className="recon-notice-record"><NoticeDocumentLabel row={row}/><small>{row.exclude_reason}</small></div>
+        <span>统计结算 <Amount value={row.stat_settle}/> · 审批 <Amount value={row.amount_approved}/></span>
+      </li>)}</ul>
+    </details>}
   </section>;
+}
+
+export function NoticeMatched({data, warehouse, disabled, write}: {
+  data: NoticeComparison; warehouse: string; disabled: boolean; write: WorkWrite;
+}) {
+  const groups = data.matched_groups;
+  const reportCount = groups.reduce((count, group) => count + group.report_items.length, 0);
+  const noticeCount = groups.reduce((count, group) => count + group.notices.length, 0);
+  const total = detailSum(groups.map(group => group.amount)) ?? '0.00';
+  const undo = (group_id: string) => write('notice-match-undo', { warehouse, group_id }, '已撤销对平。');
+  return <>
+    {data.stale_manual_matches.length > 0 && <section className="recon-warning recon-notice-selection" aria-label="人工对平待复核">
+      <strong>人工对平待复核</strong>
+      <small>所选明细已变动，请核对当前报表和通知书。</small>
+      {data.stale_manual_matches.map(group => <div className="recon-inline" key={group.group_id}>
+        <span>{group.note || `${group.report_keys.length} 项报表 / ${group.notice_ids.length} 笔通知书`}</span>
+        <Button size="small" disabled={disabled} onClick={() => undo(group.group_id)}>撤销对平</Button>
+      </div>)}
+    </section>}
+    <details className="recon-section recon-notice-matched">
+      <summary><strong>已确定对平 {groups.length} 组</strong>
+        <span>（{reportCount} 项报表 / {noticeCount} 笔通知书，共 {mechanicalMoney(total)} 元）</span>
+        <span className="recon-notice-expand">· 点击展开核查</span>
+        <span className="recon-notice-collapse">· 收起</span>
+      </summary>
+      {groups.map(group => <section className="recon-notice-group" key={group.group_id} aria-label={group.evidence_label}>
+        <div className="recon-notice-group-head">
+          <span className="status-tag status-positive">{group.evidence_label}</span>
+          <Amount value={group.amount}/>
+          {group.can_undo && <Button size="small" disabled={disabled} onClick={() => undo(group.group_id)}>撤销对平</Button>}
+        </div>
+        {group.note && <p>{group.note}</p>}
+        <div className="recon-notice-tables">
+          <div><h4>外租报表</h4>
+            <ul className="recon-notice-lines">{group.report_items.map(row => <li key={row.item_key}>
+              <div><NoticeReportLabel row={row}/><NoticeReportDetails row={row}/></div><Amount value={row.amount}/>
+            </li>)}</ul>
+          </div>
+          <div><h4>机械通知书</h4>
+            <ul className="recon-notice-lines">{group.notices.map(row => <li key={row.id}>
+              <div className="recon-notice-record"><NoticeDocumentLabel row={row}/></div><Amount value={row.stat_settle}/>
+            </li>)}</ul>
+          </div>
+        </div>
+      </section>)}
+      {!groups.length && <p className="recon-empty">暂无已确定对平的记录</p>}
+    </details>
+  </>;
 }
 
 type BillRow = { kind: keyof BillSet; bill: BillSet[keyof BillSet][number] };
