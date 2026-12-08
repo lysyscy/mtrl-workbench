@@ -2,13 +2,13 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Input, Popconfirm, Segmented } from 'antd';
 import type { ReconciliationState, ReconciliationMode } from './mechanical-api';
-import { mechanicalMoney as money } from './mechanical-api';
+import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
 import { MonthlyComparison, Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { ClearingForm, ItemEditor, ItemLedger, newItem } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
 import { validMonth } from './mechanical-fields';
-import { monthDraftKey, projectItems, projectQueueSignals, projectRelation, projectRelationTier, workTime } from './mechanical-work-model';
+import { monthDraftKey, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, workTime } from './mechanical-work-model';
 import type { ItemDraftFields, MonthItemDraft } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
@@ -63,6 +63,8 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [allMonths, setAllMonths] = useState(false);
   const wh = project.warehouse, report = mode === 'report';
+  const notice = mode === 'notice';
+  const labels = reconciliationLabels[mode];
   const r = projectRelation(data, wh, mode);
   const items = projectItems(data, wh, mode);
   const docs = data.billDifferences.filter(d => d.warehouse === wh);
@@ -114,16 +116,18 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
     <header className="recon-header">
       <div className="recon-header-top">
         <div className="recon-header-title"><h2>{project.name}</h2>
-          <span className="status-tag status-neutral">{recentTime ? `${r.fetched_at ? '最近取数' : '最近检查'} ${workTime(recentTime)}` : '尚未取数'}</span>
+          <span className="status-tag status-neutral">{notice ? `自 ${noticeStartMonth} 起`
+            : recentTime ? `${r.fetched_at ? '最近取数' : '最近检查'} ${workTime(recentTime)}` : '尚未取数'}</span>
         </div>
         <div className="recon-actions">
-          {canInitialize && <Button type={needsInitialize ? 'primary' : 'default'} disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
+          {!notice && canInitialize && <Button type={needsInitialize ? 'primary' : 'default'} disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
         </div>
       </div>
       <div className="recon-header-equation">
         <div className="recon-equation" aria-label="累计核对等式">
-          {term(report ? '报表' : '班组使用', r.left)} − {term(report ? 'i6与i8' : '结算＋审批', r.right)} = {term('原始差额', r.raw, true)}
+          {term(labels.left, r.left)} − {term(labels.right, r.right)} = {term('原始差额', r.raw, true)}
           <span className="recon-allocation">{term('待补平', r.open_timing_total)}{term('不再补平', r.permanent_total)}{term('未解释', r.unexplained, true)}</span>
+          {notice && <span>待核实 {r.clue_count} 项</span>}
         </div>
         <span className="recon-unit">单位：元</span>
       </div>
@@ -149,7 +153,7 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       if (editingMonth) collapseMonth(editingMonth);
     })} write={write}
       disabled={disabled} cancel={cancel} saved={saved}/>
-    {docs.length > 0 && <section className="recon-section"><h3>单据两额不同</h3>
+    {!notice && docs.length > 0 && <section className="recon-section"><h3>单据两额不同</h3>
       <div className="recon-table-scroll"><table className="wb-native-table recon-doc-table" aria-label="单据两额不同">
         <thead><tr>{['单号', '单据标题', '归属周期', '结算金额', '审批金额', '差额（审批−结算）', '操作'].map(col => <th scope="col" key={col}>{col}</th>)}</tr></thead>
         <tbody>{docs.map(d => {

@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Input, Popconfirm, Select } from 'antd';
 import Decimal from 'decimal.js';
-import { nextMonth, parseSignedAmount, previewUnexplained } from './mechanical-api';
+import { nextMonth, noticeStartMonth, parseSignedAmount, previewUnexplained } from './mechanical-api';
 import type { ReconcilingItem, ReconciliationMode } from './mechanical-api';
 import { Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { MonthPicker, ReconField, RequiredMark, signedAmountError, useReconValidation, validMonth } from './mechanical-fields';
-import { clearingMonthError, isDraftModified, signedMoney } from './mechanical-work-model';
+import { clearingMonthError, isDraftModified, reconciliationLabels, signedMoney } from './mechanical-work-model';
 import type { ItemDraftFields } from './mechanical-work-model';
 
 type Kind = ReconcilingItem['kind'];
@@ -100,6 +100,7 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
     && draft.item.clearings.some(c => !c.undone_at && clearingMonthError(c.mode, draft.origin, c.target_month));
   const validation = useReconValidation({
     origin: (meta.originRequired || draft.origin) && !validMonth(draft.origin) ? '请选择发生月份'
+      : mode === 'notice' && draft.origin && draft.origin < noticeStartMonth ? `请选择 ${noticeStartMonth} 或以后的月份`
       : originConflicts ? '发生月份与已登记的销账冲突，请先撤销对应销账' : undefined,
     expected: draft.kind === 'timing' && draft.expected && !validMonth(draft.expected) ? '请选择预计补平月份' : undefined,
     amount: draft.kind !== 'clue' && amount === null ? signedAmountError : undefined,
@@ -153,7 +154,7 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
         <MonthPicker {...expectedField.input} label="预计补平月" value={draft.expected} disabled={disabled} onChange={value => field('expected', value)}/>
       </ReconField>}
       {draft.kind !== 'clue' && <ReconField label="差异金额（元）" field={amountField} required
-        hint={mode === 'report' ? '正数=报表多，负数=i8多' : '正数=班组使用多，负数=结算+审批多'}
+        hint={reconciliationLabels[mode].amountHint}
         action={initial.item && unexplained !== null && Number(unexplained) !== 0 && <Button size="small" disabled={disabled} onClick={() => field('amount', unexplained)}>填入当前未解释差额</Button>}>
         <Input {...amountField.input} required inputMode="decimal" value={draft.amount} disabled={disabled} onChange={e => field('amount', e.target.value)}/>
       </ReconField>}

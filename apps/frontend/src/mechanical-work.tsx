@@ -7,7 +7,7 @@ import { numberColumnWidth } from './grid';
 import { layoutCallback } from './grid-layout-callback';
 import { useHistoryGuard } from './history';
 import { I8FetchActions, I8FetchStatus, useI8FetchAction } from './i8-fetch';
-import { historyInitialization, internalAmount, mechanicalMoney as money, readI8Preview, readWorkResult } from './mechanical-api';
+import { historyInitialization, internalAmount, mechanicalMoney as money, readI8Preview, readWorkResult, reconciliationModes } from './mechanical-api';
 import type { HistoryBase, HistoryBaseDraft, I8Preview, ReconciliationMode, ReconciliationState } from './mechanical-api';
 import { MechanicalDialog } from './mechanical-details';
 import { I8Review } from './mechanical-i8-review';
@@ -15,7 +15,7 @@ import { MonthPicker, ReconField, RequiredMark, useReconValidation, validMonth }
 import type { WorkWrite } from './mechanical-months';
 import { ProjectDesk, ProjectQueue } from './mechanical-project-desk';
 import type { ConfirmDraftChange, QueueScope } from './mechanical-project-desk';
-import { countPendingByMode, isDraftModified, projectRelationTier, scopedProjects } from './mechanical-work-model';
+import { countPendingByMode, isDraftModified, projectRelationTier, reconciliationLabels, scopedProjects } from './mechanical-work-model';
 import type { MonthItemDraft } from './mechanical-work-model';
 import { body } from './notices-api';
 import { randomUUID } from './random-id';
@@ -174,8 +174,9 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
     data, projects:visible, current:activeWarehouse ?? '', mode, disabled:blocked, scope, query, onQuery:setQuery,
     onScope: (next: QueueScope) => confirmDraftChange(() => { setScope(next); setFeedback(''); }),
   };
-  const modeOptions = ([['report','报表核对'], ['internal','i8 内部核对']] as const).map(([value, name]) => {
+  const modeOptions = reconciliationModes.map(value => {
     const { actionable } = countPendingByMode(data, ordered, value);
+    const { name } = reconciliationLabels[value];
     return { value, label:<span className="recon-mode-option">{name}<span className="status-tag status-neutral" aria-label={`待处理 ${actionable} 个项目`}>{actionable}</span></span> };
   });
   const titles: Record<Dialog, string> = {
@@ -190,10 +191,10 @@ export function MechanicalWork({me, data, warehouses, label, writable, busy, pau
     <div className="recon-toolbar">
       <Segmented<ReconciliationMode> aria-label="核对关系" value={mode} disabled={blocked}
         onChange={next => confirmDraftChange(() => { setMode(next); setFeedback(''); })} options={modeOptions}/>
-      <div className="recon-toolbar-end">
+      {mode !== 'notice' && <div className="recon-toolbar-end">
         <Button disabled={blocked} onClick={() => open('history')}>i6历史数据</Button>
         <Button disabled={!writable || blocked} onClick={openFetch}>抓取 i8</Button>
-      </div>
+      </div>}
     </div>
     {dialog !== 'fetch' && (fetchAction.pending || fetchAction.refreshError || fetchAction.storageError || fetchAction.revocationNotice) && fetchStatus}
     <div className="recon-shell">

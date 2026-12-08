@@ -117,7 +117,10 @@ const moneySchema = v.custom<string>(amount);
 const maybeMoney = v.nullable(moneySchema);
 const natural = v.custom<number>(revision);
 const id = v.pipe(v.string(), v.nonEmpty());
-const relationKind = v.picklist(['report', 'internal']);
+const relationKind = v.picklist(['report', 'internal', 'notice']);
+export const reconciliationModes = relationKind.options;
+export const noticeStartMonth = '2025-12';
+const noticeMonthSchema = v.pipe(ymSchema, v.minValue(noticeStartMonth));
 const billKind = v.picklist(sourceKinds);
 const ymOrUnknown = v.union([ymSchema, v.literal('unmapped')]);
 const optionalMonth = v.union([ymSchema, v.literal('')]);
@@ -146,8 +149,14 @@ const monthRow = v.object({
   report_diff: maybeMoney, internal_diff: maybeMoney, has_diff: v.boolean(), has_internal_diff: v.boolean(),
   has_recent_change: v.boolean(), bills, report_details: v.object(v.entriesFromList(['zero','monthly'], v.array(v.looseObject({ id })))),
 });
+const noticeMonthRow = v.object({
+  ym: noticeMonthSchema, zero: maybeMoney, monthly: maybeMoney,
+  left: moneySchema, right: moneySchema, diff: moneySchema,
+  notices: v.array(v.object({ id: natural, bill_no: v.string(), doc_date: v.string(),
+    payee: v.string(), stat_settle: moneySchema })),
+});
 const breakdown = v.object({
-  months: v.array(monthRow),
+  months: v.array(monthRow), notice_months: v.array(noticeMonthRow),
   i6_history: v.object({ cutoff_month: v.literal('2025-11'), opening_remainder: maybeMoney, report_total: maybeMoney,
     i6: maybeMoney, diff: maybeMoney, months: v.array(v.object({ ym: ymSchema, ...parts })),
     bills: v.optional(bills), i8_usage: v.optional(maybeMoney) }),
@@ -207,7 +216,8 @@ const reconciliationSchema = v.object({
     ...v.entriesFromList(['left','right','pending','raw','recorded_total','i8_usage','i6','unexplained'], maybeMoney),
     ...v.entriesFromList(['ignored','open_timing_total','permanent_total'], moneySchema),
     ...v.entriesFromList(['fetched_at','i8_checked_at','i8_source_status'], v.nullable(v.string())),
-    recorded_months: v.array(ymSchema), missing_reasons: v.array(v.string()), needs_clearing_review: v.boolean() })),
+    recorded_months: v.array(ymSchema), missing_reasons: v.array(v.string()), needs_clearing_review: v.boolean(),
+    clue_count: v.optional(natural) })),
   reconciling_items: v.array(itemSchema),
   billDifferences: v.array(v.object({ ...sourceRow.entries, warehouse: id, document_id: id, fact: id, month: v.exactOptional(ymOrUnknown),
     settlement: moneySchema, approval: moneySchema, difference: moneySchema, ignored: v.boolean(), revision: natural })),
@@ -269,6 +279,7 @@ export function previewUnexplained(
 
 export type ReconciliationMode = ReconcilingItem['relation'];
 export type MonthComparison = v.InferOutput<typeof monthRow>;
+export type NoticeMonthComparison = v.InferOutput<typeof noticeMonthRow>;
 export type MonthlyBreakdown = v.InferOutput<typeof breakdown>;
 export function readReconciliationState(value: unknown): ReconciliationState {
   if (!v.is(reconciliationSchema, value)) throw invalid();
@@ -277,7 +288,8 @@ export function readReconciliationState(value: unknown): ReconciliationState {
     || new Set(value.projects.map(p => p.warehouse)).size !== projects.size
     || value.projects.some(p => !projects.has(p.warehouse) || !Object.hasOwn(value.monthly, p.warehouse))
     || value.shown.some(wh => !projects.has(wh)) || JSON.stringify(value.shown) !== JSON.stringify(value.settings.shown_projects)
-    || value.warehouses.some(wh => ['report','internal'].some(mode => value.relations.filter(r => r.warehouse === wh && r.relation === mode).length !== 1))) throw invalid();
+    || value.warehouses.some(wh => reconciliationModes.some(mode => value.relations.filter(r => r.warehouse === wh && r.relation === mode).length !== 1))
+    || value.relations.some(r => r.relation === 'notice' && r.clue_count === undefined)) throw invalid();
   return value;
 }
 

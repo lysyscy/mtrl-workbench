@@ -1,9 +1,15 @@
 import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, NoticeMonthComparison, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
+
+export const reconciliationLabels = {
+  report: { name: '报表核对', left: '报表', right: 'i6与i8', amountHint: '正数=报表多，负数=i8多' },
+  internal: { name: 'i8 内部核对', left: '班组使用', right: '结算＋审批', amountHint: '正数=班组使用多，负数=结算+审批多' },
+  notice: { name: '通知书核对', left: '外租报表', right: '通知书结算', amountHint: '正数=外租报表多，负数=通知书结算多' },
+} satisfies Record<ReconciliationMode, { name: string; left: string; right: string; amountHint: string }>;
 
 export function signedMoney(value: string | null) {
   return (gapClass(value) === 'recon-gap-pos' ? '+' : '') + mechanicalMoney(value);
@@ -41,8 +47,12 @@ export function clearingMonthError(mode: Clearing['mode'], origin: string, targe
 
 const MonthAmount = Decimal.clone({ precision: 32 });
 
-export function monthElimination(row: MonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {
-  const gap = mode === 'report' ? row.report_diff : row.internal_diff;
+export function monthGap(row: MonthComparison | NoticeMonthComparison, mode: ReconciliationMode) {
+  return 'diff' in row ? row.diff : mode === 'report' ? row.report_diff : row.internal_diff;
+}
+
+export function monthElimination(row: MonthComparison | NoticeMonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {
+  const gap = monthGap(row, mode);
   if (gap === null || new MonthAmount(gap).isZero()) return null;
   let activeAssigned = new MonthAmount(0), prospectiveOrigin = new MonthAmount(0), prospectiveTarget = new MonthAmount(0);
   const assigned: { id: string; note: string; amount: string }[] = [];
@@ -90,7 +100,7 @@ function indexQueue(data: ReconciliationState) {
     items: groupByWarehouse(data.reconciling_items.filter(row => row.relation === mode)),
     relations: groupByWarehouse(data.relations.filter(row => row.relation === mode)),
   });
-  return { report: byMode('report'), internal: byMode('internal'),
+  return { report: byMode('report'), internal: byMode('internal'), notice: byMode('notice'),
     differences: groupByWarehouse(data.billDifferences.filter(row => !row.ignored)) };
 }
 
@@ -136,10 +146,12 @@ export function countPendingByMode(data: ReconciliationState, projects: Project[
 export function projectQueueSignals(data: ReconciliationState, project: Project, mode: ReconciliationMode) {
   const { warehouse } = project;
   const rel = projectRelation(data, warehouse, mode);
-  const other = projectRelation(data, warehouse, mode === 'report' ? 'internal' : 'report');
+  const other = mode === 'notice' ? null : projectRelation(data, warehouse, mode === 'report' ? 'internal' : 'report');
   const items = projectItems(data, warehouse, mode);
-  const clues = items.filter(i => i.kind === 'clue' && i.status === 'open').length;
-  const months = data.monthly[warehouse]!.months.filter(m => mode === 'report' ? m.has_diff : m.has_internal_diff).length;
+  const clues = rel.clue_count ?? items.filter(i => i.kind === 'clue' && i.status === 'open').length;
+  const breakdown = data.monthly[warehouse]!;
+  const months = mode === 'notice' ? breakdown.notice_months.filter(m => Number(m.diff) !== 0).length
+    : breakdown.months.filter(m => mode === 'report' ? m.has_diff : m.has_internal_diff).length;
   const docs = mode === 'internal' ? (queueIndex(data).differences.get(warehouse)?.length ?? 0) : 0;
   const signals = [...new Set([
     rel.needs_clearing_review && '待确认销账',
@@ -148,7 +160,7 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
     ...rel.missing_reasons,
     months > 0 && `${months} 个月有差`,
     clues > 0 && `${clues} 条待核实`,
-    other.unexplained !== null && Number(other.unexplained) !== 0 && `${mode === 'report' ? 'i8内部' : '报表'} ${signedMoney(other.unexplained)}`,
+    other && other.unexplained !== null && Number(other.unexplained) !== 0 && `${mode === 'report' ? 'i8内部' : '报表'} ${signedMoney(other.unexplained)}`,
     docs > 0 && `${docs} 笔单据两额不同`,
   ].filter((signal): signal is string => typeof signal === 'string' && signal.length > 0))];
   if (!signals.length) {
