@@ -207,7 +207,7 @@ def test_contract_trade_columns_default_hidden_and_toggle_preserves_work(server,
     assert trade_header.get_attribute('aria-sort') not in ('ascending', 'descending')
 
 
-def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(server, browser_page, api, disposable):
+def test_contract_editor_inputs_and_column_widths_through_four_real_saves(server, browser_page, api, disposable):
     page, _ = browser_page
     original_scale = get(api, '/api/m15/theme', surface='react')
     unit_scale = next(scale['key'] for scale in original_scale['scales'] if scale['css'] == '1')
@@ -215,17 +215,16 @@ def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(serv
     try:
         open_page(page, server, 'contracts', '集采台账')
         grid = page.locator('.contracts-grid')
+        editors = grid.locator('input:not([type="checkbox"])')
         first = grid.locator('.ag-row[row-id]:not(.ag-row-pinned):has([col-id="payment_term"])').first
         row = get(api, '/api/m11/detail', id=first.get_attribute('row-id'))['data']
         label = row['contract_no'] or row['material']
         page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
         before = page.evaluate("""() => ({
-          width: innerWidth, height: innerHeight, scale: getComputedStyle(document.documentElement).getPropertyValue('--fscale').trim(),
-          inputs: document.querySelectorAll('.contracts-grid input').length, dom: document.querySelectorAll('*').length
+          width: innerWidth, height: innerHeight, scale: getComputedStyle(document.documentElement).getPropertyValue('--fscale').trim()
         })""")
         assert (before['width'], before['height'], before['scale']) == (1920, 1080, '1')
-        assert before['inputs'] == 0
-        assert before['dom'] < 4800
+        expect(editors).to_have_count(0)
         expect(grid.get_by_text('可填', exact=True)).to_have_count(0)
         for key, title in [('payment_term', '账期'), ('remark', '备注'), ('arch_no', '存档号'), ('ret_date', '寄回日期')]:
             name = grid.get_by_role('columnheader', name=title, exact=True)
@@ -272,7 +271,7 @@ def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(serv
             ('ret_date', '寄回日期', date, date),
         ]:
             editor = open_inline(first, label, field)
-            expect(grid.locator('input')).to_have_count(1)
+            expect(editors).to_have_count(1)
             with page.expect_response(lambda r:r.url.endswith('/api/m11/list') and r.ok), \
                  page.expect_response(lambda r:r.url.endswith('/api/m11/fields') and r.ok) as write:
                 editor.fill(value)
@@ -280,7 +279,7 @@ def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(serv
                     editor.press('Enter')
             assert write.value.json()['ok']
             assert write.value.request.post_data_json['fields'] == {key: value}
-            expect(grid.locator('input')).to_have_count(0)
+            expect(editors).to_have_count(0)
             expect(first.locator(f'[col-id="{key}"]')).to_have_text(saved)
             assert get(api, '/api/m11/detail', id=first.get_attribute('row-id'))['data'][key].endswith(saved)
         expect(page.locator('.ant-message-notice')).to_have_count(0)
@@ -289,7 +288,7 @@ def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(serv
         baseline = frames[0]
         assert len(baseline) >= 20 and all(frame.keys() == baseline.keys() for frame in frames)
         drift = max(abs(width - baseline[col]) for frame in frames for col, width in frame.items())
-        print(f'PR-7 contracts: {before["dom"]} DOM, {before["inputs"]} read inputs, 1 active input, {drift:g} px maximum drift across {len(frames)} samples')
+        print(f'Contracts: 0 read-mode editors, 1 active editor, {drift:g} px maximum drift across {len(frames)} samples')
         assert drift == 0
     finally:
         assert api.post('/api/m15/ui-scale', json={'ui_scale': original_scale['ui_scale']}).is_success

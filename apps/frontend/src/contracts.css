@@ -16,7 +16,6 @@
   border-block-end: 1px solid var(--bd);
 }
 .contract-toolbar h2 { margin: 0; font-size: calc(15px * var(--fscale)); font-weight: 650; }
-.contract-pick-box:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
 .contract-chrome-actions { margin-inline-start: auto; justify-content: flex-end; }
 .contract-chrome-actions > [role="status"] { color: var(--tx2); font-size: calc(12px * var(--fscale)); }
 .contract-filters {
@@ -103,37 +102,7 @@
   background: var(--sf2);
   box-shadow: inset 0 1px var(--bd);
 }
-.contract-pick-box {
-  display: inline-grid;
-  place-items: center;
-  inline-size: calc(15px * var(--fscale));
-  block-size: calc(15px * var(--fscale));
-  padding: 0;
-  border: 1px solid var(--bd3);
-  border-radius: 4px;
-  background: var(--sf);
-  cursor: pointer;
-}
-.contract-pick-box[aria-checked="true"], .contract-pick-box[aria-checked="mixed"] {
-  border-color: var(--pri);
-  background: var(--pri);
-}
-.contract-pick-box[aria-checked="true"]::after {
-  content: '';
-  inline-size: 4px;
-  block-size: 7px;
-  border: solid var(--on);
-  border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
-}
-.contract-pick-box[aria-checked="mixed"]::after {
-  content: '';
-  inline-size: 7px;
-  block-size: 2px;
-  background: var(--on);
-}
-.contract-pick-box:disabled { opacity: .55; cursor: default; }
-.contracts-grid .ag-row:has(.contract-pick-box[aria-checked="true"]){background-color:var(--sel)}
+.contracts-grid .ag-row:has([col-id="select"] input:checked){background-color:var(--sel)}
 .contracts-grid .ag-header-cell{padding-inline:4px}
 .contract-edit-pencil {
   box-sizing: content-box;
@@ -164,6 +133,7 @@
 .contract-amount-action > span { justify-self: end; white-space: nowrap; }
 .contracts-grid .read-mode-cell-trigger { text-align: start; }
 .contracts-grid [col-id="ret_date"] .read-mode-cell-trigger { font-variant-numeric: tabular-nums; }
+.contracts-grid [col-id="arch_no"] .read-mode-cell-editor input::placeholder { color: var(--tx2); font-style: italic; opacity: 1; }
 .contracts-grid .read-mode-cell-recovery { flex: none; }
 .contracts-grid .read-mode-cell-slot:has(> .read-mode-cell-feedback) .contract-scroll-method {
   min-height: 0;

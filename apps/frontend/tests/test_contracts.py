@@ -169,6 +169,46 @@ def test_real_unified_search_and_no_supplier_or_amount_control(server,browser_pa
     page.locator('.contract-search-field .ant-input-clear-icon').click();expect(search).to_have_value('')
 
 
+def test_contract_native_checkboxes_select_rows_and_all(server, browser_page):
+    page, _ = browser_page
+    open_page(page, server, 'contracts', '集采台账')
+    grid = page.locator('.contracts-grid')
+    select_all = grid.get_by_role('checkbox', name='选择当前合同', exact=True)
+    checks = grid.locator('.ag-row [col-id="select"] input[type="checkbox"]')
+    first = checks.first
+    count = page.locator('.contract-selection-count')
+    shown = int(page.locator('.contract-filter-count b').last.inner_text())
+    assert shown > 1
+
+    expect(select_all).to_have_attribute('type', 'checkbox')
+    for box in (grid.locator('.ag-header-cell[col-id="select"] .ant-checkbox'), first):
+        expect(box).to_be_visible()
+        assert box.evaluate("""box => {
+          const control = box.getBoundingClientRect();
+          const cell = box.closest('[col-id="select"]').getBoundingClientRect();
+          return control.width >= 10 && Math.abs(control.width - control.height) <= 1
+            && control.left >= cell.left && control.right <= cell.right
+            && control.top >= cell.top && control.bottom <= cell.bottom;
+        }""")
+    row = first.locator('xpath=ancestor::*[@role="row"]')
+    background = row.evaluate('row => getComputedStyle(row).backgroundColor')
+    first.check()
+    expect(count).to_have_text('已勾选 1 行')
+    expect(select_all).to_have_js_property('indeterminate', True)
+    expect(row).not_to_have_css('background-color', background)
+    expect(checks.nth(1)).not_to_be_checked()
+
+    select_all.check()
+    expect(count).to_have_text(f'已勾选 {shown} 行')
+    expect(checks.nth(1)).to_be_checked()
+    expect(grid.locator('.ag-row [col-id="select"] input:not(:checked)')).to_have_count(0)
+
+    select_all.uncheck()
+    expect(count).to_have_text('已勾选 0 行')
+    expect(first).not_to_be_checked()
+    expect(row).to_have_css('background-color', background)
+
+
 def test_project_picker_archive_disclosure_keeps_filtered_select_all(server, browser_page, projects):
     archived = [p for p in projects if p['status'] == 'archived' and p['project_type'] != 'shell']
     if not archived:

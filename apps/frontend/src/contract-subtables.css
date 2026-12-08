@@ -112,13 +112,4 @@
 .contract-subtables .grid-single-line .subtable-payment-source{display:flex;align-items:center;gap:calc(8px*var(--fscale));flex-wrap:nowrap;min-width:0}
 .contract-subtables .grid-single-line .subtable-payment-source small{flex:1;min-width:0;margin:0;line-height:1.4}
 .contract-subtables .grid-single-line .subtable-payment-source .ant-btn{flex:none}
-.contracts-grid input.ant-input-outlined.record-value{
-  box-sizing:border-box;color:var(--tx);background:var(--sf);border:1px solid var(--bd3);
-  border-radius:var(--radius-input);line-height:calc(22.5px * var(--fscale))
-}
-.contracts-grid input.ant-input-outlined.record-value:not(:disabled):hover{border-color:var(--pri)}
-.contracts-grid input.ant-input-outlined.record-value:disabled{background:var(--sf2);cursor:not-allowed}
-.contracts-grid input.ant-input-outlined.record-value::placeholder{color:var(--tx2);opacity:1}
 .contracts-grid input.grid-native-checkbox{--grid-checkbox-size:calc(13px * var(--fscale))}
-/* 存档号虚位：只是建议，不是已保存值；斜体灰字但与输入值明显区分，对比度 ≥4.5:1。 */
-.contracts-grid .record-value.record-hint::placeholder{color:var(--tx2);-webkit-text-fill-color:var(--tx2);font-style:italic;opacity:1}
