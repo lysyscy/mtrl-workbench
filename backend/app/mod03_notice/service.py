@@ -322,6 +322,7 @@ __all__ = ["project_references",
     "list_stat_traces",        # ⭐ 包间出口（`TAIL-195` 批 2a）
     "restore_stat_paid_auto",
     "get_notice", "get_notices_by_ids", "all_notice_rows", "debt_notice_rows", "stat_paid_of_many",
+    "mechanical_settlement_rows",
 ]
 
 
@@ -348,6 +349,9 @@ def all_notice_rows(session):
 def debt_notice_rows(session, *, project_id: int | None = None):
     from app.mod03_notice import repository
     return repository.debt_notice_rows(session, project_id=project_id)
+
+
+mechanical_settlement_rows = _repo.mechanical_settlement_rows
 
 
 def stat_paid_of_many(session, ids):

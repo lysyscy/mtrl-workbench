@@ -7,10 +7,12 @@ import re
 from openpyxl.utils import get_column_letter
 
 from app.core.errors import MustReportError
-from app.core.money import ZERO, to_money
+from app.core.money import ZERO, sum_money, to_money
 from app.mod06_proc.workbench_view import source_row
 
 CUTOFF = '2025-11'
+NOTICE_START_MONTH = '2025-12'
+RELATIONS = ('report', 'internal', 'notice')
 KINDS = ('usage', 'project', 'team')
 COLUMNS = {'zero': 'mech_2', 'monthly': 'mech_3', 'internal': 'mech_1'}
 VERIFIED_CYCLES = {
@@ -247,6 +249,41 @@ def account(raw, items):
         review = amount == 0 or abs(amount) < abs(timing) or amount * timing < 0
     return {'open_timing_total': currency(timing), 'permanent_total': currency(permanent),
             'unexplained': difference(raw, timing + permanent), 'needs_clearing_review': review}
+
+
+def notice_breakdown(rows, notices, items):
+    external = {row.ym: (row.mech_2, row.mech_3) for row in rows
+                if row.ym >= NOTICE_START_MONTH and (row.mech_2 is not None or row.mech_3 is not None)}
+    by_month = defaultdict(list)
+    for notice in notices:
+        by_month[notice.doc_date[:7]].append({
+            'id': notice.id, 'bill_no': notice.bill_no, 'doc_date': notice.doc_date,
+            'payee': notice.payee, 'stat_settle': currency(to_money(notice.stat_settle)),
+        })
+    item_months = {item['origin_month'] for item in items}
+    item_months.update(clearing['target_month'] for item in items if item['kind'] == 'timing'
+                       for clearing in item['clearings'])
+    months = []
+    for ym in sorted(external.keys() | by_month.keys() | (item_months - {''}), reverse=True):
+        zero, monthly = external.get(ym, (None, None))
+        left = currency(sum_money(amount for amount in (zero, monthly) if amount is not None))
+        right = total(n['stat_settle'] for n in by_month[ym])
+        months.append({'ym': ym, 'zero': currency(zero), 'monthly': currency(monthly),
+                       'left': left, 'right': right, 'diff': difference(left, right), 'notices': by_month[ym]})
+    return months
+
+
+def notice_relation(warehouse, months, items):
+    left = total(row['left'] for row in months)
+    right = total(row['right'] for row in months)
+    raw = difference(left, right)
+    amounts = account(raw, items)
+    return {'warehouse': warehouse, 'relation': 'notice', 'left': left, 'right': right,
+            'raw': raw, 'pending': amounts['unexplained'], **amounts,
+            'clue_count': sum(item['kind'] == 'clue' and item['status'] == 'open' for item in items),
+            'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None, 'scope': None,
+            'recorded_total': None, 'recorded_months': [], 'unknown_documents': [],
+            'i8_usage': None, 'missing_reasons': [], 'i8_checked_at': None, 'i8_source_status': None, 'i6': None}
 
 
 def urgency(relations, items, unignored_bills, has_data):

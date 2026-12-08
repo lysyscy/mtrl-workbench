@@ -400,6 +400,19 @@ def debt_notice_rows(session: Session, *, project_id: int | None = None) -> list
     return list(session.execute(stmt))
 
 
+def mechanical_settlement_rows(session: Session, *, project_ids: list[int], from_date: str) -> list[Row]:
+    stmt = select(
+        PaymentNotice.id, PaymentNotice.bill_no, PaymentNotice.doc_date,
+        PaymentNotice.ownership_id, PaymentNotice.payee, PaymentNotice.stat_settle,
+    ).where(
+        PaymentNotice.ownership_id.in_(project_ids),
+        PaymentNotice.category == 'mechanical',
+        PaymentNotice.excluded.is_(False),
+        PaymentNotice.doc_date >= from_date,
+    ).order_by(PaymentNotice.doc_date, PaymentNotice.id)
+    return list(session.execute(stmt))
+
+
 def stat_paid_of_many(session: Session, ids: list[int]) -> dict[int, Decimal | None]:
     """批量统计付款事实，窄投影保持原SQL读值，不复用会话中的旧ORM属性。"""
     if not ids:

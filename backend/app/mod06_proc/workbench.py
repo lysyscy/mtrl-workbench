@@ -5,6 +5,7 @@ No source-file writes, i8 writes, implicit database setup, or live session acqui
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -20,6 +21,7 @@ from sqlalchemy.exc import DataError
 from app.core.errors import MustReportError
 from app.core.money import to_money
 from app.mod01_projects import service as project_service
+from app.mod03_notice import service as notices
 from app.mod16_equipment import service as equipment
 from app.mod06_proc.company_rental import (CompanyRentalProjection, load_company_rental_projection,
                                            reject_company_rental_write)
@@ -1098,13 +1100,19 @@ def page_state(s, ym):
 
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
-    projects, records, manual_rows, _ = workbench_inputs(s, reconciliation=True)
+    projects, records, manual_rows, by_project = workbench_inputs(s, reconciliation=True)
     warehouses = [p['warehouse'] for p in projects]
     config = settings(s, records=records)
     grouped = items.grouped_items(records, as_of)
     cycle_map = items.cycle_map(s, records=records)
     relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,
                                        grouped=grouped, cycle_map=cycle_map, page_only=True)
+    notices_by_warehouse = defaultdict(list)
+    if by_project:
+        for notice in notices.mechanical_settlement_rows(
+            s, project_ids=list(by_project), from_date=f'{recon.NOTICE_START_MONTH}-01'
+        ):
+            notices_by_warehouse[by_project[notice.ownership_id]].append(notice)
     details = {}
     for r in records.values():
         p = r.payload
@@ -1127,10 +1135,15 @@ def reconciliation_state(s, as_of=''):
                           for row in manual_rows.get(wh, [])]
         monthly[wh] = recon.monthly_breakdown(wh, history, effective_rows, checks[0]['left'], snapshot,
                                               details.get(wh, {}), cycle_map, diff)
+        notice_items = [item for item in grouped.get(wh, []) if item['relation'] == 'notice']
+        notice_months = recon.notice_breakdown(manual_rows.get(wh, []), notices_by_warehouse[wh], notice_items)
+        monthly[wh]['notice_months'] = notice_months
+        relations.append(recon.notice_relation(wh, notice_months, notice_items))
         has_data = bool(history or snapshot or wh in details or any(
             getattr(r, col) is not None for r in manual_rows.get(wh, []) for col in repo.MECH_KEYS))
         unignored = any(b['warehouse'] == wh and not b['ignored'] for b in bills)
-        tier, label = recon.urgency(checks, grouped.get(wh, []), unignored, has_data)
+        tier, label = recon.urgency(checks, [i for i in grouped.get(wh, []) if i['relation'] != 'notice'],
+                                   unignored, has_data)
         p.update(tier=tier, tier_label=label, has_data=has_data)
     return {'ok': True, 'as_of_month': as_of, 'settings': config, 'projects': projects,
             'shown': config['shown_projects'], 'warehouses': warehouses, 'relations': relations,

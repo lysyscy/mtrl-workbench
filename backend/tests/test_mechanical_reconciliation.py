@@ -6,9 +6,13 @@ from random import Random
 
 from openpyxl import load_workbook
 import pytest
+from sqlalchemy import select
 
 from app.core.errors import MustReportError
+from app.mod01_projects.models import Project
+from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc import mech_reconciliation as R, workbench as W
+from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc.workbench_i8 import normalize
 from app.report_export import mechanical_export as export
 from app.report_export.save import workbook_bytes
@@ -53,6 +57,99 @@ def clear(s, entry, amount, mode='retrospective'):
 
 def report(state):
     return next(r for r in state['relations'] if (r['warehouse'], r['relation']) == ('甲', 'report'))
+
+
+def notice_relation(state, warehouse='甲'):
+    return next(r for r in state['relations'] if (r['warehouse'], r['relation']) == (warehouse, 'notice'))
+
+
+def add_notice(s, bill, date, amount, *, warehouse='甲', **overrides):
+    owner = s.scalar(select(Project.id).where(Project.warehouse_name == warehouse))
+    values = {'category': 'mechanical', 'excluded': False, 'amount_approved': 999, 'stat_paid': 1, **overrides}
+    s.add(PaymentNotice(ph_id='recon-' + bill, bill_no=bill, doc_date=date, stat_settle=Decimal(amount),
+                        ownership_id=owner, payee='机械供应商', **values))
+    s.flush()
+
+
+def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlement(session):
+    s = session
+    opening(s, amount='9000.00', i6='8000.00')
+    usage(s, '4321')
+    s.add_all([
+        ProcMechManual(warehouse_name='甲', ym='2025-11', mech_2=999, mech_3=999),
+        ProcMechManual(warehouse_name='甲', ym='2025-12', mech_0=50, mech_1=60,
+                       mech_2=Decimal('30.20'), mech_3=Decimal('70.05'), mech_4=20, mech_5=30),
+        ProcMechManual(warehouse_name='甲', ym='2026-01', mech_3=20),
+        ProcMechManual(warehouse_name='甲', ym='2026-03', mech_1=99),
+        ProcMechManual(warehouse_name='乙', ym='2025-12', mech_3=3),
+    ])
+    before = W.reconciliation_state(s)
+    add_notice(s, 'history', '2025-11-30', '800.00')
+    add_notice(s, 'first', '2025-12-01', '20.00')
+    add_notice(s, 'last', '2025-12-31', '50.00')
+    add_notice(s, 'excluded', '2025-12-15', '80.00', excluded=True)
+    add_notice(s, 'material', '2025-12-15', '90.00', category='material')
+    add_notice(s, 'late', '2026-02-01', '10.00')
+    add_notice(s, 'second-project', '2025-12-14', '11.00', warehouse='乙')
+    add_notice(s, 'unassigned', '2025-12-15', '100.00', warehouse='不存在')
+
+    state = W.reconciliation_state(s, '2025-12')
+    row = notice_relation(state)
+    assert (row['left'], row['right'], row['raw'], row['unexplained'], row['clue_count']) == (
+        '120.25', '80.00', '40.25', '40.25', 0)
+    assert notice_relation(state, '乙')['raw'] == '-8.00'
+    months = state['monthly']['甲']['notice_months']
+    assert [(m['ym'], m['left'], m['right'], m['diff']) for m in months] == [
+        ('2026-02', '0.00', '10.00', '-10.00'),
+        ('2026-01', '20.00', '0.00', '20.00'),
+        ('2025-12', '100.25', '70.00', '30.25'),
+    ]
+    assert (months[-1]['zero'], months[-1]['monthly']) == ('30.20', '70.05')
+    assert [(n['bill_no'], n['doc_date'], n['stat_settle']) for n in months[-1]['notices']] == [
+        ('first', '2025-12-01', '20.00'), ('last', '2025-12-31', '50.00')]
+    assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
+        r for r in before['relations'] if r['relation'] != 'notice']
+    assert state['monthly']['甲']['months'] == before['monthly']['甲']['months']
+    assert state['monthly']['甲']['i6_history'] == before['monthly']['甲']['i6_history']
+
+
+def test_notice_items_edit_clear_revoke_delete_in_their_own_relation(session):
+    s = session
+    save(s, ym='2026-01')
+    add_notice(s, 'jan', '2026-01-30', '3.00')
+    initial = W.reconciliation_state(s)
+    timing = item(s, relation='notice', amount='70.00')
+    with pytest.raises(MustReportError):
+        item(s, relation='notice', origin_month='2025-11')
+    with pytest.raises(MustReportError):
+        change(s, 'save', timing, relation='internal')
+    timing = change(s, 'save', timing, original_amount='75.00', note='发票待补')
+    permanent = item(s, 'permanent', '25.00', relation='notice', note='个人报销')
+    clue = item(s, 'clue', None, relation='notice', origin_month='2026-03')
+    state = W.reconciliation_state(s)
+    row = notice_relation(state)
+    assert (row['raw'], row['open_timing_total'], row['permanent_total'], row['unexplained'], row['clue_count']) == (
+        '100.00', '75.00', '25.00', '0.00', 1)
+    assert [m['ym'] for m in state['monthly']['甲']['notice_months']] == ['2026-03', '2026-01']
+    assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
+        r for r in initial['relations'] if r['relation'] != 'notice']
+    change(s, 'save', clue, completed=True)
+    assert notice_relation(W.reconciliation_state(s))['clue_count'] == 0
+
+    add_notice(s, 'feb', '2026-02-01', '75.00')
+    assert notice_relation(W.reconciliation_state(s))['needs_clearing_review']
+    cleared = clear(s, timing, '75.00', 'prospective')
+    assert cleared['status'] == 'cleared'
+    assert cleared['clearings'][0]['target_month'] == '2026-02'
+    row = notice_relation(W.reconciliation_state(s))
+    assert (row['raw'], row['open_timing_total'], row['unexplained']) == ('25.00', '0.00', '0.00')
+    reopened = change(s, 'unclear', cleared, clearing_id=cleared['clearings'][0]['id'])
+    assert reopened['clearings'][0]['undone_by'] == '核对员'
+    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '-75.00'
+    assert change(s, 'delete', reopened)['deleted']
+    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '0.00'
+    assert change(s, 'delete', permanent)['deleted']
+    assert notice_relation(W.reconciliation_state(s))['unexplained'] == '25.00'
 
 
 @pytest.mark.parametrize(('mode', 'target', 'adjusted', 'original'), [

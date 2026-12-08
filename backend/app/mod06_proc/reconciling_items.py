@@ -77,6 +77,8 @@ def edit_item(old, data):
     if kind not in ('timing', 'permanent', 'clue'):
         raise MustReportError('挂项处理方式无效')
     origin = recon.month(data.get('origin_month', old.get('origin_month')), optional=kind != 'timing')
+    if old['relation'] == 'notice' and origin and origin < recon.NOTICE_START_MONTH:
+        raise MustReportError(f'通知书核对的发生月份须为 {recon.NOTICE_START_MONTH} 或以后')
     item = {**old, 'kind': kind, 'origin_month': origin, 'note': note_text(data.get('note', old.get('note')))}
     clearings = old.get('clearings', [])
     active = [c for c in clearings if not c.get('undone_at')]
@@ -161,7 +163,7 @@ def item_action(s, name, data, operator):
     if name == 'reconciling-item-save':
         wh = warehouse(s, data.get('warehouse', (old or {}).get('warehouse')))
         relation = data.get('relation', (old or {}).get('relation'))
-        if relation not in ('report', 'internal') or (old and (old['relation'], old['warehouse']) != (relation, wh)):
+        if relation not in recon.RELATIONS or (old and (old['relation'], old['warehouse']) != (relation, wh)):
             raise MustReportError('核对关系或项目不正确')
         item = edit_item(old or {'warehouse': wh, 'relation': relation}, data)
     else:

@@ -102,6 +102,7 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
             return manual
 
     monkeypatch.setattr(W, '_report_records', lambda *_: {r.key: r for r in records})
+    monkeypatch.setattr(W.notices, 'mechanical_settlement_rows', lambda *_, **__: [])
     captured = CapturedSession()
     full = W.state(captured, '2026-09')
     reconciliation = W.reconciliation_state(captured, as_of='2026-11')
