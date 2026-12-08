@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, NoticeMonthComparison, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, NoticeRelation, ReconcilingItem, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
@@ -8,7 +8,7 @@ type Tier = 1 | 2 | 3 | 4;
 export const reconciliationLabels = {
   report: { name: '报表核对', left: '报表', right: 'i6与i8', amountHint: '正数=报表多，负数=i8多' },
   internal: { name: 'i8 内部核对', left: '班组使用', right: '结算＋审批', amountHint: '正数=班组使用多，负数=结算+审批多' },
-  notice: { name: '通知书核对', left: '外租报表', right: '通知书结算', amountHint: '正数=外租报表多，负数=通知书结算多' },
+  notice: { name: '通知书核对', left: '外租报表累计', right: '通知书结算累计', amountHint: '正数=外租报表多，负数=通知书结算多' },
 } satisfies Record<ReconciliationMode, { name: string; left: string; right: string; amountHint: string }>;
 
 export function signedMoney(value: string | null) {
@@ -47,11 +47,11 @@ export function clearingMonthError(mode: Clearing['mode'], origin: string, targe
 
 const MonthAmount = Decimal.clone({ precision: 32 });
 
-export function monthGap(row: MonthComparison | NoticeMonthComparison, mode: ReconciliationMode) {
-  return 'diff' in row ? row.diff : mode === 'report' ? row.report_diff : row.internal_diff;
+export function monthGap(row: MonthComparison, mode: ReconciliationMode) {
+  return mode === 'report' ? row.report_diff : row.internal_diff;
 }
 
-export function monthElimination(row: MonthComparison | NoticeMonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {
+export function monthElimination(row: MonthComparison, items: ReconcilingItem[], mode: ReconciliationMode) {
   const gap = monthGap(row, mode);
   if (gap === null || new MonthAmount(gap).isZero()) return null;
   let activeAssigned = new MonthAmount(0), prospectiveOrigin = new MonthAmount(0), prospectiveTarget = new MonthAmount(0);
@@ -124,6 +124,7 @@ export function projectItems(data: ReconciliationState, warehouse: string, mode:
 
 export function projectRelationTier(data: ReconciliationState, project: Project, mode: ReconciliationMode): Tier {
   const rel = projectRelation(data, project.warehouse, mode);
+  if (rel.relation === 'notice') return rel.notice_tier;
   if ((rel.unexplained !== null && Number(rel.unexplained) !== 0) || rel.needs_clearing_review) return 1;
 
   const items = projectItems(data, project.warehouse, mode);
@@ -146,12 +147,25 @@ export function countPendingByMode(data: ReconciliationState, projects: Project[
 export function projectQueueSignals(data: ReconciliationState, project: Project, mode: ReconciliationMode) {
   const { warehouse } = project;
   const rel = projectRelation(data, warehouse, mode);
-  const other = mode === 'notice' ? null : projectRelation(data, warehouse, mode === 'report' ? 'internal' : 'report');
+  const breakdown = data.monthly[warehouse]!;
+  if (rel.relation === 'notice') {
+    const { supplier_hints: hints, excluded_notices: excluded } = breakdown.notice;
+    const signals = [
+      noticeOverdueSignal(rel),
+      rel.over_invoiced && `通知超额 ${mechanicalMoney(rel.unexplained)}`,
+      hints.length > 0 && `${hints.length} 处供应商差额`,
+      rel.clue_count > 0 && `${rel.clue_count} 项待核实`,
+      rel.notice_tier === 3 && `宽限内 ${mechanicalMoney(rel.unexplained)}`,
+      rel.small_diff && `小额尾差 ${signedMoney(rel.unexplained)}`,
+      excluded.length > 0 && `${excluded.length} 笔已剔除通知书`,
+    ].filter(Boolean);
+    const fallback = rel.notice_tier === 2 ? '累计差额待核对' : '已对平';
+    return { text: signals.slice(0, 2).join('，') || fallback, full: signals.join('，') || fallback };
+  }
+  const other = projectRelation(data, warehouse, mode === 'report' ? 'internal' : 'report');
   const items = projectItems(data, warehouse, mode);
   const clues = rel.clue_count ?? items.filter(i => i.kind === 'clue' && i.status === 'open').length;
-  const breakdown = data.monthly[warehouse]!;
-  const months = mode === 'notice' ? breakdown.notice_months.filter(m => Number(m.diff) !== 0).length
-    : breakdown.months.filter(m => mode === 'report' ? m.has_diff : m.has_internal_diff).length;
+  const months = breakdown.months.filter(m => mode === 'report' ? m.has_diff : m.has_internal_diff).length;
   const docs = mode === 'internal' ? (queueIndex(data).differences.get(warehouse)?.length ?? 0) : 0;
   const signals = [...new Set([
     rel.needs_clearing_review && '待确认销账',
@@ -171,6 +185,10 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
   }
   const full = signals.join('，');
   return { text: signals.length > 2 ? `${signals.slice(0, 2).join('，')} 等 ${signals.length} 项` : full, full };
+}
+
+export function noticeOverdueSignal(relation: NoticeRelation) {
+  return relation.notice_tier === 1 ? `超期未出通知 ${mechanicalMoney(relation.overdue_amount)}` : '';
 }
 
 export const sourceTotals = [['usage', '班组使用'], ['project', '项目结算'], ['team', '班组审批']] as const;

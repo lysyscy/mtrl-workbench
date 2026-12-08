@@ -178,6 +178,41 @@ test('reconciliation reads document labels and dates while retaining older recei
   assert.throws(() => readReconciliationState({...current, billDifferences:[{...diff, title:12}]}));
 });
 
+test('notice queue reads cumulative supervision signals without monthly difference rows', () => {
+  const warehouse = '甲';
+  const ordinary = {
+    warehouse, revision: 0, i8_revision: 0, left: '100.00', right: '0.00', pending: '100.00',
+    raw: '100.00', unexplained: '100.00', recorded_total: null, i8_usage: null, i6: null,
+    ignored: '0.00', open_timing_total: '0.00', permanent_total: '0.00', fetched_at: null,
+    i8_checked_at: null, i8_source_status: null, recorded_months: [], missing_reasons: [], needs_clearing_review: false,
+  };
+  const notice = {
+    ...ordinary, relation: 'notice', clue_count: 0, notice_tier: 3, due_cutoff: '2026-09', due_report_total: '0.00',
+    grace_report_total: '100.00', overdue_amount: '0.00', over_invoiced: false, small_diff: false,
+  };
+  const bills = { usage: [], project: [], team: [] };
+  const breakdown = {
+    months: [], i6_history: { cutoff_month: '2025-11', opening_remainder: null, report_total: null, i6: null, diff: null, months: [] },
+    unmapped_bills: { ...bills, usage_total: null, settlement_plus_approval_total: null, undetailed_totals: {} },
+    notice: {
+      report_months: [{ ym: '2026-10', zero: '100.00', monthly: null, total: '100.00', in_grace: true, details: [] }],
+      notices: [], excluded_notices: [], supplier_hints: [],
+    },
+  };
+  const project = { warehouse, name: '甲项目', phid: null, has_data: true, tier: 1, tier_label: 'unexplained' };
+  const snapshot = (relation) => readReconciliationState({
+    ...reconciliation, warehouses: [warehouse], projects: [project], monthly: { [warehouse]: breakdown },
+    relations: [{ ...ordinary, relation: 'report' }, { ...ordinary, relation: 'internal' }, relation],
+  });
+  const waiting = snapshot(notice);
+  assert.equal(projectRelationTier(waiting, project, 'notice'), 3);
+  assert.equal(projectQueueSignals(waiting, project, 'notice').text, '宽限内 100.00');
+  assert.deepEqual(countPendingByMode(waiting, [project], 'notice'), { actionable: 0, unexplained: 0 });
+  const overdue = snapshot({ ...notice, notice_tier: 1, overdue_amount: '100.00' });
+  assert.equal(projectQueueSignals(overdue, project, 'notice').text, '超期未出通知 100.00');
+  assert.throws(() => snapshot({ ...notice, notice_tier: undefined }));
+});
+
 test('queue tiers and actionable counts follow the selected relation and preserve unknown amounts', () => {
   const projects = ['甲','乙','丙','丁','戊','己'].map(warehouse => ({ warehouse, has_data:warehouse !== '己', tier:1 }));
   const relations = projects.flatMap(({warehouse}) => ['report','internal'].map(relation => ({

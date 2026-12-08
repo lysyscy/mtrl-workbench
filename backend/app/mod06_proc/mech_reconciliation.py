@@ -7,11 +7,12 @@ import re
 from openpyxl.utils import get_column_letter
 
 from app.core.errors import MustReportError
-from app.core.money import ZERO, sum_money, to_money
+from app.core.money import ZERO, to_money
 from app.mod06_proc.workbench_view import source_row
 
 CUTOFF = '2025-11'
 NOTICE_START_MONTH = '2025-12'
+NOTICE_THRESHOLD = Decimal('10.00')
 RELATIONS = ('report', 'internal', 'notice')
 KINDS = ('usage', 'project', 'team')
 COLUMNS = {'zero': 'mech_2', 'monthly': 'mech_3', 'internal': 'mech_1'}
@@ -251,39 +252,118 @@ def account(raw, items):
             'unexplained': difference(raw, timing + permanent), 'needs_clearing_review': review}
 
 
-def notice_breakdown(rows, notices, items):
-    external = {row.ym: (row.mech_2, row.mech_3) for row in rows
-                if row.ym >= NOTICE_START_MONTH and (row.mech_2 is not None or row.mech_3 is not None)}
-    by_month = defaultdict(list)
+def notice_detail_amounts(rows):
+    amounts = defaultdict(lambda: ZERO)
+    for row in rows:
+        if row.get('amount') is not None:
+            amounts[str(row.get('vendor') or '').strip()] += Decimal(row['amount'])
+    return amounts
+
+
+def supplier_discrepancies(ym, report_amounts, notice_amounts):
+    reports = defaultdict(lambda: ZERO)
+    supplier_names = {}
+    for supplier, amount in report_amounts.items():
+        name = supplier.casefold()
+        reports[name] += amount
+        supplier_names.setdefault(name, supplier)
+    matched = defaultdict(lambda: ZERO)
+    ambiguous = set()
+    for payee, amount in notice_amounts.items():
+        if payee in reports:
+            matched[payee] += amount
+        elif payee:
+            candidates = [name for name in reports if payee in name or name in payee]
+            if len(candidates) == 1:
+                matched[candidates[0]] += amount
+            else:
+                ambiguous.update(candidates)
+    hints = []
+    for name in sorted(matched.keys() - ambiguous):
+        report = to_money(reports[name])
+        diff = report - matched[name]
+        if abs(diff) > NOTICE_THRESHOLD:
+            hints.append({'ym': ym, 'supplier': supplier_names[name], 'report_amount': currency(report),
+                          'notice_amount': currency(matched[name]), 'diff': currency(diff)})
+    return hints
+
+
+def notice_comparison(warehouse, rows, notices, details, items, as_of):
+    year, current = map(int, as_of.split('-'))
+    cutoff_year, cutoff_month = divmod(year * 12 + current - 3, 12)
+    due_cutoff = f'{cutoff_year:04d}-{cutoff_month + 1:02d}'
+    included, excluded = [], []
+    notice_amounts = defaultdict(lambda: defaultdict(lambda: ZERO))
+    right = ZERO
     for notice in notices:
-        by_month[notice.doc_date[:7]].append({
-            'id': notice.id, 'bill_no': notice.bill_no, 'doc_date': notice.doc_date,
-            'payee': notice.payee, 'stat_settle': currency(to_money(notice.stat_settle)),
-        })
-    item_months = {item['origin_month'] for item in items}
-    item_months.update(clearing['target_month'] for item in items if item['kind'] == 'timing'
-                       for clearing in item['clearings'])
-    months = []
-    for ym in sorted(external.keys() | by_month.keys() | (item_months - {''}), reverse=True):
-        zero, monthly = external.get(ym, (None, None))
-        left = currency(sum_money(amount for amount in (zero, monthly) if amount is not None))
-        right = total(n['stat_settle'] for n in by_month[ym])
-        months.append({'ym': ym, 'zero': currency(zero), 'monthly': currency(monthly),
-                       'left': left, 'right': right, 'diff': difference(left, right), 'notices': by_month[ym]})
-    return months
+        settled = to_money(notice.stat_settle)
+        entry = {'id': notice.id, 'bill_no': notice.bill_no, 'doc_date': notice.doc_date,
+                 'title': str((notice.fields or {}).get('BillName') or ''), 'payee': notice.payee,
+                 'stat_settle': currency(settled)}
+        if notice.excluded:
+            excluded.append({**entry, 'amount_approved': currency(notice.amount_approved),
+                             'exclude_reason': notice.exclude_reason})
+        else:
+            included.append({**entry, 'approve_status': notice.approve_status})
+            right += settled
+            notice_amounts[notice.doc_date[:7]][notice.payee.strip().casefold()] += settled
 
+    report_months, hints = [], []
+    due = grace = ZERO
+    for row in sorted(rows, key=lambda row: row.ym, reverse=True):
+        ym = row.ym
+        zero, monthly = row.mech_2, row.mech_3
+        if ym < NOTICE_START_MONTH or (zero is None and monthly is None):
+            continue
+        in_grace = ym > due_cutoff
+        amount = (zero or ZERO) + (monthly or ZERO)
+        if in_grace:
+            grace += amount
+        else:
+            due += amount
+        by_category = details.get(ym, {})
+        detail_rows = []
+        supplier_amounts = defaultdict(lambda: ZERO)
+        complete = True
+        for category, summary in (('zero', zero), ('monthly', monthly)):
+            suppliers = notice_detail_amounts(by_category.get(category, []))
+            detail_rows.extend({'category': category, 'supplier': name, 'amount': currency(value)}
+                               for name, value in sorted(suppliers.items()))
+            if to_money(sum(suppliers.values(), ZERO)) != (summary or ZERO) or suppliers.get('', ZERO):
+                complete = False
+            for name, value in suppliers.items():
+                if name:
+                    supplier_amounts[name] += value
+        if complete and supplier_amounts:
+            hints.extend(supplier_discrepancies(ym, supplier_amounts, notice_amounts.get(ym, {})))
+        report_months.append({'ym': ym, 'zero': currency(zero), 'monthly': currency(monthly),
+                              'total': currency(amount), 'in_grace': in_grace, 'details': detail_rows})
 
-def notice_relation(warehouse, months, items):
-    left = total(row['left'] for row in months)
-    right = total(row['right'] for row in months)
-    raw = difference(left, right)
+    left = due + grace
+    raw = currency(left - right)
     amounts = account(raw, items)
-    return {'warehouse': warehouse, 'relation': 'notice', 'left': left, 'right': right,
-            'raw': raw, 'pending': amounts['unexplained'], **amounts,
-            'clue_count': sum(item['kind'] == 'clue' and item['status'] == 'open' for item in items),
-            'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None, 'scope': None,
-            'recorded_total': None, 'recorded_months': [], 'unknown_documents': [],
-            'i8_usage': None, 'missing_reasons': [], 'i8_checked_at': None, 'i8_source_status': None, 'i6': None}
+    overdue = max(ZERO, due - right - Decimal(amounts['permanent_total']))
+    unexplained = Decimal(amounts['unexplained'])
+    over_invoiced = unexplained < -NOTICE_THRESHOLD
+    small_diff = ZERO < abs(unexplained) <= NOTICE_THRESHOLD
+    clues = sum(item['kind'] == 'clue' and item['status'] == 'open' for item in items)
+    if overdue > NOTICE_THRESHOLD:
+        tier = 1
+    elif over_invoiced or (abs(unexplained) > NOTICE_THRESHOLD and grace == ZERO) or hints or clues:
+        tier = 2
+    elif unexplained > NOTICE_THRESHOLD:
+        tier = 3
+    else:
+        tier = 4
+    relation = {'warehouse': warehouse, 'relation': 'notice', 'left': currency(left), 'right': currency(right),
+                'raw': raw, 'pending': amounts['unexplained'], **amounts, 'clue_count': clues,
+                'due_cutoff': due_cutoff, 'due_report_total': currency(due), 'grace_report_total': currency(grace),
+                'overdue_amount': currency(overdue), 'over_invoiced': over_invoiced, 'small_diff': small_diff,
+                'notice_tier': tier, 'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None,
+                'scope': None, 'recorded_total': None, 'recorded_months': [], 'unknown_documents': [],
+                'i8_usage': None, 'missing_reasons': [], 'i8_checked_at': None, 'i8_source_status': None, 'i6': None}
+    return relation, {'report_months': report_months, 'notices': included, 'excluded_notices': excluded,
+                      'supplier_hints': hints}
 
 
 def urgency(relations, items, unignored_bills, has_data):

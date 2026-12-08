@@ -52,6 +52,11 @@ const KIND_META: Record<Kind, {
   },
 };
 const kinds: Kind[] = ['timing', 'permanent', 'clue'];
+const noticeKinds: Kind[] = ['permanent', 'clue'];
+const noticeItemText = {
+  permanent: { description: '已核实无需走付款通知书，抵扣累计差额', placeholder: '例如：10月霍永走个人报销，不走付款通知书' },
+  clue: { description: '保留待查线索，差额照常跟进', placeholder: '例如：请核实11月建春通知书是否重复计入' },
+};
 const modes = {retrospective:'回改原月', prospective:'后续月补报'};
 type ClearMode = keyof typeof modes;
 type TimingItem = Extract<ReconcilingItem, {kind:'timing'}>;
@@ -91,6 +96,8 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
   }
   const field = (key: 'origin' | 'expected' | 'amount' | 'note', value: string) => change({ ...draft, [key]: value });
   const meta = KIND_META[draft.kind];
+  const notice = mode === 'notice';
+  const notePlaceholder = notice && draft.kind !== 'timing' ? noticeItemText[draft.kind].placeholder : meta.notePlaceholder;
   const fixedKind = draft.item?.kind === 'timing' && draft.item.clearings.some(c => !c.undone_at);
   const preview = previewUnexplained(unexplained, draft.kind, draft.amount, draft.item);
   const dirty = isDraftModified(draft, initial);
@@ -120,7 +127,7 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
       {initial.sourceMonth && initial.sourceAmount !== undefined &&
         <span className="recon-ctx-tag">来源：{initial.sourceMonth} 差额 <span className="recon-money">{signedMoney(initial.sourceAmount)}</span></span>}
     </div>
-    <div className="recon-kind-grid" role="radiogroup" aria-label="处理方式" onKeyDown={e => {
+    <div className={notice ? 'recon-kind-grid recon-kind-grid-notice' : 'recon-kind-grid'} role="radiogroup" aria-label="处理方式" onKeyDown={e => {
       const step = ['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 0;
       if (!step) return;
       const radios = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:enabled'));
@@ -131,7 +138,7 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
       next?.focus();
       next?.click();
     }}>
-      {kinds.map(kind => {
+      {(notice ? noticeKinds : kinds).map(kind => {
         const option = KIND_META[kind];
         const selected = draft.kind === kind;
         const locked = fixedKind && kind !== 'timing';
@@ -142,7 +149,7 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
             <span className="recon-kind-radio" aria-hidden="true"/>
             <strong>{option.label}</strong><small className="recon-kind-pill">{option.effectTag}</small>
           </span>
-          <span className="recon-kind-desc">{option.description}</span>
+          <span className="recon-kind-desc">{notice && kind !== 'timing' ? noticeItemText[kind].description : option.description}</span>
         </button>;
       })}
     </div>
@@ -155,15 +162,15 @@ function EditItem({ initial, restored, mode, unexplained, disabled, save, cancel
       </ReconField>}
       {draft.kind !== 'clue' && <ReconField label="差异金额（元）" field={amountField} required
         hint={reconciliationLabels[mode].amountHint}
-        action={initial.item && unexplained !== null && Number(unexplained) !== 0 && <Button size="small" disabled={disabled} onClick={() => field('amount', unexplained)}>填入当前未解释差额</Button>}>
+        action={initial.item && unexplained !== null && Number(unexplained) !== 0 && <Button size="small" disabled={disabled} onClick={() => field('amount', unexplained)}>填入当前{notice ? '待跟进' : '未解释'}差额</Button>}>
         <Input {...amountField.input} required inputMode="decimal" value={draft.amount} disabled={disabled} onChange={e => field('amount', e.target.value)}/>
       </ReconField>}
       <ReconField label={meta.noteLabel} field={noteField} required className="recon-note">
-        <Input {...noteField.input} required placeholder={meta.notePlaceholder} value={draft.note} disabled={disabled} onChange={e => field('note', e.target.value)}/>
+        <Input {...noteField.input} required placeholder={notePlaceholder} value={draft.note} disabled={disabled} onChange={e => field('note', e.target.value)}/>
       </ReconField>
     </div>
     <div className={warning ? 'recon-preview recon-preview-warn' : 'recon-preview'} role="status">
-      <strong>未解释差额</strong>
+      <strong>{notice ? '待跟进差额' : '未解释差额'}</strong>
       {preview.kind === 'invalid' ? <span>填写有效差异金额后可预览</span> :
         after === null ? <span>{preview.kind === 'clue' && !restoresDeduction ? '不影响差额' : '原始差额待确认'}</span> :
         preview.kind === 'clue' && !restoresDeduction ?
@@ -236,12 +243,13 @@ export function ItemEditor({warehouse, mode, draft, restored, unexplained, disab
 
 const kindStatus = { timing: 'status-pending', permanent: 'status-neutral', clue: 'status-info' };
 
-export function ItemLedger({items, selection, edit, editor, write, disabled, cancel, saved}: {
-  items: ReconcilingItem[]; selection: ItemSelection | null; edit: (selection: ItemSelection) => void;
+export function ItemLedger({mode, items, selection, edit, editor, write, disabled, cancel, saved}: {
+  mode: ReconciliationMode; items: ReconcilingItem[]; selection: ItemSelection | null; edit: (selection: ItemSelection) => void;
   editor: React.ReactNode; write: WorkWrite; disabled: boolean; cancel: () => void; saved: () => void;
 }) {
   const archived = items.filter(i=>i.status==='cleared'), completed = items.filter(i=>i.status==='completed');
   const active = items.filter(i=>i.status!=='cleared'&&i.status!=='completed');
+  const notice = mode === 'notice';
   function begin(item:ReconcilingItem, kind:Kind=item.kind) {
     edit({kind:'edit', draft:{item,kind,origin:item.origin_month,expected:item.kind==='timing'?item.expected_month:'',amount:item.original_amount??'',note:item.note}});
   }
@@ -262,9 +270,9 @@ export function ItemLedger({items, selection, edit, editor, write, disabled, can
     <div className="recon-actions">
       {item.kind==='timing'&&item.status==='open'&&<><Button size="small" disabled={disabled} onClick={()=>edit({kind:'clear',item})}>销账</Button>
         <Button size="small" disabled={disabled||used} title={used?'请先撤销有效销账':undefined} onClick={()=>begin(item,'permanent')}>改为不再补平</Button></>}
-      {item.kind==='clue'&&<><Button size="small" disabled={disabled} onClick={()=>begin(item,'timing')}>转为差异项</Button>
+      {item.kind==='clue'&&<><Button size="small" disabled={disabled} onClick={()=>begin(item,notice ? 'permanent' : 'timing')}>{notice ? '转为不再补平' : '转为差异项'}</Button>
         <Button size="small" disabled={disabled} onClick={()=>write('reconciling-item-save',{id:item.id,revision:item.revision,kind:'clue',completed:!item.completed},'已更新事项状态。')}>{item.completed?'重新打开':'标记完成'}</Button></>}
-      {item.status!=='cleared'&&<Button size="small" disabled={disabled} onClick={()=>begin(item)}>编辑</Button>}
+      {item.status!=='cleared'&& (!notice || item.kind !== 'timing') && <Button size="small" disabled={disabled} onClick={()=>begin(item)}>编辑</Button>}
       {item.status!=='cleared'&&<Button size="small" danger disabled={disabled||used} title={used?'请先撤销有效销账':undefined} onClick={()=>edit({kind:'withdraw',item})}>撤回</Button>}
     </div></div>
     {item.kind==='timing' && item.clearings.map(c=><div className="recon-clearing" key={c.id}>
@@ -284,9 +292,13 @@ export function ItemLedger({items, selection, edit, editor, write, disabled, can
     {selection?.kind==='withdraw'&&selection.item.id===item.id&&<div className="recon-inline">撤回这条记录？<Button size="small" danger disabled={disabled} onClick={()=>write('reconciling-item-delete',{id:item.id,revision:selection.item.revision},'已撤回。',saved)}>确认撤回</Button><Button size="small" disabled={disabled} onClick={cancel}>取消</Button></div>}
     </div>;
   }
-  return <section className="recon-section" aria-label="已挂差异与待查"><h3>已挂差异与待查</h3>
+  const title = notice ? '不再补平与待核实事项' : '已挂差异与待查';
+  return <section className="recon-section" aria-label={title}>
+    {notice ? <div className="recon-notice-ledger-head"><h3>{title}</h3>
+      <Button size="small" disabled={disabled} onClick={() => edit({kind:'edit', draft:{...newItem('', ''), kind:'permanent'}})}>登记事项</Button>
+    </div> : <h3>{title}</h3>}
     {selection?.kind==='edit'&&editor}
-    {active.map(entry)}{!active.length && <p className="recon-empty">暂无待补平项、不再补平项或待核实事项。</p>}
+    {active.map(entry)}{!active.length && <p className="recon-empty">{notice ? '暂无不再补平项或待核实事项。' : '暂无待补平项、不再补平项或待核实事项。'}</p>}
     {archived.length>0&&<details><summary>已销账（{archived.length}）</summary>{archived.map(entry)}</details>}
     {completed.length>0&&<details><summary>已完成事项（{completed.length}）</summary>{completed.map(entry)}</details>}
   </section>;

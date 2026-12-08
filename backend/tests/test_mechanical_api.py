@@ -356,6 +356,11 @@ def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts
                           'reconciling_items', 'billDifferences', 'history_bases',
                           'monthly', 'i8_diffs', 'cycle_map'}
     assert state['as_of_month'] == '2026-01' and state['warehouses'] == ['甲', '乙']
+    notice = next(row for row in state['relations'] if row['warehouse'] == '甲' and row['relation'] == 'notice')
+    assert (notice['due_cutoff'], notice['notice_tier'], notice['clue_count']) == ('2025-11', 4, 0)
+    assert state['monthly']['甲']['notice'] == {
+        'report_months': [], 'notices': [], 'excluded_notices': [], 'supplier_hints': [],
+    }
     assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400
     assert api.client.post(url + 'i8-period-map', json={'revision': 0, 'periodKey': 'x', 'ym': '2026-11'}).json()['revision'] == 1
     item = api.client.post(url + 'reconciling-item-save', json={'warehouse': '甲', 'relation': 'internal',

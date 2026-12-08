@@ -64,7 +64,7 @@ def test_supplier_popovers_are_lazy_and_match_company_and_project_totals(server,
     card = page.locator('.flow-card').filter(has=page.get_by_role('heading', name='按项目看机械欠款'))
     company_trigger = card.get_by_role('button', name=re.compile(r'^全公司机械欠款'))
     company_trigger.click()
-    panel = page.get_by_role('region', name='全公司机械供应商欠款')
+    panel = page.get_by_role('region', name='总机械欠款', exact=True)
     expect(panel.locator('.debt-supplier-sum strong')).to_have_text(money(company))
     assert parse_qs(urlsplit(requests[-1]).query) == {'category': ['mechanical']}
     company_trigger.click()
@@ -73,7 +73,7 @@ def test_supplier_popovers_are_lazy_and_match_company_and_project_totals(server,
     name = project['project']
     project_trigger = card.get_by_role('button', name=f"{name}机械欠款 {money(project['mech'])}，按供应商查看", exact=True)
     project_trigger.click()
-    panel = page.get_by_role('region', name=f'{name}的机械供应商欠款')
+    panel = page.get_by_role('region', name=f'{name} 机械欠款', exact=True)
     expect(panel.locator('.debt-supplier-sum strong')).to_have_text(money(project['mech']))
     assert parse_qs(urlsplit(requests[-1]).query) == {
         'category': ['mechanical'], 'project_id': [str(project['project_id'])],

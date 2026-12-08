@@ -113,7 +113,7 @@ test('native table markup opts into sticky column headers', () => {
   const tableCounts = new Map([
     ['equipment-dialogs.tsx', 1],
     ['history-details.tsx', 1],
-    ['mechanical-months.tsx', 3],
+    ['mechanical-months.tsx', 5],
     ['mechanical-project-desk.tsx', 1],
     ['oilcard-receive-detail.tsx', 2],
   ]);

@@ -14,7 +14,6 @@ from test_preview import server as server
 from test_mechanical_details import select_project, workbench_page
 from test_grid_widths import resize, storage_key
 from live_data import get,open_page,grid_row
-from preview_select import pick_popup_option
 
 
 def test_page_reads_current_month_without_building_excel(server,browser_page,api):
@@ -424,26 +423,18 @@ def test_saved_month_difference_elimination_keeps_drilldown_and_ledger(server, b
     expect(month.locator('del')).to_have_count(0)
 
 
-def test_notice_reconciliation_reads_month_and_persists_clearing(server, browser_page, api, disposable):
+def test_notice_reconciliation_filters_references_and_saves_permanent_exception(server, browser_page, api, disposable):
     state = get(api, '/api/m06/workbench/reconciliation')
-    candidates = []
-    for project in state['projects']:
-        wh = project['warehouse']
-        months = state['monthly'][wh]['notice_months']
-        items = [i for i in state['reconciling_items'] if i['warehouse'] == wh and i['relation'] == 'notice']
-        for origin in months:
-            if Decimal(origin['diff']) <= 0 or any(i['origin_month'] == origin['ym'] for i in items):
-                continue
-            target = next((m for m in months if m['ym'] > origin['ym'] and m['notices'] and Decimal(m['diff']) < 0), None)
-            if target:
-                candidates.append((project, origin, target))
-    assert candidates, '真实副本没有可核对的先报表、后通知书月份'
-    project, origin, target = candidates[0]
-    name = project['name']
-    ym, entry_month = origin['ym'], target['ym']
-    amount = str(min(Decimal(origin['diff']), abs(Decimal(target['diff']))))
-    note = '隔离验证通知书核对待补平'
-    clear_note = '隔离验证按通知书月份销账'
+    comparisons = state['monthly']
+    candidates = [p for p in state['projects'] if comparisons[p['warehouse']]['notice']['report_months']
+                  and comparisons[p['warehouse']]['notice']['notices']]
+    assert candidates, '真实副本没有同时具备外租报表与机械付款通知书的项目'
+    project = candidates[0]
+    name, wh = project['name'], project['warehouse']
+    comparison = comparisons[wh]['notice']
+    relation = next(r for r in state['relations'] if r['relation'] == 'notice' and r['warehouse'] == wh)
+    month, notice = comparison['report_months'][0], comparison['notices'][0]
+    note = '隔离验证通知书核对不再补平'
     page, _ = browser_page
     mode_switch = page.locator('.recon-toolbar')
 
@@ -458,52 +449,46 @@ def test_notice_reconciliation_reads_month_and_persists_clearing(server, browser
 
     open_page(page, server, 'mechanical', '机械费')
     select_notice_project()
-    expect(page.get_by_text('自 2025-12 起', exact=True)).to_be_visible()
-    expect(page.get_by_role('button', name=re.compile('i6 历史期'))).to_have_count(0)
-    target_row = page.locator(f'.recon-month-row[data-month="{entry_month}"]')
-    target_row.get_by_role('button', name=entry_month, exact=True).click()
-    notices = page.get_by_role('table', name='本月机械付款通知书', exact=True)
-    notice = target['notices'][0]
-    expect(notices.get_by_text(notice['doc_date'], exact=True).first).to_be_visible()
-    expect(notices.get_by_text(format(Decimal(notice['stat_settle']), ',.2f'), exact=True).first).to_be_visible()
-    target_row.get_by_role('button', name=entry_month, exact=True).click()
+    expect(page.get_by_role('table', name='月度对账', exact=True)).to_have_count(0)
+    reports = page.get_by_role('table', name='外租报表明细（自 2025-12 起）', exact=True)
+    notices = page.get_by_role('table', name='机械付款通知书明细（自 2025-12 起）', exact=True)
+    expect(reports.get_by_role('rowheader', name=re.compile(month['ym']))).to_be_visible()
+    expect(notices.get_by_role('rowheader', name=notice['doc_date'], exact=True).first).to_be_visible()
+    for table, key in ((reports, 'left'), (notices, 'right')):
+        total = table.get_by_role('row').filter(has=page.get_by_role('rowheader', name='合计', exact=True))
+        expect(total.get_by_role('cell')).to_have_text(format(Decimal(relation[key]), ',.2f'))
+    keyword = page.get_by_role('textbox', name='筛选报表和通知书', exact=True)
+    keyword.fill('隔离验证无匹配关键字')
+    for table in (reports, notices):
+        expect(table.get_by_text('没有匹配的记录。', exact=True)).to_be_visible()
+        expect(table.get_by_role('rowheader', name='合计（全部）', exact=True)).to_be_visible()
+    keyword.fill('')
+    expect(reports.get_by_role('rowheader', name=re.compile(month['ym']))).to_be_visible()
 
-    month = page.locator(f'.recon-month-row[data-month="{ym}"]')
-    month.get_by_role('button', name='挂项', exact=True).click()
-    editor = page.get_by_role('form', name='挂项', exact=True)
-    editor.get_by_role('radio', name=re.compile('待补平')).click()
-    editor.get_by_label('差异金额（元）', exact=False).fill(amount)
-    editor.get_by_label('原因 / 说明', exact=False).fill(note)
+    ledger = page.get_by_role('region', name='不再补平与待核实事项', exact=True)
+    ledger.get_by_role('button', name='登记事项', exact=True).click()
+    editor = ledger.get_by_role('form', name='挂项', exact=True)
+    expect(editor.get_by_role('radio')).to_have_count(2)
+    expect(editor.get_by_role('radio', name=re.compile('^不再补平'))).to_be_checked()
+    editor.get_by_label('差异金额（元）', exact=False).fill('0.01')
+    editor.get_by_label('不再补平的原因', exact=False).fill(note)
     with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
-        editor.get_by_role('button', name='保存待补平项', exact=True).click()
-    new_item = saved.value.json()
-    assert saved.value.ok and new_item['relation'] == 'notice' and new_item['remaining_amount'] == amount
-
-    ledger = page.get_by_role('region', name='已挂差异与待查')
-    entry = ledger.locator('.recon-entry').filter(has_text=note)
-    entry.get_by_role('button', name='销账', exact=True).click()
-    form = page.get_by_role('form', name='销账表单', exact=True)
-    form.get_by_text('回改原月', exact=True).click()
-    pick_popup_option(page, '后续月补报')
-    target_input = form.get_by_role('textbox', name='入账月份', exact=True)
-    target_input.fill(entry_month)
-    target_input.press('Enter')
-    form.get_by_role('textbox', name='销账说明', exact=False).fill(clear_note)
-    with page.expect_response('**/api/m06/workbench/reconciling-item-clear') as cleared:
-        form.get_by_role('button', name='确认销账', exact=True).click()
-    receipt = cleared.value.json()
-    assert cleared.value.ok and receipt['status'] == 'cleared'
-    assert receipt['clearings'][0]['target_month'] == entry_month
+        editor.get_by_role('button', name='保存不再补平项', exact=True).click()
+    receipt = saved.value.json()
+    assert saved.value.ok and receipt['relation'] == 'notice' and receipt['kind'] == 'permanent'
+    assert (receipt['original_amount'], receipt['origin_month']) == ('0.01', '')
 
     page.reload()
     select_notice_project()
-    target_row.get_by_role('button', name=entry_month, exact=True).click()
-    expect(page.locator('.recon-elimination-note').get_by_text(clear_note, exact=False)).to_be_visible()
-    ledger.locator('summary').filter(has_text='已销账').click()
-    expect(entry.get_by_text(clear_note, exact=True)).to_be_visible()
+    entry = ledger.locator('.recon-entry').filter(has_text=note)
+    expect(entry).to_be_visible()
     for label in ('报表核对', 'i8 内部核对'):
         mode_switch.get_by_text(label).click()
-        expect(ledger.get_by_text(note, exact=True)).to_have_count(0)
+        expect(page.get_by_role('region', name='已挂差异与待查').get_by_text(note, exact=True)).to_have_count(0)
+    mode_switch.get_by_text('通知书核对').click()
+    entry.get_by_role('button', name='撤回', exact=True).click()
+    ledger.get_by_role('button', name='确认撤回', exact=True).click()
+    expect(entry).to_have_count(0)
 
 
 def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,api,projects,disposable,preview_screenshot):

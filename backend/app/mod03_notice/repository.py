@@ -20,7 +20,7 @@ from app.mod02_i8.repository import (  # noqa: F401  ← 运行记录仓储归 M
     finish_run_record as finish_run_record,
 )
 from app.mod03_notice.domain import StatTrace, adjust_stat
-from app.mod03_notice.models import NoticeStatLog, PaymentNotice
+from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, NoticeStatLog, PaymentNotice
 
 
 def get_notice(session: Session, notice_id: int, **kw) -> PaymentNotice | None:
@@ -401,15 +401,19 @@ def debt_notice_rows(session: Session, *, project_id: int | None = None) -> list
 
 
 def mechanical_settlement_rows(session: Session, *, project_ids: list[int], from_date: str) -> list[Row]:
+    n = PaymentNotice
     stmt = select(
-        PaymentNotice.id, PaymentNotice.bill_no, PaymentNotice.doc_date,
-        PaymentNotice.ownership_id, PaymentNotice.payee, PaymentNotice.stat_settle,
+        n.id, n.bill_no, n.doc_date, n.ownership_id, n.payee, n.stat_settle, n.approve_status,
+        _bill_name_fields(), n.excluded, n.amount_approved,
+        case(
+            (n.i8_revoked, 'i8 已撤单'),
+            (n.exclude_source == EXCLUDE_BY_MANUAL, '人工批量剔除'),
+            (n.exclude_source == EXCLUDE_BY_RULE, '规则命中'),
+            else_='已剔除（来源未标记）',
+        ).label('exclude_reason'),
     ).where(
-        PaymentNotice.ownership_id.in_(project_ids),
-        PaymentNotice.category == 'mechanical',
-        PaymentNotice.excluded.is_(False),
-        PaymentNotice.doc_date >= from_date,
-    ).order_by(PaymentNotice.doc_date, PaymentNotice.id)
+        n.ownership_id.in_(project_ids), n.category == 'mechanical', n.doc_date >= from_date,
+    ).order_by(n.doc_date, n.id)
     return list(session.execute(stmt))
 
 

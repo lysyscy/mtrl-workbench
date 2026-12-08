@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Button, Input, Popconfirm, Segmented } from 'antd';
 import type { ReconciliationState, ReconciliationMode } from './mechanical-api';
 import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
-import { MonthlyComparison, Amount } from './mechanical-months';
+import { MonthlyComparison, NoticeTotalComparison, Amount } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { ClearingForm, ItemEditor, ItemLedger, newItem } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
@@ -15,21 +15,25 @@ type Project = ReconciliationState['projects'][number];
 export type QueueScope = 'shown' | 'all';
 export type ConfirmDraftChange = (change: () => void) => void;
 const tiers = ['有未解释差额', '超期或待核实', '待补平未超期', '已对平及其他'];
+const noticeTiers = ['催通知书', '核差 / 待核实', '宽限等待', '已对平 / 小额尾差'];
 
 export function ProjectQueue({data, projects, mode, current, choose, disabled, scope, onScope, query, onQuery, embedded}: {
   data: ReconciliationState; projects: Project[]; mode: ReconciliationMode; current: string; choose: (wh: string) => void; disabled: boolean;
   scope: QueueScope; onScope: (scope: QueueScope) => void; query: string; onQuery: (query: string) => void; embedded?: boolean;
 }) {
-  const [folded, setFolded] = useState<number[]>([4]);
+  const [i8Folded, setI8Folded] = useState<number[]>([4]);
+  const [noticeFolded, setNoticeFolded] = useState<number[]>([4]);
+  const [folded, setFolded] = mode === 'notice' ? [noticeFolded, setNoticeFolded] : [i8Folded, setI8Folded];
   const bucketed = projects.map(project => ({ project, tier: projectRelationTier(data, project, mode) }));
   return <div className="recon-queue">
-    {!embedded && <div className="recon-queue-head"><h2 className="recon-queue-title">项目</h2><small>未解释差额</small></div>}
+    {!embedded && <div className="recon-queue-head"><h2 className="recon-queue-title">项目</h2>
+      <small>{mode === 'notice' ? '待跟进差额' : '未解释差额'}</small></div>}
     <div className="recon-queue-filters">
       <Segmented<QueueScope> aria-label="项目范围" value={scope} disabled={disabled} onChange={onScope}
         options={[{label:'显示名单',value:'shown'},{label:'全部项目',value:'all'}]}/>
       <Input aria-label="搜索项目" placeholder="搜索项目" allowClear value={query} disabled={disabled} onChange={e => onQuery(e.target.value)}/>
     </div>
-    {tiers.map((name, index) => {
+    {(mode === 'notice' ? noticeTiers : tiers).map((name, index) => {
       const tier = index + 1;
       const list = bucketed.filter(row => row.tier === tier);
       if (!list.length) return null;
@@ -66,6 +70,7 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   const notice = mode === 'notice';
   const labels = reconciliationLabels[mode];
   const r = projectRelation(data, wh, mode);
+  const breakdown = data.monthly[wh]!;
   const items = projectItems(data, wh, mode);
   const docs = data.billDifferences.filter(d => d.warehouse === wh);
   const counts = new Map<string, number>();
@@ -126,8 +131,14 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       <div className="recon-header-equation">
         <div className="recon-equation" aria-label="累计核对等式">
           {term(labels.left, r.left)} − {term(labels.right, r.right)} = {term('原始差额', r.raw, true)}
-          <span className="recon-allocation">{term('待补平', r.open_timing_total)}{term('不再补平', r.permanent_total)}{term('未解释', r.unexplained, true)}</span>
-          {notice && <span>待核实 {r.clue_count} 项</span>}
+          <span className="recon-allocation">
+            {(!notice || Number(r.open_timing_total) !== 0) && term(notice ? '历史待补平' : '待补平', r.open_timing_total)}
+            {term('不再补平', r.permanent_total)}{term(notice ? '待跟进差额' : '未解释', r.unexplained, true)}
+          </span>
+          {r.relation === 'notice' && <>
+            {Number(r.grace_report_total) > 0 && term('宽限等待', r.grace_report_total)}
+            <span>待核实 {r.clue_count} 项</span>
+          </>}
         </div>
         <span className="recon-unit">单位：元</span>
       </div>
@@ -145,11 +156,12 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {needsI8 && <span>请用右上角「抓取 i8」取得并核对数据。</span>}
     </div>}
     {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，仍有待补平项未销账。请核实入账月份并逐笔确认销账。</p>}
-    <MonthlyComparison warehouse={wh} mode={mode} data={data.monthly[wh]!} diff={data.i8_diffs[wh]} revision={data.cycle_map.revision}
+    {r.relation === 'notice' ? <NoticeTotalComparison data={breakdown.notice} relation={r}/>
+    : <MonthlyComparison warehouse={wh} mode={mode} data={breakdown} diff={data.i8_diffs[wh]} revision={data.cycle_map.revision}
       disabled={disabled} write={write} counts={counts} editingMonth={editingMonth} editor={monthForm}
       expanded={expanded} setExpanded={setExpanded} collapseEditor={collapseMonth} create={editMonth}
-      items={items} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>
-    <ItemLedger items={items} selection={selection} editor={editor} edit={next => edit(next, () => {
+      items={items} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>}
+    <ItemLedger mode={mode} items={items} selection={selection} editor={editor} edit={next => edit(next, () => {
       if (editingMonth) collapseMonth(editingMonth);
     })} write={write}
       disabled={disabled} cancel={cancel} saved={saved}/>

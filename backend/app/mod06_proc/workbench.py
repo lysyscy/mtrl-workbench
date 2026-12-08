@@ -1136,9 +1136,9 @@ def reconciliation_state(s, as_of=''):
         monthly[wh] = recon.monthly_breakdown(wh, history, effective_rows, checks[0]['left'], snapshot,
                                               details.get(wh, {}), cycle_map, diff)
         notice_items = [item for item in grouped.get(wh, []) if item['relation'] == 'notice']
-        notice_months = recon.notice_breakdown(manual_rows.get(wh, []), notices_by_warehouse[wh], notice_items)
-        monthly[wh]['notice_months'] = notice_months
-        relations.append(recon.notice_relation(wh, notice_months, notice_items))
+        relation, monthly[wh]['notice'] = recon.notice_comparison(
+            wh, manual_rows.get(wh, []), notices_by_warehouse[wh], details.get(wh, {}), notice_items, as_of)
+        relations.append(relation)
         has_data = bool(history or snapshot or wh in details or any(
             getattr(r, col) is not None for r in manual_rows.get(wh, []) for col in repo.MECH_KEYS))
         unignored = any(b['warehouse'] == wh and not b['ignored'] for b in bills)

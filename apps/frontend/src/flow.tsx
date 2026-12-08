@@ -128,7 +128,7 @@ export function DebtPage(props: ComponentProps<typeof LedgerPage>) {
             <div className="debt-card-head">
               <h2>按项目看{label}欠款</h2>
               {!placeholder && <SupplierDebtPopover active={enabled} category={category} summaryVersion={debt.dataUpdatedAt}
-                label={`全公司${label}供应商欠款`}
+                label={`总${label}欠款`}
                 trigger={open => <Button type="text" size="small" className="debt-supplier-trigger" aria-expanded={open}
                   aria-label={`全公司${label}欠款 ${total}，按供应商查看`}>
                   <span className="money">{total}</span><span className="debt-supplier-trigger-label">按供应商</span>
@@ -137,7 +137,7 @@ export function DebtPage(props: ComponentProps<typeof LedgerPage>) {
             <div className="flow-card-body">
               {placeholder ? <ReadPlaceholder rows={8} quiet={phase==='error'}/> : items.length ? <Bars rows={items}
                 renderRow={(row, content) => <SupplierDebtPopover key={row.key} active={enabled} category={category}
-                  projectId={row.projectId} summaryVersion={debt.dataUpdatedAt} label={`${row.label}的${label}供应商欠款`}
+                  projectId={row.projectId} summaryVersion={debt.dataUpdatedAt} label={`${row.label} ${label}欠款`}
                   trigger={open => <Button className="flow-bar" aria-expanded={open}
                     aria-label={`${row.label}${label}欠款 ${money(row.amount)}，按供应商查看`}>{content}</Button>} />}
               /> : <p className="muted">暂无{label}未结清欠款</p>}

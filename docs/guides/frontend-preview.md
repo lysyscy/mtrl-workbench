@@ -75,6 +75,8 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --sour
 
 Agent 自动核验可在本次运行内启动可丢弃预览，检查结束后正常停止。交给用户长时间验看时，若当前宿主会在会话空闲后回收后台进程，交接时提供下列单行启动命令，填入已登记的 run、来源文件与空闲端口，由用户在自己的终端或项目脚本中运行。预览随该终端或脚本运行，独立于聊天会话。
 
+交给用户单行预览启动命令前，先用 `tools/artifact_lifecycle.py register` 登记本次预览 run，再用 `frontend_preview.py --prepare-build` 完成前端离线预构建。构建成功后，将同一 run 填入下方命令再交出。启动入口从该 run 的版本清单读取构建目录。
+
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --source-env <正式检出的.env> --run <run> --copy-source --disposable --port <空闲端口>
 ```

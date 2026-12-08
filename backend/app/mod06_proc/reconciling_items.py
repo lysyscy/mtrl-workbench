@@ -76,6 +76,8 @@ def edit_item(old, data):
     kind = data.get('kind', old.get('kind'))
     if kind not in ('timing', 'permanent', 'clue'):
         raise MustReportError('挂项处理方式无效')
+    if old['relation'] == 'notice' and kind == 'timing' and old.get('kind') != 'timing':
+        raise MustReportError('通知书核对无需登记待补平，通知书入账后差额会自动更新；永久不走通知书的请登记不再补平')
     origin = recon.month(data.get('origin_month', old.get('origin_month')), optional=kind != 'timing')
     if old['relation'] == 'notice' and origin and origin < recon.NOTICE_START_MONTH:
         raise MustReportError(f'通知书核对的发生月份须为 {recon.NOTICE_START_MONTH} 或以后')
