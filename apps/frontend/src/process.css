@@ -29,7 +29,6 @@
 .process-matrix-scroll:focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
 .process-matrix{width:100%;min-width:0;font-size:inherit;border-collapse:separate;border-spacing:0}
 .process-matrix .process-segment{border-inline-start:1px solid var(--bd2)}
-.process-matrix .read-mode-cell-trigger:enabled:hover{background:var(--pri-l)}
 .process-matrix .read-mode-cell-editor input{font-variant-numeric:tabular-nums}
 .process-detail-cell{position:relative;display:flex;align-items:center;width:100%;min-height:calc(76px * var(--fscale) - 2px)}
 .process-detail-cell small{position:absolute;inset-inline-start:4px;inset-block-start:calc(50% + var(--control-sm) / 2);color:var(--tx2);font-size:calc(12px * var(--fscale));line-height:1.25;pointer-events:none}

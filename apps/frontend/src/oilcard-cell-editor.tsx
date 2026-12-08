@@ -36,7 +36,7 @@ export function OilCellEditor({ label, value, disabled, invalid, save, children,
     popup.current = open;
     if (!open) finish();
   })}</div>;
-  if (disabled) return <span className="oilcard-cell-value" title={value}>{value || '—'}</span>;
+  if (disabled) return <span className="oilcard-cell-value" title={value}>{value}</span>;
   return <button type="button" className="oilcard-cell-value oilcard-edit-trigger" aria-label={`编辑${label}`}
     aria-invalid={invalid || undefined} title={value} onClick={event => {
       const selection = window.getSelection();
@@ -44,6 +44,6 @@ export function OilCellEditor({ label, value, disabled, invalid, save, children,
       popup.current = popupOnActivate;
       setEditing(true);
     }}>
-    {value || '—'}
+    {value}
   </button>;
 }

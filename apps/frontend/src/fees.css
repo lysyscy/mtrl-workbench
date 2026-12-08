@@ -20,7 +20,6 @@
 .fees-page .ant-btn{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
 .fees-grid .fee-auto-amount{background:var(--sf2);color:var(--tx2)}
 .fees-grid .money .read-mode-cell{text-align:right}
-.fees-grid .read-mode-cell-trigger:enabled:hover{background:var(--pri-l)}
 .fees-grid .read-mode-cell[data-status="saving"] .read-mode-cell-feedback{display:none}
 .fees-grid .read-mode-cell[data-status="saving"] .read-mode-cell-trigger{min-height:var(--control-sm);height:auto;line-height:inherit}
 .fees-page .notice .ant-btn{margin-left:calc(8px * var(--fscale))}

@@ -53,7 +53,7 @@ export function contractColumnWidth(key: string, options: {
   }
   if (key === 'payment_term' || key === 'arch_no') {
     return contentColumn<ContractRow>('bounded', (row, measure, pinned) => pinned ? 0
-      : measure.text(row[key] || (key === 'arch_no' ? options.archiveHint(row) : '可填')) + 10);
+      : measure.text(row[key] || (key === 'arch_no' ? options.archiveHint(row) : '')) + 10);
   }
   if (key === 'ret_date') {
     return contentColumn<ContractRow>('bounded', undefined,

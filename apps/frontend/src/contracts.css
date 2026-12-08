@@ -16,34 +16,6 @@
   border-block-end: 1px solid var(--bd);
 }
 .contract-toolbar h2 { margin: 0; font-size: calc(15px * var(--fscale)); font-weight: 650; }
-.contract-column-views {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--bd);
-  border-radius: var(--radius-input);
-  background: var(--sf2);
-}
-.contract-column-views button {
-  min-height: var(--control-sm);
-  padding-inline: calc(8px * var(--fscale));
-  border: 1px solid transparent;
-  border-radius: var(--radius-inner);
-  background: transparent;
-  color: var(--tx2);
-  font: inherit;
-  font-size: calc(12px * var(--fscale));
-  white-space: nowrap;
-  cursor: pointer;
-}
-.contract-column-views button:hover { color: var(--pri-d); }
-.contract-column-views button[aria-pressed="true"] {
-  border-color: var(--pri-bd);
-  background: var(--pri-l);
-  color: var(--pri-d);
-  font-weight: 600;
-}
-.contract-column-views button:focus-visible,
 .contract-pick-box:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
 .contract-chrome-actions { margin-inline-start: auto; justify-content: flex-end; }
 .contract-chrome-actions > [role="status"] { color: var(--tx2); font-size: calc(12px * var(--fscale)); }
@@ -163,6 +135,17 @@
 .contract-pick-box:disabled { opacity: .55; cursor: default; }
 .contracts-grid .ag-row:has(.contract-pick-box[aria-checked="true"]){background-color:var(--sel)}
 .contracts-grid .ag-header-cell{padding-inline:4px}
+.contract-edit-pencil {
+  box-sizing: content-box;
+  width: .75em;
+  height: .75em;
+  padding-inline-start: .25em;
+  vertical-align: -.06em;
+  fill: none;
+  stroke: var(--mut);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+}
 .contracts-grid .ag-cell{display:flex;align-items:center;line-height:1.5;white-space:nowrap;overflow-wrap:normal;padding:calc(2px * var(--fscale)) calc(4px * var(--fscale))}
 .contracts-grid .ag-cell.money{white-space:nowrap;overflow-wrap:normal;justify-content:flex-end;text-align:right;font-variant-numeric:tabular-nums}
 .contracts-grid .ag-cell.contract-identifier{white-space:nowrap;overflow-wrap:normal}

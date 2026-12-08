@@ -129,7 +129,8 @@
 .oilcard-ledger-chrome:empty { display: none; }
 .oilcard-edit-trigger { font: inherit; border: 1px solid transparent; border-radius: var(--radius-input); background: transparent; color: inherit; cursor: text; padding: 0 3px; text-align: inherit; user-select: text; }
 .oilcard-cell-value { display: block; width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.oilcard-edit-trigger:hover { border-color: var(--bd); background: var(--sf2); }
+.oilcard-edit-trigger:empty { min-height: calc(1lh + 2px); }
+.oilcard-edit-trigger:hover { border-color: var(--pri-bd); background: var(--pri-l); }
 .oilcard-edit-trigger[aria-invalid="true"] { border-color: var(--dg-d); }
 .oilcard-edit-trigger:focus-visible, .oilcard-scope-option:focus-visible, .oilcard-picker-toggle:focus-visible,
 .oilcard-activity-tabs button:focus-visible, .oilcard-export-check:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }

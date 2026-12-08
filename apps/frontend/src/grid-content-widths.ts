@@ -135,8 +135,9 @@ function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: number, da
     const sortIcon = sort?.querySelector<HTMLElement>('.ag-icon');
     const sortSize = sortIcon ? parseFloat(getComputedStyle(sortIcon).fontSize) || 16 : 16;
     const sortPadding = sort ? horizontalInsets(getComputedStyle(sort)) : 4;
+    const adornmentWidth = header?.querySelector('[data-grid-header-adornment]')?.getBoundingClientRect().width ?? 0;
     const headerInsets = horizontalInsets(headerCss) + (definition.sortable ? sortSize + sortPadding : 0)
-      + (definition.headerComponentParams?.compactReset === false ? 28 * scale : 0);
+      + adornmentWidth + (definition.headerComponentParams?.compactReset === false ? 28 * scale : 0);
     const label = definition.headerName ?? id;
     const headerFont = { size: parseFloat(headerCss.fontSize) / scale, weight: Number(headerCss.fontWeight) || 500 };
     return [{ id, content, label, headerFont, headerInsets, field: definition.field, pinned: Boolean(definition.pinned), minWidth: column.getMinWidth() }];

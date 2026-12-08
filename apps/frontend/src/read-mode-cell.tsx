@@ -201,7 +201,7 @@ function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave,
       event.stopPropagation();
       if (event.key === 'F2') { event.preventDefault(); activate(); }
     }}>
-    {renderRead ? renderRead(readValue, !active && Boolean(draft)) : readValue || placeholder || '—'}
+    {renderRead ? renderRead(readValue, !active && Boolean(draft)) : readValue}
   </button>;
   if (compactRead && !active && !statusText && !invalid) return readTrigger;
 

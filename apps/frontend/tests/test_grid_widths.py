@@ -172,44 +172,39 @@ def test_account_isolation_and_width_reset_preserve_filter_sort_and_selection(se
     assert page.evaluate('key=>localStorage.getItem(key)', storage_key(me, 'contracts')) is None
 
 
-def test_contract_views_keep_manual_widths_when_columns_are_hidden(server, browser_page):
+def test_contract_trade_columns_default_hidden_and_toggle_preserves_work(server, browser_page):
     page, _ = browser_page
     grid = '.contracts-grid'
     open_page(page, server, 'contracts', '集采台账')
-    views = page.get_by_role('group', name='台账列视图')
-    all_columns = views.get_by_role('button', name='全部列')
-    expect(all_columns).to_have_attribute('aria-pressed', 'true')
-    original = page.locator(grid + ' .ag-header-cell[col-id]').evaluate_all("cells=>cells.map(cell=>cell.getAttribute('col-id'))")
-    assert {'inv_sum', 'trade_inv_sum', 'pay_sum', 'arch_no', 'ret_date'}.issubset(original)
+    headers = page.locator(grid + ' .ag-header-cell[col-id]')
+    ids = "cells=>cells.map(cell=>cell.getAttribute('col-id'))"
+    original = headers.evaluate_all(ids)
+    trade_columns = {'trade_co', 'trade_contract_amt', 'trade_inv_sum'}
+    assert trade_columns.isdisjoint(original)
+    assert {'inv_sum', 'pay_sum', 'arch_no', 'ret_date'}.issubset(original)
+    expect(page.get_by_role('group', name='台账列视图')).to_have_count(0)
     archive = resize(page, grid, 'arch_no', 38)
     amount = resize(page, grid, 'inv_sum', 42)
     selected = page.locator(grid + ' .ag-row:not(.ag-row-pinned)').get_by_role('checkbox').first
     selected.check()
 
-    review = views.get_by_role('button', name='核对与子表')
-    review.click()
-    expect(review).to_have_attribute('aria-pressed', 'true')
-    expect(header(page, grid, 'arch_no')).to_have_count(0)
-    expect(header(page, grid, 'inv_sum')).to_have_css('width', amount)
-    expect(header(page, grid, 'trade_inv_sum')).to_be_visible()
-    expect(selected).to_be_checked()
-    page.get_by_role('button', name='隐藏贸易公司列').click()
-    expect(header(page, grid, 'trade_inv_sum')).to_have_count(0)
     page.get_by_role('button', name='显示贸易公司列').click()
-    expect(header(page, grid, 'trade_inv_sum')).to_be_visible()
-
-    filing = views.get_by_role('button', name='归档与收发')
-    filing.click()
-    expect(filing).to_have_attribute('aria-pressed', 'true')
-    expect(header(page, grid, 'inv_sum')).to_have_count(0)
-    expect(header(page, grid, 'arch_no')).to_have_css('width', archive)
-    expect(header(page, grid, 'ret_date')).to_be_visible()
-
-    all_columns.click()
-    expect(all_columns).to_have_attribute('aria-pressed', 'true')
+    for column in trade_columns:
+        expect(header(page, grid, column)).to_be_visible()
+    trade_amount = resize(page, grid, 'trade_inv_sum', 36)
+    trade_header = header(page, grid, 'trade_inv_sum')
+    trade_header.locator('.ag-header-cell-text').click()
+    expect(trade_header).to_have_attribute('aria-sort', 'ascending')
+    page.get_by_role('button', name='隐藏贸易公司列').click()
+    for column in trade_columns:
+        expect(header(page, grid, column)).to_have_count(0)
+    assert headers.evaluate_all(ids) == original
     expect(header(page, grid, 'arch_no')).to_have_css('width', archive)
     expect(header(page, grid, 'inv_sum')).to_have_css('width', amount)
-    assert page.locator(grid + ' .ag-header-cell[col-id]').evaluate_all("cells=>cells.map(cell=>cell.getAttribute('col-id'))") == original
+    expect(selected).to_be_checked()
+    page.get_by_role('button', name='显示贸易公司列').click()
+    expect(trade_header).to_have_css('width', trade_amount)
+    assert trade_header.get_attribute('aria-sort') not in ('ascending', 'descending')
 
 
 def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(server, browser_page, api, disposable):
@@ -231,6 +226,29 @@ def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(serv
         assert (before['width'], before['height'], before['scale']) == (1920, 1080, '1')
         assert before['inputs'] == 0
         assert before['dom'] < 4800
+        expect(grid.get_by_text('可填', exact=True)).to_have_count(0)
+        for key, title in [('payment_term', '账期'), ('remark', '备注'), ('arch_no', '存档号'), ('ret_date', '寄回日期')]:
+            name = grid.get_by_role('columnheader', name=title, exact=True)
+            expect(name.and_(header(page, '.contracts-grid', key))).to_have_count(1)
+            expect(name.locator('svg[aria-hidden="true"]')).to_be_visible()
+        blank = grid.locator('.read-mode-cell-trigger:empty:enabled').first
+        geometry = "e=>[e.offsetWidth,e.offsetHeight,e.closest('.ag-row').offsetHeight]"
+        expect(blank).to_have_text('')
+        expect(blank).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+        original_box = blank.evaluate(geometry)
+        blank.hover()
+        assert blank.evaluate(geometry) == original_box
+        expect(blank).to_have_css('border-top-width', '1px')
+        assert blank.evaluate("""e => {
+          const colors = document.createElement('span');
+          colors.style.color = 'var(--pri-bd)';
+          colors.style.backgroundColor = 'var(--pri-l)';
+          e.append(colors);
+          const actual = getComputedStyle(e), expected = getComputedStyle(colors);
+          const matches = actual.borderTopColor === expected.color && actual.backgroundColor === expected.backgroundColor;
+          colors.remove();
+          return matches;
+        }""")
         grid.evaluate("""root => {
           const samples = [];
           const sample = () => samples.push(Object.fromEntries([...root.querySelectorAll('.ag-header-cell[col-id]')]

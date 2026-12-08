@@ -10,7 +10,7 @@ import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useS
 import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AgGridReact } from 'ag-grid-react';
-import type { CellDoubleClickedEvent, ColDef, GridApi, ICellRendererParams, ValueFormatterParams } from 'ag-grid-community';
+import type { CellDoubleClickedEvent, ColDef, GridApi, ICellRendererParams, IHeaderParams, ValueFormatterParams } from 'ag-grid-community';
 import { readProjects, requestJson, uncertainWrite } from './api';
 import type { Identity } from './api';
 import { ProjectPicker } from './ledger-controls';
@@ -23,8 +23,6 @@ import { EnumTag } from './enum-tag';
 import { useHistoryGuard } from './history';
 import { contractApprovalStatuses, contractMoneyKeys, nextArchiveNumbers, contractWrite, readContracts, contractHistoryDate, contractRemarkText, historyContractRemark } from './contracts-api';
 import { contractColumnWidth, contractTotalSamples, isContractAmount } from './contract-column-widths';
-import { contractColumnViews, showContractColumn } from './contract-column-views';
-import type { ContractColumnView } from './contract-column-views';
 import type { ContractRow } from './contracts-api';
 import { cents, decimal, money, receipt, searchKey } from './notices-api';
 import { ContractEditor, archiveNoHint } from './contract-dialog';
@@ -55,6 +53,7 @@ const amountSubtables = new Map<string, { kind: 'supplier' | 'trade' | 'payment'
   ['trade_inv_sum', {kind: 'trade', label: '贸易公司发票'}],
   ['pay_sum', {kind: 'payment', label: '付款'}],
 ]);
+const tradeColumns = ['trade_co', 'trade_contract_amt', 'trade_inv_sum'];
 const approvalOptions = ['', ...contractApprovalStatuses, '无状态'].map(value => ({ value, label: value || '全部' }));
 const initialFilters=()=>({projects:[] as number[],tag:'纳入台账',arch:'',approval:''});
 const inlineKeys = ['remark','arch_no','ret_date','payment_term','payment_method'] as const;
@@ -76,6 +75,11 @@ type InlineControl = {
 };
 const VALID_DATE=/^\d{4}-\d{2}-\d{2}$/;
 const inlineLabels: Record<TextKey, string> = { remark: '备注', arch_no: '存档号', ret_date: '寄回日期', payment_term: '账期' };
+function ContractEditableHeader({ displayName }: IHeaderParams<ContractRow>) {
+  return <>{displayName}<svg className="contract-edit-pencil" data-grid-header-adornment aria-hidden="true" viewBox="0 0 16 16">
+    <path d="m3 10 7.5-7.5 3 3L6 13H3zM9 4l3 3" />
+  </svg></>;
+}
 const methodTones: Record<string, string> = { 现汇: 'cyan', 承兑: 'ochre', 供应链: 'blue', 其他: 'cyan' };
 const contractLabel = (row: ContractRow) => row.contract_no || row.material;
 
@@ -99,8 +103,8 @@ function ContractTextCell({data: row, node, control, field}: ContractInlineCell 
   const editor = control(), cellKey = `${row.id}:${field}`, label = `${contractLabel(row)} ${inlineLabels[field]}`;
   const committed = field === 'remark' ? contractRemarkText(row.remark) : row[field];
   const history = field === 'remark' ? contractHistoryDate(row.remark) : '';
-  const placeholder = field === 'arch_no' ? archiveNoHint(editor.next(row)) : '可填';
-  return <ReadModeCell cellKey={cellKey} label={label} value={committed} placeholder={placeholder}
+  const placeholder = field === 'arch_no' ? archiveNoHint(editor.next(row)) : undefined;
+  return <ReadModeCell cellKey={cellKey} label={label} value={committed}
     compactRead allowEditWhileSaving allowCancelWhileUnknown disabled={editor.disabled}
     saves={{
       drafts: editor.drafts, busy: editor.saving(cellKey), uncertain: editor.uncertain, error: editor.error,
@@ -111,7 +115,6 @@ function ContractTextCell({data: row, node, control, field}: ContractInlineCell 
       update: change => { control().update(drafts => change(drafts, control().saving(cellKey))); renderDraft(); },
     }}
     onChange={value => { control().change(cellKey, {value, error: ''}); renderDraft(); }}
-    renderRead={value => value || <span className="muted">{placeholder}</span>}
     renderEditor={({value, label, invalid, change, commit}) => <input
       type={field === 'ret_date' ? 'date' : 'text'} size={1} data-read-mode-focus
       aria-label={label} aria-invalid={invalid || undefined} placeholder={placeholder} value={value}
@@ -190,7 +193,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   const client=useQueryClient(),grid=useRef<GridApi<ContractRow>|null>(null),root=useRef<HTMLDivElement>(null),lock=useRef(false),pendingFocus=useRef(0);
   const { applied: search, pending: searchBusy, input: searchInput, reset: setSearch } = useGridSearch(active && !blocked);
   const [filters,setFilters]=useState(initialFilters),[picked,setPicked]=useState<Set<number>>(()=>new Set());
-  const [columnView,setColumnView]=useState<ContractColumnView>('all'),[showTrade,setShowTrade]=useState(true);
+  const [trade,setTrade]=useState(false);
   const editorSequence=useRef(0);
   const [editors,setEditors]=useState<Record<string,{row:ContractRow|null;materialOnly:boolean;presenceId:number}>>({}),[editorId,setEditorId]=useState<string|null>(null),[tool,setTool]=useState<'fetch'|'party'|null>(null);
   function openEditor(row:ContractRow|null,materialOnly=Boolean(row)){const key=row?`${row.id}:${materialOnly?'material':'full'}`:'new',presenceId=++editorSequence.current;setEditors(old=>old[key]?old:{...old,[key]:{row,materialOnly,presenceId}});setEditorId(key);}
@@ -387,9 +390,8 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   const selection=useMemo<ContractSelection>(()=>({visibleCount,selectedVisible,pending:searchBusy,chooseAll:checked=>setPicked(old=>{const next=new Set(old);for(const row of state.current.shown){if(checked)next.add(row.id);else next.delete(row.id);}return next;})}),[visibleCount,selectedVisible,searchBusy]);
   const scale=Number(me?.ui_scale_css??1);
   const widthTotals = useMemo(() => contractTotalSamples(rows), [rows]);
-  const widthScope = columnView === 'review' && !showTrade ? 'review-without-trade' : columnView;
   const widths = useGridWidths('contracts', root, scale, active && !blocked,
-    { content: { rows, totals: widthTotals, readableTextWidth: 205, retainBy: contractRowId, retainWidthScope: widthScope } });
+    { content: { rows, totals: widthTotals, readableTextWidth: 205, retainBy: contractRowId, retainWidthScope: trade ? 'with-trade' : 'without-trade' } });
   const selectionColumn=useMemo<ColDef<ContractRow>>(()=>({
     colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',headerComponent:ContractSelectionHeader,
     cellRenderer:contractCell((gui, {data: row, node}) => {
@@ -420,13 +422,14 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       const sizing = contractColumnWidth(c.key, { subtable: Boolean(subtable), projectName,
         archiveHint: row => archiveNoHint(inlineControl.current.next(row)), methods: query.data?.payment_methods ?? [] });
       const column: ColDef<ContractRow> = {
-        field:c.key as keyof ContractRow,hide:!showContractColumn(c.key,columnView,showTrade),
+        field:c.key as keyof ContractRow,hide:!trade&&tradeColumns.includes(c.key),
         headerName:header,...sizing,cellClass:numeric?'money':sizing.context.columnContent.kind==='bounded'?'contract-identifier':'',
         ...(['project_seq','date','material'].includes(c.key)?{pinned:'left' as const}:{}),
         ...(numeric ? {comparator:(a:string|null,b:string|null)=>compareAmounts(a??'0',b??'0')} : {}),
       };
       if (editKey === 'payment_method') return {...column, cellRenderer: ContractPaymentMethod, cellRendererParams: {control: () => inlineControl.current}};
       if (editKey) return {...column, cellRenderer: ContractTextCell,
+        headerComponentParams: {innerHeaderComponent: ContractEditableHeader},
         cellRendererParams: {field:editKey, control: () => inlineControl.current},
         ...(editKey === 'remark' && {onCellDoubleClicked: ({data: row, node}: CellDoubleClickedEvent<ContractRow>) => {
           const editor = inlineControl.current;
@@ -495,7 +498,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
           onClick: () => {void state.current.advance(row);},
         });
       })}
-  ],[query.data?.columns,query.data?.payment_methods,columnView,showTrade,projectNames,projects.isPending,selectionColumn,compareAmounts]);
+  ],[query.data?.columns,query.data?.payment_methods,trade,projectNames,projects.isPending,selectionColumn,compareAmounts]);
   const retainedColumns=useRetainedGridColumns(contractColumns,root,widths.layoutKey);
   const activeWidths=useMemo(()=>widths.columns(retainedColumns),[retainedColumns,widths.columns]);
   const widthColumns=useGridWidthColumns(activeWidths,widths.savedWidths,'material');
@@ -509,13 +512,9 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   return <section className="wb-surface contracts-page page-shell page-shell--fill" data-page-layout="fill" aria-labelledby="page-title" data-page-chrome>
     <div className="contract-toolbar">
       <h2>集采台账，合同主表</h2>
-      <div className="contract-column-views" role="group" aria-label="台账列视图">
-        {contractColumnViews.map(({value,label}) => <button key={value} type="button"
-          aria-pressed={columnView === value} onClick={() => setColumnView(value)}>{label}</button>)}
-      </div>
       <div className="contract-chrome-actions">
         <Button disabled={unavailable} onClick={()=>setTool('fetch')}>抓取采购合同信息</Button>
-        {columnView==='review'&&<Button onClick={()=>setShowTrade(old=>!old)}>{showTrade?'隐藏':'显示'}贸易公司列</Button>}
+        <Button onClick={()=>{if(trade)grid.current?.applyColumnState({state:tradeColumns.map(colId=>({colId,sort:null}))});setTrade(old=>!old);}}>{trade?'隐藏':'显示'}贸易公司列</Button>
         <Button disabled={unavailable} onClick={()=>openEditor(null)}>+ 手工新增合同</Button>
         <ContractExports owner={me?`${me.id}:${me.account}`:'anonymous'} projects={projectRows} project={filters.projects.length===1?filters.projects[0]!:0} getIds={exportIds} scope={JSON.stringify([filters,searchInput.value,sort,query.dataUpdatedAt,projects.dataUpdatedAt])} searchBusy={searchBusy} unavailable={exportUnavailable} paused={blocked||!active}/>
       </div>

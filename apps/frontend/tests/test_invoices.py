@@ -13,7 +13,7 @@ def open_payment(page,server,row,label):
     modal=page.locator('.contract-subtable-dialog');expect(modal).to_be_visible();return modal
 
 
-def test_review_view_opens_all_three_real_contract_subtables(server, browser_page, api):
+def test_all_three_real_contract_subtables_open_with_trade_columns_shown(server, browser_page, api):
     page, _ = browser_page
     rows = get(api, '/api/m11/list')['rows']
     row = next(row for row in rows if row['tag'] == '纳入台账' and row['trade_co'] and row['contract_no']
@@ -21,7 +21,7 @@ def test_review_view_opens_all_three_real_contract_subtables(server, browser_pag
     label = row['contract_no']
     detail = get(api, '/api/m11/detail', id=row['id'])['data']
     open_page(page, server, 'contracts', '集采台账')
-    page.get_by_role('button', name='核对与子表', exact=True).click()
+    page.get_by_role('button', name='显示贸易公司列', exact=True).click()
     page.get_by_label('搜索', exact=True).fill(label)
     for title, key in [('供应商发票子表', 'supplier_invoices'), ('贸易公司发票子表', 'trade_invoices'), ('付款子表', 'payment_display_rows')]:
         page.get_by_role('button', name=f'{label} {title}', exact=True).click()

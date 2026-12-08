@@ -33,7 +33,6 @@ type MonthWork = { editing: Set<string>; exports: Set<string> };
 type Props = { me: Identity | null; blocked: boolean; active: boolean };
 const labels: Record<ManualKey,string> = {open_ym:'开工时间',mech_est:'机械费测算',contract:'合同（预估）价',output_cum:'产值累计（含税）',oil:'工程用油',note:'备注'};
 const oilPendingLabel = '待接续核对';
-const manualPlaceholder = '待填';
 // constraint: Editable values, their totals, and the derived rates must keep the same width after reload.
 const manualWidths: Record<EditableManualKey, number> = { open_ym: 102, mech_est: 108, contract: 108, output_cum: 108, note: 64 };
 const rateWidths = { use_rate: 50, output_rate: 58 };
@@ -54,7 +53,7 @@ function ManualCell({data, field}: ICellRendererParams<BigGridRow> & { field: Ed
   if (!data || 'totals' in data) return null;
   const cell = data.manual[field], id = keyOf(data.warehouse,field);
   return <ReadModeCell cellKey={id} label={`${data.display}，${labels[field]}`}
-    value={cell.value ?? ''} saves={cells.saves} disabled={cells.disabled} placeholder={manualPlaceholder}
+    value={cell.value ?? ''} saves={cells.saves} disabled={cells.disabled}
     inputMode={bigManualAmount(field) ? 'decimal' : 'text'} onChange={value => cells.change(data,field,value)}
     onCancel={() => {
       if (cells.saves.drafts[id]?.error) cells.saves.clearFeedback();
@@ -64,7 +63,7 @@ function ManualCell({data, field}: ICellRendererParams<BigGridRow> & { field: Ed
       const { text, sourceMonth } = bigManualRead(field, cell, hasDraft ? raw : undefined);
       return sourceMonth ? <span className="big-carried-value">
         <span>{text}</span><span className="big-carry-tag" title={`带入自 ${sourceMonth}`}>{sourceMonth.slice(2)}</span>
-      </span> : text || <span className="muted">{manualPlaceholder}</span>;
+      </span> : text;
     }} />;
 }
 

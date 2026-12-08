@@ -221,10 +221,14 @@ def test_project_filter_advance_empty_archive_after_number_edit(server, browser_
     page.get_by_label('搜索', exact=True).fill(label)
     target = grid_row(page, '.contracts-grid', row['id'])
     expect(target).to_be_visible()
+    expect(inline_trigger(target, label, '存档号')).to_have_text('')
     archive = open_inline(target, label, '存档号')
     expect(archive).to_have_value('')
+    hint = archive.get_attribute('placeholder')
+    assert hint
     archive.press('Enter')
     expect(archive).not_to_have_value('')
+    assert archive.input_value() in hint
     assert not writes
     archive.fill('QA-123')
     target.get_by_role('button', name='推进存档').click()
@@ -304,7 +308,7 @@ def test_contract_known_field_failure_retries_or_discards_in_the_cell(server, br
     assert get(api, '/api/m11/detail', id=row['id'])['data']['payment_term'] == row['payment_term']
     cell.get_by_role('button', name='取消', exact=True).click()
     expect(cell.get_by_role('alert')).to_have_count(0)
-    expect(trigger).to_have_text(row['payment_term'] or '可填')
+    expect(trigger).to_have_text(row['payment_term'] or '')
 
     def reject_once(route):
         route.fulfill(json={'ok': False, 'message': '本次登记未保存'})

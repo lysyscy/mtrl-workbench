@@ -61,7 +61,10 @@
   text-overflow: ellipsis;
 }
 .read-mode-cell-trigger:enabled:not([aria-disabled="true"]) { cursor: text; }
-.read-mode-cell-trigger:enabled:not([aria-disabled="true"]):hover { background: var(--sf2); }
+.read-mode-cell-trigger:enabled:not([aria-disabled="true"]):hover {
+  background: var(--pri-l);
+  border-color: var(--pri-bd);
+}
 .read-mode-cell-trigger:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
 .read-mode-cell-trigger[data-editing] { visibility: hidden; }
 .read-mode-cell-editor {
