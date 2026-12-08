@@ -10,6 +10,8 @@ import pytest
 from app.core import history
 from app.core.db import session_scope
 from app.core.errors import DataConflictError, MustReportError
+from app.mod01_projects import archive_pending, recovery, service as projects
+from app.mod02_i8.models import RunRecord
 from app.history_bindings import configure
 from app.mod07_setl import service as big
 from app.mod07_setl.models import AnalysisBigManual
@@ -19,6 +21,49 @@ from tests.test_oilcard_archives import create, edit, scene as scene
 from tests.test_oilcard_ledger import entry, saved_opening
 from tests.test_oilcard_fee_linkage import row, save, enable
 from tests.test_operation_history import perform, replay
+
+
+@pytest.mark.parametrize('create_via', ['direct', 'archive_pick', 'promotion'])
+def test_legacy_warehouse_oil_survives_project_creation(scene, tmp_path, monkeypatch, create_via):
+    client, _ = scene
+    warehouse = '__legacy_oil_' + uuid4().hex
+    name = '旧用油项目 ' + warehouse
+    with session_scope() as session:
+        session.add(AnalysisBigManual(ym='2026-10', warehouse_name=warehouse, project_id=None, oil=Decimal('12000')))
+        if create_via == 'archive_pick':
+            session.add(RunRecord(run_type='sync', target=archive_pending.TARGET_OF_SYNC, status='success',
+                detail=archive_pending.record_detail([{'name_full': name, 'warehouses': [warehouse, warehouse + '_other']}])))
+            session.flush()
+            pid = archive_pending.pick_row(session, full_name=name, warehouse_name=warehouse).id
+    if create_via != 'archive_pick':
+        fields = {'warehouse_name': warehouse} if create_via == 'direct' else {}
+        created = client.post('/api/m01/projects', json={'project_type': 'normal', 'name_full': name, **fields})
+        assert created.status_code == 200, created.text
+        pid = created.json()['id']
+        if create_via == 'promotion':
+            assert row(client, pid)['big']['enabled']
+            promoted = client.post('/api/m01/promote', json={'project_id': pid, 'warehouse_name': warehouse, 'full_name': name})
+            assert promoted.status_code == 200, promoted.text
+
+    current = row(client, pid)
+    assert current['enabled']
+    assert not current['big']['enabled'] and not current['big']['can_enable']
+    selection = client.post('/api/m07/big/selection', json={'month': '2026-10', 'selected': [warehouse]})
+    assert selection.json()['selected'] == [warehouse]
+    report = client.get('/api/m07/big', params={'period': '2026-10'})
+    assert report.status_code == 200, report.text
+    item = next(item for item in report.json()['rows'] if item['warehouse'] == warehouse)
+    assert item['oil_linked'] is False and item['manual']['oil']['value'] == '12000.00'
+
+    from app.report_export import service as exports
+    monkeypatch.setattr(exports, 'EXPORT_ROOT', tmp_path)
+    download = client.post('/api/m07/big/export', params={'period': '2026-10'})
+    assert download.status_code == 200, download.text
+    workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=True)
+    try:
+        assert workbook['Sheet1']['S5'].value == 12000
+    finally:
+        workbook.close()
 
 
 def enable_big(client, project):
@@ -55,6 +100,26 @@ def extra(client, current, amount, remark=''):
     assert result.status_code == 200, result.text
     assert result.headers.get('X-Operation-History') == 'recorded'
     return result.json()['item']
+
+
+def test_promotion_does_not_detach_existing_custom_oil(scene):
+    client, _ = scene
+    name = '__placeholder_with_custom_' + uuid4().hex
+    created = client.post('/api/m01/projects', json={'project_type': 'normal', 'name_full': name})
+    assert created.status_code == 200, created.text
+    project = created.json()
+    assert extra(client, row(client, project['id']), '75')['big']['extra_amount'] == '75.00'
+    with session_scope() as session:
+        session.add(AnalysisBigManual(ym='2026-10', warehouse_name=name, project_id=None, oil=Decimal('12000')))
+
+    promoted = client.post('/api/m01/promote', json={'project_id': project['id'], 'warehouse_name': name, 'full_name': name})
+    assert promoted.status_code == 400 and '核对两边用油' in promoted.json()['message']
+    current = row(client, project['id'])['big']
+    assert current['enabled'] and current['extra_amount'] == '75.00'
+    with session_scope() as session:
+        result = recovery.promote_synced_placeholders(session, [{'warehouse_name': name, 'owner_full_name': name}])
+        assert result['promoted'] == [] and '核对两边用油' in result['unresolved'][0]['reason']
+        assert projects.get_project(session, project['id']).warehouse_name == project['warehouse_name']
 
 
 def big_row(client, ym='2026-10'):

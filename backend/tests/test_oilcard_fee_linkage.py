@@ -74,6 +74,9 @@ def test_new_formal_projects_link_for_every_month_and_unused_normal_project_can_
             assert session.query(model).filter(model.project_id.in_([normal['id'], small['id']])).count() == 2
             assert not session.query(model).filter(model.project_id.in_([shell['id'], historical_id])).count()
         assert session.query(FeeOilBinding).filter_by(project_id=normal['id']).one().fee_item_id is None
+        for model in (FeeOilBinding, BigOilBinding):
+            session.query(model).filter_by(project_id=normal['id']).one().reviewed_json = (
+                '{ "extra": true, "origin": "project_creation" }')
 
     deleted = client.delete(f"/api/m01/projects/{normal['id']}", params={'confirmed': 'true'})
     assert deleted.status_code == 200 and deleted.json()['ok'], deleted.text
@@ -111,6 +114,15 @@ def test_manual_historical_linkage_remains_a_project_deletion_reference(scene):
     assert deleted.status_code >= 400, deleted.text
     current = row(client, project)
     assert current['enabled'] and current['big']['enabled']
+
+
+def test_unreadable_binding_evidence_blocks_project_deletion(scene):
+    client, (project, _) = scene
+    enable(client, project)
+    with session_scope() as session:
+        session.query(FeeOilBinding).filter_by(project_id=project).one().reviewed_json = 'unreadable'
+    deleted = client.delete(f'/api/m01/projects/{project}', params={'confirmed': 'true'})
+    assert deleted.status_code == 400 and '用油接续依据' in deleted.text
 
 
 def test_rejected_conversion_keeps_callers_transaction_and_leaves_no_partial_binding(scene):

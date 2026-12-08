@@ -6,26 +6,38 @@ from sqlalchemy import delete, select
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
 from app.core.money import to_money
+from app.core.references import PROJECT_CREATION_REVIEW, is_project_creation_review
 from app.mod01_projects import service as projects
 from app.mod09_fee import service as fees
 from app.mod13_oilcard import service as oilcards
 from .models import AnalysisBigManual, BigOilBinding
 
-_PROJECT_CREATION_REVIEW = '{"origin":"project_creation"}'
-
 
 def add_initial_binding(session, project_id, *, source_note, enabled_by):
-    session.add(BigOilBinding(project_id=project_id, reviewed_json=_PROJECT_CREATION_REVIEW,
-        source_note=source_note, enabled_by=enabled_by))
+    if status(session, project_id=project_id)['can_enable']:
+        session.add(BigOilBinding(project_id=project_id, reviewed_json=PROJECT_CREATION_REVIEW,
+            source_note=source_note, enabled_by=enabled_by))
 
 
 def historical_binding():
-    return BigOilBinding.reviewed_json != _PROJECT_CREATION_REVIEW
+    return ~is_project_creation_review(BigOilBinding.reviewed_json)
 
 
 def remove_initial_binding(session, project_id):
     session.execute(delete(BigOilBinding).where(
-        BigOilBinding.project_id == project_id, ~historical_binding()))
+        BigOilBinding.project_id == project_id, is_project_creation_review(BigOilBinding.reviewed_json)))
+
+
+def protect_warehouse_oil(session, project_id, warehouse):
+    if warehouse not in _warehouses_with_oil(session, [warehouse]):
+        return
+    projects.get_project(session, project_id, for_update=True)
+    historical = session.scalar(select(historical_binding()).where(BigOilBinding.project_id == project_id))
+    if historical is None:
+        return
+    if historical or oilcards.has_big_custom(session, project_id):
+        raise MustReportError('目标仓库有旧大表用油金额，且占位档案已有接续依据或额外金额，请先核对两边用油再扶正。')
+    remove_initial_binding(session, project_id)
 
 
 def _project(session, project_id):
@@ -49,27 +61,31 @@ def review(session, *, project_id):
         for row in _old_rows(session, project)]
 
 
+def _warehouses_with_oil(session, warehouses):
+    return set(session.execute(select(AnalysisBigManual.warehouse_name).distinct().where(
+        AnalysisBigManual.warehouse_name.in_(warehouses), AnalysisBigManual.oil.is_not(None))).scalars())
+
+
 def statuses(session, projects_by_id, fee_states):
     bound = set(session.scalars(select(BigOilBinding.project_id).where(
         BigOilBinding.project_id.in_(projects_by_id))))
     candidates = {pid: project.warehouse_name for pid, project in projects_by_id.items()
                   if pid not in bound and fee_states[pid]['enabled'] and project
                   and project.project_type != 'shell' and project.warehouse_name}
-    occupied = set(session.scalars(select(AnalysisBigManual.warehouse_name).distinct().where(
-        AnalysisBigManual.warehouse_name.in_(candidates.values()), AnalysisBigManual.oil.is_not(None)))) if candidates else set()
+    occupied = _warehouses_with_oil(session, candidates.values()) if candidates else set()
     return {pid: {'enabled': pid in bound, 'can_enable': pid in candidates and candidates[pid] not in occupied}
             for pid in projects_by_id}
 
 
 def status(session, *, project_id):
-    binding = session.scalar(select(BigOilBinding).where(BigOilBinding.project_id == project_id))
+    binding = session.execute(select(BigOilBinding).where(BigOilBinding.project_id == project_id)).scalar_one_or_none()
     if binding:
         return {'enabled': True, 'can_enable': False}
     fee_ready = fees.oil_linkage_status(session, project_id=project_id)['enabled']
     project = projects.get_project(session, project_id)
     valid = project is not None and project.project_type != 'shell' and bool(project.warehouse_name)
-    empty = valid and not any(row.oil is not None for row in _old_rows(session, project))
-    return {'enabled': False, 'can_enable': bool(fee_ready and empty)}
+    can_enable = fee_ready and valid and not _warehouses_with_oil(session, [project.warehouse_name])
+    return {'enabled': False, 'can_enable': bool(can_enable)}
 
 
 def bind(session, *, project_id, reviewed_rows, converted_customs, source_note):

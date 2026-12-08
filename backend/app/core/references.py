@@ -1,5 +1,17 @@
 """按调用域提供的模型读取项目关联；不改变业务记录。"""
-from sqlalchemy import or_, select, text
+import json
+
+from sqlalchemy import case, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import JSONB
+
+
+_PROJECT_CREATION_ORIGIN = 'project_creation'
+PROJECT_CREATION_REVIEW = json.dumps({'origin': _PROJECT_CREATION_ORIGIN}, separators=(',', ':'))
+
+
+def is_project_creation_review(reviewed_json):
+    origin = case((func.pg_input_is_valid(reviewed_json, 'jsonb'), cast(reviewed_json, JSONB)['origin'].astext))
+    return origin.is_not_distinct_from(_PROJECT_CREATION_ORIGIN)
 
 
 def project_references(session, models, project_id, warehouse, *, lock=False, filters=None):

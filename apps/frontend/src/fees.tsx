@@ -15,13 +15,13 @@ import { money } from './notices-api';
 import { feeWrite, getFeeYear } from './fees-api';
 import type { FeeYearData, FeeYearRow } from './fees-api';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
-import { discardReadModeCellDraft, ReadModeCell } from './read-mode-cell';
+import { discardReadModeCellDraft, MissingRowDrafts, ReadModeCell } from './read-mode-cell';
 import { useCellSaveQueue } from './use-cell-save';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 
 const rowId=(row:FeeYearRow)=>row.item_id ? `item-${row.item_id}` : `auto-${encodeURIComponent(row.business_key ?? row.item)}`;
 const amountText = (value: string | null | undefined) => value==null?'':money(value);
-type Draft = { itemId: number; ym: string; field: 'name' | 'amount'; value: string; error: string };
+type Draft = { itemId: number; label: string; ym: string; field: 'name' | 'amount'; value: string; error: string };
 type FeeSaves = ReturnType<typeof useCellSaveQueue<Draft, FeeYearData>>;
 const feeGridTheme = gridTheme.withParams({
   rowBorder: { width: 1, color: 'var(--bd2)' },
@@ -53,7 +53,7 @@ function FeeCell({ itemId, label, field, ym = '', original }: Pick<Draft, 'itemI
     renderRead={(value, hasDraft) => value && (isAmount && !hasDraft ? amountText(value) : value)}
     onChange={value => {
       if (value === original) cancel();
-      else saves.update(drafts => ({ ...drafts, [cellKey]: { itemId, field, ym, value, error: '' } }));
+      else saves.update(drafts => ({ ...drafts, [cellKey]: { itemId, label, field, ym, value, error: '' } }));
     }} onCancel={cancel} />;
 }
 function NameCell({data,node}:ICellRendererParams<FeeYearRow>) {
@@ -109,6 +109,7 @@ export function FeesPage({me,blocked,active}:{me:Identity|null;blocked:boolean;a
     if(await saves.run(async signal=>{await feeWrite('item/delete',{project,item_id:row.item_id},signal);},()=>'','删除费用项：')==='saved')void message.success(`已删除「${row.item}」及其月度记录`);
   }
   const rows=useMemo(()=>query.data?.rows??[],[query.data]);const scale=Number(me?.ui_scale_css??1);
+  const rowKeys=useMemo(()=>ready ? new Set(rows.map(rowId)) : undefined,[ready,rows]);
   const itemSignature=rows.map(row=>`${row.item_id ?? ''}:${row.item}`).join('\0');
   useEffect(()=>{
     const api=gridApi.current;
@@ -122,7 +123,7 @@ export function FeesPage({me,blocked,active}:{me:Identity|null;blocked:boolean;a
         return editable&&row.manual&&row.item_id
           ? Math.max(display,measure.text(amount,font))+measure.px(8)+2
           : display;
-      },measure=>measure.text('-999,999.99',{tabular:true,weight:600})+measure.px(8)+2,{expand:true});
+      },measure=>measure.text('-999,999.99',{tabular:true,weight:600})+measure.px(8)+2,{expand:true,growOnReadback:true});
     return [
       {field:'item',headerName:'费用项名称',pinned:'left',autoHeight:true,wrapText:true,cellRenderer:NameCell,
         ...contentColumn<FeeYearRow>('demand',(row,measure,pinned)=>
@@ -147,6 +148,12 @@ export function FeesPage({me,blocked,active}:{me:Identity|null;blocked:boolean;a
     <div data-page-chrome className="wb-toolbar fee-toolbar"><div><Button disabled={disabled||busy||dirty||query.isFetching} onClick={()=>void add()}>增加手填项</Button></div><span className="muted">随逐月欠款台账导出，特殊费用月报表</span></div>
     {(uncertain||error&&!dirty)&&<p role="alert" className="notice">{error||'核对刚才的操作结果后再继续。'}<Button disabled={busy||blocked} onClick={()=>void saves.reread()}>重读核对</Button></p>}
     {uncertain&&<p className="notice" role="alert">核对刚才的操作结果后再继续。<Button disabled={!verified||busy} onClick={()=>saves.confirm()}>已核对，保留输入继续</Button></p>}
+    <MissingRowDrafts drafts={drafts} rowKeys={rowKeys} draftRowKey={draft => `item-${draft.itemId}`}
+      label={draft => draft.label} disabled={blocked || busy || uncertain}
+      cancel={(key, draft) => {
+        if (draft.error && draft.error === error) saves.clearFeedback();
+        saves.update(current => discardReadModeCellDraft(current, key));
+      }} />
     <ReadStatusLane phase={readState} announce="正在读取费用…" className="fees-read-status">
       {(readState==='error'||readState==='stale')&&<ReadFailure read={query} retained="费用更新失败，保留上次结果。"/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}

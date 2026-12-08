@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ApiError } from '../../src/api.ts';
 import { CellSaveQueue } from '../../src/cell-save.ts';
 import {
-  ReadModeCell, createReadModeCellSession, discardReadModeCellDraft, readModeCellKeepsFocus,
+  MissingRowDrafts, ReadModeCell, ReadModeTextCell, createReadModeCellSession, discardReadModeCellDraft,
   readModeCellState, readModeEditorKey,
 } from '../../src/read-mode-cell.tsx';
 
@@ -77,38 +76,29 @@ test('Enter and Escape never finish an editor during IME composition', () => {
   assert.equal(readModeEditorKey('Enter', idle), 'commit');
   assert.equal(readModeEditorKey('Escape', idle), 'cancel');
   assert.equal(readModeEditorKey('Tab', idle), undefined);
+  assert.equal(readModeEditorKey('F2', idle), undefined);
 });
 
-test('blur into Ant overlays and local retry/cancel controls keeps the editor open', () => {
-  const element = (...matchedSelectors) => ({ closest: selector =>
-    selector.split(',').map(part => part.trim()).some(part => matchedSelectors.includes(part)) ? {} : null });
-  const retry = element(), cancel = element(), outside = element();
-  const cell = { contains: child => [retry, cancel].includes(child) };
-  for (const control of [retry, cancel]) assert.equal(readModeCellKeepsFocus(cell, control, null), true);
-  for (const selector of ['.ant-select-dropdown', '.ant-picker-dropdown', '.ant-popover', '[data-read-mode-cell-popup]']) {
-    const popup = element(selector);
-    assert.equal(readModeCellKeepsFocus(cell, popup, null), true);
-    assert.equal(readModeCellKeepsFocus(cell, null, popup), true, 'non-focusable popup content can have a null relatedTarget');
-    assert.equal(readModeCellKeepsFocus(cell, outside, popup), false, 'actual outside focus takes precedence');
-  }
-  assert.equal(readModeCellKeepsFocus(cell, outside, null), false);
-  assert.equal(readModeCellKeepsFocus(cell, null, null), false);
-});
-
-test('the active editor stays out of intrinsic column sizing and fits the small control height', () => {
-  const css = readFileSync(new URL('../../src/styles.css', import.meta.url), 'utf8');
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selectors, declarations]) => ({
-    selectors: selectors.split(',').map(selector => selector.trim()),
-    declarations: declarations.split(';').map(declaration => declaration.trim()),
+test('an oil amount uses a read button with formatted text and keeps its existing invalid state', () => {
+  const html = renderToStaticMarkup(createElement(ReadModeTextCell, {
+    label: '充值金额', value: '1234.50', shown: '1,234.50', invalid: true, disabled: false,
+    change: () => assert.fail('rendering cannot edit'), save: () => assert.fail('rendering cannot save'),
   }));
-  function hasStyle(selector, ...declarations) {
-    const styles = rules.filter(rule => rule.selectors.includes(selector)).flatMap(rule => rule.declarations);
-    for (const declaration of declarations) assert.ok(styles.includes(declaration), `${selector} requires ${declaration}`);
-  }
-  hasStyle('.read-mode-cell-editor', 'position: absolute', 'inset: 0', 'align-items: center');
-  hasStyle('.read-mode-cell-trigger[data-editing]', 'visibility: hidden');
-  hasStyle('.read-mode-cell-editor > *', 'height: var(--control-sm)', 'width: 100%', 'min-width: 0', 'box-sizing: border-box');
-  hasStyle('.read-mode-cell-editor > :focus-within', 'box-shadow: inset 0 0 0 1px var(--pri)');
+  assert.match(html, /<button[^>]*aria-invalid="true"[^>]*>1,234\.50<\/button>/);
+  assert.doesNotMatch(html, /<input\b/);
+});
+
+test('only a missing row offers a named cancel action, and only after the rows are loaded', () => {
+  const drafts = { a: { row: '1', label: '甲仓金额' }, b: { row: '2', label: '乙仓金额' } };
+  const render = rowKeys => renderToStaticMarkup(createElement(MissingRowDrafts, {
+    drafts, rowKeys, draftRowKey: draft => draft.row, label: draft => draft.label, disabled: false, cancel: () => {},
+  }));
+  assert.equal(render(undefined), '');
+  assert.equal(render(new Set(['1', '2'])), '');
+  const html = render(new Set(['1']));
+  assert.match(html, /aria-label="取消乙仓金额的输入"/);
+  assert.equal((html.match(/<button\b/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /甲仓/);
 });
 
 test('queue failure, retry and scoped cancel preserve the unknown-receipt lock through readback', async () => {

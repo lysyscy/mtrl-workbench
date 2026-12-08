@@ -3,7 +3,7 @@ import Checkbox from 'antd/es/checkbox';
 import Input from 'antd/es/input';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { Project } from './api';
 import { DialogPresence } from './workspace-motion';
 import { useDialogClose } from './dialog-close';
@@ -249,20 +249,6 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
       requestAnimationFrame(() => pane.scrollIntoView({ block: 'start' }));
     }
   }
-  function navigateObjects(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof HTMLButtonElement) ||
-      !event.target.matches('[data-archive-object], [data-archive-shortcut]')) return;
-    const entries = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-archive-object], [data-archive-shortcut]')];
-    const current = entries.indexOf(event.target);
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      event.preventDefault();
-      entries[current + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      event.target.click();
-      requestAnimationFrame(() => detail.current?.focus());
-    }
-  }
   function archiveRow(row: ArchiveObject, scope: OilOrderScope, siblings: number[], children?: ReactNode) {
     const ref = archiveRef(row), key = archiveKey(ref), selected = key === selectedKey;
     const item = { scope, id: row.id, siblings, label: isAccount(row) ? row.name : `${cardKindLabel(row)} ${archiveLabel(row)}` };
@@ -361,7 +347,7 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
     {!archives || phase === 'pending' ? <div className="oilcard-read-reserve read-reserve" aria-hidden="true">
       <ReadPlaceholder rows={6} quiet={phase === 'error'} />
     </div> : <div className="oilcard-archive-layout">
-      <div className="oilcard-object-column" ref={objects} onKeyDown={navigateObjects}>
+      <div className="oilcard-object-column" ref={objects}>
         {archivedMatches > 0 && <div className="oilcard-archive-matches">已归档中有 {archivedMatches} 项匹配
           <Button size="small" onClick={() => setShowArchived(true)}>显示已归档</Button>
         </div>}

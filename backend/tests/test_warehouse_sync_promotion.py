@@ -1,4 +1,6 @@
 """Warehouse sync promotes existing placeholders without replacing their identity."""
+from contextlib import nullcontext
+
 import pytest
 from sqlalchemy import select
 
@@ -8,6 +10,11 @@ from app.mod01_projects.models import Project
 from app.mod02_i8 import router
 from app.mod02_i8.models import RunRecord
 from app.mod03_notice.models import PaymentNotice
+
+
+@pytest.fixture(autouse=True)
+def supplied_warehouse_rows_need_no_i8_session(monkeypatch):
+    monkeypatch.setattr(router, 'unified_i8_session', lambda *args, **kwargs: nullcontext())
 
 
 def seed(s, name, warehouse, disp=''):

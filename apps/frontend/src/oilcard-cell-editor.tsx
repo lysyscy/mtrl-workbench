@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
-export function commitOilCellOnEnter(event: KeyboardEvent<HTMLInputElement>) {
-  if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
-  event.preventDefault();
-  event.currentTarget.blur();
-}
-
-export function OilCellEditor({ label, value, disabled, invalid, save, children, popupOnActivate = false, popupTrigger }: {
+export function OilPopupCell({ label, value, disabled, invalid, save, children, popupOnActivate = false, popupTrigger }: {
   label: string;
   value: string;
   disabled: boolean;
@@ -19,13 +13,22 @@ export function OilCellEditor({ label, value, disabled, invalid, save, children,
 }) {
   const [editing, setEditing] = useState<'text' | 'popup' | null>(null);
   const popup = useRef(false);
+  const openEditor = useRef(false);
   useEffect(() => {
     if (disabled) {
+      openEditor.current = false;
       popup.current = false;
       setEditing(null);
     }
   }, [disabled]);
+  function activate(openPopup: boolean) {
+    openEditor.current = true;
+    popup.current = openPopup;
+    setEditing(openPopup ? 'popup' : 'text');
+  }
   const finish = () => {
+    if (!openEditor.current) return;
+    openEditor.current = false;
     save?.();
     setEditing(null);
   };
@@ -42,16 +45,12 @@ export function OilCellEditor({ label, value, disabled, invalid, save, children,
     aria-invalid={invalid || undefined} title={value} onClick={event => {
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
-      popup.current = popupOnActivate;
-      setEditing(popupOnActivate ? 'popup' : 'text');
+      activate(popupOnActivate);
     }}>
     {value}
   </button>;
   return popupTrigger ? <div className="oilcard-date-text">
     {textTrigger}
-    <button type="button" className="oilcard-calendar-trigger" aria-label={popupTrigger.label} onClick={() => {
-      popup.current = true;
-      setEditing('popup');
-    }}>{popupTrigger.icon}</button>
+    <button type="button" className="oilcard-calendar-trigger" aria-label={popupTrigger.label} onClick={() => activate(true)}>{popupTrigger.icon}</button>
   </div> : textTrigger;
 }

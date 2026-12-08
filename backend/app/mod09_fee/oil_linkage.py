@@ -6,6 +6,7 @@ from sqlalchemy import delete, select
 
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
+from app.core.references import PROJECT_CREATION_REVIEW, is_project_creation_review
 from app.mod01_projects import service as projects
 from app.mod13_oilcard import service as oilcards
 from .models import FeeItem, FeeManualItem, FeeOilBinding, LegacyFeeManualItem
@@ -13,21 +14,21 @@ from .models import FeeItem, FeeManualItem, FeeOilBinding, LegacyFeeManualItem
 OIL_KEY = 'oilcard:monthly'
 OIL_NAME = '工程用油（油卡联动）'
 READONLY_MESSAGE = '工程用油由油卡管理维护，请在用油联动中修改自定义额及备注。'
-_PROJECT_CREATION_REVIEW = '{"origin":"project_creation"}'
 
 
 def add_initial_binding(session, project_id, *, source_note, enabled_by):
-    session.add(FeeOilBinding(project_id=project_id, fee_item_id=None,
-        reviewed_json=_PROJECT_CREATION_REVIEW, source_note=source_note, enabled_by=enabled_by))
+    if status(session, project_id=project_id)['can_enable']:
+        session.add(FeeOilBinding(project_id=project_id, fee_item_id=None,
+            reviewed_json=PROJECT_CREATION_REVIEW, source_note=source_note, enabled_by=enabled_by))
 
 
 def historical_binding():
-    return FeeOilBinding.reviewed_json != _PROJECT_CREATION_REVIEW
+    return ~is_project_creation_review(FeeOilBinding.reviewed_json)
 
 
 def remove_initial_binding(session, project_id):
     session.execute(delete(FeeOilBinding).where(
-        FeeOilBinding.project_id == project_id, ~historical_binding()))
+        FeeOilBinding.project_id == project_id, is_project_creation_review(FeeOilBinding.reviewed_json)))
 
 
 def statuses(session, project_ids):

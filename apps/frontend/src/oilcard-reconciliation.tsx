@@ -18,8 +18,7 @@ import type { OilOrderScope, SaveOilOrder } from './oilcard-order';
 import { ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 
 type Scope = { kind: 'all' } | { kind: 'primary'; id: number | null } | { kind: 'account'; id: number };
-export type OilScopeFilter = {
-  kind: Scope['kind'];
+export type OilScopeFilter = Scope & {
   account: OilAccount | undefined;
   record: (row: Pick<OilInvoiceAllocation, 'account_id' | 'card_id'>) => boolean;
   invoice: (row: OilInvoice) => boolean;
@@ -76,7 +75,7 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
         if (scope.kind === 'account') return row.account_id === scope.id;
         return primaryId(row.card_id === null ? undefined : directory.cards.get(row.card_id)) === scope.id;
       };
-      return { kind: scope.kind, account, record, invoice: row => {
+      return { ...scope, account, record, invoice: row => {
         if (scope.kind === 'all' || row.allocations.some(record)) return true;
         if (row.status !== 'pending' || row.allocations.length) return false;
         const card = pendingCards.get(row.id);

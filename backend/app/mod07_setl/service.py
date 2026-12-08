@@ -225,6 +225,11 @@ def remove_initial_oil_binding(session, project_id):
     remove_initial_binding(session, project_id)
 
 
+def protect_promoted_warehouse_oil(session, project_id, warehouse):
+    from .oil_linkage import protect_warehouse_oil
+    protect_warehouse_oil(session, project_id, warehouse)
+
+
 def opening_months(session, warehouses, months):
     """机械费只读复用大表同核算月的开工年月及上次值带入口径。"""
     from . import big_repository as R, big_domain as B

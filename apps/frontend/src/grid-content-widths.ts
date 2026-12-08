@@ -2,7 +2,7 @@ import type { ColDef, ColumnResizedEvent, GridApi } from 'ag-grid-community';
 import { textMeasurementContext } from './appearance-ready';
 
 type ColumnWidth = { id: string } & (
-  | { kind: 'bounded'; width: number; expand?: boolean; pinned?: boolean }
+  | { kind: 'bounded'; width: number; expand?: boolean; pinned?: boolean; growOnReadback?: boolean }
   | { kind: 'demand'; minimum: number; typical: number; preferred: number; pinned?: boolean }
 );
 
@@ -40,7 +40,7 @@ export interface WidthMeasure {
   px: (width: number) => number;
 }
 type Sample<T> = (row: T, measure: WidthMeasure, pinned: boolean) => number;
-type ColumnContentOptions = { expand?: boolean; compact?: boolean };
+type ColumnContentOptions = { expand?: boolean; compact?: boolean; growOnReadback?: boolean };
 interface ColumnContent<T> extends ColumnContentOptions {
   kind: ColumnWidth['kind'];
   sample?: Sample<T>;
@@ -165,7 +165,8 @@ function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: number, da
     }
     const headerWidth = Math.max(column.minWidth, Math.ceil(floor));
     const preferred = Math.max(headerWidth, Math.ceil(widest + cellInsets));
-    if (!samples) return { id, kind: 'bounded', width: preferred, expand: content.expand ?? false, pinned };
+    if (!samples) return { id, kind: 'bounded', width: preferred, expand: content.expand ?? false, pinned,
+      growOnReadback: content.growOnReadback ?? false };
     const typical = Math.max(headerWidth, Math.ceil(percentile95(samples, data.rows.length) + cellInsets));
     const shortTextWidth = !content.compact && typical <= 132 * scale ? typical : headerWidth;
     const minimum = Math.max(shortTextWidth, Math.min(typical, Math.ceil((data.readableTextWidth ?? 0) * scale)));
@@ -189,7 +190,7 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
   };
   let snapshot: Snapshot | undefined;
   let fullSnapshot: Snapshot | undefined;
-  let applied: { snapshot: Snapshot; widths: Map<string, ColumnWidth> } | undefined;
+  let applied: { snapshot: Snapshot; viewport: number; displayedIds: string[]; retained?: Map<string, number> } | undefined;
   let frame = 0;
   let disposed = false;
   let deferred = false;
@@ -201,10 +202,16 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     if (editing()) { deferred = true; return; }
     deferred = false;
     const displayed = api.getAllDisplayedColumns();
+    const grid = root.querySelector<HTMLElement>('.ag-root');
+    if (!grid?.clientWidth) return;
+    const scrollbar = grid.querySelector<HTMLElement>('.ag-body-vertical-scroll:not(.ag-invisible):not(.ag-hidden)');
+    const viewport = grid.clientWidth - (scrollbar?.offsetWidth ?? 0);
     const columns = displayed.map(column => column.getColDef());
+    const displayedIds = displayed.map(column => column.getColId());
     const matches = (entry: Snapshot | undefined) => entry && entry.key === key
       && entry.data.rows === data.rows && entry.data.totals === data.totals
       && entry.data.fullRows === data.fullRows && entry.data.readableTextWidth === data.readableTextWidth
+      && entry.data.retainWidthScope === data.retainWidthScope
       && entry.columns.length === columns.length && columns.every((column, index) => column === entry.columns[index]);
     if (fullSnapshot && (fullSnapshot.data.rows !== data.fullRows || fullSnapshot.key !== key)) {
       fullSnapshot = undefined;
@@ -215,35 +222,41 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     const requested = snapshot;
     if (data.rows === data.fullRows) fullSnapshot = requested;
     const measured = requested.widths;
-    if (applied?.snapshot !== requested) {
+    if (applied?.snapshot !== requested || applied.viewport !== viewport) {
       const prior = applied;
       const retain = data.retainBy;
       const previous = prior?.snapshot.data.rows;
-      if (retain && prior?.snapshot.key === key && prior.snapshot.data.retainWidthScope === data.retainWidthScope
+      applied = { snapshot: requested, viewport, displayedIds };
+      if (requested !== prior?.snapshot && retain && prior?.snapshot.key === key && prior.snapshot.data.retainWidthScope === data.retainWidthScope
           && previous?.length === data.rows.length
           && previous.every((row, index) => retain(row) === retain(data.rows[index]!))) {
         for (const [id, column] of measured) {
-          const old = prior.widths.get(id);
+          const old = prior.snapshot.widths.get(id);
           if (column.kind === 'demand' && old?.kind === 'demand') {
             column.minimum = old.minimum;
             column.typical = old.typical;
             column.preferred = old.preferred;
           }
           if (column.kind === 'bounded' && old?.kind === 'bounded') {
-            column.width = data.retainWidthScope === undefined ? Math.max(column.width, old.width) : old.width;
+            column.width = data.retainWidthScope === undefined || column.growOnReadback ? Math.max(column.width, old.width) : old.width;
           }
         }
+        if (data.retainWidthScope !== undefined && viewport === prior.viewport
+            && displayedIds.length === prior.displayedIds.length && displayedIds.every((id, at) => id === prior.displayedIds[at])) {
+          applied.retained = new Map(displayed.map(column => {
+            const id = column.getColId(), demand = measured.get(id);
+            const current = column.getActualWidth();
+            const width = demand?.kind === 'bounded' && demand.growOnReadback ? Math.max(current, demand.width) : current;
+            return [id, width];
+          }));
+        }
       }
-      applied = { snapshot: requested, widths: measured };
     }
-    const grid = root.querySelector<HTMLElement>('.ag-root');
-    if (!grid?.clientWidth) return;
-    const scrollbar = grid.querySelector<HTMLElement>('.ag-body-vertical-scroll:not(.ag-invisible):not(.ag-hidden)');
-    const widths = allocateColumnWidths(api.getAllDisplayedColumns().map(column => {
+    const widths = applied.retained ?? allocateColumnWidths(displayed.map(column => {
       const id = column.getColId();
       return (!isManual(id) && measured.get(id)) || { id, kind: 'bounded', width: column.getActualWidth() };
-    }), grid.clientWidth - (scrollbar?.offsetWidth ?? 0));
-    const changes = api.getAllDisplayedColumns().flatMap(column => {
+    }), viewport);
+    const changes = displayed.flatMap(column => {
       const id = column.getColId(), newWidth = widths.get(id);
       return newWidth !== undefined && newWidth !== column.getActualWidth() && !isManual(id)
         ? [{ key: id, newWidth }] : [];

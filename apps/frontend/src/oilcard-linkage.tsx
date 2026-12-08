@@ -1,6 +1,5 @@
 import { layoutCallback } from './grid-layout-callback';
 import Button from 'antd/es/button';
-import Input from 'antd/es/input';
 import Select from 'antd/es/select';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +13,7 @@ import { readHistory } from './history';
 import { reportMonth } from './ledger-controls';
 import { TimePicker } from './time-picker';
 import { useCellSaveQueue } from './use-cell-save';
-import { OilCellEditor, commitOilCellOnEnter } from './oilcard-cell-editor';
+import { ReadModeTextCell } from './read-mode-cell';
 import { enableOilBigLinkage, enableOilFeeLinkage, getOilLinkage, saveOilBigCustom, saveOilFeeCustom } from './oilcard-linkage-api';
 import type { OilFeeMonth, OilLinkage } from './oilcard-linkage-api';
 import type { OilAccount } from './oilcard-api';
@@ -48,11 +47,8 @@ function Editor({ data: rendered, editField: field }: ICellRendererParams<OilFee
   const value = draft?.value ?? (numeric && original ? money(original) : original);
   const source = field === 'big_amount' ? bigSourceLabel(row) : '';
   return <div className={numeric ? 'oilcard-linkage-cell oilcard-amount' : 'oilcard-linkage-cell'}>
-    <OilCellEditor key={key} label={label} value={value} disabled={state.disabled} invalid={Boolean(draft?.error)} save={() => state.save(key)}>
-      {() => <Input aria-label={label} value={draft?.value ?? original} autoFocus
-        className={numeric ? 'record-value oilcard-amount' : 'record-value'} status={draft?.error ? 'error' : ''}
-        onChange={e => state.change(row, field, e.target.value)} onKeyDown={commitOilCellOnEnter} />}
-    </OilCellEditor>
+    <ReadModeTextCell key={key} label={label} value={draft?.value ?? original} shown={value} disabled={state.disabled}
+      invalid={Boolean(draft?.error)} inputMode={numeric ? 'decimal' : 'text'} change={value => state.change(row, field, value)} save={() => state.save(key)} />
     {source && <span className="big-origin" title="清空本月额外值恢复更早快照；填0终止旧值沿用">{source}</span>}
     {draft?.error && <p role="alert" className="oilcard-cell-error">{draft.error}</p>}</div>;
 }
@@ -156,7 +152,7 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
   return <section className="oilcard-flow-sheet" aria-label="用油联动"><div data-page-chrome className="oilcard-toolbar"><label>核算月<TimePicker label="用油联动核算月" modes={['月']} value={ym} onChange={setYm} disabled={blocked || busy || dirty || uncertain} /></label>
     <label>账户状态<Select aria-label="用油联动账户状态" value={status} onChange={setStatus} disabled={blocked || busy || dirty || uncertain} options={[{ value: 'active', label: '在用' }, { value: 'archived', label: '归档' }, { value: 'all', label: '全部' }]} /></label></div>
-    <p className="muted oilcard-linkage-hint">新建正式项目自动启用两项联动。历史未启用项目需核对后手动启用。选择「全部」可查看尚无用卡账户的项目。</p>
+    <p className="muted oilcard-linkage-hint">新建项目按报表已有记录判断是否自动启用联动。选择「全部」可查看尚无用卡账户的项目。</p>
     {visibleRows.some(row => !row.enabled || !row.big.enabled) && <p className="muted oilcard-linkage-hint">待接续项目仍按旧记录出报表，核对旧用油总额后再启用。</p>}
     {error && <p role="alert" className="notice">{error}<Button disabled={blocked || busy || !active} onClick={() => void saves.reread()}>重读核对</Button></p>}
     {uncertain && <p role="alert" className="notice">核对刚才的用油自定义额后再继续。<Button disabled={blocked || busy || !verified} onClick={() => saves.confirm()}>已核对，保留输入继续</Button></p>}

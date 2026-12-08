@@ -372,3 +372,26 @@ test('only releasing a text editor with a deferred fit schedules another frame',
   fixture.focusout(editor, null);
   assert.equal(fixture.scheduled(), initial + 1);
 });
+
+test('same-scope readback preserves rendered widths until a committed amount needs more room', t => {
+  const fixture = contentFixture(t, {
+    amount: { field: 'amount', headerName: '金额', ...contentColumn('bounded', undefined, undefined, { expand: true, growOnReadback: true }) },
+    other: { field: 'other', headerName: '累计', ...contentColumn('bounded', undefined, undefined, { expand: true }) },
+  }, { rows: [{ id: 1, amount: '1.00', other: '3.00' }], retainBy: row => row.id, retainWidthScope: 'project:2026' });
+  const update = amount => { fixture.state.content = { ...fixture.state.content, rows: [{ id: 1, amount, other: '3.00' }] }; };
+  fixture.binding.fit();
+  const initial = Object.fromEntries(fixture.widths);
+  update('123,456.00');
+  fixture.binding.fit();
+  assert.deepEqual(Object.fromEntries(fixture.widths), initial, 'the new amount fits the width already visible');
+  fixture.document.activeElement = new fixture.Element(true);
+  update('12,345,678,901,234.56');
+  fixture.binding.fit();
+  assert.deepEqual(Object.fromEntries(fixture.widths), initial, 'no resize while a text editor is active');
+  fixture.document.activeElement = null;
+  fixture.binding.fit();
+  assert.deepEqual(Object.fromEntries(fixture.widths), { ...initial, amount: 220 });
+  update('5.00');
+  fixture.binding.fit();
+  assert.deepEqual(Object.fromEntries(fixture.widths), { ...initial, amount: 220 }, 'readback never shrinks the widened column');
+});

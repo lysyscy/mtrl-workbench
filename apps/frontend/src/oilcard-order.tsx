@@ -86,8 +86,7 @@ export function useOilArchiveOrder(archives: OilArchives, enabled: boolean, filt
     if (!filtered && item.siblings.length < 2) return null;
     const available = enabled && !filtered;
     return <button type="button" className="oilcard-order-handle" aria-label={`移动${item.label}`} aria-disabled={!available}
-      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" tabIndex={available || filtered ? 0 : -1}
-      title={filtered ? '清空搜索后可调整顺序' : '拖动调整顺序，也可按 Alt + 上下方向键'} draggable={available}
+      tabIndex={-1} title={filtered ? '清空搜索后可调整顺序' : '拖动调整顺序'} draggable={available}
       onDragStart={event => {
         if (!available) { event.preventDefault(); return; }
         source.current = item;
@@ -95,12 +94,7 @@ export function useOilArchiveOrder(archives: OilArchives, enabled: boolean, filt
         event.dataTransfer.setData('text/plain', String(item.id));
         const row = event.currentTarget.parentElement;
         if (row) event.dataTransfer.setDragImage(row, 12, row.offsetHeight / 2);
-      }} onDragEnd={end} onKeyDown={event => {
-        if (!available || !event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
-        event.preventDefault();
-        const to = item.siblings[item.siblings.indexOf(item.id) + (event.key === 'ArrowUp' ? -1 : 1)];
-        if (to !== undefined) void move(item, to);
-      }}><span aria-hidden="true" /></button>;
+      }} onDragEnd={end}><span aria-hidden="true" /></button>;
   }
   return { row, handle, receipt: receipt?.text ?? '' };
 }

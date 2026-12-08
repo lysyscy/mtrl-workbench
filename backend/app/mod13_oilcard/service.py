@@ -18,6 +18,10 @@ def add_project_linkage(session: Session, project_id: int) -> None:
     add(session, project_id)
 
 
+def has_big_custom(session: Session, project_id: int) -> bool:
+    return session.scalar(select(OilBigCustom.project_id).where(OilBigCustom.project_id == project_id).limit(1)) is not None
+
+
 def _lock(session):
     # 档案量小，串行校验主副卡关系，避免交叉修改形成非法关联。
     session.execute(text('SELECT pg_advisory_xact_lock(453, 13)'))

@@ -6,7 +6,7 @@ import type { Identity } from './api';
 import { readHistory } from './history';
 import { PageActivity } from './page-activity';
 import { useCellSaveQueue } from './use-cell-save';
-import { getOilArchives, oilArchiveOrder, saveOilArchiveOrder } from './oilcard-api';
+import { getOilArchives, oilArchiveKey as archiveKey, oilArchiveOrder, saveOilArchiveOrder } from './oilcard-api';
 import type { OilArchives } from './oilcard-api';
 import { OilArchiveWorkspace } from './oilcard-archives';
 import type { ArchiveObject } from './oilcard-archive-model';
@@ -19,7 +19,6 @@ import { OilTotalExport } from './oilcard-export';
 import { ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 import { WorkspaceMarker, WorkspacePanel } from './workspace-motion';
 
-const archiveKey = ['oilcard-archives'];
 const tabs = [{ value: 'ledger', label: '油卡工作台' }, { value: 'linkage', label: '用油联动' }, { value: 'archives', label: '账户与油卡' }] as const;
 type Tab = typeof tabs[number]['value'];
 
@@ -92,18 +91,10 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
   const workspaceLocked = busy || uncertain || query.isError || projects.isError;
   return <section className={`wb-surface oilcard-page page-shell page-shell--${pageLayout}${pageLayout === 'split' ? ' oilcard-page-bounded' : ''}`} data-page-layout={pageLayout} aria-label="油卡管理">
     <div data-page-chrome className="oilcard-workspace-bar">
-      <div className="oilcard-tabs" role="tablist" aria-label="油卡工作表">{tabs.map((item, index) =>
+      <div className="oilcard-tabs" role="tablist" aria-label="油卡工作表">{tabs.map(item =>
         <button type="button" className="oilcard-tab" key={item.value} role="tab" id={`oilcard-tab-${item.value}`} aria-controls={`oilcard-panel-${item.value}`}
-          aria-selected={tab === item.value} tabIndex={tab === item.value ? 0 : -1} onClick={() => chooseTab(item.value)}
-          onKeyDown={event => {
-            const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
-              event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : index;
-            const next = tabs[nextIndex];
-            if (!next || (nextIndex === index && event.key !== 'Home' && event.key !== 'End')) return;
-            event.preventDefault();
-            chooseTab(next.value);
-            event.currentTarget.ownerDocument.getElementById(`oilcard-tab-${next.value}`)?.focus();
-          }}>{item.label}{tab === item.value && <WorkspaceMarker className="oilcard-tab-marker" layoutId="oilcard-workspace-tab" />}</button>)}
+          aria-selected={tab === item.value} onClick={() => chooseTab(item.value)}>{item.label}
+          {tab === item.value && <WorkspaceMarker className="oilcard-tab-marker" layoutId="oilcard-workspace-tab" />}</button>)}
       </div>
       <OilTotalExport disabled={disabled || workspaceLocked} active={active && !blocked} />
     </div>

@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, body, confirmWrite, record, requestJson } from './api';
 
 interface ArchiveDeleteStatus { deletable?: boolean; delete_block_reason?: string | null }
@@ -43,6 +44,10 @@ export function readOilArchives(value: unknown): OilArchives {
   return { cards, accounts };
 }
 export async function getOilArchives(signal?: AbortSignal) { return readOilArchives(await requestJson('/api/m13/archives', signal ? { signal } : {})); }
+export const oilArchiveKey = ['oilcard-archives'] as const;
+export function refreshOilArchiveAvailability(client: QueryClient) {
+  return client.invalidateQueries({ queryKey: oilArchiveKey, exact: true });
+}
 export function oilArchiveOrder(archives: OilArchives, kind: OilOrderKind, parentId: number | null) {
   return kind === 'account' ? archives.accounts.map(row => row.id) : archives.cards.filter(row => row.kind === kind && row.parent_card_id === parentId).map(row => row.id);
 }

@@ -36,7 +36,7 @@ export function contractColumnWidth(key: string, options: {
       const value = row[key];
       const label = value === null && !options.subtable ? '未确定' : money(value ?? '0');
       return measure.text(label, { tabular: true, weight: pinned ? 600 : 400 }) + (options.subtable ? measure.px(40) + 6 : 0);
-    });
+    }, undefined, { growOnReadback: true });
   }
   if (key === 'material') {
     return contentColumn<ContractRow>('demand', (row, measure, pinned) => pinned ? measure.text('合计', { weight: 600 })

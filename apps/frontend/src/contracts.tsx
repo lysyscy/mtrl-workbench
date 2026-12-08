@@ -292,21 +292,29 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     inlineDraftRef.current[cellKey] = draft;
     setInlineDirty(true);
   }
-  const fieldQueue=useRef(createInlineFieldQueue());
+  const [fieldQueue]=useState(()=>createInlineFieldQueue(
+    ()=>{lock.current=true;setBusy(true);setError('');},
+    ()=>{lock.current=false;setBusy(false);},
+  ));
   const fieldScope=useRef({blocked,active,owner:me?`${me.id}:${me.account}`:'',uncertain});fieldScope.current={blocked,active,owner:me?`${me.id}:${me.account}`:'',uncertain};
-  useEffect(()=>{fieldScope.current.blocked=blocked;return()=>{fieldScope.current.blocked=true;fieldQueue.current.reject();};},[]);
+  useEffect(()=>{fieldScope.current.blocked=blocked;return()=>{fieldScope.current.blocked=true;fieldQueue.interruptPending();};},[]);
   function saveField(row:ContractRow,key:InlineKey|'arch',value:string):Promise<boolean> {
-    if(blocked||!active||!me||uncertain||query.isError||!query.data)return Promise.resolve(false);
+    if(blocked||!active||!me||fieldScope.current.uncertain||query.isError||!query.data)return Promise.resolve(false);
     const name=`${row.id}:${key}`,owner=fieldScope.current.owner;
     const submitted = submissions.current.get(name);
     if (submitted?.value === value) return submitted.result;
     const draft = inlineDraftRef.current[name];
-    const result = fieldQueue.current.push(name,async()=>{
-      const scope=fieldScope.current;if(scope.blocked||!scope.active||scope.uncertain||scope.owner!==owner)return false;
-      const latest=client.getQueryData<{rows:ContractRow[]}>(['contracts'])?.rows.find(r=>r.id===row.id)??row;
-      const history=key==='remark'?contractHistoryDate(latest.remark):'',next=history?historyContractRemark(history,value):value.trim();
+    const markDraft = (reason: string) => {
+      if (draft && inlineDraftRef.current[name] === draft) changeInline(name, {value, error: reason});
+    };
+    const interrupt = () => markDraft('尚未保存，请核对后重试或取消。');
+    const result = fieldQueue.push(name,async()=>{
+      const scope=fieldScope.current;
+      if(scope.blocked||!scope.active||scope.uncertain||scope.owner!==owner){interrupt();return 'pause';}
       let written=false;
       try{
+        const latest=client.getQueryData<{rows:ContractRow[]}>(['contracts'])?.rows.find(r=>r.id===row.id)??row;
+        const history=key==='remark'?contractHistoryDate(latest.remark):'',next=history?historyContractRemark(history,value):value.trim();
         if(next!==latest[key]){
           await contractWrite('/api/m11/fields',{id:latest.id,fields:{[key]:next}});
           written=true;await refresh();
@@ -316,20 +324,21 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
           delete inlineDraftRef.current[name];
           if (!Object.keys(inlineDraftRef.current).length) setInlineDirty(false);
         }
-        return true;
+        return 'saved';
       }catch(failure){
-        if (!written && draft && !uncertainWrite(failure)) {
-          if (inlineDraftRef.current[name] === draft) {
-            changeInline(name, {value, error: failure instanceof Error ? failure.message : '保存失败，请重试。'});
-          }
-          return false;
+        if (!written && !uncertainWrite(failure)) {
+          const reason = failure instanceof Error ? failure.message : '保存失败，请重试。';
+          if (draft) markDraft(reason);
+          else setError(reason);
+          return 'rejected';
         }
         fieldScope.current.uncertain = true;
         setUncertain(true);
         setError(`${written?'登记已保存，列表重读失败。':'登记结果待核实。'}${failure instanceof Error?failure.message:'请重读核对。'}勿重复操作。`);
-        return false;
+        markDraft('保存结果曾待核实，请对照重读结果后重试或取消。');
+        return 'pause';
       }
-    },()=>{void drainFieldQueue();});
+    },interrupt);
     const submission = {value, result};
     submissions.current.set(name, submission);
     void result.then(() => {
@@ -339,23 +348,8 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     });
     return result;
   }
-  async function drainFieldQueue() {
-    setBusy(true);lock.current=true;setError('');
-    try{
-      while(true){
-        const task=fieldQueue.current.take();
-        if(!task)break;
-        const scope=fieldScope.current;
-        if(scope.blocked||!scope.active||scope.uncertain){fieldQueue.current.reject();task.settle(false);break;}
-        let ok=false;
-        try{ok=await task.run();}catch{ok=false;}
-        task.settle(ok);
-        if(!ok){fieldQueue.current.reject();break;}
-      }
-    }finally{fieldQueue.current.release();lock.current=false;setBusy(false);}
-  }
   const readUnavailable=(active&&blocked)||!me||query.isPending||query.isError||!projects.data||projects.isError;
-  const inlineDisabled=readUnavailable||busy&&!fieldQueue.current.running;
+  const inlineDisabled=readUnavailable||busy&&!fieldQueue.running;
   const actionDisabled=readUnavailable||uncertain;
   const paymentMethodsKey=JSON.stringify(query.data?.payment_methods??[]);
   const nextArch=(arch:string)=>!arch||arch==='未存档'?'资产处':arch==='资产处'?'已存档':'未存档';

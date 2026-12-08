@@ -280,6 +280,8 @@ def promote_placeholder(
     real = (real_warehouse_name or "").strip()
     if not real:
         raise MustReportError("扶正目标仓库名为空 ⇒ 拒绝（不把真实名清成空）")
+    from app.mod07_setl import service as big
+    big.protect_promoted_warehouse_oil(session, project.id, real)
     if str(project.disp or "") == old:
         project.disp = real
     project.warehouse_name = real

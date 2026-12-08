@@ -2,7 +2,6 @@ import { layoutCallback } from './grid-layout-callback';
 import { DialogPresence } from './workspace-motion';
 import Button from 'antd/es/button';
 import Dropdown from 'antd/es/dropdown';
-import Input from 'antd/es/input';
 import Select from 'antd/es/select';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -35,7 +34,8 @@ import { OilPdfReceiveDialog } from './oilcard-receive-detail';
 import type { OilPdfUpload } from './oilcard-receive-detail';
 import { useCellSaveQueue } from './use-cell-save';
 import { FirstReadRegion, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
-import { OilCellEditor, commitOilCellOnEnter } from './oilcard-cell-editor';
+import { OilPopupCell } from './oilcard-cell-editor';
+import { ReadModeTextCell } from './read-mode-cell';
 import type { OilScopeFilter } from './oilcard-reconciliation';
 
 type Row = OilInvoice & { project: string; account: string; total?: boolean };
@@ -70,10 +70,8 @@ function RemarkCell({ data: row, node }: ICellRendererParams<Row>) {
   if (!row || node.rowPinned) return '';
   const key = `remark:${row.id}`, draft = state.drafts[key];
   const label = `发票备注：${row.invoice_no || `待核 #${row.id}`}`, value = draft?.value ?? row.remark;
-  return <OilCellEditor key={key} label={label} value={value} disabled={state.disabled} invalid={Boolean(draft?.error)} save={() => state.save(key)}>
-    {() => <Input aria-label={label} className="record-value" value={value} autoFocus status={draft?.error ? 'error' : ''}
-      onChange={event => state.change(row, 'remark', event.target.value)} onKeyDown={commitOilCellOnEnter} />}
-  </OilCellEditor>;
+  return <ReadModeTextCell key={key} label={label} value={value} shown={value} disabled={state.disabled} invalid={Boolean(draft?.error)}
+    change={value => state.change(row, 'remark', value)} save={() => state.save(key)} />;
 }
 
 function canAssignInvoice(row: OilInvoice) {
@@ -98,11 +96,11 @@ function AttributionCell({ data: row, node, colDef }: ICellRendererParams<Row>) 
   const value = (field === 'project_id' ? project : account) || null;
   const shown = options.find(option => option.value === value)?.label ?? (value ? row[field === 'project_id' ? 'project' : 'account'] : canAssign ? '待确认' : '先核对票面');
   const label = `${field === 'project_id' ? '发票项目' : '发票账户'}：${row.invoice_no || `待核 #${row.id}`}`;
-  return <OilCellEditor key={`${row.id}:${field}`} label={label} value={shown} disabled={state.disabled || !canAssign} invalid={Boolean(draft?.error)} popupOnActivate>
+  return <OilPopupCell key={`${row.id}:${field}`} label={label} value={shown} disabled={state.disabled || !canAssign} invalid={Boolean(draft?.error)} popupOnActivate>
     {popupChanged => <Select aria-label={label} value={value} autoFocus defaultOpen placeholder="请选择" options={options}
       onOpenChange={popupChanged} classNames={{ popup: { root: 'oilcard-cell-popup' } }} showSearch={{ optionFilterProp: 'label' }}
       status={draft?.error ? 'error' : ''} onChange={next => state.change(row, field, String(next))} />}
-  </OilCellEditor>;
+  </OilPopupCell>;
 }
 const pairKey = (row: OilInvoice) => row.allocations.length === 1 ? `${row.allocations[0]!.project_id}:${row.allocations[0]!.account_id}` : '';
 const dateLabel = (row: OilInvoice) => row.invoice_date || row.manual_date_text;

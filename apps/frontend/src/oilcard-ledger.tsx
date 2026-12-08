@@ -1,6 +1,5 @@
 import { DialogPresence, WorkspacePanel } from './workspace-motion';
 import Button from 'antd/es/button';
-import Input from 'antd/es/input';
 import Select from 'antd/es/select';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,14 +24,16 @@ import { OilOpeningHistory } from './oilcard-openings';
 import { OilInvoiceSheet } from './oilcard-invoices';
 import type { OilInvoices } from './oilcard-invoice-api';
 import type { OilScopeFilter } from './oilcard-reconciliation';
-import { OilCellEditor, commitOilCellOnEnter } from './oilcard-cell-editor';
+import { OilPopupCell } from './oilcard-cell-editor';
+import { ReadModeTextCell } from './read-mode-cell';
 import { PageActivity } from './page-activity';
 import { FirstReadRegion, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 import { useCellSaveQueue } from './use-cell-save';
 import type { OilArchives } from './oilcard-api';
+import { refreshOilArchiveAvailability } from './oilcard-api';
 import { deleteOilEntry, getOilLedger, getOilReconciliation, isOilTransfer, oilEntryKindLabels, saveOilEntry, transferOilEntries } from './oilcard-ledger-api';
 import type { EntryFields, OilEntry, OilLedger } from './oilcard-ledger-api';
-import { editOilEntry, entryFields as fieldsOf, rebaseOilEntryDraft, sameEntryFields as sameFields } from './oilcard-ledger-edits';
+import { editOilEntry, entryFields as fieldsOf, oilDraftInScope, rebaseOilEntryDraft, sameEntryFields as sameFields } from './oilcard-ledger-edits';
 import type { OilEntryDraft as Draft } from './oilcard-ledger-edits';
 
 type Field = keyof EntryFields;
@@ -90,6 +91,9 @@ function EntryEditor({ current, field, draft, disabled, choices, change: changeF
     options = historical ? [...group, { value: String(current.account_id), label: original.name + '（历史关联）' }] : group;
   }
   if (field === 'amount' && !draft) shown = money(current.amount);
+  if (field === 'amount' || field === 'remark') return <ReadModeTextCell label={label} value={String(current[field])}
+    shown={shown} disabled={disabled} invalid={Boolean(draft?.error)} inputMode={field === 'amount' ? 'decimal' : 'text'}
+    change={change} save={save} />;
   const popupTrigger = field === 'date_text' ? {
     label: `选择${label}`,
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" aria-hidden="true">
@@ -97,7 +101,7 @@ function EntryEditor({ current, field, draft, disabled, choices, change: changeF
       <path d="M5.5 2v3m5-3v3m-8 1.5h11" />
     </svg>,
   } : undefined;
-  return <OilCellEditor label={label} value={shown} disabled={disabled} invalid={Boolean(draft?.error)} popupOnActivate={Boolean(options)}
+  return <OilPopupCell label={label} value={shown} disabled={disabled} invalid={Boolean(draft?.error)} popupOnActivate={Boolean(options)}
     popupTrigger={popupTrigger} save={options ? undefined : save}>
     {(popupChanged, openPopup) => {
       if (field === 'date_text') return <DateText label={label} value={current.date_text} disabled={disabled} autoFocus
@@ -105,11 +109,9 @@ function EntryEditor({ current, field, draft, disabled, choices, change: changeF
       if (options) return <Select aria-label={label} value={String(current[field] || '')} autoFocus defaultOpen options={options}
         classNames={{ popup: { root: 'oilcard-cell-popup' } }} onOpenChange={popupChanged}
         status={draft?.error ? 'error' : ''} showSearch={{ optionFilterProp: 'label' }} onChange={change} />;
-      return <Input aria-label={label} className={field === 'amount' ? 'oilcard-amount record-value' : 'record-value'}
-        value={String(current[field])} autoFocus status={draft?.error ? 'error' : ''}
-        onChange={event => change(event.target.value)} onKeyDown={commitOilCellOnEnter} />;
+      return null;
     }}
-  </OilCellEditor>;
+  </OilPopupCell>;
 }
 
 type EntryActionsState = Pick<Cells, 'disabled' | 'busy' | 'structuralDisabled' | 'remove'>;
@@ -183,6 +185,7 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
   }, { key: 'oilcard-ledger', label: '油卡充值' });
   async function reload() {
     await client.invalidateQueries({ refetchType: 'none' });
+    void refreshOilArchiveAvailability(client);
     await client.cancelQueries({ queryKey: ['oilcard-ledger'], exact: true });
     const result = await client.fetchQuery({ queryKey: ['oilcard-ledger'], staleTime: 0, queryFn: ({ signal }) => getOilLedger(signal) });
     current.current = result;
@@ -249,7 +252,8 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
     const request_id = randomUUID();
     newDraft.current = request_id;
     const draft: Draft = { id: 0, request_id, version: '', kind: 'recharge', project_id: scope.account?.project_id ?? 0, account_id: scope.account?.id ?? 0,
-      card_id: scope.account?.card_id ?? null, date_text: '', entry_date: null, amount: '', remark: '', related_entry_id: null, transfer_id: null, original: null, error: '' };
+      card_id: scope.account?.card_id ?? null, date_text: '', entry_date: null, amount: '', remark: '', related_entry_id: null, transfer_id: null, original: null, error: '',
+      ...(scope.kind === 'primary' ? { draftPrimary: scope.id } : {}) };
     saves.update(ds => { const next = { ...ds, [request_id]: draft }; draftRef.current = next; return next; });
   }
   function remove(row: OilEntry) {
@@ -277,10 +281,11 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
       return actual && sameFields(actual, draft) ? [] : [[key, { ...(actual ? rebaseOilEntryDraft(draft, actual) : draft), error: '' }]];
     })));
   }
+  const scopedDrafts = useMemo(() => Object.values(drafts).filter(draft => oilDraftInScope(draft, byRequest.get(draft.request_id), scope)), [drafts, byRequest, scope]);
   const rows = useMemo<TableRow[]>(() => [
     ...scopedEntries.map(row => drafts[row.request_id] ?? row),
-    ...Object.values(drafts).filter(draft => !byRequest.has(draft.request_id)),
-  ], [scopedEntries, drafts, byRequest]);
+    ...scopedDrafts.filter(draft => !byRequest.has(draft.request_id)),
+  ], [scopedEntries, scopedDrafts, drafts, byRequest]);
   const amountTexts = useMemo(() => {
     let positive = 0n, negative = 0n;
     const amounts = (entries ?? []).map(row => {
@@ -360,7 +365,7 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
       <ReadStatusLane phase={readState} announce="正在读取充值台账…">
         {query.isError && <p className="notice" role="alert"><span className="read-failure-text">{query.data && '更新未成功，保留上次结果。'}{query.error.message}</span><Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
       </ReadStatusLane>
-      {Object.entries(drafts).filter(([, draft]) => draft.error).map(([key, draft]) => <p className="oilcard-draft-error" key={key}>充值记录 {draft.id || '草稿'}：{draft.error}<Button size="small" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => saves.save(key, true)}>重试保存</Button><Button size="small" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[key]; draftRef.current = next; return next; })}>放弃本次输入</Button></p>)}
+      {scopedDrafts.filter(draft => draft.error).map(draft => <p className="oilcard-draft-error" key={draft.request_id}>充值记录 {draft.id || '草稿'}：{draft.error}<Button size="small" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => saves.save(draft.request_id, true)}>重试保存</Button><Button size="small" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[draft.request_id]; draftRef.current = next; return next; })}>放弃本次输入</Button></p>)}
       </div>
       <FirstReadRegion className="oilcard-grid-slot" phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={10} quiet={readState === 'error'} /></div>}>
       {query.data ? <LedgerCells.Provider value={{ drafts, entries: byRequest, options, disabled: disabled || activity !== 'recharge', busy, structuralDisabled, remove, change, save }}><BusinessGrid table="oilcard-ledger" context={actionState} label="油卡充值台账" rows={rows} columns={columns} totals={totals} measurement={measurement} rowId={row => row.request_id} scale={scale} domLayout="normal" initialScroll="bottom" grid={{

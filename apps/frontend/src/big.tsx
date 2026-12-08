@@ -21,7 +21,7 @@ import { getBig, saveBigCell, saveBigSelection } from './big-api';
 import type { AutoKey, BigData, BigRow, DerivedKey, EditableManualKey, ManualKey, TotalKey } from './big-api';
 import { bigManualAmount, bigManualRead, bigManualText } from './big-manual';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
-import { discardReadModeCellDraft, ReadModeCell } from './read-mode-cell';
+import { discardReadModeCellDraft, MissingRowDrafts, ReadModeCell } from './read-mode-cell';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 import type { ReadLike } from './read-region';
 type BigSummaryRow = { warehouse: '__total'; display: string; totals: BigData['totals']; seq?: never };
@@ -207,6 +207,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
   },[noteMinimum]);
   const total=useMemo<BigSummaryRow[]>(() => query.data?.rows.length ? [{warehouse:'__total',display:'合计',totals:query.data.totals}] : [],[query.data]);
   const rows = query.data?.rows ?? emptyBig;
+  const rowKeys = useMemo(() => query.data && new Set(rows.map(row => row.warehouse)), [query.data, rows]);
   const contentWidths = useMemo(() => ({ rows, totals: total }), [rows, total]);
   const cellErrors = JSON.stringify(Object.entries(drafts).filter(([, draft]) => draft.error).map(([id, draft]) => [id, draft.error]));
   const measurement = useMemo(() => ({
@@ -227,6 +228,12 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
       void projectsRead.refetch();void saves.reread();
     }}>重读核对</Button></p>}
     {uncertain && <p className="notice" role="alert">核对刚才的保存结果后再继续。<Button disabled={!verified || busy || query.isFetching || query.isError} onClick={()=>{saves.confirm();}}>已核对，继续</Button></p>}
+    <MissingRowDrafts drafts={drafts} rowKeys={rowKeys} draftRowKey={draft => draft.warehouse}
+      label={draft => `${draft.warehouse} ${labels[draft.key]}`} disabled={blocked || busy || uncertain}
+      cancel={(key, draft) => {
+        if (draft.error && draft.error === error) saves.clearFeedback();
+        saves.update(current => discardReadModeCellDraft(current, key));
+      }} />
     <ReadStatusLane phase={readState} announce="正在读取月度会大表…" className="big-read-status">
       {(readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained="大表更新失败，保留上次结果。" />}
       {projectsRead.isError && <ReadFailure read={projectsRead} label="项目清单" retained="项目清单更新未成功，保留上次结果。" />}

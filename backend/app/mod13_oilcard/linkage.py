@@ -15,6 +15,7 @@ def add_project_linkage(session: Session, project_id: int) -> None:
     source_note = '新建正式项目时自动启用。'
     operator = current_operator()
     fees.add_initial_oil_binding(session, project_id, source_note=source_note, enabled_by=operator)
+    session.flush()
     big.add_initial_oil_binding(session, project_id, source_note=source_note, enabled_by=operator)
 
 

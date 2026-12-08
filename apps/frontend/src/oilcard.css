@@ -135,22 +135,7 @@
 .oilcard-edit-trigger:focus-visible, .oilcard-scope-option:focus-visible, .oilcard-picker-toggle:focus-visible,
 .oilcard-activity-tabs button:focus-visible, .oilcard-export-check:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
 .oilcard-active-editor { display: flex; align-items: center; min-width: 0; width: 100%; }
-.oilcard-active-editor > .ant-input {
-  width: 100%;
-  min-width: 0;
-  height: var(--control-sm);
-  min-height: 0;
-  padding: 0 6px;
-  font-size: inherit;
-  line-height: 1.4;
-  border-radius: var(--radius-input);
-  box-shadow: none;
-}
-.oilcard-active-editor > .ant-input:focus {
-  border-color: var(--pri);
-  box-shadow: inset 0 0 0 1px var(--pri);
-  outline: none;
-}
+.oilcard-page .read-mode-cell-trigger[aria-invalid="true"] { border-color: var(--dg-d); }
 .oilcard-active-editor > .ant-select { min-width: 0; width: 100%; height: var(--control-sm); }
 .oilcard-active-editor > .ant-select .ant-select-selector { height: var(--control-sm); min-height: 0; padding-inline: 6px; }
 .oilcard-linkage-cell { display: flex; flex-direction: column; justify-content: center; width: 100%; min-width: 0; }

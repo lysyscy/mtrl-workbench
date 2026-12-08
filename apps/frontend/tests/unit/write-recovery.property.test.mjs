@@ -99,33 +99,23 @@ test('A19 late or missing receipts retain a newer draft and scope readback to th
 })
 
 test('A19 inline saves replace only the waiting edit for that cell and settle each caller', async () => {
-  await fc.assert(fc.asyncProperty(distinct(4), fc.boolean(), async ([first, previous, latest, other], success) => {
-    const queue = createInlineFieldQueue()
+  await fc.assert(fc.asyncProperty(distinct(4), fc.constantFrom('saved', 'rejected', 'pause'), async ([first, previous, latest, other], outcome) => {
+    const queue = createInlineFieldQueue(() => {}, () => {})
     const reply = Promise.withResolvers()
     const writes = []
-    const start = async () => {
-      for (let task = queue.take(); task; task = queue.take()) {
-        const saved = await task.run()
-        task.settle(saved)
-        if (!saved) {
-          queue.reject()
-          break
-        }
-      }
-      queue.release()
-    }
-    const submit = (key, value, receipt = true) => queue.push(key, async () => {
+    const submit = (key, value, receipt = 'saved') => queue.push(key, async () => {
       writes.push(value)
       return receipt
-    }, start)
+    }, () => {})
     const initial = submit('north:arch_no', first, reply.promise)
     const superseded = submit('north:arch_no', previous)
     const independent = submit('south:arch_no', other)
     const replacement = submit('north:arch_no', latest)
     assert.deepEqual(writes, [first])
-    reply.resolve(success)
-    assert.deepEqual(await Promise.all([initial, superseded, independent, replacement]), [success, false, success, success])
-    assert.deepEqual(writes, success ? [first, latest, other] : [first])
+    reply.resolve(outcome)
+    const resumed = outcome !== 'pause'
+    assert.deepEqual(await Promise.all([initial, superseded, independent, replacement]), [outcome === 'saved', false, resumed, resumed])
+    assert.deepEqual(writes, resumed ? [first, latest, other] : [first])
   }), options)
 })
 

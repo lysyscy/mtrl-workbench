@@ -30,7 +30,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
-from app.core.errors import human_reason
+from app.core.errors import MustReportError, human_reason
 from app.mod01_projects.domain import DEFAULT_SMALL_KEYWORD, norm_full_name
 from app.mod01_projects.models import TYPE_SHELL, TYPE_SMALL
 from app.mod01_projects.repository import (
@@ -320,7 +320,11 @@ def promote_synced_placeholders(session: Session, warehouse_rows: list[dict]) ->
             failures.append(dict(warehouse_name=item['warehouse_name'], owner_full_name=item['name_full'],
                                  reason='同一占位档案对应多个仓库，需人工选定，本次不自动扶正'))
             continue
-        repository.promote_placeholder(session, by_id[item['project_id']], item['warehouse_name'])
+        try:
+            repository.promote_placeholder(session, by_id[item['project_id']], item['warehouse_name'])
+        except MustReportError as exc:
+            failures.append(dict(warehouse_name=item['warehouse_name'], owner_full_name=item['name_full'], reason=str(exc)))
+            continue
         promoted.append({**item, 'reason': f"已扶正：{item['old_placeholder']} → {item['warehouse_name']}"})
     return {'promoted': promoted, 'unresolved': failures}
 
