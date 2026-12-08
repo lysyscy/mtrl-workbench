@@ -298,6 +298,10 @@ def main() -> None:
         from tools.dev.frontend_preview_server import prepare_build
         prepare_build(args)
         return
+    if args.print_command:
+        from tools.dev.frontend_preview_server import print_command
+        print_command(args)
+        return
     run(args)
 
 

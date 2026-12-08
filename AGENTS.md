@@ -21,3 +21,7 @@
 | 文档维护或专项迁移 | [项目执行绑定](docs/agents/workflow.md)与已安装的 writing-for-agents |
 
 凭据和真实业务原件保持受保护；真实服务、外部写入与业务数据操作按当次授权。独立 React 工作树的改动及索引由其任务持有，公共票号由指定整合者串行分配。
+
+| 交付规则 | 校验入口 |
+|---|---|
+| 交给用户的预览命令须经前置校验并由工具生成 | `tools/dev/frontend_preview.py --print-command` 与 `backend/tests/test_frontend_preview_runtime.py` |

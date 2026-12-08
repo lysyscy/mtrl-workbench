@@ -344,3 +344,72 @@ def test_missing_corepack_cannot_fall_back_to_path_pnpm(tmp_path,monkeypatch):
     run=tmp_path/'.artifacts/active/build/one'
     with pytest.raises(RuntimeError,match='未找到Corepack'):
         server.prepare_build(SimpleNamespace(run=run,prepare_build=run/'work/build'))
+
+
+@pytest.mark.parametrize(('state', 'error'), [
+    ('unregistered', '运行未登记'),
+    ('missing-version', '--prepare-build'),
+    ('stale-build', '构建的前端输入已变化'),
+    ('other-run-build', '构建须属于本次运行'),
+    ('occupied-port', '8065.*8066、8067'),
+    ('ready', None),
+])
+def test_print_command_validates_handoff(registry, tmp_path, monkeypatch, capsys, state, error):
+    from tools._vendor.setup_solo_workflow import artifact_lifecycle
+    from tools.dev import frontend_preview as cli
+
+    root = tmp_path / "worktree [with space]'s"
+    root.mkdir()
+    area = root / '.artifacts/runs'
+    artifact_lifecycle.enroll(area, project=root)
+    run = area / 'handoff'
+    if state == 'unregistered':
+        run.mkdir()
+    else:
+        artifact_lifecycle.register(area, run.name, 'test', 'preview handoff', workspace=root)
+    source = root / 'source env'
+    source.touch()
+    monkeypatch.setattr(server, 'ROOT', root)
+    monkeypatch.setattr(runtime, 'ROOT', root)
+    monkeypatch.setattr(runtime, 'listening', lambda port: False)
+    monkeypatch.setattr(cli, 'verified_database_source', lambda path: (None, None))
+    if state not in {'unregistered', 'missing-version'}:
+        build_run = run
+        if state == 'other-run-build':
+            build_run = Path(artifact_lifecycle.register(area, 'other', 'test', 'other build', workspace=root))
+        build = build_run / 'work/build-handoff'
+        build.mkdir(parents=True)
+        index = b'preview handoff fixture'
+        (build / 'index.html').write_bytes(index)
+        runtime.write_json(run / 'reports/version.json', {
+            'build_path': str(build), 'files': {'index.html': hashlib.sha256(index).hexdigest()},
+            'frontend_sources': runtime.product_sources(frontend_only=True),
+        })
+    if state == 'stale-build':
+        frontend = root / 'apps/frontend/src'
+        frontend.mkdir(parents=True)
+        (frontend / 'app.tsx').write_text('changed', encoding='utf-8')
+    if state == 'occupied-port':
+        register(registry, tmp_path / 'other-tree', 8065, 41, legacy=True)
+        monkeypatch.setattr(runtime, 'live_process', lambda owner: True)
+
+    monkeypatch.setattr(sys, 'argv', [
+        'frontend_preview.py', '--print-command', '--source-env', str(source),
+        '--run', str(run), '--copy-source', '--disposable', '--port', '8065',
+    ])
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            cli.main()
+        assert capsys.readouterr().out == ''
+        return
+
+    cli.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    command = lines[0]
+    assert command.startswith("Set-Location -LiteralPath '" + str(root).replace("'", "''") + "'")
+    assert str(sys.executable) in command
+    assert ' -B -X utf8 tools/dev/frontend_preview.py ' in command
+    assert "--source-env '" + str(source).replace("'", "''") + "'" in command
+    assert "--run '" + str(run).replace("'", "''") + "'" in command
+    assert command.endswith('--copy-source --disposable --port 8065')

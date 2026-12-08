@@ -17,7 +17,8 @@ import threading
 import uuid
 
 from tools.dev.frontend_preview_runtime import (ALLOWED_PREVIEW_PORTS, DISPOSABLE_SCHEMA_PREFIX, ROOT,
-    private_state_dir, product_sources, read_json, reserve_preview, validate_port, verify_build, write_json)
+    listening, preview_inventory, private_state_dir, product_sources, read_json, reserve_preview, validate_port,
+    verify_build, write_json)
 from tools.audit.workspace_paths import owned_run as validate_run, owned_work, consume_run, attach_run
 
 
@@ -32,6 +33,7 @@ def arguments():
     parser.add_argument('--disposable', action='store_true')
     command = parser.add_mutually_exclusive_group()
     command.add_argument('--prepare-build', type=Path)
+    command.add_argument('--print-command', action='store_true', help='核验后输出单行 PowerShell 预览启动命令')
     command.add_argument('--stop', action='store_true')
     command.add_argument('--list', action='store_true')
     command.add_argument('--prune', action='store_true')
@@ -227,26 +229,70 @@ def application(args, run, env, owner, version, browser_notice_check=None):
     return app
 
 
-def run(args):
+def preflight_preview(args):
     from tools.dev.frontend_preview import verified_database_source
-    run = owned_run(args.run)
     from tools.dev.frontend_preview_browser_check import load_check
-    browser_notice_check = load_check(args, run)
+
+    run_dir = owned_run(args.run)
+    browser_notice_check = load_check(args, run_dir)
     if args.source_env is None:
         raise RuntimeError('须明确只读来源配置 --source-env')
     _, guard = verified_database_source(args.source_env)
     if not args.existing and (not args.copy_source or not args.disposable):
         raise RuntimeError('新验证实例须显式 --copy-source --disposable，不能复用用户副本生命周期')
     port = validate_port(args.port if args.port is not None else ALLOWED_PREVIEW_PORTS[0])
-    path = run / 'reports/real_owner.json'
+    try:
+        version = read_json(run_dir / 'reports/version.json')
+    except FileNotFoundError:
+        raise RuntimeError(f'缺少构建版本清单，请对同一个 --run {run_dir} 执行 --prepare-build') from None
+    build = verify_build(version, root=ROOT)
+    if not build.is_relative_to(run_dir / 'work'):
+        raise RuntimeError(f'构建须属于本次运行，请对同一个 --run {run_dir} 执行 --prepare-build')
+    return run_dir, browser_notice_check, guard, port, version
+
+
+def _powershell_path(path):
+    escaped = str(path).replace("'", "''").replace('‘', '‘‘').replace('’', '’’')
+    return f"'{escaped}'"
+
+
+def print_command(args):
+    run_dir, _, _, port, _ = preflight_preview(args)
+    live, _ = preview_inventory()
+    occupied = {entry.owner.get('port') for entry in live}
+    if port in occupied or listening(port):
+        free = [str(candidate) for candidate in ALLOWED_PREVIEW_PORTS
+                if candidate != port and candidate not in occupied and not listening(candidate)]
+        raise RuntimeError(f'预览端口 {port} 已被占用。可用端口：' + ('、'.join(free) or '无'))
+    if any(entry.matches_root(ROOT, allow_unspecified=True) for entry in live):
+        raise RuntimeError('本工作树登记预览进程仍存活，请先核对并停止该实例')
+
+    command = [
+        f'Set-Location -LiteralPath {_powershell_path(ROOT)} -ErrorAction Stop;',
+        f'& {_powershell_path(sys.executable)} -B -X utf8 tools/dev/frontend_preview.py',
+        f'--source-env {_powershell_path(args.source_env.resolve())}',
+        f'--run {_powershell_path(run_dir)}',
+    ]
+    for name in ('copy_source', 'disposable', 'existing', 'upgrade_existing'):
+        if getattr(args, name):
+            command.append('--' + name.replace('_', '-'))
+    for name in ('pg_bin', 'browser_notice_check'):
+        path = getattr(args, name)
+        if path is not None:
+            command.append(f'--{name.replace("_", "-")} {_powershell_path(path.resolve())}')
+    command.append(f'--port {port}')
+    print(' '.join(command))
+
+
+def run(args):
+    run_dir, browser_notice_check, guard, port, version = preflight_preview(args)
+    path = run_dir / 'reports/real_owner.json'
     schema = read_json(path)['schema'] if args.existing else DISPOSABLE_SCHEMA_PREFIX + uuid.uuid4().hex
     stop = path.parent / 'stop-request.json'
     with reserve_preview(port, path, schema=schema, disposable=not args.existing) as reservation:
-        attach_run(run, root=ROOT)
-        version = read_json(run / 'reports/version.json')
-        verify_build(version)
+        attach_run(run_dir, root=ROOT)
         os.environ.setdefault('MTRL_EFFORT', 'frontend-preview')
-        owner = _serve(args, run, guard, version, browser_notice_check, reservation, path, stop)
+        owner = _serve(args, run_dir, guard, version, browser_notice_check, reservation, path, stop)
         if owner is not None and read_json(path).get('process') == reservation['process']:
             owner.update(status='stopped-schema-preserved' if owner['preserve_schema_on_stop'] else 'stopped-disposable',
                          stopped_at=datetime.now(timezone.utc).isoformat())
