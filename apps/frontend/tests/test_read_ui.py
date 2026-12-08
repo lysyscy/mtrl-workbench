@@ -7,6 +7,7 @@ from test_preview import server, browser_page, login
 def test_real_project_search_composition_and_filter_are_local(server, browser_page, projects):
     page, _ = browser_page
     login(page, server)
+    page.wait_for_load_state('networkidle')
     row = next(p for p in projects if p['status']=='active' and p['disp'])
     reads = []
     page.on('request', lambda request: reads.append(request.url) if '/api/m01/projects?' in request.url else None)
@@ -76,7 +77,7 @@ def test_notice_checkbox_tracks_selection_without_blur(server, browser_page):
     page.get_by_role('link', name='付款通知书', exact=True).click()
     grid = page.locator('.notice-grid')
     expect(grid).to_have_attribute('aria-busy', 'false', timeout=30000)
-    first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] input[type="checkbox"]:not(:disabled)').first
+    first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] [role="checkbox"]:not(:disabled)').first
     expect(first).to_be_visible()
     label = first.get_attribute('aria-label')
     assert label and label.startswith('勾选')
@@ -109,7 +110,7 @@ def test_notice_amount_blur_keeps_first_mouse_selection(server, browser_page, pr
     page.get_by_role('link', name='付款通知书', exact=True).click()
     grid = page.locator('.notice-grid')
     expect(grid).to_have_attribute('data-layout-state', 'ready', timeout=30000)
-    first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] input[type="checkbox"]:not(:disabled)').first
+    first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] [role="checkbox"]:not(:disabled)').first
     expect(first).to_be_visible()
     label = first.get_attribute('aria-label')
     assert label and label.startswith('勾选')

@@ -1,4 +1,6 @@
 """付款前上下文的真实API/PG回归；复用已有隔离事务夹具。"""
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import select
 from app.core import db
@@ -68,6 +70,29 @@ def test_paid_contract_or_paid_notice_no_warning(context_case):
     with db.session_scope() as s:
         s.add(JcPayment(contract_id=cid, pay_date='2026-01-02', amount=300, source='manual'))
     assert _context(client, ids)[0]['term_warning'] is None
+
+
+@pytest.mark.parametrize('settlement', [None, '0.00', '60.00'])
+def test_contract_amounts_share_the_settlement_basis_and_count_each_payment_once(context_case, settlement):
+    client, ids, cid = context_case
+    with db.session_scope() as s:
+        s.get(JcContract, cid).trade_co = '贸易公司'
+        s.get(JcContract, cid).payment_term = ''
+        if settlement is not None:
+            s.add(JcInvoice(contract_id=cid, kind='trade', invoice_date='2026-01-01', amount=Decimal(settlement)))
+        s.add(JcPayment(contract_id=cid, pay_date='2026-01-02', amount=20, source='manual'))
+    expected_settlement = settlement if settlement == '60.00' else None
+    before = _context(client, ids)
+    assert [row['contract_id'] for row in before] == [cid, cid]
+    assert [row['contract_amounts'] for row in before] == [{'settlement': expected_settlement, 'paid': '20.00'}] * 2
+
+    response = client.post('/api/m03/actions/batch-pay', json={
+        'ids': ids, 'pay_date': '2026-04-11', 'request_id': 'settlement-context-pay',
+        'drafts': {str(notice_id): {'amount': '25.00', 'pay_method': '现汇'} for notice_id in ids},
+    })
+    assert response.json()['created'] == ids
+    after = _context(client, ids)
+    assert [row['contract_amounts'] for row in after] == [{'settlement': expected_settlement, 'paid': '70.00'}] * 2
 
 
 def test_long_term_keeps_each_dated_invoice_while_contract_has_debt(context_case):

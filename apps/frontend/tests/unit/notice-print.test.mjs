@@ -16,6 +16,7 @@ const pageComponents = {
   './ownership': ['OwnershipDialog', 'OwnershipPending', 'refreshNoticeOwnershipPending'],
   './ledger-controls': ['ProjectPicker'], './enum-tag': ['EnumTag'],
   './notice-flows': ['NoticeFlows'], './notice-todos': ['resetNoticeTodos'],
+  './notice-statistics': ['hasStatisticsOverride', 'NoticeStatistics'], './read-mode-cell': ['ReadModeCell'],
 };
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -53,7 +54,7 @@ registerHooks({
     if (specifier === './use-amount-comparator') return data('export const useAmountComparator = () => undefined;');
     if (specifier === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, reset() {}}); export const searchWithinRows = rows => () => rows;');
     if (specifier === './grid-text') return data('export const completeColumnWidth = () => 40; export const EllipsisText = "ellipsis";');
-    if (specifier === './notice-cell-save') return data('export const useNoticeCellSaves = () => ({drafts: {}, cells: {drafts: {}, disabled: false}});');
+    if (specifier === './notice-cell-save') return data('export const noticeAmountKey = (id, field) => `${id}:${field}`; export const useNoticeCellSaves = () => ({drafts: {}, cells: {drafts: {}, disabled: false}});');
     if (specifier === './read-region') return data('export const readPhase = () => "ready", FirstReadRegion = "read-region", ReadFailure = "error", ReadPlaceholder = "placeholder", ReadStatusLane = "lane";');
     if (specifier === './grid-presentation') return data('export const PreparedGrid = "prepared-grid", useGridPresentation = props => ({...props, state: "ready"});');
     if (specifier === './time-picker') return data('export const TimePicker = "TimePicker", timeMatches = () => true, timeRange = () => ({});');
@@ -196,7 +197,8 @@ function mountNotices(t, handle, selection = rows) {
     }};
     const renderer = new Renderer();
     renderer.init({eGridCell: {ownerDocument}, node: {}, data: query.data.find(row => row.notice_id === id)});
-    return renderer.getGui().children[0];
+    const button = renderer.getGui().children[0];
+    return { disabled: button.disabled, checked: button.getAttribute('aria-checked') === 'true', click: button.onclick };
   }
   function click(label, surface = page) {
     const button = walk(surface()).find(node => node.props.onClick && text(node) === label);
@@ -208,10 +210,9 @@ function mountNotices(t, handle, selection = rows) {
   return {
     page, dialog, click, checkbox, grid, query,
     check(id, checked) {
-      const input = checkbox(id);
-      assert.equal(input.disabled, false);
-      input.checked = checked;
-      input.onchange({});
+      const button = checkbox(id);
+      assert.equal(button.disabled, false);
+      if (button.checked !== checked) button.click();
     },
     count: () => text(walk(page()).find(node => node.props.className === 'notice-selection').props.children[0]),
     paste(ids) {

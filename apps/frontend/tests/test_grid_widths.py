@@ -1,5 +1,6 @@
 """Native header resizing survives reload; reset keeps the reader's working state."""
 import json
+import re
 from decimal import Decimal
 import pytest
 from playwright.sync_api import expect
@@ -79,10 +80,15 @@ def test_save_preserves_narrow_manual_columns_on_full_list(server,browser_page,a
         open_page(page,server,route,title);table=page.locator(grid)
         field=table.locator('.ag-row:not(.ag-row-pinned) [col-id='+column+'] input:not(:disabled)').first
         if route=='notices':
-            eligible={str(r['notice_id']) for r in api.get('/api/m03/notice-list?period=').json()['items'] if Decimal(r['amount_approved'])>0}
-            fields=table.locator('.ag-row:not(.ag-row-pinned) [col-id='+column+'] input:not(:disabled)')
-            field=next((fields.nth(i) for i in range(fields.count()) if fields.nth(i).evaluate('e=>e.closest(".ag-row").getAttribute("row-id")') in eligible),None)
-            assert field is not None,'真实副本当前窗口缺少审批额为正的保存代表'
+            eligible={r['bill_no'] for r in api.get('/api/m03/notice-list?period=').json()['items']
+                      if r['category'] == 'material' and Decimal(r['amount_approved']) > 0}
+            triggers=table.get_by_role('button', name=re.compile('调整统计口径$'))
+            trigger=next((candidate for candidate in triggers.all()
+                          if candidate.get_attribute('aria-label').removesuffix('调整统计口径') in eligible),None)
+            assert trigger is not None,'真实副本当前窗口缺少审批额为正的辅材保存代表'
+            page.get_by_role('switch', name='显示统计列', exact=True).click()
+            trigger.click()
+            field=page.get_by_role('dialog', name='调整统计口径').get_by_role('textbox', name=re.compile('统计结算金额$'))
         field.scroll_into_view_if_needed();field.click()
         for col,width in widths.items():
             page.wait_for_function('([selector,width])=>Math.abs(document.querySelector(selector).getBoundingClientRect().width-width)<1',arg=[grid+' .ag-header-cell[col-id="'+col+'"]',width*1.12])
@@ -189,7 +195,7 @@ def test_notice_amount_click_keeps_automatic_and_manual_widths(server, browser_p
     open_page(page, server, 'notices', '付款通知书')
     grid = page.locator('.notice-grid')
     expect(grid).to_have_attribute('data-layout-state', 'ready')
-    first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] input[type="checkbox"]:not(:disabled)').first
+    first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] [role="checkbox"]:not(:disabled)').first
     expect(first).to_be_visible()
     label = first.get_attribute('aria-label')
     assert label and label.startswith('勾选')
@@ -226,7 +232,7 @@ def test_notice_amount_click_keeps_automatic_and_manual_widths(server, browser_p
     page.get_by_role('button', name='手动新增', exact=True).click()
     draft_pick = grid.locator('.ag-row[row-id="-2"] [col-id="pick"]')
     expect(draft_pick).to_have_text('草稿')
-    expect(draft_pick.locator('input[type=checkbox]')).to_have_count(0)
+    expect(draft_pick.get_by_role('checkbox')).to_have_count(0)
     page.get_by_role('button', name='取消草稿', exact=True).click()
     expect(draft_pick).to_have_count(0)
 
@@ -240,7 +246,7 @@ def test_scale_roundtrip_restores_automatic_widths_and_keeps_reader_state(server
     start_scale=next(s for s in original['scales'] if s['key']==original['ui_scale'])
     maximum=next(s for s in original['scales'] if float(s['css'])==1.4)
     manual=float(resize(page,'.notice-grid','project_display').removesuffix('px'))
-    first=grid.locator('.ag-row:not(.ag-row-pinned) [col-id=pick] input[type=checkbox]:not(:disabled)').first
+    first=grid.locator('.ag-row:not(.ag-row-pinned) [col-id=pick] [role="checkbox"]:not(:disabled)').first
     label=first.get_attribute('aria-label');assert label
     page.get_by_label('通知书搜索',exact=True).fill(label[2:])
     selected=grid.get_by_label(label,exact=True).first;selected.check()

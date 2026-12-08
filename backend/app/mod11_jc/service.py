@@ -914,6 +914,8 @@ def payment_contexts(s: Session, notice_ids: list[int], pay_date: str = "") -> d
         amounts = D.contract_amounts(trade_co=c["trade_co"], invoices=invoices.get(cid, []), payments=payments.get(cid, []))
         result[nid] = {"contract_id": cid, "contract_no": c["contract_no"],
                        "payment_term": c["payment_term"], "contract_payment_method": c["payment_method"],
+                       "contract_amounts": {"settlement": str(amounts["settle"]) if amounts["settle"] else None,
+                                            "paid": str(amounts["pay_sum"])},
                        "term_warning": D.payment_term_warning(payment_term=c["payment_term"], trade_co=c["trade_co"],
                            invoices=invoices.get(cid, []), debt=amounts["debt"], pay_date=pay_date)}
     return result

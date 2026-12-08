@@ -2,6 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { confirmNoticeAmount, noticeAmountMatches, saveNoticeAmount } from '../../src/notices-api.ts';
 import { cents, money, uncertainWrite } from '../../src/api.ts';
+import { settlementWarnings } from '../../src/payment-context.ts';
+
+test('settlement advisories aggregate selected notices by contract and compare exact cents', () => {
+  const rows = [1, 2, 3].map(notice_id => ({ notice_id, contract_id: 9, contract_no: 'JC-1',
+    contract_amounts: { settlement: '100.00', paid: '40.00' } }));
+  rows.push({ ...rows[0], notice_id: 4, contract_id: 10 });
+  const proposed = new Map([[1, '30.00'], [2, '30.00'], [4, '30.00']]);
+  assert.deepEqual(settlementWarnings(rows, proposed), []);
+  proposed.set(2, '30.01');
+  assert.deepEqual(settlementWarnings(rows, proposed), [{ id: 9, number: 'JC-1', settlement: '100.00',
+    paid: '40.00', proposed: '60.01', excess: '0.01' }]);
+  proposed.delete(1);
+  assert.deepEqual(settlementWarnings(rows, proposed), []);
+});
+
+test('linked contracts with null, blank, or zero settlement always show the proposed amount and paid total', () => {
+  for (const settlement of [null, '', '0.00']) {
+    const rows = [{ notice_id: 1, contract_id: 9, contract_no: 'JC-1', contract_amounts: { settlement, paid: '0.00' } },
+      { notice_id: 2 }];
+    assert.deepEqual(settlementWarnings(rows, new Map([[1, '15.25'], [2, '20.00']])), [{ id: 9, number: 'JC-1',
+      settlement: null, paid: '0.00', proposed: '15.25', excess: null }]);
+  }
+});
 
 test('cent values and money labels keep signed decimal precision and reject malformed amounts', () => {
   for (const [raw, amount, label] of [

@@ -5,7 +5,6 @@ import { searchWithinRows, useGridSearch } from './grid-search';
 import Input from 'antd/es/input';
 import App from 'antd/es/app';
 import Select from 'antd/es/select';
-import Checkbox from 'antd/es/checkbox';
 import { EnumTag } from './enum-tag';
 import Button from 'antd/es/button';
 import { readHistory, useHistoryGuard } from './history';
@@ -22,17 +21,19 @@ import { ProjectPicker } from './ledger-controls';
 import { fixedWidth, gridTheme } from './grid';
 import { contentColumn } from './grid-content-widths';
 import type { WidthMeasure } from './grid-content-widths';
-import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from './grid-cell-dom';
+import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncStatusTag } from './grid-cell-dom';
 import { archiveLabel, body, categories, cents, decimal, live, money, moneyKeys, noticePrintRows, prioritizeNoticeRows, receipt, searchKey, selectable, total } from './notices-api';
 import { noticeListQuery } from './notice-list';
-import type { MoneyKey, NoticeAmountField, NoticeRow } from './notices-api';
+import type { MoneyKey, NoticeRow } from './notices-api';
 import { NoticeFetch } from './notice-fetch';
 import { NoticePaste } from './notice-paste';
 import { AutoLinkDialog } from './notice-auto-link';
 import { DraftField, manualDraft, NoticeDeleteDialog, NoticeDraftDisabled } from './notice-maintenance';
 import { OwnershipDialog, OwnershipPending } from './ownership';
 import type { OwnershipDocument } from './ownership';
-import { useNoticeCellSaves } from './notice-cell-save';
+import { noticeAmountKey, useNoticeCellSaves } from './notice-cell-save';
+import { hasStatisticsOverride, NoticeStatistics } from './notice-statistics';
+import { ReadModeCell } from './read-mode-cell';
 import { ContractDialog } from './notice-contract';
 import type { Draft } from './notice-maintenance';
 import { NoticePayment, paymentValue, amount } from './notice-payment';
@@ -52,8 +53,10 @@ type SinglePrintSelection = {noticeId: number; originalPick: symbol};
 interface RenderState { viewFlows: (row: NoticeRow) => void; unavailable: boolean; searchBusy: boolean; shown: NoticeRow[]; picked: PickedNotices; action: (path: string, payload: unknown, clear?: boolean) => Promise<boolean>; pick: (id: number, checked: boolean) => void; chooseAll: (checked: boolean) => void; draft: Draft | null; begin: (row?: NoticeRow) => void; saveDraft: () => Promise<void>; cancelDraft: () => void; open: (kind: NoticeDialogState['kind'], row: NoticeRow) => void; payOverrides: Record<number,PayOverride>; payDrafts: Record<number,PayOverride>; editPay: (row: NoticeRow, value: string | null) => void; setPay: (row: NoticeRow, value: string) => void; draftCell: (row: NoticeRow, field: keyof Draft, label: string) => React.ReactNode; openLedger: (path: string) => void; }
 type StatCells = ReturnType<typeof useNoticeCellSaves>['cells'];
 type CategoryEditor = {host: HTMLDivElement; signal: AbortSignal; id: number; open: boolean};
+type StatisticsEditor = { id: number; trigger: HTMLButtonElement };
 const amountNames: Record<MoneyKey, string> = { amount_approved: '审批金额', pay_amount: '付款金额', amount_paid: '已付金额', stat_settle: '统计结算金额', stat_paid: '统计付款金额' };
-const statFields: NoticeAmountField[] = ['amount_approved', 'stat_settle', 'stat_paid'];
+const adjustStatistics = '调整统计口径';
+const statisticsOverride = '已调统计';
 const noticeMeasurement = {
   fixedHeight: ['pick','doc_date','bill_no','project_display','category_label','bill_name','biz_type','payee','jc_supplier','input_by','approve_status','pay_status','actions',...moneyKeys],
 };
@@ -151,33 +154,30 @@ function noticeCategoryCell(control: () => RenderState, activate: (editor: Categ
   });
 }
 
-function noticeStatCell(field: NoticeAmountField, state: () => { cells: StatCells; published: ReadonlyMap<number, NoticeRow> }) {
-  return noticeCell((gui, {data}) => {
-    if (!data) return;
-    const {cells, published} = state();
-    const row = published.get(data.notice_id) ?? data;
-    const key = `${row.notice_id}:${field}`;
-    const draft = cells.drafts[key];
-    const input = noticeElement(gui, 'input');
-    input.inputMode = 'decimal';
-    input.className = row.edited_fields.includes(field) ? 'notice-edited' : '';
-    input.setAttribute('aria-label', `${row.bill_no}${amountNames[field]}`);
-    input.setAttribute('aria-invalid', String(Boolean(draft?.error)));
-    input.title = draft?.error || `${field === 'amount_approved' ? '手动行审批金额；两个统计金额不得超过它' : `上限 = 审批金额 ${money(row.amount_approved)}`}；保存失败保留输入`;
-    input.disabled = cells.disabled || !live(row);
-    const value = draft?.value ?? row[field];
-    if (input.value !== value) input.value = value;
-    input.oninput = () => {
-      const latest = state();
-      latest.cells.change(latest.published.get(row.notice_id) ?? row, field, input.value);
-    };
-    input.onblur = () => state().cells.save(key);
-    input.onkeydown = event => {
-      if (event.isComposing) return;
-      if (event.key === 'Enter') { event.preventDefault(); state().cells.save(key, true); }
-      if (event.key === 'Escape') state().cells.cancel(key);
-    };
-  });
+const NoticeAmounts = createContext<{
+  cells: StatCells;
+  published: ReadonlyMap<number, NoticeRow>;
+  canAdjust: boolean;
+  toggleStatistics: (id: number, trigger: HTMLButtonElement) => void;
+}>(null!);
+
+function NoticeApprovedAmount({ data, valueFormatted }: ICellRendererParams<NoticeRow>) {
+  const { cells, published, canAdjust, toggleStatistics } = useContext(NoticeAmounts);
+  const row = data && (published.get(data.notice_id) ?? data);
+  if (!row) return valueFormatted;
+  const marker = hasStatisticsOverride(row);
+  const editable = row.is_manual && !row.is_excluded && !row.is_revoked;
+  if (!editable && !marker) return valueFormatted;
+  const key = noticeAmountKey(row.notice_id, 'amount_approved');
+  return <span className="notice-approved-amount">
+    {editable ? <ReadModeCell cellKey={key} label={`${row.bill_no}审批金额`} value={row.amount_approved} saves={cells}
+      compactRead allowEditWhileSaving disabled={cells.disabled} inputMode="decimal" renderRead={(value, draft) => draft ? value : money(value)}
+      onChange={value => cells.change(row, 'amount_approved', value)} onCancel={() => cells.cancel(key)} /> : money(row.amount_approved)}
+    {marker && <button type="button" className="notice-statistics-marker" aria-haspopup="dialog"
+      disabled={!canAdjust || row.is_excluded || row.is_revoked}
+      aria-label={`${row.bill_no}${statisticsOverride}，${adjustStatistics}`}
+      onClick={event => toggleStatistics(row.notice_id, event.currentTarget)}>{statisticsOverride}</button>}
+  </span>;
 }
 
 function noticePayCell(control: () => RenderState) {
@@ -260,15 +260,20 @@ const noticeAmountWidth = (key: MoneyKey) => contentColumn<NoticeRow>('bounded',
   const display = measure.text(money(row[key]), { tabular: true, weight: pinned ? 600 : 400 });
   if (pinned) return display;
   if (key === 'amount_paid') return display + (row.is_overpaid ? noticeTagWidth('超付', measure) : 0);
-  const editable = key === 'pay_amount' || key === 'stat_settle' || key === 'stat_paid' || key === 'amount_approved' && row.is_manual;
-  if (!editable) return display;
-  return Math.max(display, measure.text(row[key], { tabular: true, weight: key === 'pay_amount' ? 500 : 400 }) + measure.px(20) + 2);
+  const editable = key === 'pay_amount' || key === 'amount_approved' && row.is_manual;
+  const marker = key === 'amount_approved' ? noticeTagWidth(statisticsOverride, measure) + measure.px(8) : 0;
+  if (!editable) return display + marker;
+  return Math.max(display, measure.text(row[key], { tabular: true, weight: key === 'pay_amount' ? 500 : 400 }) + measure.px(20) + 2) + marker;
 });
 
 const NoticeSelectionContext = createContext<RenderState>(null!);
 function NoticeSelectionHeader() {
   const current = useContext(NoticeSelectionContext), ids = current.shown.filter(selectable).map(row => row.notice_id), count = ids.filter(id => current.picked.has(id)).length;
-  return <Checkbox aria-label="全选当前筛选结果" checked={ids.length > 0 && count === ids.length} indeterminate={count > 0 && count < ids.length} disabled={current.unavailable || current.searchBusy || !ids.length} onChange={event => current.chooseAll(event.target.checked)} />;
+  const checked = ids.length > 0 && count === ids.length;
+  return <button type="button" role="checkbox" className="notice-pick-box" aria-label="全选当前筛选结果"
+    aria-checked={count > 0 && !checked ? 'mixed' : checked} disabled={current.unavailable || current.searchBusy || !ids.length}
+    onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); }}
+    onClick={() => current.chooseAll(!checked)} />;
 }
 
 function inTime(r: NoticeRow, f: Filters): boolean { return timeMatches(f.period, r.doc_date); }
@@ -440,8 +445,18 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   const summary = useMemo(() => noticeSummary(shown), [shown]);
   const cellSaves = useNoticeCellSaves({ rows: query.data, enabled: active && !blocked && Boolean(me),
     canWrite: !busy && !draft && !draftUncertain && !query.isPending && !query.isError, read: refresh });
+  const [showStatistics, setShowStatistics] = useState(false);
+  const [statisticsEditor, setStatisticsEditor] = useState<StatisticsEditor | null>(null);
+  const statisticsVisible = showStatistics || Boolean(draft);
+  const statisticsRow = statisticsEditor && publishedNotices.get(statisticsEditor.id);
+  const canAdjust = !cellSaves.cells.disabled && !cellSaves.uncertain;
+  const amountControls = useMemo(() => ({ cells: cellSaves.cells, published: publishedNotices, canAdjust,
+    toggleStatistics: (id: number, trigger: HTMLButtonElement) => setStatisticsEditor(current =>
+      current?.trigger === trigger ? null : { id, trigger }),
+  }), [cellSaves.cells, publishedNotices, canAdjust]);
   const cellDirty = Object.keys(cellSaves.drafts).length > 0;
-  const cellError = cellSaves.uncertain ? cellSaves.error : Object.values(cellSaves.drafts).find(draft => draft.error)?.error;
+  const cellError = cellSaves.uncertain ? cellSaves.error : Object.values(cellSaves.drafts).find(draft =>
+    draft.error && (draft.field === 'amount_approved' ? !shownIds.has(draft.id) : statisticsEditor?.id !== draft.id))?.error;
   const unavailable = draftUncertain || blocked || !active || !me || busy || cellSaves.busy || cellSaves.uncertain || cellDirty || query.isPending || query.isError || query.isFetching;
   const readState = readPhase(query, query.data !== undefined && rows.length === 0);
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
@@ -558,30 +573,18 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   const current = useRef<RenderState>(null!); current.current = { viewFlows: setFlowNotice, unavailable, searchBusy, shown, picked, action, pick, chooseAll, draft, begin, saveDraft, cancelDraft, open: (kind, row) => setMaintenance(kind === 'ownership'
     ? { kind, document: { source: 'notice', number: row.bill_no, name: row.bill_name, project: row.project_name, noticeId: row.notice_id } }
     : { kind, row }), payOverrides, payDrafts:payDrafts.current, editPay, setPay, draftCell, openLedger: path => {void navigate(path);} };
-  const stats = useRef({cells: cellSaves.cells, published: publishedNotices});
-  const appliedStats = useRef(stats.current);
-  stats.current = {cells: cellSaves.cells, published: publishedNotices};
+  const amounts = useRef(amountControls);
+  amounts.current = amountControls;
+  const appliedNotices = useRef(publishedNotices);
   useLayoutEffect(() => {
     const grid = api.current;
-    const previous = appliedStats.current;
-    appliedStats.current = stats.current;
-    if (!grid || grid.isDestroyed()) return;
-    const {cells, published} = stats.current;
-    if (previous.published !== published) {
-      const rowNodes = grid.getRenderedNodes().filter(({data}) => data &&
-        previous.published.get(data.notice_id)?.is_overpaid !== published.get(data.notice_id)?.is_overpaid);
-      if (rowNodes.length) grid.refreshCells({columns: ['amount_paid'], rowNodes, force: true});
-    }
-    if (previous.published !== published || previous.cells.disabled !== cells.disabled) {
-      grid.refreshCells({columns: statFields, force: true});
-    } else if (previous.cells.drafts !== cells.drafts) {
-      const rowNodes = grid.getRenderedNodes().filter(({data: row}) => row && statFields.some(field => {
-        const key = `${row.notice_id}:${field}`;
-        return previous.cells.drafts[key] !== cells.drafts[key];
-      }));
-      if (rowNodes.length) grid.refreshCells({columns: statFields, rowNodes, force: true});
-    }
-  }, [cellSaves.cells, publishedNotices]);
+    const previous = appliedNotices.current;
+    appliedNotices.current = publishedNotices;
+    if (!grid || grid.isDestroyed() || previous === publishedNotices) return;
+    const rowNodes = grid.getRenderedNodes().filter(({data}) => data &&
+      previous.get(data.notice_id)?.is_overpaid !== publishedNotices.get(data.notice_id)?.is_overpaid);
+    if (rowNodes.length) grid.refreshCells({columns: ['amount_paid'], rowNodes, force: true});
+  }, [publishedNotices]);
   const [categoryEditor, setCategoryEditor] = useState<CategoryEditor | null>(null);
   const categoryRow = categoryEditor && publishedNotices.get(categoryEditor.id);
   useEffect(() => {
@@ -594,14 +597,18 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     categoryEditor.signal.addEventListener('abort', close, {once: true});
     return () => categoryEditor.signal.removeEventListener('abort', close);
   }, [categoryEditor, categoryRow, unavailable, draft]);
-  const refreshed = useRef<{ grid: GridApi<NoticeRow>; rows: NoticeRow[]; draft: Draft | null; unavailable: boolean; picked: PickedNotices } | null>(null);
+  const refreshed = useRef<{
+    grid: GridApi<NoticeRow>; rows: NoticeRow[]; draft: Draft | null;
+    unavailable: boolean; canAdjust: boolean; picked: PickedNotices;
+  } | null>(null);
   useEffect(() => {
     const grid = api.current, root = gridRoot.current;
     if (!active || !grid || !root) { refreshed.current = null; return; }
     const refresh = () => {
       if (grid.isDestroyed()) return;
       const prior = refreshed.current;
-      if (prior?.grid === grid && prior.rows === sourceRows && prior.draft === draft && prior.unavailable === unavailable) {
+      if (prior?.grid === grid && prior.rows === sourceRows && prior.draft === draft &&
+          prior.unavailable === unavailable && prior.canAdjust === canAdjust) {
         const rowNodes = grid.getRenderedNodes().filter(node => node.data && prior.picked.has(node.data.notice_id) !== picked.has(node.data.notice_id));
         if (rowNodes.length) grid.refreshCells({ columns: ['pick'], rowNodes, force: true });
       } else {
@@ -611,7 +618,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
           if (rowNodes.length) grid.refreshCells({rowNodes, force: true});
         }
       }
-      refreshed.current = { grid, rows: sourceRows, draft, unavailable, picked };
+      refreshed.current = { grid, rows: sourceRows, draft, unavailable, canAdjust, picked };
     };
     const editor = root.contains(document.activeElement) && document.activeElement?.matches('input:not([type="checkbox"]),select,textarea') ? document.activeElement : null;
     if (!editor) { refresh(); return; }
@@ -619,7 +626,11 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     const released = () => { frame = requestAnimationFrame(refresh); };
     editor.addEventListener('blur', released, {once: true});
     return () => { cancelAnimationFrame(frame); editor.removeEventListener('blur', released); };
-  }, [active, picked, sourceRows, unavailable, draft]);
+  }, [active, picked, sourceRows, unavailable, canAdjust, draft]);
+  useEffect(() => {
+    if (!statisticsEditor || active && !blocked && !draft && statisticsRow && shownIds.has(statisticsRow.notice_id)) return;
+    setStatisticsEditor(null);
+  }, [active, blocked, draft, shownIds, statisticsEditor, statisticsRow]);
   const selectionColumn = useMemo<ColDef<NoticeRow>>(() => ({
     colId: 'pick', headerName: '', pinned: 'left', ...fixedWidth(36, scale), sortable: false,
     headerComponent: NoticeSelectionHeader,
@@ -631,10 +642,15 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         tag.className = 'notice-tag';
         tag.textContent = '草稿';
       } else if (!node.rowPinned) {
-        syncNativeCheckbox(noticeElement(gui, 'input'), {
-          ariaLabel: `勾选${row.bill_no}`, disabled: state.unavailable || !selectable(row), checked: state.picked.has(row.notice_id),
-          onChange: checked => current.current.pick(row.notice_id, checked),
-        });
+        const button = noticeElement(gui, 'button');
+        button.type = 'button';
+        button.className = 'notice-pick-box';
+        button.setAttribute('role', 'checkbox');
+        button.setAttribute('aria-label', `勾选${row.bill_no}`);
+        button.setAttribute('aria-checked', String(state.picked.has(row.notice_id)));
+        button.disabled = state.unavailable || !selectable(row);
+        button.onkeydown = event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
+        button.onclick = () => current.current.pick(row.notice_id, !current.current.picked.has(row.notice_id));
       }
     }),
   }), [scale]);
@@ -686,12 +702,15 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     ...moneyKeys.map((key): ColDef<NoticeRow> => {
       const column: ColDef<NoticeRow> = { field: key, headerName: amountNames[key], ...noticeAmountWidth(key),
         cellClass: 'money', comparator: compareAmounts, valueFormatter: ({value}) => value == null ? '' : money(String(value)) };
-      if (key === 'amount_paid') return {...column, cellRenderer: noticePaidCell(() => stats.current.published)};
-      const component = key === 'pay_amount' ? noticePayCell(() => current.current) : noticeStatCell(key, () => stats.current);
-      return {...column, cellRendererSelector: ({data: row, node}) => {
-        if (!row || node.rowPinned || (key === 'amount_approved' && !row.is_manual)) return undefined;
-        return {component};
-      }};
+      if (key === 'amount_paid') return {...column, cellRenderer: noticePaidCell(() => amounts.current.published)};
+      if (key === 'amount_approved') return {...column, cellRendererSelector: ({data, node}) =>
+        data && !node.rowPinned ? { component: NoticeApprovedAmount } : undefined};
+      if (key === 'pay_amount') {
+        const component = noticePayCell(() => current.current);
+        return {...column, cellRendererSelector: ({data, node}) =>
+          data && !node.rowPinned && !data.is_excluded && !data.is_revoked ? {component} : undefined};
+      }
+      return {...column, hide: !statisticsVisible};
     }),
     { field: 'approve_status', headerName: '审批状态',
       ...contentColumn<NoticeRow>('bounded', (row, measure, pinned) => pinned ? 0 : noticeTagWidth(row.approve_status || '—', measure)),
@@ -702,7 +721,8 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     { colId: 'actions', headerName: '操作', sortable: false,
       ...contentColumn<NoticeRow>('bounded', (row, measure, pinned) => {
         if (pinned) return 0;
-        const labels = [...(row.has_any_flow ? ['查看流水'] : []), ...(cents(row.amount_paid) > 0n ? ['撤销付款'] : []), ...(row.is_manual ? ['编辑', '删除'] : [])];
+        const labels = [...(row.has_any_flow ? ['查看流水'] : []), ...(cents(row.amount_paid) > 0n ? ['撤销付款'] : []),
+          ...(row.is_manual ? ['编辑', '删除'] : []), ...(!row.is_excluded && !row.is_revoked ? [adjustStatistics] : [])];
         return noticeButtonWidth(labels, measure) + (row.is_manual ? noticeTagWidth('手动', measure) + 4 : 0);
       }, measure => noticeButtonWidth(['保存', '取消'], measure)),
       cellRenderer: noticeCell((gui, {data: row, node}) => {
@@ -733,6 +753,15 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
           syncNativeButton(noticeElement(wrap, 'button', index++), {text:'编辑', disabled, onClick: () => current.current.begin(row)});
           syncNativeButton(noticeElement(wrap, 'button', index++), {text:'删除', disabled, danger:true, onClick: () => current.current.open('delete',row)});
         }
+        if (!row.is_excluded && !row.is_revoked) {
+          const button = syncNativeButton(noticeElement(wrap, 'button', index++), {
+            text: adjustStatistics, ariaLabel: `${row.bill_no}${adjustStatistics}`, className: 'notice-statistics-action',
+            disabled: !amounts.current.canAdjust, onClick: () => {
+              if (amounts.current.canAdjust) amounts.current.toggleStatistics(row.notice_id, button);
+            },
+          });
+          button.setAttribute('aria-haspopup', 'dialog');
+        }
         while (wrap.children.length > index) wrap.lastElementChild?.remove();
       }) },
   ] as ColDef<NoticeRow>[]).map(column => {
@@ -740,7 +769,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     const original = column.cellRendererSelector;
     return {...column, wrapText:false, wrapHeaderText:false, suppressAutoSize:true,
       cellRendererSelector: p => isDraftRow(p.data, current.current.draft) ? {component: DraftCell} : original?.(p)};
-  }), [selectionColumn, compareAmounts, ledgerHref]);
+  }), [selectionColumn, compareAmounts, ledgerHref, statisticsVisible]);
   function DraftCell({data: row, colDef}: ICellRendererParams<NoticeRow>) {
     if (!row || !colDef || !isDraftRow(row, current.current.draft)) return null;
     if (colDef.colId === 'actions') return <div className="notice-row-actions">
@@ -766,12 +795,13 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     prioritizeNoticeRows(nodes, pasteOrder, node => node.data?.notice_id);
   }, [pasteOrder]);
   const gridOptions = useMemo<AgGridReactProps<NoticeRow>>(() => ({
-    theme: gridTheme, defaultColDef: defaultColumn, rowBuffer: 25, suppressColumnVirtualisation: true,
+    theme: gridTheme, defaultColDef: defaultColumn, rowBuffer: 0, suppressColumnVirtualisation: true,
     alwaysShowVerticalScroll: true,
     enableCellTextSelection: true, ensureDomOrder: true, suppressScrollOnNewData: true, animateRows: false,
     getRowId: p => String(p.data.notice_id),
     getRowClass: p => p.data?.notice_id === focusId ? 'notice-focused' : '',
     onGridReady: e => { api.current = e.api; }, postSortRows,
+    onVirtualRowRemoved: e => setStatisticsEditor(current => current?.id === e.data?.notice_id ? null : current),
     overlayNoRowsTemplate: '当前筛选条件下没有付款通知书，请调整条件或从 i8 抓取。',
   }), [focusId, postSortRows]);
   async function exportExcel() {
@@ -831,6 +861,8 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
           <Button htmlType="button" disabled={actionsUnavailable || !shown.some(r => live(r) && r.category === 'jc' && !r.has_link)} onClick={() => setAutoIds(shown.filter(r => live(r) && r.category === 'jc' && !r.has_link).map(r => r.notice_id))}>批量关联集采合同</Button>
           <Button type="primary" htmlType="button" disabled={unavailable || Boolean(draft)} onClick={() => begin()}>手动新增</Button>
           <Button htmlType="button" loading={exporting} disabled={actionsUnavailable || !shown.length} onClick={() => void exportExcel()}>导出 Excel</Button>
+          <Button htmlType="button" type="text" className="notice-statistics-toggle" role="switch" aria-checked={statisticsVisible}
+            disabled={Boolean(draft)} onClick={() => setShowStatistics(visible => !visible)}>显示统计列</Button>
         </div>
       </div>
       <div className="notice-filters wb-toolbar" data-page-chrome><div className="time-picker-field"><span>单据时间</span><TimePicker singleEntry label="单据时间" value={filters.period} modes={['月','跨月','年','全部']} onChange={period => setFilters(f => ({ ...f, period }))} /></div>
@@ -859,10 +891,15 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         placeholder={<div className="notice-read-reserve read-reserve"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div>}>
         {!placeheld &&
           <NoticeDraftDisabled.Provider value={busy || blocked}>
-            <PreparedGrid presentation={presentation} className="notice-grid page-fill-stage grid-single-line"
-              role="region" aria-label="付款通知书列表" grid={gridOptions} />
+            <NoticeAmounts.Provider value={amountControls}>
+              <PreparedGrid presentation={presentation} className="notice-grid page-fill-stage grid-single-line"
+                role="region" aria-label="付款通知书列表" grid={gridOptions} />
+            </NoticeAmounts.Provider>
           </NoticeDraftDisabled.Provider>}
       </FirstReadRegion>
+      {statisticsEditor && statisticsRow && active && !blocked && !draft && <NoticeStatistics key={statisticsEditor.id}
+        row={statisticsRow} trigger={statisticsEditor.trigger} cells={cellSaves.cells}
+        close={() => setStatisticsEditor(current => current === statisticsEditor ? null : current)} />}
       {categoryEditor && categoryRow && !categoryEditor.signal.aborted && !unavailable && live(categoryRow) && !isDraftRow(categoryRow, draft) &&
         createPortal(<Select autoFocus defaultOpen={categoryEditor.open} className="notice-category-select"
           aria-label={`${categoryRow.bill_no}分类`} value={categoryRow.category}

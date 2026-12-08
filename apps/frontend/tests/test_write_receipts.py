@@ -25,10 +25,11 @@ def test_actual_payment_commit_lost_response_never_resubmits(server,browser_page
 def test_real_notice_stat_save_is_silent_and_does_not_move_grid(server,browser_page,api,disposable):
     page,_=browser_page;data=get(api,'/api/m03/notice-list',period='')
     row=next((r for r in data['items'] if not r['is_excluded'] and not r['is_revoked']
-              and r['pay_status']=='未付清' and Decimal(r['amount_approved'])>0),None)
+              and r['category']=='material' and r['pay_status']=='未付清' and Decimal(r['amount_approved'])>0),None)
     assert row,'真实副本没有可编辑统计金额的未付清通知书'
     value='0.00' if Decimal(row['stat_settle']) else row['amount_approved']
     open_page(page,server,'notices','付款通知书');page.get_by_label('通知书搜索',exact=True).fill(row['bill_no'])
+    open_statistics(page, row)
     field=page.get_by_label(row['bill_no']+'统计结算金额',exact=True);field.fill(value)
     grid=page.locator('.notice-grid');before=grid.bounding_box();pending=[];reads=[]
     page.route('**/api/m03/actions/amount',lambda route:pending.append(route))
@@ -85,11 +86,21 @@ def test_payment_date_recheck_keeps_dialog_and_input_positions(server,browser_pa
     assert amount.get_attribute('aria-describedby') is None
 
 
+def open_statistics(page, row):
+    dialog = page.get_by_role('dialog', name='调整统计口径', exact=True)
+    if not dialog.is_visible():
+        page.get_by_role('button', name=row['bill_no']+'调整统计口径', exact=True).click()
+    expect(dialog).to_be_visible()
+    return dialog
+
+
 def notice_edit_sample(page, server, api):
     rows=get(api,'/api/m03/notice-list',period='')['items']
-    row=next((r for r in rows if not r['is_excluded'] and not r['is_revoked'] and r['pay_status']=='未付清' and Decimal(r['amount_approved'])>0),None)
+    row=next((r for r in rows if not r['is_excluded'] and not r['is_revoked'] and r['category']=='material'
+              and r['pay_status']=='未付清' and Decimal(r['amount_approved'])>=Decimal('1234.50')),None)
     assert row,'真实副本没有可编辑统计金额的未付清通知书'
     open_page(page,server,'notices','付款通知书');page.get_by_label('通知书搜索',exact=True).fill(row['bill_no'])
+    open_statistics(page, row)
     first=page.get_by_label(row['bill_no']+'统计结算金额',exact=True)
     second=page.get_by_label(row['bill_no']+'统计付款金额',exact=True)
     values=['0.00' if Decimal(row[key]) else row['amount_approved'] for key in ('stat_settle','stat_paid')]
@@ -138,6 +149,7 @@ def test_notice_lost_cell_receipt_preserves_next_draft_and_never_reposts(server,
     expect(second).to_have_value(values[1]);expect(second).to_be_disabled();assert len(pending)==0
     page.get_by_role('button',name='重读核对金额',exact=True).click()
     confirm=page.get_by_role('button',name='已核对，继续编辑',exact=True);expect(confirm).to_be_enabled();confirm.click()
+    open_statistics(page, row)
     expect(second).to_be_enabled();expect(second).to_have_value(values[1]);assert len(pending)==0 and len(writes)==1
     first.click();first.blur();assert len(pending)==0,'已读回匹配的提交不应在再次离格时重投'
     actual=next(r for r in get(api,'/api/m03/notice-list',period='')['items'] if r['notice_id']==row['notice_id'])
@@ -165,5 +177,5 @@ def test_notice_history_read_failure_keeps_confirmation_locked(server,browser_pa
     page.unroute('**/api/history/status');page.get_by_role('button',name='重读核对金额',exact=True).click()
     expect(page.get_by_role('status').filter(has_text='系统')).to_contain_text(row['bill_no'])
     preview_screenshot('notice-history-recovery-readback')
-    page.get_by_role('button',name='已核对，继续编辑',exact=True).click();expect(second).to_be_enabled()
+    page.get_by_role('button',name='已核对，继续编辑',exact=True).click();open_statistics(page,row);expect(second).to_be_enabled()
     first.click();first.blur();assert len(writes)==1

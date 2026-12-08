@@ -14,7 +14,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError, assertAmountText, confirmWrite, uncertainWrite, record, requestJson, projectLabel } from './api';
 import { body, cents, decimal, money, readNotices, receipt } from './notices-api';
-import { readPaymentContext } from './payment-context';
+import { readPaymentContext, settlementWarnings } from './payment-context';
 import type { PaymentContext } from './payment-context';
 import { PaymentTerms } from './payment-terms';
 import type { NoticeRow } from './notices-api';
@@ -215,7 +215,10 @@ export function NoticePayment({ ids, overrides, projects, blocked, remove, close
   const draftAmount = useCallback((row: NoticeRow) => amount(draft(row).amount), [draft]);
   const scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--fscale')) || 1;
   const receiptTotal = decimal(flows.reduce((sum, flow) => sum + cents(flow.amount), 0n));
-  const shownContext = phase === 'edit' ? (context.isError ? undefined : context.data) : checked;
+  const shownContext = phase === 'edit' || phase === 'checking' ? (context.isError ? undefined : context.data) : checked;
+  const settlementAlerts = shownContext?.available && phase !== 'saved' ? settlementWarnings(shownContext.rows,
+    new Map(targets.map(row => [row.notice_id, draftAmount(row) ?? '0.00']))) : [];
+  const settlementUnavailable = shownContext?.rows.some(row => row.contract_id !== undefined && !row.contract_amounts);
   const warningIds = useMemo(() => shownContext?.rows.filter(item => item.term_warning).map(item => item.notice_id) ?? [], [shownContext]);
   const termsInvoiceCount = useMemo(() => (shownContext?.available ? shownContext.rows.reduce((sum, item) => sum + (item.term_warning?.invoices.length ?? 0), 0) : 0), [shownContext]);
   const hasTerms = phase !== 'saved' && termsInvoiceCount > 0;
@@ -269,7 +272,7 @@ export function NoticePayment({ ids, overrides, projects, blocked, remove, close
       observer.disconnect();
       window.removeEventListener('resize', measureBudget);
     };
-  }, [blocked, closing.confirming, phase, hasTerms, excluded.length, missing.length, Boolean(error), Boolean(message), refreshFailed, context.isError, shownContext?.available, query.isPending, query.isError, measureBudget]);
+  }, [blocked, closing.confirming, phase, hasTerms, settlementAlerts.length, settlementUnavailable, excluded.length, missing.length, Boolean(error), Boolean(message), refreshFailed, context.isError, shownContext?.available, query.isPending, query.isError, measureBudget]);
   const allocated = useMemo(() => allocateBoundedHeights(
     availableHeight,
     hasTerms
@@ -297,8 +300,15 @@ export function NoticePayment({ ids, overrides, projects, blocked, remove, close
           <div className="notice-payment-date"><label htmlFor={dateId}>付款日期</label><BusinessDate id={dateId} label="付款日期" value={date} disabled={!editable||blocked} onChange={setDate} /></div>
           <label className="notice-payment-remark">本批付款备注<Input aria-label="本批付款备注" value={remark} disabled={!editable||blocked} onChange={e => setRemark(e.target.value)} /></label>
         </div>}
+        {settlementAlerts.length > 0 && <div className="notice-settlement-alerts payment-confirmation" role="status">
+          {settlementAlerts.map(item => <p key={item.id}>
+            <strong>合同 {item.number} {item.excess === null ? '未填结算额' : `拟超结算 ${money(item.excess)} 元`}</strong>
+            <span>{item.settlement !== null && `结算额 ${money(item.settlement)} 元，`}累计已付 {money(item.paid)} 元，本次拟付 {money(item.proposed)} 元</span>
+          </p>)}
+        </div>}
         {editable && context.isError && <p className="notice" role="alert">合同账期核对失败，输入已保留。{context.error.message}<Button onClick={() => void context.refetch()}>重试账期核对</Button></p>}
-        {phase !== 'saved' && shownContext?.available === false && <p className="payment-confirmation" role="alert">账期提醒暂未启用，请按合同人工核对；原有付款校验继续执行。</p>}
+        {phase !== 'saved' && shownContext?.available === false && <p className="payment-confirmation" role="alert">账期和结算额提醒暂未启用，请按合同人工核对。原有付款校验继续执行。</p>}
+        {phase !== 'saved' && settlementUnavailable && <p className="payment-confirmation" role="status">部分合同暂无法核对结算额，请人工核对。</p>}
         {phase !== 'saved' && shownContext?.available && <PaymentTerms rows={shownContext.rows} notices={rows} amount={draftAmount} scale={scale} height={allocated.terms} onMetrics={setTermsMetrics} />}
         {confirming && <p className="payment-confirmation" role="alert">{checked?.available ? '该合同存在未满账期的发票，请核对本次付款。仍要继续付款吗？' : '本次未完成账期判断，请按合同人工核对后决定是否继续付款。'}</p>}
       </>}

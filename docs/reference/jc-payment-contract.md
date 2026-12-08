@@ -18,6 +18,8 @@
 
 有关联合同时带`contract_id/contract_no/payment_term/contract_payment_method`。`term_warning`为空表示本次无需提醒；非空包含`message/payment_term/max_days/pay_date/invoice_side/invoices`，invoices逐条包含`invoice_id/invoice_date/remind_through`。`invoice_side`为supplier或trade；异常大账期超出可表达日期范围时remind_through为JSON null，max_days仍保留完整依据。仅返回未满账期的相关日期，不推断付款分摊或到期可付额。
 
+关联行同时带 `contract_amounts`。`settlement` 使用集采台账的自动结算额，空或零以 `null` 返回。`paid` 为合同付款子表累计金额，包含手工付款与通知书有效流水，金额使用十进制字符串。批量付款窗口将当前选中且关联同一合同的拟付款合并，与合同结算额及累计已付核对。超出结算额或结算额未填时显示黄色提示，仍可按原流程确认付款。旧接口缺少 `contract_amounts` 时提示人工核对。
+
 React 付款窗口打开时读取默认；未满账期的通知书整行黄底，下方按通知书逐条展示付款项目、合同材料名、本条付款金额、发票日期、账期、提醒截止，并标明可继续付款。同合同多张通知书分别展示；材料名按合同id读取 `GET /api/m11/detail?id=`，金额及窗口合计随当前付款草稿即时更新，多张相关发票逐行保留日期。日期变化按notice_id同步更新行标记与日期依据，排序或刷新提醒不覆盖手改方式和金额。最终按当前日期重读并可继续确认提醒，所有实际付款仍走原batch-pay端点；该端点缺省方式也按同一后端优先级取值。未增加数据库迁移或实际流水字段。
 
 兼容现行旧后端：仅当payment-context端点返回404时，窗口保留既有计划／现汇默认和原付款流程，并明确显示账期提醒未启用、需人工核对；不声称已完成账期判断。认证、网络或服务器错误不走此兼容分支。新后端可用时继续统一读取合同默认和日期依据。前端完整构建与预览按[预览指南](../guides/frontend-preview.md)，正式资源发布按[部署](../guides/deployment.md)，实际加载状态回[当前工作](../status.md)核实；分支隔离不等于浏览器发布隔离，新增接口调用保留未加载后端的兼容路径。

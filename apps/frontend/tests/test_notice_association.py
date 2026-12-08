@@ -112,8 +112,11 @@ def test_real_multiple_suppliers_remain_bounded_and_uncommitted(server,browser_p
     expect(radios).to_have_count(len(match['cands']))
     expect(dialog.locator('.association-candidate-list input:checked')).to_have_count(0)
     assert radios.first.bounding_box()['width'] <= 20
-    size=dialog.locator('.association-candidate-list').first.evaluate('(e)=>({height:e.clientHeight,scroll:e.scrollHeight})')
-    assert size['height'] <= 220 and size['scroll'] > size['height']
+    size=dialog.locator('.association-candidate-list').first.evaluate(
+        '(e)=>({height:e.clientHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY})')
+    assert 0 < size['height'] <= 220 and size['overflow'] == 'auto'
+    if len(match['cands']) >= 6:
+        assert size['scroll'] > size['height']
     radios.last.check()
     expect(field).to_have_value(match['cands'][-1])
     page.set_viewport_size({'width':1366,'height':768})
