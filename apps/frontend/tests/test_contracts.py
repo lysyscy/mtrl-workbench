@@ -1,5 +1,4 @@
 """Existing contract real field write, corrupted receipt and unified search."""
-from copy import deepcopy
 import re
 from uuid import uuid4
 
@@ -8,6 +7,17 @@ from playwright.sync_api import expect
 from preview_select import pick_option
 from test_preview import server,browser_page
 from live_data import get,open_page,contract_sample,grid_row
+
+
+def inline_trigger(page, label, field):
+    return page.get_by_role('button', name=re.compile(r'^' + re.escape(f'编辑{label} {field}') + r'( |$)'))
+
+
+def open_inline(page, label, field):
+    inline_trigger(page, label, field).click()
+    editor = page.get_by_label(f'{label} {field}', exact=True)
+    expect(editor).to_be_focused()
+    return editor
 
 
 def test_fetch_receipt_handles_pending_items_in_its_window(server, browser_page, api, disposable):
@@ -188,67 +198,69 @@ def test_project_picker_archive_disclosure_keeps_filtered_select_all(server, bro
     expect(disclosure).to_contain_text(f'已选 {len(archived)}')
 
 
-def test_project_filter_advance_empty_archive_after_number_edit(server, browser_page, api, projects):
+def test_project_filter_advance_empty_archive_after_number_edit(server, browser_page, api, projects, disposable):
     page, _ = browser_page
     project_by_key = {project['warehouse_name']: project for project in projects if project['warehouse_name'] and project['project_type'] != 'shell'}
-    listing = get(api, '/api/m11/list')
-    candidates = listing['rows']
-    row = next(row for row in candidates if row['project_key'] in project_by_key and (row['contract_no'] or row['material']))
+    candidates = get(api, '/api/m11/list')['rows']
+    row = next(row for row in candidates if row['project_key'] in project_by_key and (row['contract_no'] or row['material'])
+               and row['tag'] == '纳入台账' and row['arch'] in ('', '未存档') and not row['arch_no'])
     project = project_by_key[row['project_key']]
     label = row['contract_no'] or row['material']
-    saved = {'arch': '', 'arch_no': ''}
     writes = []
 
-    def read_list(route):
-        data = deepcopy(listing)
-        selected = next(item for item in data['rows'] if item['id'] == row['id'])
-        selected.update(saved, tag='纳入台账')
-        route.fulfill(json=data)
+    def record_write(request):
+        if request.url.endswith('/api/m11/fields'):
+            writes.append(request.post_data_json)
 
-    def save_field(route):
-        payload = route.request.post_data_json
-        assert payload['id'] == row['id']
-        writes.append(payload['fields'])
-        saved.update(payload['fields'])
-        route.fulfill(json={'ok': True})
-
-    page.route('**/api/m11/list', read_list)
-    page.route('**/api/m11/fields', save_field)
+    page.on('request', record_write)
     open_page(page, server, 'contracts', '集采台账')
     pick_option(page, '合同筛选项目', project['disp'])
     page.keyboard.press('Escape')
     page.get_by_label('合同存档筛选').click()
     page.get_by_title('未存档', exact=True).last.click()
+    page.get_by_label('搜索', exact=True).fill(label)
     target = grid_row(page, '.contracts-grid', row['id'])
     expect(target).to_be_visible()
-    target.get_by_label(label + ' 存档号', exact=True).fill('QA-123')
+    archive = open_inline(target, label, '存档号')
+    expect(archive).to_have_value('')
+    archive.press('Enter')
+    expect(archive).not_to_have_value('')
+    assert not writes
+    archive.fill('QA-123')
     target.get_by_role('button', name='推进存档').click()
     expect(target).not_to_be_visible()
-    assert writes == [{'arch_no': 'QA-123'}, {'arch': '资产处'}]
-    assert saved == {'arch': '资产处', 'arch_no': 'QA-123'}
+    assert writes == [{'id': row['id'], 'fields': {'arch_no': 'QA-123'}}, {'id': row['id'], 'fields': {'arch': '资产处'}}]
+    saved = get(api, '/api/m11/detail', id=row['id'])['data']
+    assert (saved['arch'], saved['arch_no']) == ('资产处', 'QA-123')
 
 
 def test_real_contract_field_bad_receipt_locks_until_readback(server,browser_page,api,disposable):
     page,_=browser_page;row,label=contract_sample(api);open_page(page,server,'contracts','集采台账')
     page.get_by_label('搜索',exact=True).fill(label)
-    term=page.get_by_label(label+' 账期',exact=True);writes=[]
+    term=open_inline(page, label, '账期');writes=[]
     def damaged(route):
         response=route.fetch();assert response.ok and response.json()['ok'] is True
         writes.append(route.request.post_data);route.fulfill(response=response,body='{')
     page.route('**/api/m11/fields',damaged)
-    term.fill('31天');page.get_by_role('heading',name='集采台账',exact=True).click()
-    expect(page.get_by_role('alert').first).to_contain_text('待核实');expect(term).to_be_disabled();assert len(writes)==1
-    assert get(api,'/api/m11/detail',id=row['id'])['data']['payment_term']=='31±0天'
+    value = '32天' if row['payment_term']=='31±0天' else '31天'
+    term.fill(value);page.get_by_role('heading',name='集采台账',exact=True).click()
+    trigger = inline_trigger(page, label, '账期')
+    expect(page.get_by_role('alert').first).to_contain_text('待核实');expect(trigger).to_be_disabled();assert len(writes)==1
+    cell = trigger.locator('xpath=ancestor::*[@role="gridcell"]')
+    cell.get_by_role('button', name='取消', exact=True).click()
+    expect(trigger).to_be_disabled()
+    assert get(api,'/api/m11/detail',id=row['id'])['data']['payment_term']==value.replace('天','±0天')
     page.unroute('**/api/m11/fields');page.get_by_role('button',name='重读核对',exact=True).click()
-    expect(term).to_be_enabled()
+    expect(trigger).to_be_enabled()
+    expect(trigger).to_have_text(value.replace('天','±0天'))
 
 
 def test_real_contract_inline_typing_and_readback_keep_next_input_stable(server,browser_page,api,disposable):
     page,_=browser_page;row,label=contract_sample(api);open_page(page,server,'contracts','集采台账')
     page.get_by_label('搜索',exact=True).fill(label)
-    term=page.get_by_label(label+' 账期',exact=True);remark=page.get_by_label(label+' 备注',exact=True)
-    original_remark=remark.input_value();value='32天' if row['payment_term']=='31±0天' else '31天'
-    term.click();node=term.element_handle()
+    term = open_inline(page, label, '账期')
+    value='32天' if row['payment_term']=='31±0天' else '31天'
+    node=term.element_handle()
     for text in (value[:1],value[:2],value):
         term.fill(text)
         assert node.evaluate('e=>e.isConnected&&document.activeElement===e')
@@ -256,6 +268,7 @@ def test_real_contract_inline_typing_and_readback_keep_next_input_stable(server,
     page.route('**/api/m11/fields',lambda route:pending.append(route))
     grid=page.locator('.contracts-grid');before=grid.bounding_box()
     with page.expect_request('**/api/m11/fields'):
+        remark = open_inline(page, label, '备注')
         remark.fill('保留下一格输入')
     expect(page.locator('.contract-feedback')).to_have_count(0)
     expect(page.locator('.ant-message-notice')).to_have_count(0)
@@ -263,8 +276,65 @@ def test_real_contract_inline_typing_and_readback_keep_next_input_stable(server,
     assert all(abs(current[key]-before[key])<1 for key in ('y','height'))
     next_node=remark.element_handle();route=pending.pop();response=route.fetch()
     assert response.ok and response.json()['ok'];route.fulfill(response=response)
-    expect(term).to_have_value(value.replace('天','±0天'))
+    expect(inline_trigger(page, label, '账期')).to_have_text(value.replace('天','±0天'))
     expect(remark).to_have_value('保留下一格输入')
     assert next_node.evaluate('e=>e.isConnected&&document.activeElement===e')
     expect(page.locator('.ant-message-notice')).to_have_count(0)
-    page.unroute('**/api/m11/fields');remark.fill(original_remark);remark.blur()
+    page.unroute('**/api/m11/fields')
+    with page.expect_response(lambda response: response.url.endswith('/api/m11/fields') and response.ok) as saved:
+        remark.press('Enter')
+    assert saved.value.json()['ok']
+    expect(inline_trigger(page, label, '备注')).to_have_text('保留下一格输入')
+    assert get(api, '/api/m11/detail', id=row['id'])['data']['remark'].endswith('保留下一格输入')
+    expect(page.locator('.ant-message-notice')).to_have_count(0)
+
+
+def test_contract_known_field_failure_retries_or_discards_in_the_cell(server, browser_page, api, disposable):
+    page, _ = browser_page
+    row, label = contract_sample(api)
+    open_page(page, server, 'contracts', '集采台账')
+    page.get_by_label('搜索', exact=True).fill(label)
+    term = open_inline(page, label, '账期')
+    term.fill('无效账期')
+    term.press('Enter')
+    trigger = inline_trigger(page, label, '账期')
+    cell = trigger.locator('xpath=ancestor::*[@role="gridcell"]')
+    expect(cell.get_by_role('alert')).to_contain_text('非负整数')
+    expect(cell.get_by_role('button', name='重试', exact=True)).to_be_enabled()
+    assert get(api, '/api/m11/detail', id=row['id'])['data']['payment_term'] == row['payment_term']
+    cell.get_by_role('button', name='取消', exact=True).click()
+    expect(cell.get_by_role('alert')).to_have_count(0)
+    expect(trigger).to_have_text(row['payment_term'] or '可填')
+
+    def reject_once(route):
+        route.fulfill(json={'ok': False, 'message': '本次登记未保存'})
+
+    page.route('**/api/m11/fields', reject_once, times=1)
+    term = open_inline(page, label, '账期')
+    value = '30天' if row['payment_term'] != '30±0天' else '31天'
+    term.fill(value)
+    term.press('Enter')
+    expect(cell.get_by_role('alert')).to_have_text('本次登记未保存')
+    cell.get_by_role('button', name='重试', exact=True).click()
+    expect(trigger).to_have_text(value.replace('天', '±0天'))
+    detail = get(api, '/api/m11/detail', id=row['id'])['data']
+    assert detail['payment_term'] == value.replace('天', '±0天')
+    assert detail['payment_method'] == row['payment_method']
+    methods = get(api, '/api/m11/list')['payment_methods']
+    method = next(candidate for candidate in methods if candidate != row['payment_method'])
+    with page.expect_response(lambda response: response.url.endswith('/api/m11/fields') and response.ok) as write:
+        pick_option(page, f'{label} 合同付款方式', method)
+    assert write.value.json()['ok']
+    assert write.value.request.post_data_json['fields'] == {'payment_method': method}
+    detail = get(api, '/api/m11/detail', id=row['id'])['data']
+    assert detail['payment_term'] == value.replace('天', '±0天')
+    assert detail['payment_method'] == method
+
+
+def test_contract_remark_still_opens_full_editor_with_double_click(server, browser_page, api):
+    page, _ = browser_page
+    _, label = contract_sample(api)
+    open_page(page, server, 'contracts', '集采台账')
+    page.get_by_label('搜索', exact=True).fill(label)
+    inline_trigger(page, label, '备注').dblclick()
+    expect(page.get_by_role('dialog', name='编辑合同备注').get_by_label('合同备注全文')).to_be_visible()

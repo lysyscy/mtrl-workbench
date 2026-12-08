@@ -4,31 +4,32 @@ import { searchWithinRows, useGridSearch } from './grid-search';
 import { AnimatePresence } from 'motion/react';
 import Button from 'antd/es/button';
 import App from 'antd/es/app';
-import Checkbox from 'antd/es/checkbox';
 import Input from 'antd/es/input';
 import Select from 'antd/es/select';
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AgGridReact } from 'ag-grid-react';
-import type { ColDef, GridApi, ICellRendererParams, ValueFormatterParams } from 'ag-grid-community';
-import { readProjects, requestJson } from './api';
+import type { CellDoubleClickedEvent, ColDef, GridApi, ICellRendererParams, ValueFormatterParams } from 'ag-grid-community';
+import { readProjects, requestJson, uncertainWrite } from './api';
 import type { Identity } from './api';
 import { ProjectPicker } from './ledger-controls';
 import { pageGridGeometry, fixedWidth, gridTheme } from './grid';
 import { contentColumn } from './grid-content-widths';
-import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from './grid-cell-dom';
-import { textMeasurementContext } from './appearance-ready';
+import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncStatusTag } from './grid-cell-dom';
 import { GridWidthContext, useGridWidthColumns, useGridWidths } from './grid-widths';
 import { useRetainedGridColumns } from './grid-layout';
 import { EnumTag } from './enum-tag';
 import { useHistoryGuard } from './history';
 import { contractApprovalStatuses, contractMoneyKeys, nextArchiveNumbers, contractWrite, readContracts, contractHistoryDate, contractRemarkText, historyContractRemark } from './contracts-api';
 import { contractColumnWidth, contractTotalSamples, isContractAmount } from './contract-column-widths';
+import { contractColumnViews, showContractColumn } from './contract-column-views';
+import type { ContractColumnView } from './contract-column-views';
 import type { ContractRow } from './contracts-api';
 import { cents, decimal, money, receipt, searchKey } from './notices-api';
 import { ContractEditor, archiveNoHint } from './contract-dialog';
 import { createInlineFieldQueue } from './inline-field-queue';
+import { ReadModeCell, readModeEditorKey } from './read-mode-cell';
 import { BusinessModal } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { ContractFetch, ContractSettings } from './contract-tools';
@@ -44,10 +45,10 @@ type ContractSelection={visibleCount:number;selectedVisible:number;pending:boole
 const ContractSelectionContext=createContext<ContractSelection>(null!);
 function ContractSelectionHeader(){
   const {visibleCount, selectedVisible, pending, chooseAll} = useContext(ContractSelectionContext);
-  return <Checkbox aria-label="选择当前合同" disabled={pending}
-    checked={visibleCount > 0 && selectedVisible === visibleCount}
-    indeterminate={selectedVisible > 0 && selectedVisible < visibleCount}
-    onChange={event => chooseAll(event.target.checked)} />;
+  const checked = visibleCount > 0 && selectedVisible === visibleCount;
+  return <button type="button" className="contract-pick-box" role="checkbox" aria-label="选择当前合同"
+    aria-checked={!checked && selectedVisible > 0 ? 'mixed' : checked} disabled={pending}
+    onClick={() => chooseAll(!checked)} />;
 }
 const amountSubtables = new Map<string, { kind: 'supplier' | 'trade' | 'payment'; label: string }>([
   ['inv_sum', {kind: 'supplier', label: '供应商发票'}],
@@ -59,7 +60,20 @@ const initialFilters=()=>({projects:[] as number[],tag:'纳入台账',arch:'',ap
 const inlineKeys = ['remark','arch_no','ret_date','payment_term','payment_method'] as const;
 type InlineKey = typeof inlineKeys[number];
 type TextKey = Exclude<InlineKey, 'payment_method'>;
-type InlineControl={disabled:boolean;methods:string[];drafts:Record<string,string>;change:(id:number,key:InlineKey,value:string)=>void;save:(row:ContractRow,key:InlineKey|'arch',value:string)=>Promise<boolean>;remark:(row:ContractRow,value:string)=>void;next:(row:ContractRow)=>string;advance:(row:ContractRow)=>Promise<void>};
+type InlineDraft = { value: string; error: string };
+type InlineDrafts = Record<string, InlineDraft>;
+type InlineControl = {
+  disabled: boolean;
+  uncertain: boolean;
+  error: string;
+  methods: string[];
+  drafts: InlineDrafts;
+  saving: (cellKey: string) => boolean;
+  change: (cellKey: string, draft: InlineDraft) => void;
+  update: (change: (drafts: InlineDrafts) => InlineDrafts) => void;
+  save: (row: ContractRow, key: InlineKey | 'arch', value: string) => Promise<boolean>;
+  next: (row: ContractRow) => string;
+};
 const VALID_DATE=/^\d{4}-\d{2}-\d{2}$/;
 const inlineLabels: Record<TextKey, string> = { remark: '备注', arch_no: '存档号', ret_date: '寄回日期', payment_term: '账期' };
 const methodTones: Record<string, string> = { 现汇: 'cyan', 承兑: 'ochre', 供应链: 'blue', 其他: 'cyan' };
@@ -77,74 +91,65 @@ function cellElement<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement,
   return parent.appendChild(parent.ownerDocument.createElement(tag));
 }
 
-function contractTextRenderer(key: TextKey, control: () => InlineControl) {
-  function sync(gui: HTMLDivElement, {data: row, node}: ICellRendererParams<ContractRow>) {
-    if (!row || node.rowPinned) return;
-    const existing = gui.firstElementChild;
-    const input = existing instanceof HTMLInputElement ? existing : gui.appendChild(gui.ownerDocument.createElement('input'));
-    if (!existing) {
-      input.type = key === 'ret_date' ? 'date' : 'text';
-      input.className = `ant-input ant-input-outlined record-value${key === 'arch_no' ? ' record-hint' : ''}`;
-      input.onpointerenter = () => {
-        const context = textMeasurementContext();
-        if (!context || !input.value) return;
-        const style = getComputedStyle(input);
-        context.font = style.font;
-        if (context.measureText(input.value).width > input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + 1) {
-          input.title = input.value;
-        }
-      };
-      input.onpointerleave = () => input.removeAttribute('title');
-    }
-    input.setAttribute('aria-label', `${contractLabel(row)} ${inlineLabels[key]}`);
-    const editor = control();
-    const value = editor.drafts[`${row.id}:${key}`] ?? (key === 'remark' ? contractRemarkText(row.remark ?? '') : row[key]);
-    if (input.value !== value) {
-      input.value = value;
-      input.removeAttribute('title');
-    }
-    input.disabled = editor.disabled;
-    input.placeholder = key === 'arch_no' ? archiveNoHint(editor.next(row)) : '可填';
-    if (key === 'remark') {
-      const date = contractHistoryDate(row.remark);
-      input.maxLength = 255 - (date ? historyContractRemark(date,'').length : 0);
-      input.ondblclick = () => control().remark(row, input.value);
-    } else if (key !== 'ret_date') input.maxLength = 32;
-    input.oninput = event => {
-      const value = input.value;
-      control().change(row.id, key, value);
-      if (key === 'ret_date' && VALID_DATE.test(value) && !(event instanceof InputEvent && event.isComposing)) void control().save(row, key, value);
-    };
-    input.onblur = () => { void control().save(row, key, input.value); };
-    input.onkeydown = event => {
-      if (event.key !== 'Enter' || event.isComposing) return;
-      event.preventDefault();
-      if (key === 'arch_no' && !input.value.trim()) {
-        input.value = control().next(row);
-        control().change(row.id, key, input.value);
-      } else void control().save(row, key, input.value);
-    };
-  }
-  return createDomCellRenderer<ContractRow>({render: sync, update: sync});
+type ContractInlineCell = ICellRendererParams<ContractRow> & {control: () => InlineControl};
+
+function ContractTextCell({data: row, node, control, field}: ContractInlineCell & {field: TextKey}) {
+  const [, renderDraft] = useReducer(revision => revision + 1, 0);
+  if (!row || node.rowPinned) return null;
+  const editor = control(), cellKey = `${row.id}:${field}`, label = `${contractLabel(row)} ${inlineLabels[field]}`;
+  const committed = field === 'remark' ? contractRemarkText(row.remark) : row[field];
+  const history = field === 'remark' ? contractHistoryDate(row.remark) : '';
+  const placeholder = field === 'arch_no' ? archiveNoHint(editor.next(row)) : '可填';
+  return <ReadModeCell cellKey={cellKey} label={label} value={committed} placeholder={placeholder}
+    compactRead allowEditWhileSaving allowCancelWhileUnknown disabled={editor.disabled}
+    saves={{
+      drafts: editor.drafts, busy: editor.saving(cellKey), uncertain: editor.uncertain, error: editor.error,
+      save: () => {
+        const draft = control().drafts[cellKey];
+        if (draft) void control().save(row, field, draft.value);
+      },
+      update: change => { control().update(drafts => change(drafts, control().saving(cellKey))); renderDraft(); },
+    }}
+    onChange={value => { control().change(cellKey, {value, error: ''}); renderDraft(); }}
+    renderRead={value => value || <span className="muted">{placeholder}</span>}
+    renderEditor={({value, label, invalid, change, commit}) => <input
+      type={field === 'ret_date' ? 'date' : 'text'} size={1} data-read-mode-focus
+      aria-label={label} aria-invalid={invalid || undefined} placeholder={placeholder} value={value}
+      title={field === 'ret_date' ? undefined : value}
+      maxLength={field === 'remark' ? 255 - (history ? historyContractRemark(history, '').length : 0) : 32}
+      onChange={event => {
+        const value = event.currentTarget.value;
+        if (field === 'ret_date' && VALID_DATE.test(value)) commit(value);
+        else change(value);
+      }}
+      onKeyDown={event => {
+        if (field !== 'arch_no' || value.trim() || readModeEditorKey(event.key, {
+          active: false, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode,
+        }) !== 'commit') return;
+        event.preventDefault();
+        change(control().next(row));
+      }} />}
+  />;
 }
 
-function ContractPaymentMethod({data: row, node, control}: ICellRendererParams<ContractRow> & {control: () => InlineControl}) {
+function ContractPaymentMethod({data: row, node, control}: ContractInlineCell) {
   const [intent, setIntent] = useState<'focus' | 'open' | null>(null);
   const [chosen, setChosen] = useState<string>();
   if (!row || node.rowPinned) return null;
   const editor = control(), label = `${contractLabel(row)} 合同付款方式`;
-  const text = editor.drafts[`${row.id}:payment_method`] ?? row.payment_method;
-  if (intent) return <Select autoFocus defaultOpen={intent === 'open'} className="contract-inline-select" aria-label={label}
-    value={chosen ?? text} disabled={editor.disabled} onBlur={() => {setIntent(null);setChosen(undefined);}}
+  const cellKey = `${row.id}:payment_method`, draft = editor.drafts[cellKey], text = draft?.value ?? row.payment_method;
+  const locked = editor.disabled || editor.uncertain;
+  if (intent && !locked && !draft?.error) return <Select autoFocus defaultOpen={intent === 'open'} className="contract-inline-select" aria-label={label}
+    value={chosen ?? text} onBlur={() => {setIntent(null);setChosen(undefined);}}
     options={['',...editor.methods].map(value => ({value,label:value ? <EnumTag kind="payMethod" value={value}/> : '未约定'}))}
     onChange={value => {
       setChosen(value);
-      control().change(row.id, 'payment_method', value);
+      control().change(cellKey, {value, error: ''});
       void control().save(row, 'payment_method', value);
     }} />;
   const tone = methodTones[text];
-  return <button className="contract-scroll-method" type="button" role="combobox" aria-expanded={false} aria-haspopup="listbox"
-    aria-label={label} disabled={editor.disabled}
+  const trigger = <button className="contract-scroll-method" type="button" role="combobox" aria-expanded={false} aria-haspopup="listbox"
+    aria-label={label} disabled={locked}
     onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setIntent('focus'); }}
     onPointerDown={event => { if (event.pointerType === 'mouse' && event.button === 0) {event.preventDefault();setIntent('open');} }}
     onClick={() => setIntent('open')} onKeyDown={event => {
@@ -152,6 +157,21 @@ function ContractPaymentMethod({data: row, node, control}: ICellRendererParams<C
     }}>
     {text ? <span className={`ant-tag enum-tag${tone ? ` category-${tone}` : ''}`}>{text}</span> : '未约定'}
   </button>;
+  if (!draft || !draft.error && !editor.uncertain) return trigger;
+  return <span className="read-mode-cell">
+    <span className="read-mode-cell-slot">{trigger}
+      <span className="read-mode-cell-feedback" role={editor.uncertain ? 'status' : 'alert'}
+        title={editor.uncertain ? editor.error : draft.error}>{editor.uncertain ? editor.error : draft.error}</span>
+    </span>
+    <span className="read-mode-cell-recovery">
+      {!editor.uncertain && <button type="button" disabled={editor.disabled || editor.saving(cellKey)}
+        onClick={() => {setIntent(null);void control().save(row, 'payment_method', draft.value);}}>重试</button>}
+      <button type="button" disabled={editor.disabled || editor.saving(cellKey)} onClick={() => {
+        setIntent(null);setChosen(undefined);
+        control().update(({[cellKey]: _draft, ...rest}) => rest);
+      }}>取消</button>
+    </span>
+  </span>;
 }
 function ContractRemarkEditor({ row, initial, busy, disabled, paused, error, save, close }: { row:ContractRow;initial:string;busy:boolean;disabled:boolean;paused:boolean;error:string;save:(value:string)=>Promise<boolean>;close:()=>void }) {
   const [text,setText]=useState(initial);
@@ -169,7 +189,8 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   const announce=(text:string)=>{void message.success({key:'contract-success',content:text,duration:3});};
   const client=useQueryClient(),grid=useRef<GridApi<ContractRow>|null>(null),root=useRef<HTMLDivElement>(null),lock=useRef(false),pendingFocus=useRef(0);
   const { applied: search, pending: searchBusy, input: searchInput, reset: setSearch } = useGridSearch(active && !blocked);
-  const [filters,setFilters]=useState(initialFilters),[picked,setPicked]=useState<Set<number>>(()=>new Set()),[trade,setTrade]=useState(false);
+  const [filters,setFilters]=useState(initialFilters),[picked,setPicked]=useState<Set<number>>(()=>new Set());
+  const [columnView,setColumnView]=useState<ContractColumnView>('all'),[showTrade,setShowTrade]=useState(true);
   const editorSequence=useRef(0);
   const [editors,setEditors]=useState<Record<string,{row:ContractRow|null;materialOnly:boolean;presenceId:number}>>({}),[editorId,setEditorId]=useState<string|null>(null),[tool,setTool]=useState<'fetch'|'party'|null>(null);
   function openEditor(row:ContractRow|null,materialOnly=Boolean(row)){const key=row?`${row.id}:${materialOnly?'material':'full'}`:'new',presenceId=++editorSequence.current;setEditors(old=>old[key]?old:{...old,[key]:{row,materialOnly,presenceId}});setEditorId(key);}
@@ -179,7 +200,8 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   const [inlineDirty,setInlineDirty]=useState(false),[subtable,setSubtable]=useState<{row:ContractRow;kind:'supplier'|'trade'|'payment'}|null>(null);
   const [remarkEditor,setRemarkEditor]=useState<{row:ContractRow;initial:string}|null>(null);
   function openRemark(row:ContractRow,value:string){setRemarkEditor({row,initial:value});}
-  const inlineDraftRef=useRef<Record<string,string>>({});
+  const inlineDraftRef=useRef<InlineDrafts>({});
+  const submissions=useRef(new Map<string, {value: string; result: Promise<boolean>}>());
   const subtables=useContractSubtables(me?.id,!blocked&&active&&Boolean(me)),[sort,setSort]=useState('');
   const query=useQuery({queryKey:['contracts'],enabled:!blocked&&active,refetchOnMount:'always',queryFn:async({signal})=>readContracts(await requestJson('/api/m11/list',{signal}))});
   const projects=useQuery({queryKey:['projects','all'],enabled:!blocked&&active,queryFn:async({signal})=>readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
@@ -241,40 +263,72 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     catch(failure){setUncertain(true);setError(`${written?'标记已保存，列表重读失败。':'标记结果待核实。'}${failure instanceof Error?failure.message:'请重读核对。'}勿重复操作。`);}
     finally{lock.current=false;setBusy(false);}
   }
-  function changeInline(id:number,key:InlineKey,value:string){
-    inlineDraftRef.current[`${id}:${key}`] = value;
+  function updateInline(change: (drafts: InlineDrafts) => InlineDrafts) {
+    const before = inlineDraftRef.current, after = change(before);
+    if (before === after) return;
+    inlineDraftRef.current = after;
+    setInlineDirty(Object.keys(after).length > 0);
+    for (const name of Object.keys(before)) {
+      if (!Object.hasOwn(after, name)) {
+        const [id, key] = name.split(':');
+        if (id && key) refreshInlineCell(id, key);
+      }
+    }
+  }
+  function refreshInlineCell(id: string, key: string) {
+    const api = grid.current, node = api?.getRowNode(id);
+    if (api && node && !api.isDestroyed()) api.refreshCells({force:true,rowNodes:[node],columns:[key]});
+  }
+  function changeInline(cellKey: string, draft: InlineDraft) {
+    inlineDraftRef.current[cellKey] = draft;
     setInlineDirty(true);
   }
   const fieldQueue=useRef(createInlineFieldQueue());
   const fieldScope=useRef({blocked,active,owner:me?`${me.id}:${me.account}`:'',uncertain});fieldScope.current={blocked,active,owner:me?`${me.id}:${me.account}`:'',uncertain};
   useEffect(()=>{fieldScope.current.blocked=blocked;return()=>{fieldScope.current.blocked=true;fieldQueue.current.reject();};},[]);
-  function saveField(row:ContractRow,key:InlineKey|'arch',value:string,notify=key==='arch'):Promise<boolean> {
+  function saveField(row:ContractRow,key:InlineKey|'arch',value:string):Promise<boolean> {
     if(blocked||!active||!me||uncertain||query.isError||!query.data)return Promise.resolve(false);
     const name=`${row.id}:${key}`,owner=fieldScope.current.owner;
-    return fieldQueue.current.push(name,async()=>{
+    const submitted = submissions.current.get(name);
+    if (submitted?.value === value) return submitted.result;
+    const draft = inlineDraftRef.current[name];
+    const result = fieldQueue.current.push(name,async()=>{
       const scope=fieldScope.current;if(scope.blocked||!scope.active||scope.uncertain||scope.owner!==owner)return false;
       const latest=client.getQueryData<{rows:ContractRow[]}>(['contracts'])?.rows.find(r=>r.id===row.id)??row;
       const history=key==='remark'?contractHistoryDate(latest.remark):'',next=history?historyContractRemark(history,value):value.trim();
       let written=false;
       try{
         if(next!==latest[key]){
-          const result=await contractWrite('/api/m11/fields',{id:latest.id,fields:{[key]:next}});
+          await contractWrite('/api/m11/fields',{id:latest.id,fields:{[key]:next}});
           written=true;await refresh();
-          if(notify)announce(key==='arch'?`存档状态已更新为「${next}」。`:receipt(result));
+          if(key==='arch')announce(`存档状态已更新为「${next}」。`);
         }
-        if(inlineDraftRef.current[name]===value){
+        if(inlineDraftRef.current[name]===draft){
           delete inlineDraftRef.current[name];
           if (!Object.keys(inlineDraftRef.current).length) setInlineDirty(false);
-          const node=grid.current?.getRowNode(String(latest.id));
-          if(node)grid.current?.refreshCells({force:true,rowNodes:[node],columns:[key]});
         }
         return true;
       }catch(failure){
+        if (!written && draft && !uncertainWrite(failure)) {
+          if (inlineDraftRef.current[name] === draft) {
+            changeInline(name, {value, error: failure instanceof Error ? failure.message : '保存失败，请重试。'});
+          }
+          return false;
+        }
+        fieldScope.current.uncertain = true;
         setUncertain(true);
         setError(`${written?'登记已保存，列表重读失败。':'登记结果待核实。'}${failure instanceof Error?failure.message:'请重读核对。'}勿重复操作。`);
         return false;
       }
     },()=>{void drainFieldQueue();});
+    const submission = {value, result};
+    submissions.current.set(name, submission);
+    void result.then(() => {
+      if (submissions.current.get(name) !== submission) return;
+      submissions.current.delete(name);
+      refreshInlineCell(String(row.id), key);
+    });
+    return result;
   }
   async function drainFieldQueue() {
     setBusy(true);lock.current=true;setError('');
@@ -291,8 +345,9 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       }
     }finally{fieldQueue.current.release();lock.current=false;setBusy(false);}
   }
-  const actionDisabled=(active&&blocked)||!me||uncertain||query.isPending||query.isError||!projects.data||projects.isError;
-  const inlineDisabled=actionDisabled||busy&&!fieldQueue.current.running;
+  const readUnavailable=(active&&blocked)||!me||query.isPending||query.isError||!projects.data||projects.isError;
+  const inlineDisabled=readUnavailable||busy&&!fieldQueue.current.running;
+  const actionDisabled=readUnavailable||uncertain;
   const paymentMethodsKey=JSON.stringify(query.data?.payment_methods??[]);
   const nextArch=(arch:string)=>!arch||arch==='未存档'?'资产处':arch==='资产处'?'已存档':'未存档';
   const advancing=useRef(false);
@@ -301,21 +356,22 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     advancing.current=true;
     try{
       const draft=inlineDraftRef.current[`${row.id}:arch_no`];
-      if(draft!==undefined&&!await saveField(row,'arch_no',draft,false))return;
+      if(draft&&!await saveField(row,'arch_no',draft.value))return;
       const latest=client.getQueryData<{rows:ContractRow[]}>(['contracts'])?.rows.find(r=>r.id===row.id)??row;
       await saveField(latest,'arch',nextArch(latest.arch));
     }finally{advancing.current=false;}
   }
   const inlineControl=useRef<InlineControl>(null!);
-  inlineControl.current={disabled:inlineDisabled,methods:query.data?.payment_methods??[],drafts:inlineDraftRef.current,change:changeInline,save:saveField,remark:openRemark,next:nextArchiveNo,advance};
-  const painted = useRef({inlineDisabled, actionDisabled, paymentMethodsKey, rows, picked, shown});
+  inlineControl.current={disabled:inlineDisabled,uncertain,error,methods:query.data?.payment_methods??[],get drafts(){return inlineDraftRef.current;},
+    saving: key => submissions.current.has(key), change:changeInline,update:updateInline,save:saveField,next:nextArchiveNo};
+  const painted = useRef({inlineDisabled, uncertain, actionDisabled, paymentMethodsKey, rows, picked});
   useEffect(() => {
     const api = grid.current;
     if (!active || !api || api.isDestroyed()) return;
     const before = painted.current;
-    painted.current = {inlineDisabled, actionDisabled, paymentMethodsKey, rows, picked, shown};
+    painted.current = {inlineDisabled, uncertain, actionDisabled, paymentMethodsKey, rows, picked};
     const columns = new Set<string>();
-    if (inlineDisabled !== before.inlineDisabled) for (const key of inlineKeys) columns.add(key);
+    if (inlineDisabled !== before.inlineDisabled || uncertain !== before.uncertain) for (const key of inlineKeys) columns.add(key);
     if (paymentMethodsKey !== before.paymentMethodsKey) columns.add('payment_method');
     if (rows !== before.rows) columns.add('arch_no');
     if (actionDisabled !== before.actionDisabled) columns.add('actions');
@@ -324,28 +380,32 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       const rowNodes = api.getRenderedNodes().filter(({data: row}) => row && picked.has(row.id) !== before.picked.has(row.id));
       if (rowNodes.length) api.refreshCells({force:true, columns:['select'], rowNodes});
     }
-  }, [active, inlineDisabled, actionDisabled, paymentMethodsKey, rows, picked, shown]);
+  }, [active, inlineDisabled, uncertain, actionDisabled, paymentMethodsKey, rows, picked]);
   const state=useRef({unavailable,actionDisabled,picked,shown,tag,advance});state.current={unavailable,actionDisabled,picked,shown,tag,advance};
   const visibleCount = shown.length;
   const selectedVisible = selectedCount - hidden;
   const selection=useMemo<ContractSelection>(()=>({visibleCount,selectedVisible,pending:searchBusy,chooseAll:checked=>setPicked(old=>{const next=new Set(old);for(const row of state.current.shown){if(checked)next.add(row.id);else next.delete(row.id);}return next;})}),[visibleCount,selectedVisible,searchBusy]);
   const scale=Number(me?.ui_scale_css??1);
   const widthTotals = useMemo(() => contractTotalSamples(rows), [rows]);
+  const widthScope = columnView === 'review' && !showTrade ? 'review-without-trade' : columnView;
   const widths = useGridWidths('contracts', root, scale, active && !blocked,
-    { content: { rows, totals: widthTotals, readableTextWidth: 205, retainBy: contractRowId } });
+    { content: { rows, totals: widthTotals, readableTextWidth: 205, retainBy: contractRowId, retainWidthScope: widthScope } });
   const selectionColumn=useMemo<ColDef<ContractRow>>(()=>({
     colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',headerComponent:ContractSelectionHeader,
     cellRenderer:contractCell((gui, {data: row, node}) => {
       if (!row || node.rowPinned) return;
-      syncNativeCheckbox(cellElement(gui, 'input'), {
-        ariaLabel: `选择合同${contractLabel(row)}`,
-        checked: state.current.picked.has(row.id),
-        onChange: checked => setPicked(old => {
+      const button = cellElement(gui, 'button');
+      button.type = 'button';
+      button.className = 'contract-pick-box';
+      button.setAttribute('role', 'checkbox');
+      button.setAttribute('aria-label', `选择合同${contractLabel(row)}`);
+      button.setAttribute('aria-checked', String(state.current.picked.has(row.id)));
+      button.onkeydown = event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
+      button.onclick = () => setPicked(old => {
           const next = new Set(old);
-          if (checked) next.add(row.id);
+          if (!old.has(row.id)) next.add(row.id);
           else next.delete(row.id);
           return next;
-        }),
       });
     }),
   }),[scale]);
@@ -360,13 +420,21 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       const sizing = contractColumnWidth(c.key, { subtable: Boolean(subtable), projectName,
         archiveHint: row => archiveNoHint(inlineControl.current.next(row)), methods: query.data?.payment_methods ?? [] });
       const column: ColDef<ContractRow> = {
-        field:c.key as keyof ContractRow,hide:!trade&&['trade_co','trade_contract_amt','trade_inv_sum'].includes(c.key),
+        field:c.key as keyof ContractRow,hide:!showContractColumn(c.key,columnView,showTrade),
         headerName:header,...sizing,cellClass:numeric?'money':sizing.context.columnContent.kind==='bounded'?'contract-identifier':'',
         ...(['project_seq','date','material'].includes(c.key)?{pinned:'left' as const}:{}),
         ...(numeric ? {comparator:(a:string|null,b:string|null)=>compareAmounts(a??'0',b??'0')} : {}),
       };
       if (editKey === 'payment_method') return {...column, cellRenderer: ContractPaymentMethod, cellRendererParams: {control: () => inlineControl.current}};
-      if (editKey) return {...column, cellRenderer: contractTextRenderer(editKey, () => inlineControl.current)};
+      if (editKey) return {...column, cellRenderer: ContractTextCell,
+        cellRendererParams: {field:editKey, control: () => inlineControl.current},
+        ...(editKey === 'remark' && {onCellDoubleClicked: ({data: row, node}: CellDoubleClickedEvent<ContractRow>) => {
+          const editor = inlineControl.current;
+          if (row && !node.rowPinned && !editor.disabled && !editor.uncertain) {
+            openRemark(row, editor.drafts[`${row.id}:remark`]?.value ?? contractRemarkText(row.remark));
+          }
+        }}),
+      };
       if (subtable) return {...column, cellRenderer: contractCell((gui, {data: row, node, value}) => {
         if (!row) return;
         const wrapper = cellElement(gui, 'div');
@@ -427,7 +495,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
           onClick: () => {void state.current.advance(row);},
         });
       })}
-  ],[query.data?.columns,query.data?.payment_methods,trade,projectNames,projects.isPending,selectionColumn,compareAmounts]);
+  ],[query.data?.columns,query.data?.payment_methods,columnView,showTrade,projectNames,projects.isPending,selectionColumn,compareAmounts]);
   const retainedColumns=useRetainedGridColumns(contractColumns,root,widths.layoutKey);
   const activeWidths=useMemo(()=>widths.columns(retainedColumns),[retainedColumns,widths.columns]);
   const widthColumns=useGridWidthColumns(activeWidths,widths.savedWidths,'material');
@@ -441,9 +509,13 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   return <section className="wb-surface contracts-page page-shell page-shell--fill" data-page-layout="fill" aria-labelledby="page-title" data-page-chrome>
     <div className="contract-toolbar">
       <h2>集采台账，合同主表</h2>
+      <div className="contract-column-views" role="group" aria-label="台账列视图">
+        {contractColumnViews.map(({value,label}) => <button key={value} type="button"
+          aria-pressed={columnView === value} onClick={() => setColumnView(value)}>{label}</button>)}
+      </div>
       <div className="contract-chrome-actions">
         <Button disabled={unavailable} onClick={()=>setTool('fetch')}>抓取采购合同信息</Button>
-        <Button onClick={()=>{if(trade)grid.current?.applyColumnState({state:['trade_co','trade_contract_amt','trade_inv_sum'].map(colId=>({colId,sort:null}))});setTrade(old=>!old);}}>{trade?'隐藏':'显示'}贸易公司列</Button>
+        {columnView==='review'&&<Button onClick={()=>setShowTrade(old=>!old)}>{showTrade?'隐藏':'显示'}贸易公司列</Button>}
         <Button disabled={unavailable} onClick={()=>openEditor(null)}>+ 手工新增合同</Button>
         <ContractExports owner={me?`${me.id}:${me.account}`:'anonymous'} projects={projectRows} project={filters.projects.length===1?filters.projects[0]!:0} getIds={exportIds} scope={JSON.stringify([filters,searchInput.value,sort,query.dataUpdatedAt,projects.dataUpdatedAt])} searchBusy={searchBusy} unavailable={exportUnavailable} paused={blocked||!active}/>
       </div>
@@ -465,10 +537,10 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       {projects.isError&&<ReadFailure read={projects} label="项目清单"/>}
     </ReadStatusLane>
     {editors.new&&<ContractEditor key="new" inline subtables={subtables} contracts={rows} created={created} row={null} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!=='new'} close={()=>closeEditor('new')} refresh={refresh} announce={announce}/>}
-    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><GridWidthContext.Provider value={widths}><div className="contracts-grid page-fill-stage grid-single-line" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={10} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/></div></GridWidthContext.Provider></ContractSelectionContext.Provider>}
+    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><GridWidthContext.Provider value={widths}><div className="contracts-grid page-fill-stage grid-single-line" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={4} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/></div></GridWidthContext.Provider></ContractSelectionContext.Provider>}
     <AnimatePresence initial={false}>{Object.entries(editors).filter(([key])=>key!=='new').map(([key,editor])=><ContractEditor key={`${key}:${editor.presenceId}`} materialOnly={editor.materialOnly} nextArchiveNo={editor.row ? nextArchiveNo(editor.row) : '1'} subtables={subtables} contracts={rows} created={created} row={editor.row} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!==key} close={()=>closeEditor(key)} refresh={refresh} announce={announce}/>)}</AnimatePresence>
     <DialogPresence>{subtable&&<ContractSubtableDialog row={subtable.row} kind={subtable.kind} contracts={rows} workspace={subtables} paused={blocked||!active} writable={!unavailable} close={()=>setSubtable(null)}/>}</DialogPresence>
-    <DialogPresence>{remarkEditor&&<ContractRemarkEditor key={remarkEditor.row.id} row={remarkEditor.row} initial={remarkEditor.initial} busy={busy} disabled={blocked||!me||uncertain||query.isPending||query.isError} paused={blocked||!active} error={error} save={async value=>{changeInline(remarkEditor.row.id,'remark',value);return saveField(remarkEditor.row,'remark',value,true);}} close={()=>setRemarkEditor(null)}/>}</DialogPresence>
+    <DialogPresence>{remarkEditor&&<ContractRemarkEditor key={remarkEditor.row.id} row={remarkEditor.row} initial={remarkEditor.initial} busy={busy} disabled={blocked||!me||uncertain||query.isPending||query.isError} paused={blocked||!active} error={inlineDraftRef.current[`${remarkEditor.row.id}:remark`]?.error || error} save={value=>{changeInline(`${remarkEditor.row.id}:remark`,{value,error:''});return saveField(remarkEditor.row,'remark',value);}} close={()=>setRemarkEditor(null)}/>}</DialogPresence>
     <DialogPresence>{tool==='fetch'&&<ContractFetch initialSince={query.data?.fetch_default_since ?? ''} me={me} blocked={blocked||!active} close={()=>setTool(null)} refresh={refresh}/>}</DialogPresence>
     <DialogPresence>{tool==='party'&&<ContractSettings me={me} blocked={blocked||!active} close={()=>setTool(null)} refresh={refresh}/>}</DialogPresence>
   </section>;

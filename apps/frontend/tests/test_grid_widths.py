@@ -5,7 +5,8 @@ from decimal import Decimal
 import pytest
 from playwright.sync_api import expect
 from test_preview import server, browser_page, login
-from live_data import open_page, contract_sample
+from live_data import get, open_page, contract_sample
+from test_contracts import open_inline
 
 
 def header(page, grid, column):
@@ -78,8 +79,11 @@ def test_save_preserves_narrow_manual_columns_on_full_list(server,browser_page,a
     context.add_init_script('localStorage.setItem('+json.dumps(storage_key(me,route))+','+json.dumps(json.dumps({'version':1,'widths':widths}))+')')
     try:
         open_page(page,server,route,title);table=page.locator(grid)
-        field=table.locator('.ag-row:not(.ag-row-pinned) [col-id='+column+'] input:not(:disabled)').first
-        if route=='notices':
+        if route == 'contracts':
+            cell = table.locator('.ag-row:not(.ag-row-pinned) [col-id="remark"]').first
+            cell.get_by_role('button').click()
+            field = cell.locator('input')
+        else:
             eligible={r['bill_no'] for r in api.get('/api/m03/notice-list?period=').json()['items']
                       if r['category'] == 'material' and Decimal(r['amount_approved']) > 0}
             triggers=table.get_by_role('button', name=re.compile('调整统计口径$'))
@@ -155,7 +159,7 @@ def test_account_isolation_and_width_reset_preserve_filter_sort_and_selection(se
     expect(header(page, '.contracts-grid', 'material')).to_have_css('width', width)
     search = page.get_by_label('搜索', exact=True)
     search.fill(label)
-    selected = page.locator('.contracts-grid .ag-row:not(.ag-row-pinned) input[type=checkbox]').first
+    selected = page.locator('.contracts-grid .ag-row:not(.ag-row-pinned)').get_by_role('checkbox').first
     selected.check()
     header(page, '.contracts-grid', 'material').get_by_text('材料名',exact=True).click()
     expect(header(page, '.contracts-grid', 'material')).to_have_attribute('aria-sort', 'ascending')
@@ -166,6 +170,111 @@ def test_account_isolation_and_width_reset_preserve_filter_sort_and_selection(se
     expect(page.locator('.contracts-page').get_by_role('button', name='恢复自动列宽', exact=True)).to_be_disabled()
     expect(header(page, '.contracts-grid', 'material')).to_have_css('width', automatic_width)
     assert page.evaluate('key=>localStorage.getItem(key)', storage_key(me, 'contracts')) is None
+
+
+def test_contract_views_keep_manual_widths_when_columns_are_hidden(server, browser_page):
+    page, _ = browser_page
+    grid = '.contracts-grid'
+    open_page(page, server, 'contracts', '集采台账')
+    views = page.get_by_role('group', name='台账列视图')
+    all_columns = views.get_by_role('button', name='全部列')
+    expect(all_columns).to_have_attribute('aria-pressed', 'true')
+    original = page.locator(grid + ' .ag-header-cell[col-id]').evaluate_all("cells=>cells.map(cell=>cell.getAttribute('col-id'))")
+    assert {'inv_sum', 'trade_inv_sum', 'pay_sum', 'arch_no', 'ret_date'}.issubset(original)
+    archive = resize(page, grid, 'arch_no', 38)
+    amount = resize(page, grid, 'inv_sum', 42)
+    selected = page.locator(grid + ' .ag-row:not(.ag-row-pinned)').get_by_role('checkbox').first
+    selected.check()
+
+    review = views.get_by_role('button', name='核对与子表')
+    review.click()
+    expect(review).to_have_attribute('aria-pressed', 'true')
+    expect(header(page, grid, 'arch_no')).to_have_count(0)
+    expect(header(page, grid, 'inv_sum')).to_have_css('width', amount)
+    expect(header(page, grid, 'trade_inv_sum')).to_be_visible()
+    expect(selected).to_be_checked()
+    page.get_by_role('button', name='隐藏贸易公司列').click()
+    expect(header(page, grid, 'trade_inv_sum')).to_have_count(0)
+    page.get_by_role('button', name='显示贸易公司列').click()
+    expect(header(page, grid, 'trade_inv_sum')).to_be_visible()
+
+    filing = views.get_by_role('button', name='归档与收发')
+    filing.click()
+    expect(filing).to_have_attribute('aria-pressed', 'true')
+    expect(header(page, grid, 'inv_sum')).to_have_count(0)
+    expect(header(page, grid, 'arch_no')).to_have_css('width', archive)
+    expect(header(page, grid, 'ret_date')).to_be_visible()
+
+    all_columns.click()
+    expect(all_columns).to_have_attribute('aria-pressed', 'true')
+    expect(header(page, grid, 'arch_no')).to_have_css('width', archive)
+    expect(header(page, grid, 'inv_sum')).to_have_css('width', amount)
+    assert page.locator(grid + ' .ag-header-cell[col-id]').evaluate_all("cells=>cells.map(cell=>cell.getAttribute('col-id'))") == original
+
+
+def test_contract_read_inputs_dom_and_column_widths_through_four_real_saves(server, browser_page, api, disposable):
+    page, _ = browser_page
+    original_scale = get(api, '/api/m15/theme', surface='react')
+    unit_scale = next(scale['key'] for scale in original_scale['scales'] if scale['css'] == '1')
+    assert api.post('/api/m15/ui-scale', json={'ui_scale': unit_scale}).is_success
+    try:
+        open_page(page, server, 'contracts', '集采台账')
+        grid = page.locator('.contracts-grid')
+        first = grid.locator('.ag-row[row-id]:not(.ag-row-pinned):has([col-id="payment_term"])').first
+        row = get(api, '/api/m11/detail', id=first.get_attribute('row-id'))['data']
+        label = row['contract_no'] or row['material']
+        page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        before = page.evaluate("""() => ({
+          width: innerWidth, height: innerHeight, scale: getComputedStyle(document.documentElement).getPropertyValue('--fscale').trim(),
+          inputs: document.querySelectorAll('.contracts-grid input').length, dom: document.querySelectorAll('*').length
+        })""")
+        assert (before['width'], before['height'], before['scale']) == (1920, 1080, '1')
+        assert before['inputs'] == 0
+        assert before['dom'] < 4800
+        grid.evaluate("""root => {
+          const samples = [];
+          const sample = () => samples.push(Object.fromEntries([...root.querySelectorAll('.ag-header-cell[col-id]')]
+            .map(cell => [cell.getAttribute('col-id'), cell.getBoundingClientRect().width])));
+          const observer = new MutationObserver(sample);
+          observer.observe(root, {childList: true, subtree: true, attributes: true, attributeFilter: ['style']});
+          let stop = false;
+          const frame = () => { if (!stop) { sample(); requestAnimationFrame(frame); } };
+          root.stopWidthTrace = () => { stop = true; observer.disconnect(); sample(); return samples; };
+          frame();
+        }""")
+        start_date = row['ret_date']
+        date = '2026-12-06' if start_date != '2026-12-06' else '2026-12-07'
+        term = '32天' if row['payment_term'] != '32±0天' else '31天'
+        remark = '宽度回读核验' * 16
+        archive = 'W' * 32
+        for key, field, value, saved in [
+            ('payment_term', '账期', term, term.replace('天', '±0天')),
+            ('remark', '备注', remark, remark),
+            ('arch_no', '存档号', archive, archive),
+            ('ret_date', '寄回日期', date, date),
+        ]:
+            editor = open_inline(first, label, field)
+            expect(grid.locator('input')).to_have_count(1)
+            with page.expect_response(lambda r:r.url.endswith('/api/m11/list') and r.ok), \
+                 page.expect_response(lambda r:r.url.endswith('/api/m11/fields') and r.ok) as write:
+                editor.fill(value)
+                if key != 'ret_date':
+                    editor.press('Enter')
+            assert write.value.json()['ok']
+            assert write.value.request.post_data_json['fields'] == {key: value}
+            expect(grid.locator('input')).to_have_count(0)
+            expect(first.locator(f'[col-id="{key}"]')).to_have_text(saved)
+            assert get(api, '/api/m11/detail', id=first.get_attribute('row-id'))['data'][key].endswith(saved)
+        expect(page.locator('.ant-message-notice')).to_have_count(0)
+        page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        frames = grid.evaluate('root=>root.stopWidthTrace()')
+        baseline = frames[0]
+        assert len(baseline) >= 20 and all(frame.keys() == baseline.keys() for frame in frames)
+        drift = max(abs(width - baseline[col]) for frame in frames for col, width in frame.items())
+        print(f'PR-7 contracts: {before["dom"]} DOM, {before["inputs"]} read inputs, 1 active input, {drift:g} px maximum drift across {len(frames)} samples')
+        assert drift == 0
+    finally:
+        assert api.post('/api/m15/ui-scale', json={'ui_scale': original_scale['ui_scale']}).is_success
 
 
 def test_big_manual_width_survives_edit_reload_and_reset(server, browser_page):
