@@ -103,6 +103,7 @@
   box-shadow: inset 0 1px var(--bd);
 }
 .contracts-grid .ag-row:has([col-id="select"] input:checked){background-color:var(--sel)}
+.contract-row-select { position: absolute; inset: 0; display: grid; place-items: center; cursor: pointer; }
 .contracts-grid .ag-header-cell{padding-inline:4px}
 .contract-edit-pencil {
   box-sizing: content-box;
@@ -150,6 +151,13 @@
 .contracts-grid .contract-inline-select .enum-tag{margin:0;padding:0 .25em;line-height:1.4;white-space:nowrap}
 .contracts-grid .contract-inline-select .ant-select-content{display:flex;align-items:center;min-height:0;height:100%}
 .contracts-grid .contract-inline-select.ant-select-disabled .ant-select-content{color:var(--tx2)}
+.contract-method-error {
+  width: min(230px, 70vw);
+  padding: 6px 8px;
+  border-top: 1px solid var(--bd2);
+  color: var(--dg-d);
+  overflow-wrap: anywhere;
+}
 .contract-object{display:flex;align-items:center;gap:calc(8px * var(--fscale));width:100%;min-width:0}
 .contracts-grid .contract-object .ant-btn,.contract-object small{flex:0 1 auto;min-width:0}
 .contracts-grid .contract-object .ant-btn{max-width:100%}

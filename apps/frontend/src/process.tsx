@@ -70,12 +70,13 @@ type MechanicalConfirmation =
   | {kind:'activate'; ym:string; column:string; amount:string|null; settle:(approved:boolean)=>void}
   | {kind:'save'; draft:Draft; signature:string; details:string};
 const ProcessCells=createContext<Cells|null>(null);
-function ProcessAmountCell({data,column,label,mechanical=false}:{data:ProcessRow;column:string;label:string;mechanical?:boolean}) {
+function ProcessAmountCell({data,column,label,mechanical=false,adjusted=false}:{data:ProcessRow;column:string;label:string;mechanical?:boolean;adjusted?:boolean}) {
   const cells=useContext(ProcessCells)!;
   const key=keyOf(cells.warehouse,data.ym,column);
   // constraint: Native input events record an explicit zero over the matrix's fallback zero.
   const editor=<ReadModeCell cellKey={key} label={`${data.ym} ${label}`} value={data[column]??''}
     saves={cells.saves} disabled={cells.disabled} compactRead allowEditWhileSaving allowCancelWhileUnknown
+    readDescription={adjusted ? '与原表不同' : undefined}
     renderRead={displayAmount} onChange={value=>cells.actions.change(data.ym,column,value)}
     renderEditor={({value,label,invalid,change})=><input type="text" size={1} inputMode="decimal" data-read-mode-select
       aria-label={label} aria-invalid={invalid||undefined} value={value}
@@ -97,7 +98,7 @@ function MaterialCell({data,column,label,adjusted}:{data:ProcessRow;column:strin
     const amount=show(data[column]);
     return adjusted ? <span role="group" title="与原表不同" aria-label="与原表不同">{amount}</span> : amount;
   }
-  return <ProcessAmountCell data={data} column={column} label={label}/>;
+  return <ProcessAmountCell data={data} column={column} label={label} adjusted={adjusted}/>;
 }
 export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolean;active:boolean}) {
   const client=useQueryClient(),revision=useRef(0),attempt=useRef<Draft|null>(null);

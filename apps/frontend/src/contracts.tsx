@@ -7,7 +7,7 @@ import App from 'antd/es/app';
 import Checkbox from 'antd/es/checkbox';
 import Input from 'antd/es/input';
 import Select from 'antd/es/select';
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AgGridReact } from 'ag-grid-react';
@@ -105,7 +105,7 @@ function ContractTextCell({data: row, node, control, field}: ContractInlineCell 
   const history = field === 'remark' ? contractHistoryDate(row.remark) : '';
   const placeholder = field === 'arch_no' ? archiveNoHint(editor.next(row)) : undefined;
   return <ReadModeCell cellKey={cellKey} label={label} value={committed}
-    compactRead allowEditWhileSaving allowCancelWhileUnknown disabled={editor.disabled}
+    compactRead allowEditWhileSaving allowCancelWhileUnknown disabled={editor.disabled} openDatePickerOnClick={field === 'ret_date'}
     saves={{
       drafts: editor.drafts, busy: editor.saving(cellKey), uncertain: editor.uncertain, error: editor.error,
       save: () => {
@@ -137,23 +137,30 @@ function ContractTextCell({data: row, node, control, field}: ContractInlineCell 
 
 function ContractPaymentMethod({data: row, node, control}: ContractInlineCell) {
   const [intent, setIntent] = useState<'focus' | 'open' | null>(null);
-  const [chosen, setChosen] = useState<string>();
+  const failureId = useId();
   if (!row || node.rowPinned) return null;
   const editor = control(), label = `${contractLabel(row)} 合同付款方式`;
   const cellKey = `${row.id}:payment_method`, draft = editor.drafts[cellKey], text = draft?.value ?? row.payment_method;
   const locked = editor.disabled || editor.uncertain;
-  if (intent && !locked && !draft?.error) return <Select autoFocus defaultOpen={intent === 'open'} className="contract-inline-select" aria-label={label}
-    value={chosen ?? text} onBlur={() => {setIntent(null);setChosen(undefined);}}
+  const failure = draft?.error;
+  if (intent && !locked) return <Select autoFocus defaultOpen={intent === 'open'} className="contract-inline-select" aria-label={label}
+    aria-describedby={failure ? failureId : undefined} status={failure ? 'error' : ''}
+    value={text} onBlur={() => setIntent(null)}
+    {...(failure ? {
+      popupMatchSelectWidth: false,
+      popupRender: menu => <>{menu}<div className="contract-method-error" id={failureId} role="alert">{failure}</div></>,
+      onOpenChange: open => { if (!open) setIntent(null); },
+    } : {})}
     options={['',...editor.methods].map(value => ({value,label:value ? <EnumTag kind="payMethod" value={value}/> : '未约定'}))}
     onChange={value => {
-      setChosen(value);
+      setIntent(null);
       control().change(cellKey, {value, error: ''});
       void control().save(row, 'payment_method', value);
     }} />;
   const tone = methodTones[text];
   const trigger = <button className="contract-scroll-method" type="button" role="combobox" aria-expanded={false} aria-haspopup="listbox"
     aria-label={label} disabled={locked}
-    onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setIntent('focus'); }}
+    onFocus={event => { if (!failure && event.currentTarget.matches(':focus-visible')) setIntent('focus'); }}
     onPointerDown={event => { if (event.pointerType === 'mouse' && event.button === 0) {event.preventDefault();setIntent('open');} }}
     onClick={() => setIntent('open')} onKeyDown={event => {
       if (event.key === 'ArrowDown') {event.preventDefault();setIntent('open');}
@@ -170,7 +177,7 @@ function ContractPaymentMethod({data: row, node, control}: ContractInlineCell) {
       {!editor.uncertain && <button type="button" disabled={editor.disabled || editor.saving(cellKey)}
         onClick={() => {setIntent(null);void control().save(row, 'payment_method', draft.value);}}>重试</button>}
       <button type="button" disabled={editor.disabled || editor.saving(cellKey)} onClick={() => {
-        setIntent(null);setChosen(undefined);
+        setIntent(null);
         control().update(({[cellKey]: _draft, ...rest}) => rest);
       }}>取消</button>
     </span>
@@ -395,7 +402,9 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',headerComponent:ContractSelectionHeader,
     cellRenderer:contractCell((gui, {data: row, node}) => {
       if (!row || node.rowPinned) return;
-      syncNativeCheckbox(cellElement(gui, 'input'), {
+      const target = cellElement(gui, 'label');
+      target.className = 'contract-row-select';
+      syncNativeCheckbox(cellElement(target, 'input'), {
         ariaLabel: `选择合同${contractLabel(row)}`,
         checked: state.current.picked.has(row.id),
         onChange: checked => setPicked(old => {

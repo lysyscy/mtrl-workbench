@@ -106,6 +106,31 @@ def test_actual_fee_save_updates_only_original_id(server,browser_page,api,projec
     assert all(current[key]==value for key,value in before.items() if key!=row['id'])
 
 
+def test_rename_describes_project_scope_and_saves_on_blur(server, browser_page, api, projects, disposable):
+    page, _ = browser_page
+    project, data = sample(api, projects)
+    row = data['records'][0]
+    open_sample(page, server, project, data)
+    hint = page.get_by_text('改名适用于本项目全部年月', exact=True)
+    expect(hint).to_have_count(0)
+    grid = page.locator('.fees-grid')
+    before = column_widths(grid)
+    field = edit_fee_cell(page, f'{row["item"]}费用项名称')
+    expect(hint).to_be_visible()
+    expect(field).to_have_accessible_description('改名适用于本项目全部年月')
+    assert column_widths(grid) == before
+    name = '改名核验' + uuid4().hex[:8]
+    field.fill(name)
+    with page.expect_response(lambda r: '/api/m09/fee/year?' in r.url and r.ok):
+        page.get_by_role('heading', name='特殊费用', exact=True).click()
+    expect(fee_trigger(page, f'{name}费用项名称')).to_be_visible()
+    expect(hint).to_have_count(0)
+    after = get(api, '/api/m09/fee/year', year=data['year'], pj=project['warehouse_name'])
+    actual = next(record for record in after['records'] if record['id'] == row['id'])
+    assert (actual['item'], actual['ym'], actual['amount']) == (name, row['ym'], row['amount'])
+    assert column_widths(grid) == before
+
+
 def test_new_annual_item_creates_only_entered_month(server,browser_page,api,projects,disposable):
     page,_=browser_page; project,data=sample(api,projects); open_sample(page,server,project,data)
     year=data['year']; project_name=project['warehouse_name']; name='验证费用'+uuid4().hex[:10]

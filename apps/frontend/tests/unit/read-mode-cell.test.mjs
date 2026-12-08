@@ -13,6 +13,7 @@ import {
 test('read mode renders the custom value and source without mounting an editor', () => {
   const html = renderToStaticMarkup(createElement(ReadModeCell, {
     cellKey: 'mech_est', label: '机械费测算', value: '1234.50',
+    readDescription: '带入自 2026-11',
     saves: { drafts: {}, busy: false, uncertain: false, error: '' },
     onChange: () => assert.fail('read mode must not change the value'),
     beforeActivate: () => assert.fail('read mode must not request confirmation'),
@@ -24,6 +25,9 @@ test('read mode renders the custom value and source without mounting an editor',
     renderEditor: () => assert.fail('read mode must not mount the editor'),
   }));
   assert.match(html, /<button[^>]*type="button"/);
+  const description = html.match(/<button[^>]*aria-describedby="([^"]+)"/);
+  assert.ok(description, 'the read button references a description');
+  assert.ok(html.includes(`<span id="${description[1]}" hidden="">带入自 2026-11</span>`));
   assert.match(html, /1,234\.50 <small>2026-11 带入<\/small>/);
   assert.doesNotMatch(html, /<input\b|\bant-select\b/);
 });

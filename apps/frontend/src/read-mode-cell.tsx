@@ -1,5 +1,6 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { useCellSaveQueue } from './use-cell-save';
 
 type Draft = { value: string; error: string };
@@ -88,9 +89,11 @@ export interface ReadModeCellProps<D extends Draft> {
   compactRead?: boolean;
   inputMode?: InputHTMLAttributes<HTMLInputElement>['inputMode'];
   placeholder?: string;
+  readDescription?: string | undefined;
+  openDatePickerOnClick?: boolean;
   beforeActivate?: () => boolean | Promise<boolean>;
   renderRead?: (value: string, hasDraft: boolean) => ReactNode;
-  renderEditor?: (editor: ReadModeCellEditor) => ReactNode;
+  renderEditor?: ((editor: ReadModeCellEditor) => ReactNode) | undefined;
 }
 
 export function ReadModeCell<D extends Draft>(props: ReadModeCellProps<D>) {
@@ -99,7 +102,7 @@ export function ReadModeCell<D extends Draft>(props: ReadModeCellProps<D>) {
 
 function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave, onCancel, disabled,
   allowEditWhileSaving, allowCancelWhileUnknown, compactRead,
-  inputMode, placeholder, beforeActivate, renderRead, renderEditor }: ReadModeCellProps<D>) {
+  inputMode, placeholder, readDescription, openDatePickerOnClick, beforeActivate, renderRead, renderEditor }: ReadModeCellProps<D>) {
   const draft = saves.drafts[cellKey];
   const state = readModeCellState(saves, draft);
   const locked = disabled || state.kind === 'unknown';
@@ -110,6 +113,7 @@ function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave,
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLSpanElement>(null);
+  const descriptionId = useId();
   const restoreFocus = useRef(false);
   const composing = useRef(false);
   const popupOpen = useRef(false);
@@ -194,14 +198,21 @@ function Cell<D extends Draft>({ cellKey, label, value, saves, onChange, onSave,
   const canRecover = !locked && !saves.busy;
   const canDiscardUnknown = allowCancelWhileUnknown && state.kind === 'unknown' && draft && !disabled && !saves.busy;
   const readTrigger = <button ref={trigger} type="button" className="read-mode-cell-trigger" aria-label={`编辑${label} ${readValue}`.trimEnd()}
+    aria-describedby={readDescription ? descriptionId : undefined}
     title={state.kind === 'unknown' ? state.reason : readValue} aria-invalid={invalid || undefined}
     disabled={locked} aria-disabled={waiting || undefined} data-editing={active || undefined} data-status={compactRead ? state.kind : undefined}
-    onClick={activate} onKeyDown={event => {
+    onClick={event => {
+      if (!openDatePickerOnClick || event.detail === 0) { activate(); return; }
+      flushSync(activate);
+      const input = editor.current?.querySelector('input[type="date"]');
+      if (input instanceof HTMLInputElement) input.showPicker?.();
+    }} onKeyDown={event => {
       if (!['Enter', ' ', 'F2'].includes(event.key)) return;
       event.stopPropagation();
       if (event.key === 'F2') { event.preventDefault(); activate(); }
     }}>
     {renderRead ? renderRead(readValue, !active && Boolean(draft)) : readValue}
+    {readDescription && <span id={descriptionId} hidden>{readDescription}</span>}
   </button>;
   if (compactRead && !active && !statusText && !invalid) return readTrigger;
 

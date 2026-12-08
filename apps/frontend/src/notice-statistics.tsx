@@ -43,10 +43,12 @@ export function NoticeStatistics({ row, trigger, cells, close }: {
       const draft = cells.drafts[key];
       const error = !cells.uncertain && draft?.error;
       const inputId = `${titleId}-${field}`;
+      const source = field === 'stat_settle' ? '审批金额' : '有效流水';
+      const overridden = row.edited_fields.includes(field);
       return <div key={field} className="notice-statistics-field">
         <label htmlFor={inputId}>{label}</label>
-        <input id={inputId} aria-label={`${row.bill_no}${label}`} inputMode="decimal" title="清空可恢复跟随"
-          aria-invalid={Boolean(error)} aria-describedby={error ? `${inputId}-error` : undefined}
+        <input id={inputId} aria-label={`${row.bill_no}${label}`} inputMode="decimal"
+          aria-invalid={Boolean(error)} aria-describedby={`${inputId}-source${error ? ` ${inputId}-error` : ''}`}
           disabled={cells.disabled || cells.uncertain} value={draft?.value ?? row[field]}
           onChange={event => cells.change(row, field, event.currentTarget.value)} onBlur={() => cells.save(key)}
           onKeyDown={event => {
@@ -54,6 +56,9 @@ export function NoticeStatistics({ row, trigger, cells, close }: {
             if (event.key === 'Enter') { event.preventDefault(); cells.save(key, true); }
             if (event.key === 'Escape' && draft) { event.preventDefault(); cells.cancel(key); }
           }} />
+        <div id={`${inputId}-source`} className="notice-statistics-source">
+          {overridden ? `人工覆盖，自动口径随${source}` : `随${source}`}
+        </div>
         {error && <div className="notice-statistics-error" role="alert" id={`${inputId}-error`}>
           <span>{error}</span>
           <button type="button" className="row-button" disabled={cells.busy || cells.disabled} onClick={() => cells.save(key, true)}>重试</button>

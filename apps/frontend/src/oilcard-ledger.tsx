@@ -90,10 +90,18 @@ function EntryEditor({ current, field, draft, disabled, choices, change: changeF
     options = historical ? [...group, { value: String(current.account_id), label: original.name + '（历史关联）' }] : group;
   }
   if (field === 'amount' && !draft) shown = money(current.amount);
-  return <OilCellEditor label={label} value={shown} disabled={disabled} invalid={Boolean(draft?.error)} popupOnActivate={Boolean(options)} {...(!options ? { save } : {})}>
-    {popupChanged => {
-      if (field === 'date_text') return <DateText label={label} value={current.date_text} disabled={disabled} autoFocus onCalendarOpenChange={popupChanged}
-        change={(value, commit) => { change(value); if (commit) save(); }} />;
+  const popupTrigger = field === 'date_text' ? {
+    label: `选择${label}`,
+    icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" aria-hidden="true">
+      <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" />
+      <path d="M5.5 2v3m5-3v3m-8 1.5h11" />
+    </svg>,
+  } : undefined;
+  return <OilCellEditor label={label} value={shown} disabled={disabled} invalid={Boolean(draft?.error)} popupOnActivate={Boolean(options)}
+    popupTrigger={popupTrigger} save={options ? undefined : save}>
+    {(popupChanged, openPopup) => {
+      if (field === 'date_text') return <DateText label={label} value={current.date_text} disabled={disabled} autoFocus
+        openCalendar={openPopup} onCalendarOpenChange={popupChanged} change={change} />;
       if (options) return <Select aria-label={label} value={String(current[field] || '')} autoFocus defaultOpen options={options}
         classNames={{ popup: { root: 'oilcard-cell-popup' } }} onOpenChange={popupChanged}
         status={draft?.error ? 'error' : ''} showSearch={{ optionFilterProp: 'label' }} onChange={change} />;

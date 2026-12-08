@@ -32,6 +32,9 @@
 .fee-toolbar label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
 .fee-record-names{display:flex;align-items:center;gap:calc(6px * var(--fscale));width:100%}
 .fee-record-names .ant-btn{flex:none;padding-inline:calc(6px * var(--fscale));height:var(--control-sm);min-height:var(--control-sm)}
+.fee-record-names .read-mode-cell-trigger[data-editing] { display: none; }
+.fee-record-names .read-mode-cell-editor { position: static; display: grid; gap: 2px; }
+.fee-record-names .fee-rename-hint { height: auto; font-size: calc(12px * var(--fscale)); color: var(--tx2); overflow-wrap: anywhere; }
 .fees-annual-grid .ag-cell{overflow:visible}
 
 /* Reserve the annual table until the selected year and project return. Only a failure adds a line. */

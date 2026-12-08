@@ -146,6 +146,43 @@ def test_real_month_cell_focus_and_desktop_geometry(server,browser_page,api,disp
         assert api.post('/api/m15/ui-scale',json={'ui_scale':original['ui_scale']}).is_success
 
 
+def test_half_screen_long_note_stays_readable_and_width_is_stable(server, browser_page, api, disposable):
+    page, _ = browser_page
+    data = get(api, '/api/m07/big')
+    month = data['month']
+    row = data['rows'][0]
+    note = '本月备注核对材料采购及周转情况现场记录完整保留便于对照' * 2
+    assert api.post(CELL_URL, json={'month': month, 'warehouse': row['warehouse'], 'key': 'note', 'raw': note}).json()['ok']
+    page.set_viewport_size({'width': 960, 'height': 1000})
+    open_page(page, server, 'big', '月度会大表')
+    grid = choose_month(page, month)
+    cell = cell_at(grid, row['warehouse'], 'note')
+    trigger = cell.get_by_role('button')
+    trigger.scroll_into_view_if_needed()
+    expect(trigger).to_have_text(note)
+    before = headers(grid)
+    geometry = trigger.evaluate("""button => ({
+      rowHeight: button.closest('.ag-row').getBoundingClientRect().height,
+      clipped: button.scrollHeight > button.clientHeight || button.scrollWidth > button.clientWidth
+    })""")
+    assert before['note'] >= 156 and 35 < geometry['rowHeight'] < 150 and not geometry['clipped'], (before, geometry)
+    field = edit(cell)
+    expect(field).to_have_value(note)
+    assert headers(grid) == before
+    field.press('Escape')
+    expect(trigger).to_have_text(note)
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    page.wait_for_function("""selector => {
+      const viewport = document.querySelector(selector + ' .ag-body-horizontal-scroll-viewport');
+      return viewport && viewport.scrollWidth === viewport.clientWidth;
+    }""", arg=BIG_GRID)
+    page.set_viewport_size({'width': 960, 'height': 1000})
+    page.wait_for_function("""([selector, width]) =>
+      document.querySelector(selector + ' .ag-header-cell[col-id="note"]')?.offsetWidth === width
+    """, arg=[BIG_GRID, before['note']])
+    print(f'960×1000，备注 {len(note)} 字，列宽 {before["note"]:g}px，行高 {geometry["rowHeight"]:g}px，编辑宽度漂移 0px')
+
+
 def test_real_carried_override_clear_preserves_width_and_next_draft(server,browser_page,api,disposable,preview_screenshot):
     page,_=browser_page
     baseline=get(api,'/api/m07/big')
@@ -168,6 +205,7 @@ def test_real_carried_override_clear_preserves_width_and_next_draft(server,brows
     trigger=cell.locator('.read-mode-cell-trigger')
     expect(badge).to_have_text(source[2:])
     expect(badge).to_have_attribute('title',f'带入自 {source}')
+    expect(trigger).to_have_accessible_description(f'带入自 {source}')
     expect(trigger).to_contain_text(money(original))
     assert badge.evaluate("""tag => {
       const value = tag.previousElementSibling.getBoundingClientRect(), badge = tag.getBoundingClientRect();
@@ -216,6 +254,7 @@ def test_real_carried_override_clear_preserves_width_and_next_draft(server,brows
         held.pop().continue_()
     page.unroute('**'+readback_url)
     expect(trigger).to_have_text(money(changed))
+    expect(trigger).not_to_have_accessible_description(re.compile(r'^带入自 '))
     expect(badge).to_have_count(0)
     assert trigger.evaluate('e=>getComputedStyle(e).color')!=carried_color
     expect(next_editor).to_be_focused()

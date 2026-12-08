@@ -206,6 +206,21 @@
 @media (max-width: 700px) { .oilcard-invoice-facts { grid-template-columns: 1fr; } .oilcard-invoice-part { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .oilcard-date-text { display: flex; width: 100%; align-items: center; gap: 4px; }
 .oilcard-date-text > .ant-input { min-width: 0; flex: 1; }
+.oilcard-calendar-trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-h);
+  height: var(--control-sm);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--tx2);
+  cursor: pointer;
+}
+.oilcard-calendar-trigger:hover { color: var(--pri-d); border-color: var(--pri-bd); background: var(--pri-l); }
+.oilcard-calendar-trigger:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
 .oilcard-date-text .oilcard-calendar { width: var(--control-h); flex: none; padding-inline: 6px; }
 .oilcard-calendar .ant-picker-input > input { width: 0; min-width: 0; flex: 0 0 0; padding: 0; }
 .oilcard-calendar .ant-picker-suffix { margin: 0; color: var(--tx2); }

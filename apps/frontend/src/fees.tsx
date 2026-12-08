@@ -2,7 +2,7 @@ import { layoutCallback } from './grid-layout-callback';
 import App from 'antd/es/app';
 import Button from 'antd/es/button';
 import Popconfirm from 'antd/es/popconfirm';
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, GridApi, ICellRendererParams } from 'ag-grid-community';
 import type { Identity } from './api';
@@ -37,6 +37,7 @@ function FeeCell({ itemId, label, field, ym = '', original }: Pick<Draft, 'itemI
   const { saves } = cells;
   const cellKey = `${itemId}:${field}:${ym}`;
   const isAmount = field === 'amount';
+  const renameHint = useId();
   function cancel() {
     if (!saves.drafts[cellKey]) return;
     if (!saves.uncertain && saves.drafts[cellKey]?.error === saves.error) saves.clearFeedback();
@@ -44,6 +45,11 @@ function FeeCell({ itemId, label, field, ym = '', original }: Pick<Draft, 'itemI
   }
   return <ReadModeCell cellKey={cellKey} label={label} value={original} saves={saves} disabled={cells.disabled}
     inputMode={isAmount ? 'decimal' : 'text'}
+    renderEditor={isAmount ? undefined : ({ value, label, invalid, change }) => <>
+      <input type="text" size={1} data-read-mode-select aria-label={label} aria-invalid={invalid || undefined}
+        aria-describedby={renameHint} value={value} onChange={event => change(event.currentTarget.value)} />
+      <span id={renameHint} className="fee-rename-hint">改名适用于本项目全部年月</span>
+    </>}
     renderRead={(value, hasDraft) => value && (isAmount && !hasDraft ? amountText(value) : value)}
     onChange={value => {
       if (value === original) cancel();

@@ -35,6 +35,8 @@ const labels: Record<ManualKey,string> = {open_ym:'开工时间',mech_est:'机�
 const oilPendingLabel = '待接续核对';
 // constraint: Editable values, their totals, and the derived rates must keep the same width after reload.
 const manualWidths: Record<EditableManualKey, number> = { open_ym: 102, mech_est: 108, contract: 108, output_cum: 108, note: 64 };
+const halfScreenQuery = '(max-width: 1100px)';
+const halfScreenNoteWidth = 156;
 const rateWidths = { use_rate: 50, output_rate: 58 };
 const wrappingValueColumns = [...Object.keys(manualWidths), ...Object.keys(rateWidths)];
 const isEditableColumn = (id: string): id is EditableManualKey => Object.hasOwn(manualWidths,id);
@@ -52,8 +54,10 @@ function ManualCell({data, field}: ICellRendererParams<BigGridRow> & { field: Ed
   const cells = useContext(BigCells)!;
   if (!data || 'totals' in data) return null;
   const cell = data.manual[field], id = keyOf(data.warehouse,field);
+  const carriedFrom = !cells.saves.drafts[id] && cell.value !== null ? cell.from : '';
   return <ReadModeCell cellKey={id} label={`${data.display}，${labels[field]}`}
     value={cell.value ?? ''} saves={cells.saves} disabled={cells.disabled}
+    readDescription={carriedFrom ? `带入自 ${carriedFrom}` : undefined}
     inputMode={bigManualAmount(field) ? 'decimal' : 'text'} onChange={value => cells.change(data,field,value)}
     onCancel={() => {
       if (cells.saves.drafts[id]?.error) cells.saves.clearFeedback();
@@ -69,6 +73,14 @@ function ManualCell({data, field}: ICellRendererParams<BigGridRow> & { field: Ed
 
 export function BigPage(props: Props) {
   const [ym,setYm] = useState(reportMonth), [visited,setVisited] = useState(() => [ym]);
+  const [halfScreen, setHalfScreen] = useState(() => window.matchMedia(halfScreenQuery).matches);
+  useLayoutEffect(() => {
+    const viewport = window.matchMedia(halfScreenQuery);
+    const update = () => setHalfScreen(viewport.matches);
+    viewport.addEventListener('change', update);
+    update();
+    return () => viewport.removeEventListener('change', update);
+  }, []);
   const protectedWork = useReloadProtection();
   const [work] = useState<MonthWork>(() => ({ editing: new Set(), exports: new Set() }));
   const projects = useQuery({queryKey:['projects','all'],enabled:props.active && !props.blocked,queryFn:async({signal}) => readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
@@ -80,11 +92,14 @@ export function BigPage(props: Props) {
   }
   return <section className="wb-surface big-page page-shell page-shell--flow" data-page-layout="flow" aria-label="月度会大表">
     <div data-page-chrome className="wb-toolbar big-period"><div className="big-period-picker"><span>核算月</span><TimePicker label="大表核算月" value={ym} onChange={choose} modes={['月']} singleEntry disabled={props.blocked} /></div></div>
-    {visited.map((month, index) => <div className="big-month" key={month} hidden={month !== ym} inert={month !== ym}><BigMonth {...props} work={work} keepGrid={index < 3} ym={month} active={props.active && month === ym} projects={projects.data ?? []} projectsRead={projects} /></div>)}
+    {visited.map((month, index) => <div className="big-month" key={month} hidden={month !== ym} inert={month !== ym}><BigMonth {...props} work={work} keepGrid={index < 3} ym={month} active={props.active && month === ym} projects={projects.data ?? []} projectsRead={projects}
+      noteMinimum={halfScreen ? halfScreenNoteWidth : manualWidths.note} /></div>)}
   </section>;
 }
 
-function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work}: Props & {work:MonthWork;keepGrid:boolean;ym:string;projects:Project[];projectsRead:ReadLike<Project[]>}) {
+function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,noteMinimum}: Props & {
+  work:MonthWork;keepGrid:boolean;ym:string;projects:Project[];projectsRead:ReadLike<Project[]>;noteMinimum:number;
+}) {
   const projectsError = projectsRead.error?.message ?? '';
   const root = useRef<HTMLDivElement>(null), client = useQueryClient();
   const {message}=App.useApp();
@@ -155,7 +170,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work}: Pr
         valueGetter:layoutCallback(p=>value(key,p.data)),
         cellRendererSelector:p=>p.node.rowPinned?undefined:{component:ManualCell,params:{field:key}},
         valueFormatter:p=>bigManualText(key,p.value ?? null),
-        ...contentColumn<BigGridRow>(key==='note'?'demand':'bounded',undefined,measure=>measure.px(manualWidths[key])),
+        ...contentColumn<BigGridRow>(key==='note'?'demand':'bounded',undefined,measure=>measure.px(key==='note'?noteMinimum:manualWidths[key])),
       };
     };
     const grouped = (column: ColDef<BigGridRow>, style: string): ColDef<BigGridRow> => ({
@@ -189,7 +204,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work}: Pr
         }),
         cellRenderer:(p:ICellRendererParams<BigGridRow>)=>p.node.rowPinned ? p.value==null?'':money(String(p.value)) : p.data && 'oil_linked' in p.data && p.data.oil_linked ? money(String(p.value)) : <span title="旧用油完整总额，待接续核对；请在油卡管理查看">{p.value==null?'':money(String(p.value))}<span className="muted"> {oilPendingLabel}</span></span>}),boundary(manual('note')),
     ];
-  },[]);
+  },[noteMinimum]);
   const total=useMemo<BigSummaryRow[]>(() => query.data?.rows.length ? [{warehouse:'__total',display:'合计',totals:query.data.totals}] : [],[query.data]);
   const rows = query.data?.rows ?? emptyBig;
   const contentWidths = useMemo(() => ({ rows, totals: total }), [rows, total]);

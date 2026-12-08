@@ -52,7 +52,7 @@ registerHooks({
     if (specifier === '@tanstack/react-query') return data('export const useQueryClient = () => ({});');
     if (specifier === './history') return data('export const useHistoryGuard = () => {}; export const readHistory = () => {};');
     if (specifier === './use-amount-comparator') return data('export const useAmountComparator = () => undefined;');
-    if (specifier === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, reset() {}}); export const searchWithinRows = rows => () => rows;');
+    if (specifier === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, input: {value: ""}, reset() {}}); export const searchWithinRows = rows => () => rows;');
     if (specifier === './grid-text') return data('export const completeColumnWidth = () => 40; export const EllipsisText = "ellipsis";');
     if (specifier === './notice-cell-save') return data('export const noticeAmountKey = (id, field) => `${id}:${field}`; export const useNoticeCellSaves = () => ({drafts: {}, cells: {drafts: {}, disabled: false}});');
     if (specifier === './read-region') return data('export const readPhase = () => "ready", FirstReadRegion = "read-region", ReadFailure = "error", ReadPlaceholder = "placeholder", ReadStatusLane = "lane";');

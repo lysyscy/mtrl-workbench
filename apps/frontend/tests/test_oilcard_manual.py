@@ -69,3 +69,62 @@ def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api
     matches = [r for r in get(api, '/api/m13/invoices')['invoices'] if r['manual_request_id'] == saved['manual_request_id']]
     assert len(matches) == 1 and matches[0]['id'] == saved['id'] and matches[0]['invoice_no'] == number
     assert matches[0]['amount'] == '1.23' and matches[0]['remark'] == mark
+
+
+def test_recharge_date_has_separate_text_and_calendar_targets(server, browser_page, api, disposable):
+    page, _ = browser_page
+    open_page(page, server, 'oilcard', '油卡管理')
+    page.get_by_role('tab', name='充值流水').click()
+    grid = page.get_by_role('region', name='油卡充值台账', exact=True)
+    expect(grid).to_have_attribute('data-layout-state', 'ready')
+    entries = get(api, '/api/m13/ledger')['entries']
+    rendered = grid.locator('.ag-row[row-id]:not(.ag-row-pinned)').evaluate_all(
+        "rows => rows.map(row => row.getAttribute('row-id'))"
+    )
+    entry = next(row for row in entries if row['request_id'] in rendered and row['kind'] in ('recharge', 'adjustment'))
+    label = f'日期：充值记录 #{entry["id"]}'
+    textbox = grid.get_by_role('textbox', name=label, exact=True)
+    text = grid.get_by_role('button', name=f'编辑{label}', exact=True)
+    calendar = grid.get_by_role('button', name=f'选择{label}', exact=True)
+    panel = page.locator('.oilcard-cell-popup:not(.ant-picker-dropdown-hidden)')
+    widths = "grid => [...grid.querySelectorAll('.ag-header-cell[col-id]')].map(c => c.offsetWidth)"
+    before = grid.evaluate(widths)
+    endpoint = f'/api/m13/ledger/entries/{entry["id"]}'
+    viewport = grid.locator('.ag-body-vertical-scroll-viewport')
+    writes = []
+    page.on('request', lambda request: writes.append(request.post_data_json['date_text'])
+            if request.url.endswith(endpoint) and request.method == 'PUT' else None)
+
+    historical = '原凭证记为月中'
+    for value in (historical, ''):
+        text.click()
+        expect(textbox).to_be_focused()
+        expect(panel).to_have_count(0)
+        assert grid.evaluate(widths) == before
+        textbox.fill(value)
+        with page.expect_response(lambda response: response.url.endswith(endpoint) and response.ok), \
+                page.expect_response(lambda response: response.url.endswith('/api/m13/ledger') and response.ok):
+            textbox.press('Enter')
+        viewport.evaluate('element => { element.scrollTop = 0; }')
+        expect(text).to_have_text(value)
+
+    expect(calendar).to_be_visible()
+    calendar.click()
+    expect(panel).to_be_visible()
+    assert grid.evaluate(widths) == before
+    page.get_by_role('heading', name='油卡管理', exact=True).click()
+    expect(text).to_have_text('')
+    assert writes == [historical, '']
+
+    calendar.click()
+    expect(panel).to_be_visible()
+    day = panel.locator('.ant-picker-cell-in-view[title]').first
+    chosen = day.get_attribute('title')
+    with page.expect_response(lambda response: response.url.endswith(endpoint) and response.ok), \
+            page.expect_response(lambda response: response.url.endswith('/api/m13/ledger') and response.ok):
+        day.click()
+    viewport.evaluate('element => { element.scrollTop = element.scrollHeight; }')
+    expect(text).to_have_text(chosen)
+    assert writes == [historical, '', chosen]
+    assert next(row for row in get(api, '/api/m13/ledger')['entries'] if row['id'] == entry['id'])['date_text'] == chosen
+    assert grid.evaluate(widths) == before

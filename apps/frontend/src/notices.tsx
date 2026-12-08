@@ -463,7 +463,8 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   useHistoryGuard('notices', () => busy || lock.current ? '付款通知书正在处理，请稍候。' : draftRef.current ? '付款通知书有未保存输入，请先处理。' : '');
   const actionsUnavailable = unavailable || searchBusy;
   const batchUnavailable = actionsUnavailable || !picked.size || hidden > 0;
-  const batchReason = searchBusy ? '正在更新筛选结果' : hidden ? '当前列表外还有勾选，请先清空搜索核对' : !picked.size ? '请先勾选通知书' : !me ? '请先登录' : '';
+  const hiddenHint = searchKey(searchInput.value) ? '清空搜索或调整筛选查看，也可清空勾选' : '调整筛选查看，或清空勾选';
+  const batchReason = searchBusy ? '正在更新筛选结果' : hidden ? hiddenHint : !picked.size ? '请先勾选通知书' : !me ? '请先登录' : '';
   function openManualLink(noticeId: number) {
     const row = sourceRows.find(item => item.notice_id === noticeId);
     if (!row || row.is_excluded || row.is_revoked || row.category !== 'jc') return false;
@@ -834,7 +835,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         <span>已勾选 <b>{picked.size}</b> 行</span>
         <span>审批金额 <b>{selectedAmounts.approved}</b> 元</span>
         <span>本次应付 <b>{selectedAmounts.due}</b> 元</span>
-        {hidden > 0 && <span className="notice-tag rule">当前列表外 {hidden} 条</span>}
+        {hidden > 0 && <><span className="notice-tag rule">当前列表外 {hidden} 条</span><span>{hiddenHint}</span></>}
         {picked.size > 0 && <Button htmlType="button" onClick={clearSelection}>清空勾选</Button>}
         <div className="notice-selection-actions">
           <Button htmlType="button" disabled={actionsUnavailable || Boolean(print) || !picked.size || Boolean(draft)} onClick={() => startPrint('print')}>批量打印</Button>

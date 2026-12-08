@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
-from preview_select import pick_option
+from preview_select import pick_option, pick_popup_option
 from test_preview import server,browser_page
 from live_data import get,open_page,contract_sample,grid_row
 
@@ -192,7 +192,14 @@ def test_contract_native_checkboxes_select_rows_and_all(server, browser_page):
         }""")
     row = first.locator('xpath=ancestor::*[@role="row"]')
     background = row.evaluate('row => getComputedStyle(row).backgroundColor')
-    first.check()
+    cell = first.locator('xpath=ancestor::*[@role="gridcell"]')
+    outside_input = cell.evaluate("""cell => {
+      const box = cell.getBoundingClientRect(), input = cell.querySelector('input').getBoundingClientRect();
+      return {cell: [box.width, box.height], input: [input.width, input.height], outside: box.left + 2 < input.left};
+    }""")
+    assert outside_input['outside'], outside_input
+    cell.click(position={'x': 2, 'y': 2})
+    expect(first).to_be_checked()
     expect(count).to_have_text('已勾选 1 行')
     expect(select_all).to_have_js_property('indeterminate', True)
     expect(row).not_to_have_css('background-color', background)
@@ -373,6 +380,69 @@ def test_contract_known_field_failure_retries_or_discards_in_the_cell(server, br
     detail = get(api, '/api/m11/detail', id=row['id'])['data']
     assert detail['payment_term'] == value.replace('天', '±0天')
     assert detail['payment_method'] == method
+
+
+def test_contract_failed_payment_method_can_be_replaced_in_place(server, browser_page, api, disposable):
+    page, _ = browser_page
+    row, label = contract_sample(api)
+    methods = get(api, '/api/m11/list')['payment_methods']
+    rejected, replacement = [method for method in methods if method != row['payment_method']][:2]
+    open_page(page, server, 'contracts', '集采台账')
+    page.get_by_label('搜索', exact=True).fill(label)
+    control = page.get_by_role('combobox', name=f'{label} 合同付款方式', exact=True)
+    cell = control.locator('xpath=ancestor::*[@role="gridcell"]')
+    page.route('**/api/m11/fields', lambda route: route.fulfill(json={'ok': False, 'message': '本次方式未保存'}), times=1)
+    pick_option(page, f'{label} 合同付款方式', rejected)
+    expect(cell.get_by_role('alert')).to_have_text('本次方式未保存')
+    control.click()
+    expect(control).to_have_attribute('aria-expanded', 'true')
+    expect(control).to_have_accessible_description('本次方式未保存')
+    expect(page.get_by_role('alert').filter(has_text='本次方式未保存')).to_be_visible()
+    with page.expect_response(lambda response: response.url.endswith('/api/m11/fields') and response.ok) as write:
+        pick_popup_option(page, replacement)
+    assert write.value.request.post_data_json['fields'] == {'payment_method': replacement}
+    expect(cell.get_by_role('alert')).to_have_count(0)
+    assert get(api, '/api/m11/detail', id=row['id'])['data']['payment_method'] == replacement
+
+
+def test_contract_return_date_first_click_opens_native_calendar_and_saves_once(server, browser_page, api, disposable):
+    page, _ = browser_page
+    row, label = contract_sample(api)
+    endpoint = '/api/m11/fields'
+    assert api.post(endpoint, json={'id': row['id'], 'fields': {'ret_date': ''}}).json()['ok']
+    open_page(page, server, 'contracts', '集采台账')
+    page.get_by_label('搜索', exact=True).fill(label)
+    trigger = inline_trigger(page, label, '寄回日期')
+    heading = page.get_by_role('heading', name='集采台账', exact=True)
+    writes = []
+    page.on('request', lambda request: writes.append(request.post_data_json['fields']['ret_date'])
+            if request.url.endswith(endpoint) else None)
+    grid = page.locator('.contracts-grid')
+    read_widths = "grid => [...grid.querySelectorAll('.ag-header-cell[col-id]')].map(c => c.offsetWidth)"
+    expect(trigger).to_be_visible()
+    before = grid.evaluate(read_widths)
+    previous = ''
+    for index in range(2):
+        field = open_inline(page, label, '寄回日期')
+        expect(field.and_(grid.locator('input:open'))).to_have_value(previous)
+        assert grid.evaluate(read_widths) == before
+        page.keyboard.press('Escape')
+        heading.click()
+        expect(trigger).to_be_visible()
+        assert len(writes) == index
+        assert get(api, '/api/m11/detail', id=row['id'])['data']['ret_date'] == previous
+
+        field = open_inline(page, label, '寄回日期')
+        expect(field.and_(grid.locator('input:open'))).to_have_value(previous)
+        with page.expect_response(lambda response: response.url.endswith(endpoint) and response.ok):
+            page.keyboard.press('ArrowRight')
+        expect(trigger).to_be_visible()
+        assert len(writes) == index + 1 and writes[-1] != previous
+        previous = writes[-1]
+        expect(trigger).to_have_text(previous)
+        assert get(api, '/api/m11/detail', id=row['id'])['data']['ret_date'] == previous
+        assert grid.evaluate(read_widths) == before
+    expect(page.locator('.ant-message-notice')).to_have_count(0)
 
 
 def test_contract_remark_still_opens_full_editor_with_double_click(server, browser_page, api):

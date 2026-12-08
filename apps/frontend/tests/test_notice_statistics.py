@@ -13,6 +13,33 @@ from test_preview import server, browser_page
 from test_write_receipts import open_statistics
 
 
+def test_hidden_notice_selection_instructions_match_the_active_search(server, browser_page):
+    page, _ = browser_page
+    open_page(page, server, 'notices', '付款通知书')
+    selection = page.locator('.notice-selection')
+    first = page.locator('.notice-grid .ag-row .notice-pick-box:enabled').first
+    first.click()
+    search = page.get_by_label('通知书搜索', exact=True)
+    search.fill('验证无此通知书')
+    expect(selection.get_by_text('当前列表外 1 条', exact=True)).to_be_visible()
+    expect(selection.get_by_text('清空搜索或调整筛选查看，也可清空勾选', exact=True)).to_be_visible()
+    selection.evaluate("""node => {
+      window.noticeSelectionCopy = [];
+      new MutationObserver(changes => {
+        for (const change of changes) {
+          if (change.type === 'characterData') window.noticeSelectionCopy.push(change.target.textContent);
+          for (const added of change.addedNodes) window.noticeSelectionCopy.push(added.textContent);
+        }
+      }).observe(node, {childList: true, characterData: true, subtree: true});
+    }""")
+    search.clear()
+    expect(selection.get_by_text('当前列表外 1 条', exact=True)).to_have_count(0)
+    expect(first).to_be_checked()
+    copy = page.evaluate('window.noticeSelectionCopy.join(" ")')
+    assert '调整筛选查看，或清空勾选' in copy
+    assert '清空搜索' not in copy
+
+
 def test_notice_statistics_disclosure_and_manual_approval_widths(server, browser_page, api, disposable):
     page, _ = browser_page
     notices = get(api, '/api/m03/notice-list', period='')['items']
@@ -60,7 +87,9 @@ def test_notice_statistics_disclosure_and_manual_approval_widths(server, browser
         popup = open_statistics(page, material)
         approval = Decimal(material['amount_approved'])
         settlement = popup.get_by_label(material['bill_no']+'统计结算金额', exact=True)
-        expect(popup.get_by_label(material['bill_no']+'统计付款金额', exact=True)).to_be_editable()
+        paid = popup.get_by_label(material['bill_no']+'统计付款金额', exact=True)
+        expect(settlement).to_have_accessible_description('随审批金额')
+        expect(paid).to_have_accessible_description('随有效流水')
         settlement.fill(str(approval + Decimal('0.01')))
         settlement.blur()
         expect(popup.get_by_role('alert')).to_be_visible()
@@ -75,6 +104,18 @@ def test_notice_statistics_disclosure_and_manual_approval_widths(server, browser
         expect(badge).to_be_visible()
         badge.click()
         expect(settlement).to_have_value(value)
+        expect(settlement).to_have_accessible_description('人工覆盖，自动口径随审批金额')
+        expect(popup.get_by_text('人工覆盖，自动口径随审批金额', exact=True)).to_be_visible()
+        paid_override = '0.00' if Decimal(material['stat_paid']) else '0.01'
+        paid.fill(paid_override)
+        paid.press('Enter')
+        expect(paid).to_have_accessible_description('人工覆盖，自动口径随有效流水')
+        expect(popup.get_by_text('人工覆盖，自动口径随有效流水', exact=True)).to_be_visible()
+        paid.fill('')
+        paid.press('Enter')
+        expect(popup.get_by_role('alert')).to_contain_text('金额不得为空字符串')
+        popup.get_by_role('button', name='取消', exact=True).click()
+        expect(paid).to_have_value(paid_override)
         popup.get_by_role('button', name='关闭', exact=True).click()
 
         search.fill(jc['bill_no'])
