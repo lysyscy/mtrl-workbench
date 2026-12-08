@@ -4,12 +4,13 @@ import { searchWithinRows } from './grid-search';
 import { DialogPresence } from './workspace-motion';
 import App from 'antd/es/app';
 import Input from 'antd/es/input';
+import Popover from 'antd/es/popover';
 import Select from 'antd/es/select';
 import Tag from 'antd/es/tag';
 import Button from 'antd/es/button';
 import { EnumTag } from './enum-tag';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import type { ColDef, GridApi, ICellRendererParams } from 'ag-grid-community';
@@ -17,8 +18,8 @@ import { ApiError, decodeBase64, record, requestJson, readProjects, saveBlob } f
 import { LedgerPage } from './ledger';
 import { ProjectPicker } from './ledger-controls';
 import { body, cents, currentMonth, decimal, money, searchKey } from './notices-api';
-import { loadFlows, readDebt, readPaymentStats } from './flow-api';
-import type { Flow, PaymentBar } from './flow-api';
+import { loadFlows, loadSupplierDebt, readDebt, readPaymentStats } from './flow-api';
+import type { DebtCategory, Flow, PaymentBar } from './flow-api';
 import { FlowRevoke } from './flow-revoke';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import { ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
@@ -41,18 +42,70 @@ function flowColumnValue(row: Flow, id: string) {
 }
 const flowRowId = (row: Flow) => row.id == null ? 'flow-total' : String(row.id);
 const initial = () => ({ period:currentMonth(), projects: [] as number[], method:'', status:'effective', keyword:'', notice:0 });
-function Bars({ rows, choose, selected }: { rows: PaymentBar[]; choose?: (key:string) => void; selected?: string[] | undefined }) {
+function Bars<Row extends PaymentBar>({ rows, choose, selected, renderRow }: {
+  rows: Row[]; choose?: (key: string) => void; selected?: string[] | undefined;
+  renderRow?: (row: Row, content: ReactNode) => ReactElement;
+}) {
   const max=rows.reduce((value,row)=> { const n=cents(row.amount);return n<0n ? -n>value?-n:value : n>value?n:value; },1n);
   return <div className="flow-bars">{rows.map(row => {
     const value=cents(row.amount), width=Number((value<0n?-value:value)*10000n/max)/100;
     const content=[<span key="name" className="bar-name" title={choose ? row.label : undefined}>{row.label}</span>,<span key="track" className="bar-track" aria-hidden="true"><i style={{width:`${width}%`}} /></span>,<span key="amount" className="money">{money(row.amount)}</span>];
+    if (renderRow) return renderRow(row, content);
     return choose ? <Button htmlType="submit" key={row.key} className="flow-bar" aria-pressed={selected?.includes(row.key)??false} onClick={()=>choose(row.key)} title="筛选下方付款流水，再点一次取消">{content}</Button> : <div key={row.key} className="flow-bar">{content}</div>;
   })}</div>;
 }
+
+type SupplierDebtScope = {
+  category: DebtCategory; projectId?: number | null; summaryVersion: number; label: string;
+};
+
+function SupplierDebtContent({ category, projectId, summaryVersion, label }: SupplierDebtScope) {
+  const read = useQuery({
+    queryKey: ['debt-suppliers', category, projectId === undefined ? 'company' : projectId ?? 0, summaryVersion],
+    queryFn: ({ signal }) => loadSupplierDebt({ category, projectId, signal }),
+    staleTime: Infinity,
+  });
+  const phase = readPhase(read, read.data?.items.length === 0);
+  return <section className="debt-supplier-popup" aria-label={label}>
+    <h3>{label}</h3>
+    <ReadStatusLane phase={phase} announce="正在读取供应商欠款…">
+      {read.isError && <ReadFailure read={read} />}
+    </ReadStatusLane>
+    {phase === 'reading' && <ReadPlaceholder rows={3} />}
+    {read.data && <>
+      {read.data.items.length ? <dl className="debt-supplier-list" aria-label="供应商余额列表" tabIndex={0}>
+        {read.data.items.map(item => <div key={JSON.stringify([item.is_opening, item.supplier])}>
+          <dt className={item.is_opening ? 'muted' : undefined}>{item.supplier}</dt>
+          <dd data-negative={cents(item.amount) < 0n}>{money(item.amount)}</dd>
+        </div>)}
+      </dl> : <p className="muted">暂无未结清的供应商余额</p>}
+      <div className="debt-supplier-sum"><span>合计</span><strong>{money(read.data.total_debt)}</strong></div>
+      {read.data.hidden_zero_count > 0 && <p className="muted">已隐藏 {read.data.hidden_zero_count} 条零余额</p>}
+    </>}
+  </section>;
+}
+
+function SupplierDebtPopover({ active, trigger, ...scope }: SupplierDebtScope & {
+  active: boolean; trigger: (open: boolean) => ReactElement;
+}) {
+  const [requestedOpen, setOpen] = useState(false);
+  const open = active && requestedOpen;
+  useEffect(() => { if (!active) setOpen(false); }, [active]);
+  return <Popover trigger="click" placement="bottom" open={open} onOpenChange={setOpen} destroyOnHidden
+    content={<SupplierDebtContent {...scope} />}>
+    {trigger(open)}
+  </Popover>;
+}
+
+const debtCategories = [
+  { key: 'jc', label: '集采', category: 'jc' },
+  { key: 'material', label: '辅材', category: 'material' },
+  { key: 'mech', label: '机械', category: 'mechanical' },
+] as const satisfies readonly { key: 'jc' | 'material' | 'mech'; label: string; category: DebtCategory }[];
+
 export function DebtPage(props: ComponentProps<typeof LedgerPage>) {
   const enabled=props.active&&!props.blocked;
   const debt=useQuery({queryKey:['debt'],enabled,queryFn:async({signal})=>readDebt(await requestJson('/api/m05/debt',{signal}))});
-  const categories=[['jc','集采'],['material','辅材'],['mech','机械']] as const;
   const phase=readPhase(debt,(debt.data?.length??0)===0);
   const [summarySettled, setSummarySettled] = useState(false);
   useEffect(() => { if (debt.data !== undefined || debt.isError) setSummarySettled(true); }, [debt.data, debt.isError]);
@@ -65,10 +118,29 @@ export function DebtPage(props: ComponentProps<typeof LedgerPage>) {
         {(phase==='error'||phase==='stale')&&<ReadFailure read={debt}/>}
       </ReadStatusLane>
       <div className="debt-overviews-grid">
-        {categories.map(([key,label])=>{
-          const items=(debt.data??[]).filter(row=>cents(row[key])!==0n).sort((a,b)=>cents(a[key])>cents(b[key])?-1:1);
-          return <section className="wb-surface flow-card" key={key}><h2>按项目看{label}欠款</h2><div className="flow-card-body">
-            {placeholder ? <ReadPlaceholder rows={8} quiet={phase==='error'}/> : items.length ? <Bars rows={items.map((row,index)=>({key:String(index),label:row.project,amount:row[key]}))}/> : <p className="muted">暂无{label}未结清欠款</p>}
+        {debtCategories.map(({ key, label, category })=>{
+          const projects = (debt.data ?? []).map(row => ({
+            key: String(row.project_id ?? 0), projectId: row.project_id, label: row.project, amount: row[key], value: cents(row[key]),
+          }));
+          const total = money(decimal(projects.reduce((sum, row) => sum + row.value, 0n)));
+          const items = projects.filter(row => row.value !== 0n).sort((a, b) => a.value === b.value ? 0 : a.value > b.value ? -1 : 1);
+          return <section className="wb-surface flow-card" key={key}>
+            <div className="debt-card-head">
+              <h2>按项目看{label}欠款</h2>
+              {!placeholder && <SupplierDebtPopover active={enabled} category={category} summaryVersion={debt.dataUpdatedAt}
+                label={`全公司${label}供应商欠款`}
+                trigger={open => <Button type="text" size="small" className="debt-supplier-trigger" aria-expanded={open}
+                  aria-label={`全公司${label}欠款 ${total}，按供应商查看`}>
+                  <span className="money">{total}</span><span className="debt-supplier-trigger-label">按供应商</span>
+                </Button>} />}
+            </div>
+            <div className="flow-card-body">
+              {placeholder ? <ReadPlaceholder rows={8} quiet={phase==='error'}/> : items.length ? <Bars rows={items}
+                renderRow={(row, content) => <SupplierDebtPopover key={row.key} active={enabled} category={category}
+                  projectId={row.projectId} summaryVersion={debt.dataUpdatedAt} label={`${row.label}的${label}供应商欠款`}
+                  trigger={open => <Button className="flow-bar" aria-expanded={open}
+                    aria-label={`${row.label}${label}欠款 ${money(row.amount)}，按供应商查看`}>{content}</Button>} />}
+              /> : <p className="muted">暂无{label}未结清欠款</p>}
           </div></section>;
         })}
       </div>

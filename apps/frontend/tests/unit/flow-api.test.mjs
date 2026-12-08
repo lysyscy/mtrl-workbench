@@ -32,12 +32,13 @@ test('statistics retain zero, negative, unassigned, extra fields and empty chart
 });
 
 test('debt requires real amount strings before rendering and preserves actual values', () => {
-  const row={project:'待指定归属',jc:'0.00',material:'-0.01',mech:'1234.00',extra:'keep'};
+  const row={project_id:null,project:'待指定归属',jc:'0.00',material:'-0.01',mech:'1234.00',extra:'keep'};
   assert.equal(readDebt({by_project_category:[row]})[0],row);
   assert.deepEqual(readDebt({by_project_category:[]}),[]);
   for(const amount of [undefined,null,0,['0.00'],'bad']) {
     assert.throws(()=>readDebt({by_project_category:[{...row,mech:amount}]}),ApiError);
   }
+  assert.throws(()=>readDebt({by_project_category:[{...row,project_id:0}]}),ApiError);
 });
 async function load(payload, noticeId) {
   const previous = globalThis.fetch;

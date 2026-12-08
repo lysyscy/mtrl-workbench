@@ -13,6 +13,7 @@ import type { Project } from './api';
 import { projectLabel, requestFile, saveBlob } from './api';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { projectPickerProjects } from './project-picker-order';
+import { exportSupplierDebt } from './ledger-api';
 
 export function ProjectPicker({ projects: allProjects, selected, pick, multiple = false, label, disabled = false, initiallyOpen = false, emptyLabel = '请选择项目', allowClear = false }: {
   projects: Project[]; selected: number[]; pick: (ids: number[]) => void; multiple?: boolean; label: string; disabled?: boolean; initiallyOpen?: boolean; emptyLabel?: string; allowClear?: boolean;
@@ -92,8 +93,16 @@ interface ExportScopeProps {
   message?: (text: string) => void; valid: () => boolean; signal: AbortSignal | undefined; paused: boolean;
 }
 
-export function LedgerExport(props: ExportScopeProps & { kind: 'ledger' | 'debt' }) {
+export function LedgerExport(props: ExportScopeProps & { kind: 'ledger' | 'debt' | 'supplier' }) {
   const { kind } = props;
+  if (kind === 'supplier') {
+    return <ProjectExport {...props} title="按供应商导出"
+      description="按项目及供应商汇总集采、辅材和机械欠款。"
+      defaultProjects={props.projects.map(item => item.id)}
+      summary={count => `已选 ${count} 个项目，按以下顺序导出。`}
+      success="供应商欠款已导出。"
+      exportFile={(chosen, signal) => exportSupplierDebt(chosen.map(item => item.id), signal)} />;
+  }
   const month = reportMonth();
   return <ProjectExport {...props} title={kind === 'ledger' ? '逐月台账导出' : '总欠款汇总导出'}
     description={kind === 'ledger' ? `报告月 ${month}，每项目3表，多项目ZIP` : '实时汇总，一项目一行，无欠款数据的项目不出行'}
@@ -125,7 +134,7 @@ export function ProjectExport({ kind, owner, projects, project, defaultProjects,
   renderTrigger?: (ref: RefObject<HTMLButtonElement | null>, open: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false); const [ids, setIds] = useState<number[] | null>(null);
-  const singleList = kind === 'ledger' || kind === 'debt' || kind === 'mechanical' || kind === 'process';
+  const singleList = kind === 'ledger' || kind === 'debt' || kind === 'supplier' || kind === 'mechanical' || kind === 'process';
   const [order, setOrder] = useState<number[]>([]);
   const [confirm, setConfirm] = useState(false);
   const [feedback, setFeedback] = useState(''); const [busy, setBusy] = useState(false);
@@ -136,7 +145,7 @@ export function ProjectExport({ kind, owner, projects, project, defaultProjects,
   const selected = (ids ?? initial).filter(id => projects.some(item => item.id === id));
   const chosen = selected.flatMap(id => { const item = projects.find(item => item.id === id); return item ? [item] : []; });
   const ordered = [...order, ...projects.map(item => item.id).filter(id => !order.includes(id))].flatMap(id => { const item = projects.find(item => item.id === id); return item ? [item] : []; });
-  const scopeError = chosen.length !== selected.length ? '项目范围已变化，请重新选择。' : chosen.some(item => !item.warehouse_name?.trim()) ? '所选项目尚未建仓，请调整范围。' : '';
+  const scopeError = chosen.length !== selected.length ? '项目范围已变化，请重新选择。' : kind !== 'supplier' && chosen.some(item => !item.warehouse_name?.trim()) ? '所选项目尚未建仓，请调整范围。' : '';
   const reason = unavailable || scopeError;
   const close = () => { setOpen(false); if (!paused && valid()) requestAnimationFrame(() => trigger.current?.focus()); };
   const closing = useDialogClose({ busy, dirty: false, close });

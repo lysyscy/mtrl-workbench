@@ -174,7 +174,7 @@ test('A20 required statistics, debt, and flow fields survive intact or fail the 
       { ...stats, right: ['0.001'] },
     ]) assert.throws(() => readPaymentStats(bad), ApiError)
 
-    const debt = { project: '项目', jc: amount, material: amount, mech: amount }
+    const debt = { project_id: 1, project: '项目', jc: amount, material: amount, mech: amount }
     const read = row => readDebt({ by_project_category: [row] })
     assert.deepEqual(read(debt), [debt])
     for (const key of ['jc', 'material', 'mech']) {
@@ -270,7 +270,7 @@ test('A29 project candidates keep caller order for multi-select and stable ties 
 test('A32 field permissions cover every ledger row kind, category, editability, and token combination', () => {
   const writable = {
     manual: { material: ['month', 'other_expense', 'payment', 'remark'], mechanical: ['month', 'payment', 'remark'] },
-    month: { material: ['other_expense', 'payment', 'remark'], mechanical: ['payment', 'remark'] },
+    month: { material: ['other_expense', 'payment', 'remark'], mechanical: ['other_expense', 'payment', 'remark'] },
     undated: { material: ['other_expense', 'payment', 'remark'], mechanical: ['payment', 'remark'] },
   }
   for (const [row_kind, fieldsByCategory] of Object.entries(writable)) {

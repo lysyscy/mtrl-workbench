@@ -119,7 +119,9 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
         const display = measure.text(row.month_label || row.month);
         return editable(row, 'month') ? Math.max(display, measure.text('September 0000') + measure.px(28) + 2) : display;
       }), cellRenderer: Cell },
-    { field: 'other_expense', headerName: side.category === 'mechanical' ? '机械结算金额' : '其他支出金额', ...ledgerAmountWidth('other_expense'), comparator: compareMoney, cellRenderer: Cell, cellClass: 'money' },
+    { field: 'other_expense', headerName: side.category === 'mechanical' ? '机械结算金额' : '其他支出金额',
+      ...(side.category === 'mechanical' ? { headerTooltip: '2025-12 起取付款通知书，2025-11 及以前取过程资料或历史调整。' } : {}),
+      ...ledgerAmountWidth('other_expense'), comparator: compareMoney, cellRenderer: Cell, cellClass: 'money' },
     { field: 'payment', headerName: '付款', ...ledgerAmountWidth('payment'), comparator: compareMoney, cellRenderer: Cell, cellClass: 'money' },
     { field: 'debt', headerName: '欠款', ...ledgerAmountWidth('debt'), comparator: compareMoney, valueFormatter: p => typeof p.value === 'string' ? amount(p.value) : '—', cellClass: 'money' },
     { field: 'remark', headerName: '备注',
@@ -392,7 +394,7 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
         <div className="ledger-exports">
           {/* Release the closed form before the adjacent export opens. */}
           <ReducedMotion.Provider value={true}>
-            {(['ledger', 'debt'] as const).map(kind => <LedgerExport key={`${owner}:${kind}`} kind={kind} owner={owner} projects={candidates} project={project} unavailable={exportUnavailable} run={(action, ids) => control(scope, action, false, ids)} message={text => success(scope, text)} paused={blocked || !active} valid={() => mounted.current && !current.current.blocked && current.current.active && scope.key === current.current.scope.key} signal={lifetime.current?.signal} />)}
+            {(['ledger', 'debt', 'supplier'] as const).map(kind => <LedgerExport key={`${owner}:${kind}`} kind={kind} owner={owner} projects={candidates} project={project} unavailable={exportUnavailable} run={(action, ids) => control(scope, action, false, ids)} message={text => success(scope, text)} paused={blocked || !active} valid={() => mounted.current && !current.current.blocked && current.current.active && scope.key === current.current.scope.key} signal={lifetime.current?.signal} />)}
           </ReducedMotion.Provider>
           {exportUnavailable && <span className="muted" role="status">{exportUnavailable}</span>}
         </div>

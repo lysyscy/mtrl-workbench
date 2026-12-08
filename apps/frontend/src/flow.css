@@ -24,6 +24,47 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: calc(12px * var(--fscale));
 }
+.debt-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(4px * var(--fscale)) calc(8px * var(--fscale));
+  padding: calc(8px * var(--fscale)) calc(16px * var(--fscale));
+  border-block-end: 1px solid var(--bd);
+  min-block-size: calc(42px * var(--fscale));
+}
+.debt-card-head .debt-supplier-trigger {
+  padding-inline: calc(6px * var(--fscale));
+  font-variant-numeric: tabular-nums;
+}
+.debt-supplier-trigger-label { color: var(--tx2); text-decoration: underline dotted; text-underline-offset: .2em; }
+.debt-supplier-popup {
+  inline-size: min(calc(340px * var(--fscale)), calc(100vw - 48px));
+  color: var(--tx);
+}
+.debt-supplier-popup h3 { margin: 0 0 .5em; font-size: inherit; overflow-wrap: anywhere; }
+.debt-supplier-popup p { margin: .5em 0 0; }
+.debt-supplier-list {
+  max-block-size: min(45dvh, calc(320px * var(--fscale)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding-inline: 2px;
+}
+.debt-supplier-list:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
+.debt-supplier-list > div, .debt-supplier-sum {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: .75em;
+  align-items: baseline;
+  padding-block: .3em;
+}
+.debt-supplier-list > div + div { border-block-start: 1px solid var(--bd); }
+.debt-supplier-list dt { overflow-wrap: anywhere; }
+.debt-supplier-list dd, .debt-supplier-sum strong { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.debt-supplier-list dd[data-negative="true"] { color: var(--tx2); }
+.debt-supplier-sum { border-block-start: 1px solid var(--bd3); margin-block-start: .35em; }
 @container debt-overviews (38em <= inline-size < 64em) {
   .debt-overviews-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .debt-overviews-grid > :last-child { grid-column: 1 / -1; }
@@ -66,7 +107,7 @@
   justify-content: normal;
 }
 .flow-bars > .ant-btn.flow-bar:hover { background: var(--sf2); color: var(--tx); }
-.flow-bars > .ant-btn.flow-bar[aria-pressed=true] { background: var(--pri-l); color: var(--pri-d); outline: 1px solid var(--pri); outline-offset: -1px; }
+.flow-bars > .ant-btn.flow-bar:is([aria-pressed=true], [aria-expanded=true]) { background: var(--pri-l); color: var(--pri-d); outline: 1px solid var(--pri); outline-offset: -1px; }
 .flow-bars > .ant-btn.flow-bar:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
 
 .payment-stats > .flow-card-body {

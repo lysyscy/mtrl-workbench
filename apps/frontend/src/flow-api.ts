@@ -20,8 +20,15 @@ const statsSchema = v.intersect([v.object({
   selected: v.intersect([v.object({ bucket: v.string(), projects: v.array(barSchema), total: v.string(), count }), nonArrayObject]),
 }), nonArrayObject]);
 const debtSchema = v.intersect([v.object({ by_project_category: v.array(v.intersect([
-  v.object({ project: v.string(), jc: v.string(), material: v.string(), mech: v.string() }), nonArrayObject,
+  v.object({ project_id: v.nullable(positiveId), project: v.string(), jc: v.string(), material: v.string(), mech: v.string() }), nonArrayObject,
 ])) }), nonArrayObject]);
+const debtCategory = v.picklist(['jc', 'material', 'mechanical']);
+export type DebtCategory = v.InferOutput<typeof debtCategory>;
+const supplierDebtSchema = v.object({
+  items: v.array(v.object({ supplier: v.string(), amount: v.string(), is_opening: v.boolean() })),
+  total_debt: v.string(),
+  hidden_zero_count: count,
+});
 export type PaymentBar = v.InferOutput<typeof barSchema>;
 export type PaymentStats = v.InferOutput<typeof statsSchema>;
 export function readPaymentStats(value: unknown): PaymentStats {
@@ -38,6 +45,18 @@ export function readDebt(value: unknown) {
   if (!v.is(debtSchema, value)) throw new ApiError('欠款读取不完整，请重试。');
   for (const row of value.by_project_category) for (const amount of [row.jc, row.material, row.mech]) assertAmountText(amount);
   return value.by_project_category;
+}
+
+export async function loadSupplierDebt({ category, projectId, signal }: {
+  category: DebtCategory; projectId: number | null | undefined; signal: AbortSignal;
+}) {
+  const params = new URLSearchParams({ category });
+  if (projectId !== undefined) params.set('project_id', String(projectId ?? 0));
+  const result = v.safeParse(supplierDebtSchema, await requestJson(`/api/m05/debt/suppliers?${params}`, { signal }));
+  if (!result.success) throw new ApiError('供应商欠款读取不完整，请重试。');
+  for (const { amount } of result.output.items) assertAmountText(amount);
+  assertAmountText(result.output.total_debt);
+  return result.output;
 }
 export async function loadFlows(signal?: AbortSignal, noticeId?: number): Promise<Flow[]> {
   const path = noticeId === undefined ? '/api/m05/flows?year_month=' : `/api/m05/flows?notice_id=${encodeURIComponent(String(noticeId))}`;

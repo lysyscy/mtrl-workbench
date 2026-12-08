@@ -21,7 +21,7 @@ export function SettlementExport({ url, scope, disabled, paused, children, metho
     lock.current = true; setBusy(true); setError('');
     const controller = new AbortController(); request.current = controller;
     try {
-      const file = await requestFile(url, controller.signal, method);
+      const file = await requestFile(url, controller.signal, { method });
       if (controller.signal.aborted || state.current.url !== url || state.current.paused || state.current.disabled) return;
       saveBlob(file.blob, file.filename); close();
     } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '导出失败，请重试。'); }
