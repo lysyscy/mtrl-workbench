@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_home.py::test_real_todo_counts_and_scope_links`. F
 
 ## Gotchas
 
-Both endpoints evaluate todo eligibility over the same latest-5,000 notice window (excluded notices omitted; one notice can match multiple tiles). `todo=jc` presets 集采/未关联/未付清 filters, while `ownership` and `void` show a clearable todo scope chip without restricting payment status. AG Grid's accessible row count includes the header and a total row for nonempty results.
+Both endpoints evaluate todo eligibility over the same latest-5,000 notice window (excluded rows still occupy window slots and appear in `notice-list?period=`, but are omitted from todo counts; one notice can match multiple tiles). `todo=jc` presets 集采/未关联/未付清 filters, while `ownership` and `void` show a clearable todo scope chip without restricting payment status. AG Grid's accessible row count includes the header and a total row for nonempty results.

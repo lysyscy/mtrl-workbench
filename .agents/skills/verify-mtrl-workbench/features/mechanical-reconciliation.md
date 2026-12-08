@@ -10,7 +10,7 @@ Open **机械费** at `/preview/mechanical` (defaults to **表1 公司汇总**, 
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_mechanical_reports.py::test_saved_month_difference_elimination_keeps_drilldown_and_ledger` to sample an active difference, save a **不再补平** item, verify struck-through month status and drilldown, and revoke it. Run `apps/frontend/tests/test_mechanical_reports.py::test_actual_three_sheet_download_and_independent_project_preferences` to download and inspect all three sheets. For internal-rent editability, run `apps/frontend/tests/test_mechanical_details.py::test_internal_blur_and_enter_save_only_rental_company_and_keep_later_draft`. Use `backend/tests/test_mechanical_reconciliation.py` and `backend/tests/test_invariant_counterexamples.py` for reconciliation identity, settle target-month validation, and cross-sheet rounding rules.
+Run `apps/frontend/tests/test_mechanical_reports.py::test_saved_month_difference_elimination_keeps_drilldown_and_ledger` to sample an active difference, save a **不再补平** item, verify struck-through month difference amount with **已挂平** status and drilldown, and revoke it. Run `apps/frontend/tests/test_mechanical_reports.py::test_actual_three_sheet_download_and_independent_project_preferences` to download and inspect all three sheets. For internal-rent editability, run `apps/frontend/tests/test_mechanical_details.py::test_internal_blur_and_enter_save_only_rental_company_and_keep_later_draft`. Use `backend/tests/test_mechanical_reconciliation.py` and `backend/tests/test_invariant_counterexamples.py` for reconciliation identity, settle target-month validation, and cross-sheet rounding rules.
 
 ## Gotchas
 

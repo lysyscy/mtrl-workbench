@@ -1,0 +1,17 @@
+# Special fees
+
+## Sub-features
+
+Review annual special-fee rows with read-only automatic/prior-year/total cells, edit existing monthly amounts on demand (`ReadModeCell`), create and rename project-scoped manual fee items across years, distinguish explicit zero from blank, and recover from lost save replies.
+
+## How to get to it (user POV)
+
+Open **特殊费用** at `/preview/fees` and choose the target project and year. Click or focus-and-Enter a manual monthly cell to edit (Enter or blur saves, Esc cancels), add a manual item, or rename an item (applies across years for the project).
+
+## Driving it with Playwright/pytest
+
+Run `apps/frontend/tests/test_fees.py::test_actual_fee_save_updates_only_original_id` to verify read-only automatic/total columns and single-cell updates that preserve the original record ID and sibling rows. Use `apps/frontend/tests/test_fees.py::test_rename_describes_project_scope_and_saves_on_blur` for project-scoped renaming, `apps/frontend/tests/test_fee_items.py::test_fee_item_browser_entry_and_reload` for new item entry, explicit zero vs blank, and reload parity, and `test_next_month_mouse_draft_survives_previous_save` / `test_cell_rejection_and_lost_receipt_recovery` for consecutive editing and lost-reply recovery. Use `backend/tests/test_oilcard_fee_linkage.py` for oil-card fee linkage rules.
+
+## Gotchas
+
+Write nodes require `disposable` and a project/year with editable manual fee records. Only one cell editor is active at a time; automatic rows, prior-year columns, and cumulative totals remain read-only. Monthly export (`特殊费用月报表`) is downloaded from `/preview/debt` and covered by `apps/frontend/tests/test_fee_items.py::test_item_months_export_and_history`.

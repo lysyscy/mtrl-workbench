@@ -2,16 +2,16 @@
 
 ## Sub-features
 
-Register a manual amount, reconcile a lost reply, and add the invoice number to the saved row.
+Register a manual amount, reconcile a lost reply (including cross-tab recovery), add the invoice number to the saved row, edit recharge ledger dates, and verify archive/linkage behavior.
 
 ## How to get to it (user POV)
 
-Open **油卡管理** at `/preview/oilcard`, select **充值与发票**, and open **手动增行** in the **发票** toolbar.
+Open **油卡管理** at `/preview/oilcard` (defaults to **油卡工作台**), switch to **发票明细**, and click **手动增行**. Recharge dates (text and calendar picker) live under **充值流水**, and account/card archive and oil-linkage controls live in their workspace tabs.
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_oilcard_manual.py::test_manual_invoice_lost_reply_and_same_row_number`. Scope fields to the **手动增行** dialog and use **分配项目 1**, **分配账户 1**, and **登记已开金额**. Use `backend/tests/test_oilcard_invoices.py` and `backend/tests/test_oilcard_invoice_adjustments.py` for originals and amount rules. For the manual registration and same-row number update, see `backend/tests/test_oilcard_archive_delete.py::test_manual_invoice_idempotent_create_undo_and_add_ticket_on_same_row`.
+Run `apps/frontend/tests/test_oilcard_manual.py::test_manual_invoice_lost_reply_and_same_row_number`. Scope fields to the **手动增行** dialog and use **分配项目 1**, **分配账户 1**, and **登记已开金额**. Use `apps/frontend/tests/test_oilcard_manual.py` for recharge date entry, `apps/frontend/tests/test_contract_oilcard_read_lanes.py` for workbench tabs/keyboard navigation, and `apps/frontend/tests/test_shared_controls.py` for archive drag-lock behavior. Use `backend/tests/test_oilcard_invoices.py`, `backend/tests/test_oilcard_invoice_adjustments.py`, `backend/tests/test_oilcard_fee_linkage.py`, and `backend/tests/test_oilcard_big_linkage.py` for originals, amount rules, and linkage projections. For the manual registration and same-row number update, see `backend/tests/test_oilcard_archive_delete.py::test_manual_invoice_idempotent_create_undo_and_add_ticket_on_same_row`.
 
 ## Gotchas
 
-The test selects the first active account returned by `GET /api/m13/archives` without falling back if its project is absent from the non-shell project picker (single-account projects auto-select that account). Same-row numbering (**修改 → 修改手工登记 → 保存修改**) applies only to registered numberless manual rows and requires a real invoice date plus an 8- or 20-digit invoice number. After a lost reply, use **重读核对** and then choose **已核对，保留输入继续** to clear the lock (if the row exists, editing resumes normally; if the row is missing, **重试原登记** then appears to resend with the same `manual_request_id`).
+The test selects the first active account returned by `GET /api/m13/archives` without falling back if its project is absent from the non-shell project picker (single-account projects auto-select that account). Same-row numbering (**修改 → 修改手工登记 → 保存修改**) applies only to registered numberless manual rows and requires a real invoice date plus an 8- or 20-digit invoice number. After a lost reply, if you switched tabs click **核对保存结果** to return to **发票明细**, then use **重读核对** and choose **已核对，保留输入继续** to clear the lock (if the row exists, editing resumes normally; **重试原登记** appears only when an initial create had an uncertain reply, readback confirms the row is missing, the user confirmed readback, and the request remains retryable with the same `manual_request_id`).
