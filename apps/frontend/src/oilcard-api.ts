@@ -3,11 +3,12 @@ import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, body, confirmWrite, record, requestJson } from './api';
 
 interface ArchiveDeleteStatus { deletable?: boolean; delete_block_reason?: string | null }
-export interface OilCard extends ArchiveDeleteStatus { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
+export interface OilCard extends ArchiveDeleteStatus { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; status: 'active' | 'reclaimed' | 'archived'; remark: string; version: string }
 export interface OilAccount extends ArchiveDeleteStatus { id: number; request_id: string; name: string; project_id: number; card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
 export interface OilArchives { cards: OilCard[]; accounts: OilAccount[] }
 export type OilOrderKind = 'account' | 'primary' | 'secondary';
 export interface OilAssignment { id: number; account_id: number; project_id: number; card_id: number | null; previous_card_id: number | null; change_kind: 'assignment' | 'replacement'; request_id: string | null; changed_by: string; changed_at: string }
+export interface OilCardCustodyEvent { id: number; card_id: number; event_kind: 'reclaimed' | 'dispatched'; account_id: number | null; project_id: number | null; changed_by: string; changed_at: string }
 export type CardFields = Pick<OilCard, 'card_no' | 'kind' | 'parent_card_id' | 'status' | 'remark'>;
 export type AccountFields = Pick<OilAccount, 'name' | 'project_id' | 'card_id' | 'status' | 'remark'>;
 const id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -19,7 +20,8 @@ const archiveFields = {
   deletable: v.exactOptional(v.boolean()), delete_block_reason: v.exactOptional(v.nullable(v.string())),
 };
 const card = v.looseObject({
-  ...archiveFields, card_no: v.nullable(v.string()), kind: v.picklist(['primary', 'secondary']),
+  ...archiveFields, status: v.picklist(['active', 'reclaimed', 'archived']),
+  card_no: v.nullable(v.string()), kind: v.picklist(['primary', 'secondary']),
   parent_card_id: v.nullable(archiveFields.id),
 });
 const account = v.looseObject({
@@ -73,15 +75,20 @@ export async function saveOilAccount(fields: AccountFields, target: { id: number
   confirmWrite(('id' in target ? item.id === target.id : item.request_id === target.request_id) && Object.entries(fields).every(([k, v]) => item[k as keyof OilAccount] === v), '保存回执与本次输入不一致，请重读核对。');
   return item;
 }
-export async function archiveOilAccount(account: OilAccount, card: OilCard | null, signal: AbortSignal) {
+export async function archiveOilAccount(account: OilAccount, card: OilCard | null, cardAction: 'archive' | 'reclaim' | null, signal: AbortSignal) {
   const result = await requestJson('/api/m13/accounts/' + account.id + '/archive', {
-    method: 'POST', signal, ...body({ version: account.version, card_version: card?.version ?? null }),
+    method: 'POST', signal, ...body({
+      version: account.version,
+      card_version: card?.version ?? null,
+      ...(card && cardAction ? { card_action: cardAction } : {}),
+    }),
   });
   confirmWrite(record(result) && result.ok === true, '归档回执待核实，请重读核对。');
   const data = result as Record<string, unknown>, saved = readOilAccount(data.item);
   const savedCard = card ? readOilCard(data.card) : null;
+  const expectedCardStatus = cardAction === 'reclaim' ? 'reclaimed' : 'archived';
   confirmWrite(saved.id === account.id && saved.card_id === account.card_id && saved.status === 'archived' &&
-    (card ? savedCard?.id === card.id && savedCard.status === 'archived' : data.card === null),
+    (card ? savedCard?.id === card.id && savedCard.status === expectedCardStatus : data.card === null),
   '归档回执与所选范围不一致，请重读核对。');
 }
 export async function getOilAssignments(accountId: number, signal: AbortSignal): Promise<OilAssignment[]> {
@@ -89,8 +96,18 @@ export async function getOilAssignments(accountId: number, signal: AbortSignal):
   if (!Array.isArray(data) || !data.every(r => validAssignment(r, accountId))) throw new ApiError('关联历史读取不完整，请重读核对。');
   return data as OilAssignment[];
 }
+export async function getOilCardCustody(cardId: number, signal: AbortSignal): Promise<OilCardCustodyEvent[]> {
+  const data = await requestJson(`/api/m13/cards/${cardId}/custody`, { signal });
+  if (!Array.isArray(data) || !data.every(r => validCustodyEvent(r, cardId))) throw new ApiError('油卡回收发放记录读取不完整，请重读核对。');
+  return data as OilCardCustodyEvent[];
+}
 
 function validAssignment(r: unknown, accountId: number): r is OilAssignment {
   return record(r) && id(r.id) && r.account_id === accountId && id(r.project_id) && nullableId(r.card_id) && nullableId(r.previous_card_id) &&
     ['assignment', 'replacement'].includes(String(r.change_kind)) && (r.request_id === null || uuid(r.request_id)) && typeof r.changed_by === 'string' && typeof r.changed_at === 'string';
+}
+
+function validCustodyEvent(r: unknown, cardId: number): r is OilCardCustodyEvent {
+  return record(r) && id(r.id) && r.card_id === cardId && ['reclaimed', 'dispatched'].includes(String(r.event_kind)) &&
+    nullableId(r.account_id) && nullableId(r.project_id) && typeof r.changed_by === 'string' && typeof r.changed_at === 'string';
 }

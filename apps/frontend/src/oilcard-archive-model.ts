@@ -9,6 +9,7 @@ export const archiveRef = (row: ArchiveObject): ArchiveRef => ({ kind: isAccount
 export const archiveKey = ({ kind, id }: ArchiveRef) => `${kind}-${id}`;
 export const archiveLabel = (row: ArchiveObject) => isAccount(row) ? row.name : row.card_no || `卡号待补 #${row.id}`;
 export const cardKindLabel = (card: OilCard) => card.kind === 'primary' ? '主卡' : '副卡';
+export const cardStatusLabel = (status: OilCard['status']) => status === 'active' ? '在用' : status === 'reclaimed' ? '机关回收' : '已归档';
 const active = (row: ArchiveObject) => row.status === 'active';
 
 function groupBy<T>(rows: T[], keyOf: (row: T) => number | null) {
@@ -36,14 +37,14 @@ export function archiveDirectory(archives: OilArchives, projects: Project[]) {
     const project = projectsById.get(id);
     return project ? projectLabel(project) : `项目 #${id}`;
   };
-  const usableSecondary = (candidate: OilCard) => candidate.kind === 'secondary' && active(candidate) &&
+  const usableSecondary = (candidate: OilCard) => candidate.kind === 'secondary' && candidate.status !== 'archived' &&
     (candidate.parent_card_id === null || card(candidate.parent_card_id)?.status === 'active');
   return {
     cards, accounts, projects: projectsById, primary, children, boundAccounts, card, projectName, usableSecondary,
     projectChoices: projects.filter(project => project.project_type !== 'shell'),
     primaryChoices: primary.filter(active),
     secondaryChoices: secondary.filter(usableSecondary),
-    archivedCount: archives.cards.filter(row => !active(row)).length + archives.accounts.filter(row => !active(row)).length,
+    archivedCount: archives.cards.filter(row => row.status === 'archived').length + archives.accounts.filter(row => row.status === 'archived').length,
     lookup: ({ kind, id }: ArchiveRef) => kind === 'card' ? cards.get(id) : accounts.get(id),
     anomalies: {
       missingNo: archives.cards.filter(row => !row.card_no),
@@ -58,7 +59,7 @@ export type SecondaryBranch = { card: OilCard; accounts: OilAccount[] };
 
 export function archiveTree(directory: ArchiveDirectory, search: string, showArchived: boolean) {
   const keyword = search.trim().toLowerCase();
-  const visible = (row: ArchiveObject) => showArchived || active(row);
+  const visible = (row: ArchiveObject) => showArchived || row.status !== 'archived';
   const match = (...values: (string | undefined | null)[]) => !keyword ||
     values.some(value => value?.toLowerCase().includes(keyword));
   const matchAccount = (row: OilAccount) => match(row.name, directory.projectName(row.project_id), directory.projects.get(row.project_id)?.name_full);
@@ -114,18 +115,25 @@ export function archivedSearchCount(directory: ArchiveDirectory, search: string,
   if (!search.trim()) return 0;
   const matches = archiveTreePaths(archiveTree(directory, search, true), pendingOnly);
   return [...directory.cards.values(), ...directory.accounts.values()]
-    .filter(row => !active(row) && matches.has(archiveKey(archiveRef(row)))).length;
+    .filter(row => row.status === 'archived' && matches.has(archiveKey(archiveRef(row)))).length;
 }
 
-export function lifecycleGuard(row: ArchiveObject, directory: ArchiveDirectory) {
+export function lifecycleGuard(row: ArchiveObject, directory: ArchiveDirectory, target?: OilCard['status']) {
   if (isAccount(row)) {
     if (active(row)) return [];
     const card = directory.card(row.card_id), parent = directory.card(card?.parent_card_id ?? null);
     return [parent, card].filter((item): item is OilCard => item?.status === 'archived');
   }
-  if (active(row)) {
-    const children = row.kind === 'primary' ? directory.children(row.id) : directory.boundAccounts(row.id);
-    return children.filter(active);
+  const retiring = target ? target !== 'active' : active(row);
+  if (retiring) {
+    const childBlockers = row.kind === 'primary'
+      ? directory.children(row.id).filter(child => child.status !== 'archived')
+      : directory.boundAccounts(row.id).filter(active);
+    if (target === 'reclaimed') {
+      const parent = directory.card(row.parent_card_id);
+      return parent?.status === 'archived' ? [...childBlockers, parent] : childBlockers;
+    }
+    return childBlockers;
   }
   const parent = directory.card(row.parent_card_id);
   return parent?.status === 'archived' ? [parent] : [];

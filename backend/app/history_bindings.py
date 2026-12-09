@@ -7,7 +7,7 @@ from app.mod06_proc.models import ProcMaterialManual
 from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject, WeldGasBalance
 from app.mod09_fee.models import FeeItem, FeeManualItem
 from app.mod11_jc.models import JcContract
-from app.mod13_oilcard.models import OilAccount, OilAccountAssignment, OilCard, OilEntry, OilInvoice, OilInvoiceAllocation, OilInvoiceNumber, OilFeeCustom, OilBigCustom
+from app.mod13_oilcard.models import OilAccount, OilAccountAssignment, OilCard, OilCardCustodyEvent, OilEntry, OilInvoice, OilInvoiceAllocation, OilInvoiceNumber, OilFeeCustom, OilBigCustom
 from app.mod13_oilcard.ledger import validate_live_refunds
 from app.mod13_oilcard.invoice_retirement import record_deletion
 from app.mod13_oilcard.service import _lock as lock_oilcard, validate_archive_hierarchy
@@ -40,6 +40,7 @@ def configure():
     oil_account = Rule(OilAccount, frozenset({'name', 'project_id', 'card_id', 'status', 'remark', 'version', 'updated_by', 'display_order'}), True,
         introduced_defaults=(('display_order', 0),), replay_guard=archive_guard)
     oil_assignment = Rule(OilAccountAssignment, frozenset(), True)
+    oil_card_custody = Rule(OilCardCustodyEvent, frozenset(), True)
     oil_entry = Rule(OilEntry, frozenset({'kind', 'account_id', 'project_id', 'card_id', 'date_text',
         'entry_date', 'amount', 'remark', 'version', 'updated_by', 'deleted'}), True,
         introduced_defaults=(('deleted', False),), replay_guard=(lock_oilcard, validate_live_refunds))
@@ -68,14 +69,14 @@ def configure():
         ('POST', '/api/m06/material', '编辑过程资料历史材料', [material]),
         ('POST', '/api/m11/tag', '修改集采台账标记', [contract]),
         ('POST', '/api/m11/fields', '编辑集采合同字段', [contract]),
-        ('POST', '/api/m13/cards', '建立实体油卡', [oil_card]),
-        ('PUT', r'/api/m13/cards/\d+', '维护实体油卡', [oil_card]),
-        ('POST', '/api/m13/accounts', '建立用卡账户', [oil_account, oil_assignment]),
-        ('PUT', r'/api/m13/accounts/\d+', '维护用卡账户', [oil_account, oil_assignment]),
+        ('POST', '/api/m13/cards', '建立实体油卡', [oil_card, oil_card_custody]),
+        ('PUT', r'/api/m13/cards/\d+', '维护实体油卡', [oil_card, oil_card_custody]),
+        ('POST', '/api/m13/accounts', '建立用卡账户', [oil_account, oil_assignment, oil_card, oil_card_custody]),
+        ('PUT', r'/api/m13/accounts/\d+', '维护用卡账户', [oil_account, oil_assignment, oil_card, oil_card_custody]),
         ('PUT', '/api/m13/archives/order', '调整油卡档案顺序', [oil_card, oil_account]),
         ('POST', r'/api/m13/cards/\d+/delete', '删除实体油卡', [oil_card]),
         ('POST', r'/api/m13/accounts/\d+/delete', '删除用卡账户', [oil_account, oil_assignment]),
-        ('POST', r'/api/m13/accounts/\d+/archive', '归档用卡账户', [oil_account, oil_card]),
+        ('POST', r'/api/m13/accounts/\d+/archive', '归档用卡账户', [oil_account, oil_card, oil_card_custody]),
         ('POST', '/api/m13/ledger/entries', '登记油卡充值或调整', [oil_entry]),
         ('PUT', r'/api/m13/ledger/entries/\d+', '更正油卡账务', [oil_entry]),
         ('POST', r'/api/m13/ledger/entries/\d+/delete', '删除油卡账务', [oil_entry]),

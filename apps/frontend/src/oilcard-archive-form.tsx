@@ -7,10 +7,10 @@ import type { ReactNode } from 'react';
 import { BusinessModal } from './business-modal';
 import { DialogContents } from './dialog-close';
 import type { DialogCloseState } from './dialog-close';
-import { archiveLabel, archiveRef, cardKindLabel, lastActiveAccountCard, lifecycleGuard } from './oilcard-archive-model';
+import { archiveLabel, archiveRef, cardKindLabel, cardStatusLabel, lastActiveAccountCard, lifecycleGuard } from './oilcard-archive-model';
 import type { ArchiveDirectory, ArchiveRef } from './oilcard-archive-model';
 import { cardChangeImpact, cardSnapshotImpact, normalizeCardNumber, planArchiveTask, projectSnapshotImpact, taskTitle } from './oilcard-archive-tasks';
-import type { ArchiveField, ArchiveMutation, ArchiveTask, ArchiveTaskDraft } from './oilcard-archive-tasks';
+import type { ArchiveCardMode, ArchiveField, ArchiveMutation, ArchiveTask, ArchiveTaskDraft } from './oilcard-archive-tasks';
 
 function Change({ before, after }: { before: string; after: string }) {
   return <div className="oilcard-impact-change"><s>{before}</s><span aria-label="改为">→</span><strong>{after}</strong></div>;
@@ -31,15 +31,18 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
   const stale = conflict || plan.kind === 'conflict';
   const readOnly = closing.busy || disabled || stale || reloading;
   const wholeCard = task.kind === 'archive-account' ? lastActiveAccountCard(task.row, directory) : null;
-  const isCardLifecycle = task.kind === 'archive-card' || task.kind === 'enable-card';
+  const isCardLifecycle = task.kind === 'archive-card' || task.kind === 'reclaim-card' || task.kind === 'enable-card';
   const chosenCard = directory.card(draft.related);
   const chosenParent = directory.card(chosenCard?.parent_card_id ?? null);
-  const blockers = isCardLifecycle ? lifecycleGuard(task.row, directory) :
-    [chosenParent, chosenCard].filter(item => item?.status === 'archived');
+  const blockers = isCardLifecycle
+    ? lifecycleGuard(task.row, directory, task.kind === 'archive-card' ? 'archived' : task.kind === 'reclaim-card' ? 'reclaimed' : 'active')
+    : [chosenParent, chosenCard].filter(item => item?.status === 'archived');
+  const dispatchNote = chosenCard?.status === 'reclaimed' && ' 保存后该副卡将自动从「机关回收」转为「在用」，并记录发往项目。';
   const cardText = (id: number | null, empty: string) => {
     if (id === null) return empty;
     const card = directory.card(id);
-    return card ? `${archiveLabel(card)}${card.status === 'archived' ? '（已归档）' : ''}` : `卡片 #${id}`;
+    const suffix = card?.status === 'reclaimed' ? '（机关回收）' : card?.status === 'archived' ? '（已归档）' : '';
+    return card ? `${archiveLabel(card)}${suffix}` : `卡片 #${id}`;
   };
   const accountCard = (id: number | null) => cardText(id, '未绑卡');
   const parentCard = (id: number | null) => cardText(id, '未挂主卡');
@@ -89,12 +92,12 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
       break;
     case 'create-account':
       fields = <>{nameInput}{projectPicker}{relatedPicker()}{note}</>;
-      impact = <>新建在用账户，并记录初始项目与副卡关联。{draft.related === null && '账户会列入「未绑卡账户」。'}</>;
+      impact = <>新建在用账户，并记录初始项目与副卡关联。{draft.related === null && '账户会列入「未绑卡账户」。'}{dispatchNote}</>;
       break;
     case 'replace':
       fields = relatedPicker();
       impact = <><Change before={accountCard(task.row.card_id)} after={accountCard(draft.related)} />{cardSnapshotImpact}
-        {task.row.card_id !== null && draft.related !== null && draft.related !== task.row.card_id ? ' 本次写入换卡记录。' : ' 初次绑卡和解绑记为关联变更。'}</>;
+        {task.row.card_id !== null && draft.related !== null && draft.related !== task.row.card_id ? ' 本次写入换卡记录。' : ' 初次绑卡和解绑记为关联变更。'}{dispatchNote}</>;
       break;
     case 'assign':
       fields = projectPicker;
@@ -122,34 +125,43 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
     case 'archive-account':
       fields = wholeCard && <div className="oilcard-choice">
         <p>这是副卡 {archiveLabel(wholeCard)} 最后一个在用账户。</p>
-        <Radio.Group aria-label="归档范围" value={draft.archiveTogether ? 'together' : 'account'} disabled={readOnly}
-          onChange={event => update({ archiveTogether: event.target.value === 'together' })}>
-          <Radio value="account" aria-label="仅归档账户" aria-describedby={`${fieldId}-account-only`}>仅归档账户
-            <span id={`${fieldId}-account-only`}>副卡保留在用，可以继续关联其他账户。</span>
+        <Radio.Group aria-label="归档范围" value={draft.archiveCardMode} disabled={readOnly}
+          onChange={event => update({ archiveCardMode: event.target.value as ArchiveCardMode })}>
+          <Radio value="none" aria-label="仅归档账户" aria-describedby={`${fieldId}-account-only`}>仅归档账户
+            <span id={`${fieldId}-account-only`}>副卡保留在用，待处理区会提示尚未回收。</span>
           </Radio>
-          <Radio value="together" aria-label="一并归档账户和副卡" aria-describedby={`${fieldId}-archive-both`}>一并归档账户和副卡
-            <span id={`${fieldId}-archive-both`}>副卡同时退出可选范围，重新启用后可继续使用。</span>
+          <Radio value="reclaim" aria-label="归档账户并标记副卡机关回收" aria-describedby={`${fieldId}-reclaim-card`}>归档账户并标记副卡机关回收
+            <span id={`${fieldId}-reclaim-card`}>副卡转为机关回收保管，可随时再发给其他项目。</span>
+          </Radio>
+          <Radio value="archive" aria-label="一并归档账户和副卡" aria-describedby={`${fieldId}-archive-both`}>一并归档账户和副卡
+            <span id={`${fieldId}-archive-both`}>副卡同时停用归档，重新启用后可继续使用。</span>
           </Radio>
         </Radio.Group>
       </div>;
-      impact = <><Change before="在用" after="已归档" />{draft.archiveTogether && wholeCard && <>同时归档副卡 {archiveLabel(wholeCard)}。</>}已有账务和归属快照继续纳入历史核对与总台账。</>;
+      impact = <><Change before="在用" after="已归档" />
+        {draft.archiveCardMode === 'reclaim' && wholeCard && <>同时将副卡 {archiveLabel(wholeCard)} 标记为机关回收。</>}
+        {draft.archiveCardMode === 'archive' && wholeCard && <>同时归档副卡 {archiveLabel(wholeCard)}。</>}
+        已有账务和归属快照继续纳入历史核对与总台账。</>;
       break;
     case 'enable-account':
       fields = relatedPicker();
-      impact = <><Change before="已归档" after="在用" />{draft.related !== task.row.card_id && <Change before={accountCard(task.row.card_id)} after={accountCard(draft.related)} />}{cardSnapshotImpact}</>;
+      impact = <><Change before="已归档" after="在用" />{draft.related !== task.row.card_id && <Change before={accountCard(task.row.card_id)} after={accountCard(draft.related)} />}{cardSnapshotImpact}{dispatchNote}</>;
+      break;
+    case 'reclaim-card':
+      impact = <><Change before={cardStatusLabel(task.row.status)} after="机关回收" />副卡收回机关保管并记录回收轨迹，可随时重新发往其他项目。</>;
       break;
     case 'archive-card':
-      impact = <><Change before="在用" after="已归档" />已有关联与账务保留。此卡退出在用卡片候选。</>;
+      impact = <><Change before={cardStatusLabel(task.row.status)} after="已归档" />已有关联与账务保留。此卡退出在用卡片候选。</>;
       break;
     case 'enable-card':
-      impact = <><Change before="已归档" after="在用" />{cardKindLabel(task.row)}恢复为可用档案。下级档案状态各自保留。</>;
+      impact = <><Change before={cardStatusLabel(task.row.status)} after="在用" />{cardKindLabel(task.row)}恢复为可用档案。下级档案状态各自保留。</>;
       break;
     case 'delete':
       impact = <>删除「{archiveLabel(task.row)}」档案。有关联或账务的档案由系统保留，可用归档停止使用。</>;
       break;
   }
   const impactTone = task.kind === 'delete' ? ' danger' :
-    task.kind === 'reparent' || task.kind === 'archive-card' || task.kind === 'archive-account' ? ' warning' : '';
+    task.kind === 'reparent' || task.kind === 'archive-card' || task.kind === 'reclaim-card' || task.kind === 'archive-account' ? ' warning' : '';
   const contents = <div className="oilcard-task-fields">
     {(stale || plan.kind === 'blocked' || error) && <div className="oilcard-task-warning" role="alert">
       <p>{stale ? '档案已变化，请重新载入并核对最新档案。' : plan.kind === 'blocked' ? plan.message : error}</p>
@@ -181,6 +193,7 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
           requestAnimationFrame(() => document.getElementById(`${fieldId}-${first}`)?.focus());
         }
       }}>{task.kind === 'delete' ? '确认删除' :
+        task.kind === 'reclaim-card' ? '确认回收' :
         task.kind === 'archive-card' || task.kind === 'archive-account' ? '确认归档' :
         task.kind === 'enable-card' || task.kind === 'enable-account' ? '确认启用' : '确认保存'}</Button>
   </div>;

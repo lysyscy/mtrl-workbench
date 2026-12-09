@@ -60,6 +60,9 @@ DISPLAY = {
     'oil_account_assignment': Display('油卡管理／账户与油卡', '账户关联', ('account_id',), {
         'card_id': '实体油卡', 'previous_card_id': '原实体油卡', 'change_kind': '关联类型', 'project_id': '项目',
     }),
+    'oil_card_custody': Display('油卡管理／账户与油卡', '油卡保管流转', ('card_id',), {
+        'event_kind': '流转类型', 'account_id': '用卡账户', 'project_id': '项目',
+    }),
     'oil_entry': Display('油卡管理／充值与调整', '账务记录', ('account_id', 'project_id'), {
         'kind': '类型', 'account_id': '用卡账户', 'project_id': '项目', 'card_id': '实体油卡',
         'date_text': '日期原文', 'entry_date': '入账日期', 'amount': '金额', 'remark': '备注', 'deleted': '充值台账',
@@ -85,11 +88,12 @@ ENUMS = {
     'exclude_source': {'': '无剔除来源', 'manual': '手动剔除', 'rule': '自动剔除'},
     'deleted': {False: '在台账中', True: '已移除'},
     'entry_kind': {'manual': '手动', 'month': '按月'},
-    'status': {'active': '在用', 'archived': '已归档', 'registered': '已登记', 'pending': '待处理', 'voided': '已作废'},
+    'status': {'active': '在用', 'reclaimed': '机关回收', 'archived': '已归档', 'registered': '已登记', 'pending': '待处理', 'voided': '已作废'},
     'kind': {'primary': '主卡', 'secondary': '副卡', 'normal': '普通发票', 'credit': '红票',
              'recharge': '充值', 'adjustment': '调整', 'refund': '退款', 'transfer_out': '转出', 'transfer_in': '转入',
              'weld': '焊材', 'gas': '气体'},
     'change_kind': {'assignment': '关联变更', 'replacement': '换卡'},
+    'event_kind': {'reclaimed': '机关回收', 'dispatched': '发往项目'},
 }
 MONEY = {'amount', 'settle_amount', 'paid_amount', 'mech_est', 'contract_price', 'output_cum',
          'contract_amt', 'trade_contract_amt'}

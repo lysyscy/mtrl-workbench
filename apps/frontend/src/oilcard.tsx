@@ -49,7 +49,7 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
     if (me) await client.fetchQuery({ queryKey: ['history', `${me.id}:${me.account}`], staleTime: 0,
       queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })) });
     void client.refetchQueries({ type: 'active', stale: true, predicate: query =>
-      query.queryKey[0] === 'oilcard-assignments' || query.queryKey[0] === 'oilcard-reconciliation' });
+      query.queryKey[0] === 'oilcard-assignments' || query.queryKey[0] === 'oilcard-card-custody' || query.queryKey[0] === 'oilcard-reconciliation' });
     return result;
   }
   async function perform(mutation: ArchiveMutation, description: string) {

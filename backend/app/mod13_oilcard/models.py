@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, MONEY
@@ -13,7 +13,8 @@ class OilCard(Base):
     __tablename__ = 'oil_card'
     __table_args__ = (
         CheckConstraint("kind IN ('primary', 'secondary')", name='ck_oil_card_kind'),
-        CheckConstraint("status IN ('active', 'archived')", name='ck_oil_card_status'),
+        CheckConstraint("status IN ('active', 'reclaimed', 'archived')", name='ck_oil_card_status'),
+        CheckConstraint("kind <> 'primary' OR status <> 'reclaimed'", name='ck_oil_card_primary_status'),
         CheckConstraint("kind <> 'primary' OR parent_card_id IS NULL", name='ck_oil_card_primary_parent'),
         CheckConstraint('parent_card_id IS NULL OR parent_card_id <> id', name='ck_oil_card_not_self'),
     )
@@ -70,6 +71,22 @@ class OilAccountAssignment(Base):
     request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     changed_by: Mapped[str] = mapped_column(Text, default='')
     changed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class OilCardCustodyEvent(Base):
+    """副卡机关回收与发往项目的实物保管流转记录。"""
+    __tablename__ = 'oil_card_custody'
+    __table_args__ = (
+        CheckConstraint("event_kind IN ('reclaimed', 'dispatched')", name='ck_oil_card_custody_kind'),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey('oil_card.id'), index=True)
+    event_kind: Mapped[str] = mapped_column(String(16))
+    account_id: Mapped[int | None] = mapped_column(ForeignKey('oil_account.id'), nullable=True, index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey('project.id'), nullable=True, index=True)
+    changed_by: Mapped[str] = mapped_column(Text, default='', server_default='')
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now())
 
 
 class OilEntry(Base):

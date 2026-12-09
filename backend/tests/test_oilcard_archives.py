@@ -1,6 +1,8 @@
 """通过真实 API/事务核油卡档案、当前关联及安全操作历史。"""
+from io import BytesIO
 from uuid import uuid4
 
+from openpyxl import load_workbook
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -20,7 +22,8 @@ def scene(rollback_db, monkeypatch):
     with session_scope() as session:
         first = Project(project_type='normal', name_full='油卡测试甲', warehouse_name='__oilcard_a__', disp='甲')
         second = Project(project_type='normal', name_full='油卡测试乙', warehouse_name='__oilcard_b__', disp='乙', status='archived')
-        session.add_all([first, second]); session.flush()
+        session.add_all([first, second])
+        session.flush()
         projects = [first.id, second.id]
     with TestClient(create_app()) as client:
         client.cookies.set(SESS.COOKIE_NAME, SESS.make('__oilcard_actor__'))
@@ -170,3 +173,102 @@ def test_account_creation_and_association_change_safe_undo_redo(scene):
     assert next(a for a in read(client)['accounts'] if a['id'] == account['id']) == changed
     with session_scope() as session:
         assert session.scalar(select(OilCard).where(OilCard.id == card['id'])).card_no == '0123456789012345'
+
+
+def test_secondary_card_reclaim_guards_custody_and_export(scene):
+    client, (project_a, _) = scene
+    primary = create(client, 'cards', card_no='0000123456789001', kind='primary')
+    secondary = create(client, 'cards', card_no='0001234567890002', parent_card_id=primary['id'])
+    account = create(client, 'accounts', name='项目甲用卡', project_id=project_a, card_id=secondary['id'])
+
+    primary_payload = {key: value for key, value in primary.items() if key not in ('id', 'request_id')}
+    assert client.put(f"/api/m13/cards/{primary['id']}", json={**primary_payload, 'status': 'reclaimed'}).status_code == 400
+
+    secondary_payload = {key: value for key, value in secondary.items() if key not in ('id', 'request_id')}
+    blocked_reclaim = client.put(f"/api/m13/cards/{secondary['id']}", json={**secondary_payload, 'status': 'reclaimed'})
+    assert blocked_reclaim.status_code == 400 and account['name'] in blocked_reclaim.json()['message']
+
+    edit(client, 'accounts', account, status='archived')
+    reclaimed = edit(client, 'cards', secondary, status='reclaimed')
+    assert reclaimed['status'] == 'reclaimed'
+
+    blocked_primary = client.put(f"/api/m13/cards/{primary['id']}", json={**primary_payload, 'status': 'archived'})
+    assert blocked_primary.status_code == 400 and secondary['card_no'] in blocked_primary.json()['message']
+
+    custody = client.get(f"/api/m13/cards/{secondary['id']}/custody").json()
+    assert len(custody) == 1
+    assert custody[0]['event_kind'] == 'reclaimed'
+    assert custody[0]['account_id'] is None and custody[0]['project_id'] is None
+
+    with_delete = read(client, include_delete_status=True)
+    card_row = next(row for row in with_delete['cards'] if row['id'] == secondary['id'])
+    assert card_row['deletable'] is False
+    assert client.post(f"/api/m13/cards/{secondary['id']}/delete", json={'version': reclaimed['version']}).status_code == 400
+
+    workbook = load_workbook(BytesIO(client.get('/api/m13/export').content))
+    rows = list(workbook['实体油卡'].values)
+    statuses = {row[1]: row[-2] for row in rows[1:]}
+    assert statuses[primary['card_no']] == '在用'
+    assert statuses[secondary['card_no']] == '机关回收'
+
+
+def test_archive_account_with_reclaim_and_auto_dispatch_are_atomically_reversible(scene):
+    client, (project_a, project_b) = scene
+    card = create(client, 'cards', card_no='0001234567890010')
+    first = create(client, 'accounts', name='老项目账户', project_id=project_a, card_id=card['id'])
+
+    archive_resp = client.post(
+        f"/api/m13/accounts/{first['id']}/archive",
+        json={'version': first['version'], 'card_version': card['version'], 'card_action': 'reclaim'},
+    )
+    assert archive_resp.status_code == 200, archive_resp.text
+    assert archive_resp.headers.get('X-Operation-History') == 'recorded'
+    assert archive_resp.json()['item']['status'] == 'archived'
+    assert archive_resp.json()['card']['status'] == 'reclaimed'
+
+    custody = client.get(f"/api/m13/cards/{card['id']}/custody").json()
+    assert [(row['event_kind'], row['account_id'], row['project_id']) for row in custody] == [
+        ('reclaimed', first['id'], project_a),
+    ]
+
+    op = client.get('/api/history/status').json()['undo']
+    assert client.post('/api/history/undo', json={'operation_id': op['id']}).status_code == 200
+    after_undo = read(client)
+    assert next(a for a in after_undo['accounts'] if a['id'] == first['id'])['status'] == 'active'
+    assert next(c for c in after_undo['cards'] if c['id'] == card['id'])['status'] == 'active'
+    assert client.get(f"/api/m13/cards/{card['id']}/custody").json() == []
+
+    assert client.post('/api/history/redo', json={'operation_id': op['id']}).status_code == 200
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'reclaimed'
+
+    second = create(client, 'accounts', name='新项目账户', project_id=project_b, card_id=card['id'])
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'active'
+    custody = client.get(f"/api/m13/cards/{card['id']}/custody").json()
+    assert [(row['event_kind'], row['account_id'], row['project_id']) for row in custody] == [
+        ('reclaimed', first['id'], project_a),
+        ('dispatched', second['id'], project_b),
+    ]
+    create_op = client.get('/api/history/status').json()['undo']
+    assert client.post('/api/history/undo', json={'operation_id': create_op['id']}).status_code == 200
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'reclaimed'
+    assert len(client.get(f"/api/m13/cards/{card['id']}/custody").json()) == 1
+
+    unbound = create(client, 'accounts', name='待绑卡账户', project_id=project_b)
+    edit(client, 'accounts', unbound, card_id=card['id'])
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'active'
+    custody = client.get(f"/api/m13/cards/{card['id']}/custody").json()
+    assert custody[-1]['event_kind'] == 'dispatched' and custody[-1]['account_id'] == unbound['id']
+    bind_op = client.get('/api/history/status').json()['undo']
+    assert client.post('/api/history/undo', json={'operation_id': bind_op['id']}).status_code == 200
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'reclaimed'
+    assert len(client.get(f"/api/m13/cards/{card['id']}/custody").json()) == 1
+
+    archived_first = next(a for a in read(client)['accounts'] if a['id'] == first['id'])
+    edit(client, 'accounts', archived_first, status='active')
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'active'
+    custody = client.get(f"/api/m13/cards/{card['id']}/custody").json()
+    assert custody[-1]['event_kind'] == 'dispatched' and custody[-1]['account_id'] == first['id']
+    enable_op = client.get('/api/history/status').json()['undo']
+    assert client.post('/api/history/undo', json={'operation_id': enable_op['id']}).status_code == 200
+    assert next(c for c in read(client)['cards'] if c['id'] == card['id'])['status'] == 'reclaimed'
+    assert len(client.get(f"/api/m13/cards/{card['id']}/custody").json()) == 1

@@ -58,10 +58,12 @@ test('archiving the last account and its card uses both versions and requires th
   const directory = dir([primary, secondary], [last, account(11, 2, { status: 'archived' })]);
   assert.deepEqual(lifecycleGuard(primary, directory).map(row => row.id), [2]);
   assert.deepEqual(lifecycleGuard(secondary, directory).map(row => row.id), [10]);
-  assert.deepEqual(planArchiveTask(task, draft, directory).mutation, { kind: 'archive', row: last, card: null });
-  assert.deepEqual(planArchiveTask(task, { ...draft, archiveTogether: true }, directory).mutation, { kind: 'archive', row: last, card: secondary });
+  assert.deepEqual(planArchiveTask(task, draft, directory).mutation, { kind: 'archive', row: last, card: null, cardAction: null });
+  assert.deepEqual(planArchiveTask(task, { ...draft, archiveCardMode: 'reclaim' }, directory).mutation, { kind: 'archive', row: last, card: secondary, cardAction: 'reclaim' });
+  assert.deepEqual(planArchiveTask(task, { ...draft, archiveCardMode: 'archive' }, directory).mutation, { kind: 'archive', row: last, card: secondary, cardAction: 'archive' });
   const changed = dir([primary, secondary], [last, account(11, 2)]);
-  assert.match(planArchiveTask(task, { ...draft, archiveTogether: true }, changed).message, /其他在用账户/);
+  assert.match(planArchiveTask(task, { ...draft, archiveCardMode: 'archive' }, changed).message, /其他在用账户/);
+  assert.match(planArchiveTask(task, { ...draft, archiveCardMode: 'reclaim' }, changed).message, /其他在用账户/);
 });
 
 test('a blocked account can be reactivated by unbinding or choosing an active card under an active parent', () => {
@@ -125,4 +127,33 @@ test('archived matches stay out of the default tree and retain their paths when 
   assert.deepEqual(paths.get('account-3'), ['card-1', 'card-2']);
   assert.deepEqual(paths.get('account-4'), []);
   assert.equal(archivedSearchCount(directory, ' ', false), 0);
+});
+
+test('reclaimed secondary cards stay visible, selectable, out of idle anomalies, and block primary archive', () => {
+  const primary = card(1, 'primary', null);
+  const reclaimed = card(2, 'secondary', 1, { status: 'reclaimed' });
+  const idleActive = card(3, 'secondary', 1, { status: 'active' });
+  const archived = card(4, 'secondary', 1, { status: 'archived' });
+  const bound = account(10, 3, { status: 'active' });
+  const directory = dir([primary, reclaimed, idleActive, archived], [bound]);
+
+  assert.equal(directory.archivedCount, 1);
+  assert.deepEqual(directory.secondaryChoices.map(c => c.id), [2, 3]);
+  assert.deepEqual(directory.anomalies.idle.map(c => c.id), []);
+  assert.deepEqual(archiveTree(directory, '', false).primary[0].children.map(b => b.card.id), [2, 3]);
+  assert.deepEqual(lifecycleGuard(primary, directory).map(c => c.id), [2, 3]);
+
+  const reclaimActive = { kind: 'reclaim-card', row: idleActive };
+  assert.equal(taskTitle(reclaimActive), '机关回收');
+  assert.match(planArchiveTask(reclaimActive, initialTaskDraft(reclaimActive), directory).message, /在用档案/);
+
+  const reclaimPrimary = { kind: 'reclaim-card', row: primary };
+  assert.match(planArchiveTask(reclaimPrimary, initialTaskDraft(reclaimPrimary), directory).message, /主卡/);
+
+  const freeSecondary = card(5, 'secondary', 1, { status: 'active' });
+  const freeDir = dir([primary, freeSecondary, reclaimed], []);
+  assert.deepEqual(planArchiveTask({ kind: 'reclaim-card', row: freeSecondary }, initialTaskDraft({ kind: 'reclaim-card', row: freeSecondary }), freeDir).mutation.fields.status, 'reclaimed');
+  assert.equal(taskTitle({ kind: 'enable-card', row: reclaimed }), '恢复在用副卡');
+  assert.deepEqual(planArchiveTask({ kind: 'enable-card', row: reclaimed }, initialTaskDraft({ kind: 'enable-card', row: reclaimed }), freeDir).mutation.fields.status, 'active');
+  assert.deepEqual(planArchiveTask({ kind: 'archive-card', row: reclaimed }, initialTaskDraft({ kind: 'archive-card', row: reclaimed }), freeDir).mutation.fields.status, 'archived');
 });

@@ -7,9 +7,9 @@ import type { ReactNode } from 'react';
 import type { Project } from './api';
 import { DialogPresence } from './workspace-motion';
 import { useDialogClose } from './dialog-close';
-import { getOilAssignments } from './oilcard-api';
+import { getOilAssignments, getOilCardCustody } from './oilcard-api';
 import type { OilArchives } from './oilcard-api';
-import { archiveDirectory, archivedSearchCount, archiveKey, archiveLabel, archiveRef, archiveTree, archiveTreePaths, cardKindLabel, isAccount, lifecycleGuard } from './oilcard-archive-model';
+import { archiveDirectory, archivedSearchCount, archiveKey, archiveLabel, archiveRef, archiveTree, archiveTreePaths, cardKindLabel, cardStatusLabel, isAccount, lifecycleGuard } from './oilcard-archive-model';
 import type { ArchiveDirectory, ArchiveObject, ArchiveRef, SecondaryBranch } from './oilcard-archive-model';
 import { initialTaskDraft, taskTitle } from './oilcard-archive-tasks';
 import type { ArchiveMutation, ArchiveTask, ArchiveTaskDraft } from './oilcard-archive-tasks';
@@ -53,6 +53,32 @@ function ArchiveTimeline({ id, directory, active, jump }: { id: number; director
   </section>;
 }
 
+function CardCustodyTimeline({ id, directory, active, jump }: { id: number; directory: ArchiveDirectory; active: boolean; jump: (ref: ArchiveRef) => void }) {
+  const query = useQuery({ queryKey: ['oilcard-card-custody', id], enabled: active, queryFn: ({ signal }) => getOilCardCustody(id, signal) });
+  return <section className="oilcard-timeline" aria-label="回收与发放记录">
+    <h3>回收与发放记录</h3>
+    {query.isPending ? <p role="status" className="state">正在读取回收与发放记录…</p> : query.isError ?
+      <p role="alert" className="notice">{query.error.message}<Button size="small" onClick={() => void query.refetch()}>重读记录</Button></p> :
+      query.data.length === 0 ? <p className="state">暂无回收与发放记录。</p> : <ol>
+        {query.data.map(event => {
+          const time = new Date(event.changed_at);
+          const when = Number.isNaN(time.getTime()) ? event.changed_at : handoverTime.format(time);
+          const accountRow = event.account_id === null ? undefined : directory.accounts.get(event.account_id);
+          return <li key={event.id}>
+            <div className="oilcard-timeline-heading"><strong>{event.event_kind === 'reclaimed' ? '机关回收' : '发往项目'}</strong><time dateTime={event.changed_at}>{when}</time></div>
+            {(event.project_id !== null || event.account_id !== null) && <div className="oilcard-timeline-cards">
+              {event.project_id !== null && <span>{directory.projectName(event.project_id)}</span>}
+              {event.account_id !== null && (accountRow
+                ? <Button type="link" size="small" onClick={() => jump(archiveRef(accountRow))}>{archiveLabel(accountRow)}</Button>
+                : <span>账户 #{event.account_id}</span>)}
+            </div>}
+            <div className="oilcard-timeline-meta"><span>{event.changed_by || '操作人未记录'}</span></div>
+          </li>;
+        })}
+      </ol>}
+  </section>;
+}
+
 function ArchiveFact({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
   return <div className="oilcard-archive-fact">
     <dt>{label}</dt>
@@ -67,6 +93,9 @@ function ArchiveDetail({ row, directory, active, disabled, begin, jump, receipt 
   const guardId = useId();
   const account = isAccount(row);
   const inUse = row.status === 'active';
+  const secondaryCard = !account && row.kind === 'secondary';
+  const statusTone = row.status === 'active' ? 'positive' : row.status === 'reclaimed' ? 'pending' : 'neutral';
+  const statusText = account ? (inUse ? '在用' : '已归档') : cardStatusLabel(row.status);
   const relation = directory.card(account ? row.card_id : row.parent_card_id);
   const hasBlockers = lifecycleGuard(row, directory).length > 0;
   const lifecycle: ArchiveTask = account
@@ -81,13 +110,18 @@ function ArchiveDetail({ row, directory, active, disabled, begin, jump, receipt 
     <div className="oilcard-detail-header">
       <div className="oilcard-detail-heading">
         <h2>{label}</h2><StateTag tone="neutral">{account ? '用卡账户' : cardKindLabel(row)}</StateTag>
-        <StateTag tone={inUse ? 'positive' : 'neutral'}>{inUse ? '在用' : '已归档'}</StateTag>
+        <StateTag tone={statusTone}>{statusText}</StateTag>
         {receipt}
       </div>
       <div className="oilcard-detail-actions">
-        <Button size="small" disabled={disabled} aria-describedby={hasBlockers ? guardId : undefined} onClick={() => begin(lifecycle)}>
+        {secondaryCard ? <>
+          {row.status === 'active' && <Button size="small" disabled={disabled} aria-describedby={hasBlockers ? guardId : undefined} onClick={() => begin({ kind: 'reclaim-card', row })}>机关回收</Button>}
+          {row.status === 'reclaimed' && <Button size="small" disabled={disabled} aria-describedby={hasBlockers ? guardId : undefined} onClick={() => begin({ kind: 'enable-card', row })}>恢复在用</Button>}
+          {row.status !== 'archived' && <Button size="small" disabled={disabled} aria-describedby={hasBlockers ? guardId : undefined} onClick={() => begin({ kind: 'archive-card', row })}>归档</Button>}
+          {row.status === 'archived' && <Button size="small" disabled={disabled} aria-describedby={hasBlockers ? guardId : undefined} onClick={() => begin({ kind: 'enable-card', row })}>重新启用</Button>}
+        </> : <Button size="small" disabled={disabled} aria-describedby={hasBlockers ? guardId : undefined} onClick={() => begin(lifecycle)}>
           {inUse ? '归档' : '重新启用'}
-        </Button>
+        </Button>}
         {row.deletable === true && <Button size="small" danger disabled={disabled} onClick={() => begin({ kind: 'delete', row })}>删除</Button>}
       </div>
     </div>
@@ -117,7 +151,7 @@ function ArchiveDetail({ row, directory, active, disabled, begin, jump, receipt 
             <span className="oilcard-archive-muted">{related.length} 个</span>
             <ul>{related.map(item => <li key={archiveKey(archiveRef(item))}>
               <Button type={isAccount(item) ? 'default' : 'link'} size="small" onClick={() => jump(archiveRef(item))}>
-                {archiveLabel(item)}{item.status === 'archived' && '（已归档）'}
+                {archiveLabel(item)}{item.status === 'reclaimed' ? '（机关回收）' : item.status === 'archived' ? '（已归档）' : ''}
               </Button>
             </li>)}</ul>
           </div>}
@@ -127,6 +161,7 @@ function ArchiveDetail({ row, directory, active, disabled, begin, jump, receipt 
     </dl>
     {row.deletable === false && <p className="oilcard-archive-muted oilcard-delete-note">{row.delete_block_reason || '有关联记录的档案可通过归档停止使用。'}</p>}
     {account && <ArchiveTimeline id={row.id} directory={directory} active={active} jump={jump} />}
+    {secondaryCard && <CardCustodyTimeline id={row.id} directory={directory} active={active} jump={jump} />}
   </section>;
 }
 
@@ -256,7 +291,7 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
     const project = isAccount(row) ? directory.projects.get(row.project_id) : undefined;
     const projectLabel = project && directory.projectName(project.id);
     const addPrimaryChild = !isAccount(row) && row.kind === 'primary';
-    const addAccount = !isAccount(row) && row.kind === 'secondary' && row.status === 'active';
+    const addAccount = !isAccount(row) && row.kind === 'secondary' && row.status !== 'archived';
     const control = drag.handle(item);
     const number = !isAccount(row) ? row.card_no : null;
     const addLabel = addPrimaryChild ? '新增副卡' : '新增账户';
@@ -275,6 +310,7 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
           <strong>{number && /^\d{19}$/.test(number) ? <>{number.slice(0, -4)}<span className="oilcard-card-tail">{number.slice(-4)}</span></> : archiveLabel(row)}</strong>
           {isAccount(row) && row.name !== projectLabel && <small>{directory.projectName(row.project_id)}</small>}
           {project?.status === 'archived' && <StateTag tone="pending">项目已归档</StateTag>}
+          {!isAccount(row) && row.status === 'reclaimed' && <StateTag tone="pending">机关回收</StateTag>}
           {row.status === 'archived' && <StateTag tone="neutral">已归档</StateTag>}
           {!isAccount(row) && !row.card_no && <StateTag tone="pending">卡号待补</StateTag>}
         </button>

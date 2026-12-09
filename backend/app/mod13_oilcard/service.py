@@ -10,8 +10,10 @@ from app.core.identity import current_operator
 from app.core.money import ZERO, sum_money
 from app.core.references import project_references as collect_references
 from app.mod01_projects import service as projects
-from .models import (OilAccount, OilAccountAssignment, OilCard, OilEntry, OilOpeningBalance,
+from .models import (OilAccount, OilAccountAssignment, OilCard, OilCardCustodyEvent, OilEntry, OilOpeningBalance,
     OilInvoice, OilInvoiceAllocation, OilInvoiceOriginal, OilFeeCustom, OilBigCustom)
+
+CARD_STATUS_LABELS = {'active': '在用', 'reclaimed': '机关回收', 'archived': '已归档'}
 
 def add_project_linkage(session: Session, project_id: int) -> None:
     from .linkage import add_project_linkage as add
@@ -53,10 +55,10 @@ def validate_archive_hierarchy(session):
     """Historical replay restores snapshots without calling save_*."""
     parent = aliased(OilCard)
     cards = list(session.scalars(select(OilCard).join(parent, OilCard.parent_card_id == parent.id)
-        .where(OilCard.status == 'active', parent.status == 'archived')))
+        .where(OilCard.status != 'archived', parent.status == 'archived')))
     _reject_children([c.card_no or f'#{c.id}' for c in cards], '副卡')
     accounts = list(session.scalars(select(OilAccount.name).join(OilCard, OilAccount.card_id == OilCard.id)
-        .where(OilAccount.status == 'active', OilCard.status == 'archived')))
+        .where(OilAccount.status == 'active', OilCard.status != 'active')))
     _reject_children(accounts, '账户')
 
 
@@ -66,21 +68,22 @@ def _card_fields(session, values, row=None):
         card_no = card_no.strip() or None
     kind, parent_id = values['kind'], values['parent_card_id']
     status = values.get('status', row.status if row is not None else 'active')
+    if kind == 'primary' and status == 'reclaimed':
+        raise MustReportError('主卡常驻机关保管，不能设为机关回收。')
     if kind == 'primary' and parent_id is not None:
         raise MustReportError('主卡不能再选择所属主卡。')
     if parent_id is not None:
         parent = _get(session, OilCard, parent_id)
         if parent.kind != 'primary' or row is not None and parent.id == row.id:
             raise MustReportError('所属主卡请选择另一张主卡。')
-        if status == 'active' or row is None or row.parent_card_id != parent_id:
+        if status in ('active', 'reclaimed') or row is None or row.parent_card_id != parent_id:
             _active_parent(parent)
-    if row is not None and status == 'archived':
-        if row.kind == 'primary':
-            children = session.scalars(select(OilCard).where(OilCard.parent_card_id == row.id, OilCard.status == 'active'))
-            _reject_children([child.card_no or f'#{child.id}' for child in children], '副卡')
-        else:
-            children = session.scalars(select(OilAccount.name).where(OilAccount.card_id == row.id, OilAccount.status == 'active'))
-            _reject_children(list(children), '账户')
+    if row is not None and status == 'archived' and row.kind == 'primary':
+        children = session.scalars(select(OilCard).where(OilCard.parent_card_id == row.id, OilCard.status != 'archived'))
+        _reject_children([child.card_no or f'#{child.id}' for child in children], '副卡')
+    if row is not None and status in ('reclaimed', 'archived') and row.kind == 'secondary':
+        children = session.scalars(select(OilAccount.name).where(OilAccount.card_id == row.id, OilAccount.status == 'active'))
+        _reject_children(list(children), '账户')
     if row is not None and row.kind != kind:
         if session.scalar(select(OilCard.id).where(OilCard.parent_card_id == row.id).limit(1)):
             raise MustReportError('这张主卡仍有关联副卡，请先核对所属主卡。')
@@ -122,14 +125,20 @@ def _assign(session, row, *, previous_card_id):
         changed_by=current_operator()))
 
 
+def _record_custody(session, card_id, event_kind, *, account_id=None, project_id=None):
+    session.add(OilCardCustodyEvent(card_id=card_id, event_kind=event_kind,
+        account_id=account_id, project_id=project_id, changed_by=current_operator()))
+
+
 def _last_card_order(session, fields):
     last = session.scalar(select(func.max(OilCard.display_order)).where(
         OilCard.kind == fields['kind'], OilCard.parent_card_id == fields['parent_card_id']))
     return (last or 0) + 1
 
 
-def save_card(session, values, *, key=None, version=''):
+def save_card(session, values, *, key=None, version='', custody_account_id=None, custody_project_id=None, record_custody=True):
     _lock(session)
+    old_status = None
     if key is None:
         existing = session.scalar(select(OilCard).where(OilCard.request_id == values['request_id']))
         if existing is not None:
@@ -140,6 +149,7 @@ def save_card(session, values, *, key=None, version=''):
     else:
         row = _get(session, OilCard, key)
         _check_version(row, version)
+        old_status = row.status
         fields = _card_fields(session, values, row)
         if all(getattr(row, k) == v for k, v in fields.items()):
             return row
@@ -149,6 +159,11 @@ def save_card(session, values, *, key=None, version=''):
             setattr(row, field, value)
     row.version, row.updated_by = str(uuid4()), current_operator()
     session.flush()
+    if record_custody and row.kind == 'secondary':
+        if old_status != 'reclaimed' and row.status == 'reclaimed':
+            _record_custody(session, row.id, 'reclaimed', account_id=custody_account_id, project_id=custody_project_id)
+        elif old_status == 'reclaimed' and row.status == 'active':
+            _record_custody(session, row.id, 'dispatched', account_id=custody_account_id, project_id=custody_project_id)
     return row
 
 
@@ -179,10 +194,18 @@ def save_account(session, values, *, key=None, version=''):
     session.flush()
     if changed:
         _assign(session, row, previous_card_id=previous_card_id)
+    if row.status == 'active' and row.card_id is not None:
+        card = _get(session, OilCard, row.card_id)
+        if card.status == 'reclaimed':
+            card.status = 'active'
+            card.version = str(uuid4())
+            card.updated_by = current_operator()
+            session.flush()
+            _record_custody(session, card.id, 'dispatched', account_id=row.id, project_id=row.project_id)
     return row
 
 
-def archive_account(session, key, version, *, card_version=None):
+def archive_account(session, key, version, *, card_version=None, card_action=None):
     _lock(session)
     row = _get(session, OilAccount, key)
     _check_version(row, version)
@@ -203,9 +226,12 @@ def archive_account(session, key, version, *, card_version=None):
         'status': 'archived', 'remark': row.remark}
     row = save_account(session, fields, key=key, version=version)
     if card is not None:
+        action = card_action or 'archive'
+        target_status = 'reclaimed' if action == 'reclaim' else 'archived'
         fields = {'card_no': card.card_no, 'kind': card.kind, 'parent_card_id': card.parent_card_id,
-            'status': 'archived', 'remark': card.remark}
-        card = save_card(session, fields, key=card.id, version=card_version)
+            'status': target_status, 'remark': card.remark}
+        card = save_card(session, fields, key=card.id, version=card_version,
+            custody_account_id=row.id, custody_project_id=row.project_id)
     return row, card
 
 
@@ -261,12 +287,14 @@ def _account_delete_block_reason():
     protected_history = select(account_id).group_by(account_id).having(or_(
         func.count() > 1, func.bool_or(OilAccountAssignment.change_kind != 'assignment')))
     return case((or_(OilAccount.id.in_(_bookkeeping_references('account_id')),
-        OilAccount.id.in_(protected_history)), '该账户有账务或用卡记录，请归档。'))
+        OilAccount.id.in_(protected_history),
+        OilAccount.id.in_(select(OilCardCustodyEvent.account_id))), '该账户有账务或用卡记录，请归档。'))
 
 
 def _card_delete_block_reason():
     related = union_all(select(OilAccount.card_id), select(OilAccountAssignment.card_id),
-        select(OilAccountAssignment.previous_card_id), _bookkeeping_references('card_id'))
+        select(OilAccountAssignment.previous_card_id), select(OilCardCustodyEvent.card_id),
+        _bookkeeping_references('card_id'))
     original_card_no = cast(OilInvoiceOriginal.recognized_json, JSONB)['card_no'].astext
     invoice_numbers = union_all(select(OilInvoice.card_no), select(original_card_no))
     return case(
@@ -305,6 +333,19 @@ def assignments(session, account_id):
     return [assignment_data(row) for row in session.scalars(
                  select(OilAccountAssignment).where(OilAccountAssignment.account_id == account_id)
                  .order_by(OilAccountAssignment.id))]
+
+
+def custody_data(row):
+    return {**{key: getattr(row, key) for key in ('id', 'card_id', 'event_kind', 'account_id', 'project_id', 'changed_by')},
+        'changed_at': row.changed_at.isoformat()}
+
+
+def card_custody(session, card_id):
+    if session.get(OilCard, card_id) is None:
+        raise MustReportError('实体油卡已不存在，请重读核对。')
+    return [custody_data(row) for row in session.scalars(
+        select(OilCardCustodyEvent).where(OilCardCustodyEvent.card_id == card_id)
+        .order_by(OilCardCustodyEvent.id))]
 
 
 def total_export_snapshot(session):
@@ -352,7 +393,7 @@ def total_export_snapshot(session):
     account_rows = [{**attribution({**row, 'account_id': row['id']}),
         'status_label': account_status(row['id'])} for row in accounts.values()]
     card_rows = [{**row, 'kind_label': '主卡' if row['kind'] == 'primary' else '副卡',
-        'status_label': '在用' if row['status'] == 'active' else '归档',
+        'status_label': CARD_STATUS_LABELS[row['status']],
         'parent_card': card_no(row['parent_card_id']) if row['parent_card_id'] is not None else ''}
         for row in cards.values()]
     assignment_rows = [{**attribution(assignment_data(row)),
@@ -377,9 +418,10 @@ def assignment_data(row):
 
 def project_references(session, project_id, warehouse_name, *, lock=False):
     return collect_references(session, ((OilAccount, '用卡账户'),
-        (OilAccountAssignment, '油卡关联历史'), (OilEntry, '油卡充值与调整'),
-        (OilOpeningBalance, '油卡期初依据'), (OilInvoiceAllocation, '油卡发票分配'),
-        (OilFeeCustom, '用油自定义额'), (OilBigCustom, '大表用油额外值')), project_id, warehouse_name, lock=lock)
+        (OilAccountAssignment, '油卡关联历史'), (OilCardCustodyEvent, '油卡回收发放记录'),
+        (OilEntry, '油卡充值与调整'), (OilOpeningBalance, '油卡期初依据'),
+        (OilInvoiceAllocation, '油卡发票分配'), (OilFeeCustom, '用油自定义额'),
+        (OilBigCustom, '大表用油额外值')), project_id, warehouse_name, lock=lock)
 
 
 def fee_facts(session, *, project_id, end_ym):

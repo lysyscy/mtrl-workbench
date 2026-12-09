@@ -99,7 +99,7 @@ def test_archive_hierarchy_preserves_money_and_requires_children_first(scene):
     workbook = load_workbook(BytesIO(client.get('/api/m13/export').content))
     rows = list(workbook['实体油卡'].values)
     assert len(rows) == 3 and rows[0][-2:] == ('状态', '备注')
-    assert [row[-2] for row in rows[1:]] == ['归档', '归档']
+    assert [row[-2] for row in rows[1:]] == ['已归档', '已归档']
     assert next(c for c in read(client)['accounts'] if c['id'] == account['id'])['status'] == 'archived'
     current = next(c for c in read(client)['cards'] if c['id'] == card['id'])
     fields = {key: value for key, value in current.items() if key not in ('id', 'request_id')}

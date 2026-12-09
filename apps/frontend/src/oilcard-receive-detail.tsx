@@ -8,9 +8,10 @@ import type { Project } from './api';
 import { BusinessModal } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import type { OilAccount, OilArchives, OilCard } from './oilcard-api';
+import { cardStatusLabel } from './oilcard-archive-model';
 import type { OilInvoice } from './oilcard-invoice-api';
 
-const stateLabel = (status: 'active' | 'archived') => status === 'active' ? '在用' : '已归档';
+const stateLabel = (status: OilCard['status']) => cardStatusLabel(status);
 const projectName = (projects: Project[], account: OilAccount) => {
   const project = projects.find(row => row.id === account.project_id);
   return project ? projectLabel(project) : '项目待核对';

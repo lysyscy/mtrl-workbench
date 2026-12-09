@@ -31,7 +31,7 @@ class CardFields(BaseModel):
     model_config = ConfigDict(extra='forbid')
     card_no: StrictStr | None = Field(default=None, max_length=128)
     kind: Literal['primary', 'secondary'] = 'secondary'
-    status: Literal['active', 'archived'] = 'active'
+    status: Literal['active', 'reclaimed', 'archived'] = 'active'
     parent_card_id: int | None = Field(default=None, gt=0)
     remark: StrictStr = ''
 
@@ -70,6 +70,7 @@ class AccountArchive(BaseModel):
     model_config = ConfigDict(extra='forbid')
     version: UUID
     card_version: UUID | None = None
+    card_action: Literal['archive', 'reclaim'] | None = None
 
 
 class ArchiveOrder(BaseModel):
@@ -126,6 +127,12 @@ def assignments(account_id: int):
         return service.assignments(session, account_id)
 
 
+@router.get('/cards/{card_id}/custody')
+def card_custody(card_id: int):
+    with session_scope() as session:
+        return service.card_custody(session, card_id)
+
+
 @router.post('/cards')
 def create_card(req: CardCreate):
     return _write(lambda session: service.save_card(session, req.model_dump(mode='json')), service.card_data)
@@ -153,7 +160,8 @@ def update_account(account_id: int, req: AccountUpdate):
 def archive_account(account_id: int, req: AccountArchive):
     with session_scope() as session:
         row, card = service.archive_account(session, account_id, str(req.version),
-            card_version=str(req.card_version) if req.card_version is not None else None)
+            card_version=str(req.card_version) if req.card_version is not None else None,
+            card_action=req.card_action)
         return {'ok': True, 'item': service.account_data(row), 'card': service.card_data(card) if card is not None else None}
 
 

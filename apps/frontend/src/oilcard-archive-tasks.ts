@@ -5,7 +5,8 @@ import { archiveRef, cardKindLabel, isAccount, lastActiveAccountCard, lifecycleG
 import type { ArchiveDirectory, ArchiveObject } from './oilcard-archive-model';
 
 type AccountAction = 'replace' | 'assign' | 'rename' | 'account-remark' | 'archive-account' | 'enable-account';
-type CardAction = 'correct' | 'card-remark' | 'reparent' | 'archive-card' | 'enable-card';
+type CardAction = 'correct' | 'card-remark' | 'reparent' | 'reclaim-card' | 'archive-card' | 'enable-card';
+export type ArchiveCardMode = 'none' | 'reclaim' | 'archive';
 export type ArchiveTask =
   | { kind: 'create-card'; cardKind: OilCard['kind']; parentId: number | null; requestId: string }
   | { kind: 'create-account'; cardId: number | null; requestId: string }
@@ -23,8 +24,9 @@ export function taskTitle(task: ArchiveTask) {
     case 'create-card': return task.cardKind === 'primary' ? '新增主卡' : '新增副卡';
     case 'create-account': return '新增账户';
     case 'replace': return task.row.card_id === null ? '绑卡' : accountLabels.replace;
+    case 'reclaim-card': return '机关回收';
     case 'archive-card': return `归档${cardKindLabel(task.row)}`;
-    case 'enable-card': return `重新启用${cardKindLabel(task.row)}`;
+    case 'enable-card': return `${task.row.status === 'reclaimed' ? '恢复在用' : '重新启用'}${cardKindLabel(task.row)}`;
     case 'delete': return isAccount(task.row) ? '删除账户' : `删除${cardKindLabel(task.row)}`;
     case 'correct': return task.row.card_no ? cardLabels.correct : '补全卡号';
     case 'reparent': return task.row.parent_card_id === null ? '挂接主卡' : cardLabels.reparent;
@@ -41,7 +43,7 @@ export function initialTaskDraft(task: ArchiveTask) {
       task.kind === 'reparent' ? task.row.parent_card_id : task.kind === 'replace' || task.kind === 'enable-account' ? task.row.card_id : null,
     project: task.kind === 'assign' ? task.row.project_id : null,
     numberPending: false,
-    archiveTogether: false,
+    archiveCardMode: 'none' as ArchiveCardMode,
   };
 }
 export type ArchiveTaskDraft = ReturnType<typeof initialTaskDraft>;
@@ -50,7 +52,7 @@ type Target = { request_id: string } | { id: number; version: string };
 type Mutation =
   | { kind: 'card'; fields: CardFields; target: Target }
   | { kind: 'account'; fields: AccountFields; target: Target }
-  | { kind: 'archive'; row: OilAccount; card: OilCard | null }
+  | { kind: 'archive'; row: OilAccount; card: OilCard | null; cardAction: 'reclaim' | 'archive' | null }
   | { kind: 'delete'; row: ArchiveObject };
 const cardFields = (row: OilCard): CardFields => ({ card_no: row.card_no, kind: row.kind, parent_card_id: row.parent_card_id, status: row.status, remark: row.remark });
 const accountFields = (row: OilAccount): AccountFields => ({ name: row.name, project_id: row.project_id, card_id: row.card_id, status: row.status, remark: row.remark });
@@ -128,18 +130,28 @@ export function planArchiveTask(task: ArchiveTask, draft: ArchiveTaskDraft, dire
     case 'archive-account': {
       if (task.row.status !== 'active') return block('此账户已归档。');
       const card = lastActiveAccountCard(task.row, directory);
-      if (draft.archiveTogether && !card) return block('此副卡仍有其他在用账户，或卡片状态已变化。请选择仅归档账户。');
-      return apply({ kind: 'archive', row: task.row, card: draft.archiveTogether ? card : null });
+      if (draft.archiveCardMode !== 'none' && !card) return block('此副卡仍有其他在用账户，或卡片状态已变化。请选择仅归档账户。');
+      return apply({
+        kind: 'archive', row: task.row,
+        card: draft.archiveCardMode === 'none' ? null : card,
+        cardAction: draft.archiveCardMode === 'none' ? null : draft.archiveCardMode,
+      });
     }
     case 'enable-account':
       if (task.row.status !== 'archived') return block('此账户已在用。');
       if (!validSecondary) return block('请先启用关联卡片，或在此改绑在用副卡、解除绑定后重新启用。');
       return apply(updateAccount(task.row, { status: 'active', card_id: draft.related }));
+    case 'reclaim-card': {
+      if (task.row.kind !== 'secondary') return block('主卡常驻机关保管，不能设为机关回收。');
+      if (task.row.status === 'reclaimed') return block('卡片已处于目标状态。');
+      if (lifecycleGuard(task.row, directory, 'reclaimed').length) return block('请先逐项归档或改挂下列在用档案。');
+      return apply(updateCard(task.row, { status: 'reclaimed' }));
+    }
     case 'archive-card':
     case 'enable-card': {
       const status = task.kind === 'archive-card' ? 'archived' : 'active';
       if (status === task.row.status) return block('卡片已处于目标状态。');
-      if (lifecycleGuard(task.row, directory).length) return block(task.kind === 'archive-card'
+      if (lifecycleGuard(task.row, directory, status).length) return block(task.kind === 'archive-card'
         ? '请先逐项归档或改挂下列在用档案。' : '请先启用所属主卡，或通过「改主卡」改挂、解除绑定。');
       return apply(updateCard(task.row, { status }));
     }
@@ -158,13 +170,19 @@ export async function applyArchiveTask(mutation: Mutation, signal: AbortSignal) 
     }
     case 'account': {
       const item = await saveOilAccount(mutation.fields, mutation.target, signal);
-      return (result: OilArchives) => hasFields(result.accounts.find(row => row.id === item.id), mutation.fields) ? item : null;
+      return (result: OilArchives) => {
+        if (!hasFields(result.accounts.find(row => row.id === item.id), mutation.fields)) return null;
+        if (mutation.fields.status === 'active' && mutation.fields.card_id !== null &&
+          result.cards.find(card => card.id === mutation.fields.card_id)?.status !== 'active') return null;
+        return item;
+      };
     }
     case 'archive': {
-      await archiveOilAccount(mutation.row, mutation.card, signal);
+      await archiveOilAccount(mutation.row, mutation.card, mutation.cardAction, signal);
+      const expectedCardStatus = mutation.cardAction === 'reclaim' ? 'reclaimed' : 'archived';
       return (result: OilArchives) => {
         const item = result.accounts.find(row => row.id === mutation.row.id);
-        if (item?.status === 'archived' && (!mutation.card || result.cards.some(card => card.id === mutation.card?.id && card.status === 'archived'))) return item;
+        if (item?.status === 'archived' && (!mutation.card || result.cards.some(card => card.id === mutation.card?.id && card.status === expectedCardStatus))) return item;
         return null;
       };
     }
