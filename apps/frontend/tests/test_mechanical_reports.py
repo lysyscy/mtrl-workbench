@@ -422,20 +422,12 @@ def test_report_month_offset_quick_exception_and_cent_residuals(server, browser_
 
     select('内蒙宜化项目')
     expect(table.get_by_role('checkbox')).to_have_count(4)
-    page.get_by_role('button', name='一键不再补平（-0.32）', exact=True).click()
-    with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
-        page.get_by_role('form', name='项目净差不再补平').get_by_role('button', name='小数尾差', exact=True).click()
-    receipt = saved.value.json()
-    assert saved.value.ok and (receipt['origin_month'], receipt['original_amount']) == ('', '-0.32')
     expect(page.get_by_role('button', name=re.compile(r'^一键不再补平'))).to_have_count(0)
-    state = get(api, '/api/m06/workbench/reconciliation')
-    relation = next(row for row in state['relations'] if row['warehouse'] == receipt['warehouse']
-                    and row['relation'] == 'report')
-    assert relation['unexplained'] == '0.00'
-    entry = ledger.locator('.recon-entry').filter(has_text='小数尾差')
-    entry.get_by_role('button', name='撤回', exact=True).click()
-    entry.get_by_role('button', name='确认撤回', exact=True).click()
-    expect(page.get_by_role('button', name='一键不再补平（-0.32）', exact=True)).to_be_visible()
+    ledger.get_by_role('button', name='记一条待核实', exact=True).click()
+    editor = ledger.get_by_role('form', name='待核实事项', exact=True)
+    expect(editor).to_be_visible()
+    editor.get_by_role('button', name='取消', exact=True).click()
+    expect(editor).to_have_count(0)
 
 
 def test_notice_reconciliation_filters_references_and_saves_permanent_exception(server, browser_page, api, disposable):
@@ -443,15 +435,15 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     comparisons = state['monthly']
     pending = {row['warehouse'] for row in state['relations'] if row['relation'] == 'notice'
                and Decimal(row['unexplained']) != 0}
-    candidates = [p for p in state['projects'] if p['warehouse'] in pending
-                  and comparisons[p['warehouse']]['notice']['unmatched_reports']
-                  and comparisons[p['warehouse']]['notice']['unmatched_notices']]
-    assert candidates, '真实副本没有同时具备外租报表与机械付款通知书的项目'
-    project = candidates[0]
+    candidates = [(p, report, notice) for p in state['projects'] if p['warehouse'] in pending
+                  for report in comparisons[p['warehouse']]['notice']['unmatched_reports']
+                  for notice in comparisons[p['warehouse']]['notice']['unmatched_notices']
+                  if Decimal(report['remaining_amount']) > 0 and Decimal(notice['remaining_amount']) > 0
+                  and report['remaining_amount'] != notice['remaining_amount']]
+    assert candidates, '真实副本没有可部分抵消的外租报表与机械付款通知书'
+    project, month, notice = candidates[0]
     name, wh = project['name'], project['warehouse']
-    comparison = comparisons[wh]['notice']
     relation = next(r for r in state['relations'] if r['relation'] == 'notice' and r['warehouse'] == wh)
-    month, notice = comparison['unmatched_reports'][0], comparison['unmatched_notices'][0]
     note = '隔离验证通知书核对不再补平'
     page, _ = browser_page
     mode_switch = page.locator('.recon-toolbar')
@@ -494,15 +486,31 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     expect(report_pick).to_be_visible()
 
     ledger = page.get_by_role('region', name='不再补平与待核实事项', exact=True)
-    page.get_by_role('button', name=re.compile(r'^一键不再补平')).click()
-    editor = page.get_by_role('form', name='项目净差不再补平', exact=True)
+    expect(ledger.get_by_role('button', name='记一条待核实', exact=True)).to_be_visible()
+    expect(page.get_by_role('button', name=re.compile(r'^一键不再补平'))).to_have_count(0)
+    report_pick.check()
+    notice_pick.check()
+    page.get_by_role('textbox', name='对平备注', exact=True).fill('隔离验证部分抵消')
+    with page.expect_response('**/api/m06/workbench/notice-matches') as offset:
+        page.get_by_role('button', name='确认部分抵消', exact=True).click()
+    assert offset.value.ok
+    gap = Decimal(notice['remaining_amount']) - Decimal(month['remaining_amount'])
+    target_pick, removed_pick = (report_pick, notice_pick) if gap < 0 else (notice_pick, report_pick)
+    expect(removed_pick).to_have_count(0)
+    target = target_pick.locator('xpath=ancestor::div[contains(@class,"recon-notice-entry")]')
+    expect(target).to_contain_text(f'剩余 {abs(gap):,.2f}')
+    target.get_by_role('button', name='不再补平', exact=True).click()
+    editor = target.get_by_role('form', name=re.compile(r'不再补平$'))
     expect(editor.get_by_role('button', name='个人报销', exact=True)).to_be_visible()
     editor.get_by_role('textbox', name='自定义原因').fill(note)
     with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
         editor.get_by_role('button', name='确认不再补平', exact=True).click()
     receipt = saved.value.json()
     assert saved.value.ok and receipt['relation'] == 'notice' and receipt['kind'] == 'permanent'
-    assert (receipt['original_amount'], receipt['origin_month']) == (relation['unexplained'], '')
+    assert Decimal(receipt['original_amount']) == gap
+    assert receipt['notice_target'] == ({'kind': 'report', 'item_key': month['item_key']} if gap < 0
+                                        else {'kind': 'notice', 'id': notice['id']})
+    expect(target_pick).to_have_count(0)
 
     page.reload()
     select_notice_project()
@@ -510,11 +518,22 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     expect(entry).to_be_visible()
     for label in ('报表核对', 'i8 内部核对'):
         mode_switch.get_by_text(label).click()
-        expect(page.get_by_role('region', name='已挂差异与待查').get_by_text(note, exact=True)).to_have_count(0)
+        other = page.get_by_role('region', name='已挂差异与待查')
+        expect(other.get_by_role('button', name='记一条待核实', exact=True)).to_be_visible()
+        expect(other.get_by_text(note, exact=True)).to_have_count(0)
     mode_switch.get_by_text('通知书核对').click()
     entry.get_by_role('button', name='撤回', exact=True).click()
     ledger.get_by_role('button', name='确认撤回', exact=True).click()
     expect(entry).to_have_count(0)
+    expect(target).to_contain_text(f'剩余 {abs(gap):,.2f}')
+    drawer.locator('summary').first.click()
+    with page.expect_response(lambda response: response.request.method == 'DELETE'
+                              and urlparse(response.url).path.endswith('/notice-matches/' + offset.value.json()['group_id'])) as undone:
+        drawer.get_by_role('region', name='人工部分抵消', exact=True).filter(has_text='隔离验证部分抵消').get_by_role(
+            'button', name='撤销抵消').click()
+    assert undone.value.ok
+    expect(report_pick).to_be_visible()
+    expect(notice_pick).to_be_visible()
 
 
 def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,api,projects,disposable,preview_screenshot):

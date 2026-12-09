@@ -1,9 +1,10 @@
 import { Fragment, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Checkbox, Input } from 'antd';
-import { detailSum, mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, MonthlyBreakdown, NoticeComparison, ReconciliationMode, ReconciliationState } from './mechanical-api';
-import { MonthPicker } from './mechanical-fields';
+import { detailSum, mechanicalMoney, noticeStartMonth } from './mechanical-api';
+import type { MonthComparison, MonthlyBreakdown, NoticeComparison, NoticeTarget, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import { Amount, MonthPicker, validMonth } from './mechanical-fields';
+import { PermanentReasonForm } from './mechanical-items';
 import { gapClass, monthGap, monthOffsetSelection, noticeSelection, reconciliationLabels, signedMoney } from './mechanical-work-model';
 
 export type WorkWrite = (action: string, payload: Record<string,unknown>, message: string, after?: () => void) => void;
@@ -12,13 +13,8 @@ const categories = {zero:'零租', monthly:'包月', internal:'内租'} as const
 const sourceKinds = ['usage','project','team'] as const;
 type BillSet = MonthComparison['bills'];
 type Diff = ReconciliationState['i8_diffs'][string];
-export function Amount({value, gap = false}: {value: string | null; gap?: boolean}) {
-  const text = gap ? signedMoney(value) : mechanicalMoney(value);
-  return <span className={gap ? 'recon-money ' + gapClass(value) : 'recon-money'}>{text}</span>;
-}
-
-type ReportItem = NoticeComparison['unmatched_reports'][number];
-type SettlementNotice = NoticeComparison['unmatched_notices'][number];
+type ReportItem = NoticeComparison['matched_groups'][number]['report_items'][number];
+type SettlementNotice = NoticeComparison['matched_groups'][number]['notices'][number];
 
 function NoticeReportLabel({row, withStatus = false}: {row: ReportItem; withStatus?: boolean}) {
   return <>
@@ -53,8 +49,26 @@ function toggleSelection<T>(selected: Set<T>, value: T, checked: boolean) {
 
 const normalizeSearch = (value: string) => value.toLowerCase().replace(/[,，]/g, '');
 
-export function NoticeTotalComparison({data, warehouse, disabled, write}: {
+function NoticeBalance({original, remaining}: {original: string; remaining: string}) {
+  return <div className="recon-notice-balance">
+    {original !== remaining && <small>原额 <Amount value={original}/></small>}
+    <span>{original !== remaining && '剩余 '}<Amount value={remaining}/></span>
+  </div>;
+}
+
+function noticeOrigin(date: string) {
+  const month = date.slice(0, 7);
+  if (!validMonth(month) || month < noticeStartMonth || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
+  const value = new Date(date);
+  return Number.isFinite(value.getTime()) && value.toISOString().slice(0, 10) === date ? month : '';
+}
+
+export function NoticeTotalComparison({data, warehouse, disabled, write, editing, reason, changeReason,
+  resolve, cancel, saved, confirmDraftChange}: {
   data: NoticeComparison; warehouse: string; disabled: boolean; write: WorkWrite;
+  editing: NoticeTarget | undefined; reason: string; changeReason: (reason: string) => void;
+  resolve: (target: NoticeTarget) => void; cancel: () => void; saved: () => void;
+  confirmDraftChange: (change: () => void) => void;
 }) {
   const [query, setQuery] = useState('');
   const [reportKeys, setReportKeys] = useState(new Set<string>());
@@ -62,9 +76,9 @@ export function NoticeTotalComparison({data, warehouse, disabled, write}: {
   const [note, setNote] = useState('');
   const keyword = normalizeSearch(query.trim());
   const matches = (...fields: string[]) => fields.some(field => normalizeSearch(field).includes(keyword));
-  const reports = data.unmatched_reports.filter(row => matches(row.month, row.label, row.amount) ||
+  const reports = data.unmatched_reports.filter(row => matches(row.month, row.label, row.amount, row.remaining_amount) ||
     row.details.some(detail => matches(detail.supplier, detail.amount)));
-  const notices = data.unmatched_notices.filter(row => matches(row.doc_date, row.doc_no, row.title, row.payee, row.stat_settle));
+  const notices = data.unmatched_notices.filter(row => matches(row.doc_date, row.doc_no, row.title, row.payee, row.stat_settle, row.remaining_amount));
   const checkedReports = data.unmatched_reports.filter(row => reportKeys.has(row.item_key));
   const checkedNotices = data.unmatched_notices.filter(row => noticeIds.has(row.id));
   const selection = noticeSelection(checkedReports, checkedNotices);
@@ -73,23 +87,37 @@ export function NoticeTotalComparison({data, warehouse, disabled, write}: {
     setNoticeIds(new Set());
     setNote('');
   }
+  function resolution(target: NoticeTarget, open: boolean, origin: string, amount: string) {
+    return <>
+      <Button size="small" disabled={disabled || Number(amount) === 0} aria-expanded={open}
+        onClick={() => open ? cancel() : resolve(target)}>不再补平</Button>
+      {open && <PermanentReasonForm warehouse={warehouse} mode="notice" origin={origin} amount={amount} target={target}
+        note={reason} setNote={changeReason} disabled={disabled || Number(amount) === 0} write={write} cancel={cancel} saved={() => {
+          if (target.kind === 'report') setReportKeys(prev => toggleSelection(prev, target.item_key, false));
+          else setNoticeIds(prev => toggleSelection(prev, target.id, false));
+          saved();
+        }}/>}
+    </>;
+  }
   return <section className="recon-section recon-notice-comparison" aria-label="未对平明细">
     <Input aria-label="筛选报表和通知书" placeholder="筛选月份、金额、供应商或通知书" allowClear
       value={query} onChange={event => setQuery(event.target.value)}/>
     {checkedReports.length + checkedNotices.length > 0 && <form className="recon-notice-selection" onSubmit={event => {
       event.preventDefault();
-      if (!disabled && selection.canConfirm) write('notice-matches', { warehouse, note,
+      if (!disabled && !selection.error) confirmDraftChange(() => write('notice-matches', { warehouse, note,
         report_keys: checkedReports.map(row => row.item_key), notice_ids: checkedNotices.map(row => row.id),
-      }, '已确认对平。', clearSelection);
+      }, selection.partial ? '已确认部分抵消。' : '已确认对平。', () => { clearSelection(); if (editing) saved(); }));
     }}>
       <span aria-live="polite">已选通知书 {mechanicalMoney(selection.notice)} 元（{checkedNotices.length} 笔） − 已选报表 {mechanicalMoney(selection.report)} 元（{checkedReports.length} 项） = 差额 {signedMoney(selection.difference)} 元</span>
       <div className="recon-inline">
         <Input aria-label="对平备注" placeholder="备注（选填）" maxLength={200} disabled={disabled} value={note}
           onChange={event => setNote(event.target.value)}/>
-        <Button type="primary" htmlType="submit" disabled={disabled || !selection.canConfirm}>确认已对平</Button>
+        <Button type="primary" htmlType="submit" disabled={disabled || Boolean(selection.error)}>
+          {selection.partial && !selection.error ? '确认部分抵消' : '确认已对平'}
+        </Button>
         <Button disabled={disabled} onClick={clearSelection}>清除选择</Button>
       </div>
-      {!selection.canConfirm && <small>两边都需勾选，差额为 0.00 元时可确认。</small>}
+      <small aria-live="polite">{selection.error || (selection.partial && `本次抵消 ${mechanicalMoney(selection.offset)} 元。`)}</small>
     </form>}
     <div className="recon-notice-tables">
       <section className="recon-notice-card" aria-label="未对平外租报表">
@@ -98,7 +126,9 @@ export function NoticeTotalComparison({data, warehouse, disabled, write}: {
           <Checkbox aria-label={`选择报表 ${row.month} ${row.label}`} checked={reportKeys.has(row.item_key)} disabled={disabled}
             onChange={event => setReportKeys(prev => toggleSelection(prev, row.item_key, event.target.checked))}/>
           <div className="recon-notice-record"><NoticeReportLabel row={row} withStatus/><NoticeReportDetails row={row}/></div>
-          <Amount value={row.amount}/>
+          <NoticeBalance original={row.amount} remaining={row.remaining_amount}/>
+          {resolution({kind: 'report', item_key: row.item_key}, editing?.kind === 'report' && editing.item_key === row.item_key,
+            row.month, row.remaining_amount.startsWith('-') ? row.remaining_amount.slice(1) : '-' + row.remaining_amount)}
         </div>)}
         {!reports.length && <p className="recon-empty">{data.unmatched_reports.length ? '没有符合筛选条件的报表' : '无未对平报表'}</p>}
       </section>
@@ -108,7 +138,9 @@ export function NoticeTotalComparison({data, warehouse, disabled, write}: {
           <Checkbox aria-label={`选择通知书 ${row.doc_no || row.title || row.id}`} checked={noticeIds.has(row.id)} disabled={disabled}
             onChange={event => setNoticeIds(prev => toggleSelection(prev, row.id, event.target.checked))}/>
           <div className="recon-notice-record"><NoticeDocumentLabel row={row}/></div>
-          <Amount value={row.stat_settle}/>
+          <NoticeBalance original={row.stat_settle} remaining={row.remaining_amount}/>
+          {resolution({kind: 'notice', id: row.id}, editing?.kind === 'notice' && editing.id === row.id,
+            noticeOrigin(row.doc_date), row.remaining_amount)}
         </div>)}
         {!notices.length && <p className="recon-empty">{data.unmatched_notices.length ? '没有符合筛选条件的通知书' : '无未对平通知书'}</p>}
       </section>
@@ -127,21 +159,24 @@ export function NoticeMatched({data, warehouse, disabled, write}: {
   data: NoticeComparison; warehouse: string; disabled: boolean; write: WorkWrite;
 }) {
   const groups = data.matched_groups;
-  const reportCount = groups.reduce((count, group) => count + group.report_items.length, 0);
-  const noticeCount = groups.reduce((count, group) => count + group.notices.length, 0);
+  const reportCount = new Set(groups.flatMap(group => group.report_items.map(row => row.item_key))).size;
+  const noticeCount = new Set(groups.flatMap(group => group.notices.map(row => row.id))).size;
   const total = detailSum(groups.map(group => group.amount)) ?? '0.00';
-  const undo = (group_id: string) => write('notice-match-undo', { warehouse, group_id }, '已撤销对平。');
+  const undo = (group_id: string, partial?: boolean) => write('notice-match-undo', { warehouse, group_id },
+    partial ? '已撤销抵消。' : '已撤销对平。');
   return <>
-    {data.stale_manual_matches.length > 0 && <section className="recon-warning recon-notice-selection" aria-label="人工对平待复核">
-      <strong>人工对平待复核</strong>
+    {data.stale_manual_matches.length > 0 && <section className="recon-warning recon-notice-selection" aria-label="人工对平与抵消待复核">
+      <strong>人工对平与抵消待复核</strong>
       <small>所选明细已变动，请核对当前报表和通知书。</small>
       {data.stale_manual_matches.map(group => <div className="recon-inline" key={group.group_id}>
         <span>{group.note || `${group.report_keys.length} 项报表 / ${group.notice_ids.length} 笔通知书`}</span>
-        <Button size="small" disabled={disabled} onClick={() => undo(group.group_id)}>撤销对平</Button>
+        <Button size="small" disabled={disabled} onClick={() => undo(group.group_id, group.partial)}>
+          {group.partial ? '撤销抵消' : '撤销对平'}
+        </Button>
       </div>)}
     </section>}
     <details className="recon-section recon-notice-matched">
-      <summary><strong>已确定对平 {groups.length} 组</strong>
+      <summary><strong>已对平与抵消 {groups.length} 组</strong>
         <span>（{reportCount} 项报表 / {noticeCount} 笔通知书，共 {mechanicalMoney(total)} 元）</span>
         <span className="recon-notice-expand">· 点击展开核查</span>
         <span className="recon-notice-collapse">· 收起</span>
@@ -149,8 +184,10 @@ export function NoticeMatched({data, warehouse, disabled, write}: {
       {groups.map(group => <section className="recon-notice-group" key={group.group_id} aria-label={group.evidence_label}>
         <div className="recon-notice-group-head">
           <span className="status-tag status-positive">{group.evidence_label}</span>
-          <Amount value={group.amount}/>
-          {group.can_undo && <Button size="small" disabled={disabled} onClick={() => undo(group.group_id)}>撤销对平</Button>}
+          <span>{group.match_type === 'manual' && group.partial ? '抵消 ' : ''}<Amount value={group.amount}/></span>
+          {group.can_undo && <Button size="small" disabled={disabled} onClick={() => undo(group.group_id, group.partial)}>
+            {group.partial ? '撤销抵消' : '撤销对平'}
+          </Button>}
         </div>
         {group.note && <p>{group.note}</p>}
         <div className="recon-notice-tables">
@@ -166,7 +203,7 @@ export function NoticeMatched({data, warehouse, disabled, write}: {
           </div>
         </div>
       </section>)}
-      {!groups.length && <p className="recon-empty">暂无已确定对平的记录</p>}
+      {!groups.length && <p className="recon-empty">暂无对平或抵消记录</p>}
     </details>
   </>;
 }

@@ -32,10 +32,14 @@ class MechanicalNoticeMatch(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
-    report_keys: Mapped[list[str]] = mapped_column(JSON)
+    selection: Mapped[list[str] | dict] = mapped_column("report_keys", JSON)
     notice_ids: Mapped[list[int]] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    @property
+    def report_keys(self) -> list[str]:
+        return self.selection if isinstance(self.selection, list) else list(self.selection['reports'])
 
 
 

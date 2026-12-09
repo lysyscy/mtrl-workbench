@@ -265,12 +265,24 @@
   padding: .55rem .7rem;
   border-block-start: 1px solid var(--bd2);
 }
+.recon-ledger-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem .75rem;
+}
+.recon-ledger-head > h3 { margin: 0; }
+.recon-notice-entry > .ant-btn { grid-column: 2 / -1; justify-self: end; }
+.recon-notice-entry > .recon-reason-form { grid-column: 1 / -1; margin: 0; }
+.recon-notice-balance { display: grid; text-align: end; white-space: nowrap; }
+.recon-notice-balance small { color: var(--mut); }
 .recon-notice-entry strong, .recon-notice-lines strong { font-weight: 500; }
 .recon-notice-record, .recon-notice-lines li > div { min-inline-size: 0; overflow-wrap: anywhere; }
 .recon-notice-record small { display: block; }
 .recon-notice-record .status-tag { margin-inline-start: .4rem; }
 .recon-notice-record details { margin-block-start: .25rem; }
-.recon-notice-entry > .recon-money, .recon-notice-lines .recon-money { white-space: nowrap; }
+.recon-notice-lines .recon-money { white-space: nowrap; }
 .recon-notice-excluded { margin-block-start: .65rem; }
 .recon-notice-excluded summary, .recon-notice-matched summary, .recon-notice-card summary { cursor: pointer; }
 .recon-notice-matched { margin-block-start: 1rem; }

@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { Button, Input, Popconfirm } from 'antd';
 import { noticeStartMonth, parseSignedAmount, previewUnexplained } from './mechanical-api';
-import type { ReconcilingItem, ReconciliationMode } from './mechanical-api';
-import { Amount } from './mechanical-months';
+import type { NoticeTarget, ReconcilingItem, ReconciliationMode } from './mechanical-api';
 import type { WorkWrite } from './mechanical-months';
-import { MonthPicker, ReconField, signedAmountError, useReconValidation, validMonth } from './mechanical-fields';
+import { Amount, MonthPicker, ReconField, signedAmountError, useReconValidation, validMonth } from './mechanical-fields';
 import { reconciliationLabels, signedMoney } from './mechanical-work-model';
 
 const itemLabels = { timing: '历史待补平', permanent: '不再补平', clue: '待核实事项' };
@@ -20,18 +19,20 @@ type SaveContext = {
   cancel: () => void; saved: () => void;
 };
 
-export function PermanentReasonForm({warehouse, mode, origin, amount, note, setNote, disabled, write, cancel, saved}: SaveContext & {
-  origin: string; amount: string; note: string; setNote: (note: string) => void;
+export function PermanentReasonForm({warehouse, mode, origin, amount, note, setNote, disabled, write, cancel, saved, target}: SaveContext & {
+  origin: string; amount: string; note: string; setNote: (note: string) => void; target?: NoticeTarget;
 }) {
   function finish(reason: string) {
     if (!disabled && reason.trim()) write('reconciling-item-save', {
       revision: 0, warehouse, relation: mode, kind: 'permanent', origin_month: origin, original_amount: amount,
       note: reason.trim(), quick: true,
+      ...(target && { notice_target: target }),
     }, '已登记不再补平。', saved);
   }
-  return <form className="recon-editor recon-inline recon-reason-form" aria-label={origin ? origin + ' 不再补平' : '项目净差不再补平'}
+  const label = origin || '该笔通知书';
+  return <form className="recon-editor recon-inline recon-reason-form" aria-label={label + ' 不再补平'}
     onSubmit={event => { event.preventDefault(); finish(note); }}>
-    <strong>{origin || '项目净差'} <Amount value={amount} gap/> 元</strong>
+    <strong>{label} <Amount value={amount} gap/> 元</strong>
     <div className="recon-inline" role="group" aria-label="常用原因">
       {reasons.map(reason => <Button key={reason} size="small" disabled={disabled} onClick={() => finish(reason)}>{reason}</Button>)}
     </div>
@@ -52,6 +53,7 @@ export function ItemEditor({warehouse, mode, draft: initial, unexplained, disabl
     onDirty(next.origin !== initial.origin || next.amount !== initial.amount || next.note !== initial.note);
   };
   const isClue = draft.kind === 'clue';
+  const bound = draft.item?.kind === 'permanent' && Boolean(draft.item.notice_target);
   const amount = parseSignedAmount(draft.amount);
   const validation = useReconValidation({
     origin: draft.origin && !validMonth(draft.origin) ? '请选择有效月份'
@@ -72,8 +74,8 @@ export function ItemEditor({warehouse, mode, draft: initial, unexplained, disabl
   }}>
     <h4>{title}</h4>
     <div className="recon-fields">
-      <ReconField label={originLabel} field={originField} hint="选填">
-        <MonthPicker {...originField.input} label={originLabel} value={draft.origin} disabled={disabled} onChange={value => field('origin', value)}/>
+      <ReconField label={originLabel} field={originField} hint={bound ? '按原明细带入' : '选填'}>
+        <MonthPicker {...originField.input} label={originLabel} value={draft.origin} disabled={disabled || bound} onChange={value => field('origin', value)}/>
       </ReconField>
       {!isClue && <ReconField label="差异金额（元）" field={amountField} required hint={reconciliationLabels[mode].amountHint}>
         <Input {...amountField.input} required inputMode="decimal" value={draft.amount} disabled={disabled}
@@ -111,6 +113,9 @@ export function ItemLedger({mode, items, selection, edit, editor, write, disable
       <div className="recon-entry-meta">
         <span className={`status-tag ${kindStatus[item.kind]}`}>{itemLabels[item.kind]}</span>
         {item.origin_month && <small>{item.origin_month}</small>}
+        {item.kind === 'permanent' && item.notice_target && <small>
+          {item.notice_target.kind === 'report' ? '外租报表' : '机械通知书'}
+        </small>}
         {item.kind === 'timing' && <>
           <small>预计 {item.expected_month} 补平</small>
           {item.status === 'open' && <small>已挂 {item.aging_months} 个月</small>}
@@ -118,7 +123,11 @@ export function ItemLedger({mode, items, selection, edit, editor, write, disable
         </>}
       </div>
       <strong>{item.note}</strong>{item.metadata && Object.entries({due:'约定月份',amount:'约定金额',evidence:'依据',flow:'核查进度',reply:'项目回复',mode:'处理方式',status:'历史状态',origin:'关联月份'}).map(([key,label])=>item.metadata?.[key] ? <small key={key}>{label} {String(item.metadata[key])}</small> : null)}
-    </div>{item.kind!=='clue' && <div className="recon-balance"><span className="recon-money">{signedMoney(item.remaining_amount)}</span>{item.kind==='timing'&&<small>原额 {signedMoney(item.original_amount)}</small>}</div>}
+    </div>{item.kind!=='clue' && <div className="recon-balance"><span className="recon-money">{signedMoney(item.remaining_amount)}</span>
+      {item.kind==='timing'&&<small>原额 {signedMoney(item.original_amount)}</small>}
+      {item.kind==='permanent' && item.applied_amount !== undefined && item.applied_amount !== item.original_amount &&
+        <small>原明细已变动，实际抵扣 {signedMoney(item.applied_amount)}</small>}
+    </div>}
     <div className="recon-actions">
       {item.kind === 'clue' && <>
         <Button size="small" disabled={disabled} onClick={() => begin(item, 'permanent')}>转为不再补平</Button>
@@ -147,9 +156,15 @@ export function ItemLedger({mode, items, selection, edit, editor, write, disable
     </div>;
   }
   const title = notice ? '不再补平与待核实事项' : '已挂差异与待查';
-  if (notice && !items.length && !selection) return null;
+  const addingClue = selection?.kind === 'edit' && !selection.draft.item && selection.draft.kind === 'clue';
   return <section className="recon-section" aria-label={title}>
-    <h3>{title}</h3>
+    <div className="recon-ledger-head">
+      <h3>{title}</h3>
+      <Button size="small" disabled={disabled} aria-expanded={addingClue}
+        onClick={() => addingClue ? cancel() : edit({ kind: 'edit', draft: { kind: 'clue', origin: '', amount: '', note: '' } })}>
+        记一条待核实
+      </Button>
+    </div>
     {selection?.kind==='edit'&&editor}
     {active.map(entry)}{!notice && !active.length && <p className="recon-empty">暂无处理记录。</p>}
     {archived.length>0&&<details><summary>已销账的历史记录（{archived.length}）</summary>{archived.map(entry)}</details>}

@@ -4,6 +4,13 @@ import DatePicker from 'antd/es/date-picker';
 import zhCN from 'antd/es/date-picker/locale/zh_CN';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
+import { mechanicalMoney } from './mechanical-api';
+import { gapClass, signedMoney } from './mechanical-work-model';
+
+export function Amount({value, gap = false}: {value: string | null; gap?: boolean}) {
+  const text = gap ? signedMoney(value) : mechanicalMoney(value);
+  return <span className={gap ? 'recon-money ' + gapClass(value) : 'recon-money'}>{text}</span>;
+}
 
 export const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
 export const signedAmountError = '请输入非零金额，最多两位小数（支持千分位逗号）';

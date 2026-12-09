@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
 import { normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
 import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
+import { ProjectDesk } from '../../src/mechanical-project-desk.tsx';
 
 test('new difference items reduce the gap by the signed amount while an inquiry leaves it unchanged', () => {
   assert.deepEqual(previewUnexplained('100.30', 'timing', '0.10'), {
@@ -180,7 +183,8 @@ test('notice queue reads cumulative supervision signals without monthly differen
     unmapped_bills: { ...bills, usage_total: null, settlement_plus_approval_total: null, undetailed_totals: {} },
     notice: {
       unmatched_reports: [{ item_key: 'month:2026-10', month: '2026-10', kind: 'month_total',
-        label: '整月外租报表', supplier: null, amount: '100.00', is_grace_period: true, status_tag: '宽限内', details: [] }],
+        label: '整月外租报表', supplier: null, amount: '100.00', remaining_amount: '100.00',
+        is_grace_period: true, status_tag: '宽限内', details: [] }],
       unmatched_notices: [], matched_groups: [], stale_manual_matches: [], excluded_notices: [], supplier_hints: [],
     },
   };
@@ -207,7 +211,7 @@ test('notice queue reads cumulative supervision signals without monthly differen
   const report = breakdown.notice.unmatched_reports[0];
   const settlement = { id: 1, doc_no: '机械-1', doc_date: '2026-11-05', title: '外租', payee: '供应商',
     stat_settle: '100.00', approve_status: '已批' };
-  const group = { group_id: '1', match_type: 'manual', evidence_label: '人工确认已对平', can_undo: true,
+  const group = { group_id: '1', match_type: 'manual', evidence_label: '人工确认已对平', can_undo: true, partial: false,
     amount: '100.00', report_items: [report], notices: [settlement], note: '已核对' };
   assert.doesNotThrow(() => readReconciliationState({ ...waiting, monthly: {
     [warehouse]: { ...breakdown, notice: { ...breakdown.notice, matched_groups: [group], unmatched_reports: [] } },
@@ -216,6 +220,31 @@ test('notice queue reads cumulative supervision signals without monthly differen
     ...breakdown, notice: { ...breakdown.notice, matched_groups: [{ ...group, can_undo: false }] },
   } } }));
   assert.throws(() => snapshot({ ...notice, notice_tier: undefined }));
+  assert.equal(noticeAction({ ...notice, notice_tier: 4, unexplained: '0.00' },
+    { ...breakdown.notice, unmatched_reports: [] }).title, '明细已处理完毕');
+  for (const mode of ['report', 'internal', 'notice']) {
+    const html = renderToStaticMarkup(createElement(ProjectDesk, {
+      data: waiting, project, mode, disabled: false, write: () => {}, initialize: () => {},
+      confirmDraftChange: change => change(), onDraftDirty: () => {}, drafts: new Map(), updateDraft: () => {},
+    }));
+    const header = html.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0];
+    assert.ok(header);
+    assert.doesNotMatch(header, /一键不再补平|记一条待核实/);
+    const heading = mode === 'notice' ? '不再补平与待核实事项' : '已挂差异与待查';
+    assert.match(html, new RegExp(`<h3>${heading}</h3><button[^>]*aria-expanded="false"[^>]*>.*?记一条待核实`));
+  }
+  const noticeHtml = renderToStaticMarkup(createElement(ProjectDesk, {
+    data: { ...waiting, monthly: { [warehouse]: { ...breakdown, notice: { ...breakdown.notice,
+      unmatched_reports: [{ ...report, remaining_amount: '75.00' }],
+      unmatched_notices: [{ ...settlement, remaining_amount: '25.00' }],
+    } } } },
+    project, mode: 'notice', disabled: false, write: () => {}, initialize: () => {},
+    confirmDraftChange: change => change(), onDraftDirty: () => {}, drafts: new Map(), updateDraft: () => {},
+  }));
+  assert.equal(noticeHtml.match(/>不再补平<\/span>/g)?.length, 2);
+  assert.equal(noticeHtml.match(/原额 /g)?.length, 2);
+  assert.match(noticeHtml, /剩余 .*?>75\.00<\/span>/);
+  assert.match(noticeHtml, /剩余 .*?>25\.00<\/span>/);
 });
 
 test('queue tiers and actionable counts follow the selected relation and preserve unknown amounts', () => {
@@ -446,18 +475,20 @@ test('month offset receipts match the selected pair and amount', () => {
   assert.throws(() => readWorkResult(receipt, 'month-offset-undo', { offset_id: '43' }));
 });
 
-test('manual notice match requires selected rows on both sides and an exact cent balance', () => {
-  const report = amount => ({ amount });
-  const notice = stat_settle => ({ stat_settle });
-  assert.deepEqual(noticeSelection([report('0.10'), report('0.20')], [notice('0.30')]), {
-    report: '0.30', notice: '0.30', difference: '0.00', canConfirm: true,
+test('notice offsets use selected remainders and require one row on the larger side', () => {
+  const row = remaining_amount => ({ remaining_amount, amount: '100.00', stat_settle: '100.00' });
+  assert.deepEqual(noticeSelection([row('0.10'), row('0.20')], [row('0.15'), row('0.15')]), {
+    report: '0.30', notice: '0.30', difference: '0.00', error: '', offset: '0.30', partial: false,
   });
-  assert.equal(noticeSelection([report('0.00')], []).canConfirm, false);
-  assert.equal(noticeSelection([], [notice('0.00')]).canConfirm, false);
-  assert.deepEqual(noticeSelection([report('10.00')], [notice('9.99')]), {
-    report: '10.00', notice: '9.99', difference: '-0.01', canConfirm: false,
+  assert.match(noticeSelection([row('10.00')], []).error, /两边/);
+  assert.match(noticeSelection([row('0.00')], [row('0.00')]).error, /大于零/);
+  assert.equal(noticeSelection([row('10.00')], [row('-2.00'), row('12.00')]).error, '');
+  assert.deepEqual(noticeSelection([row('10.00')], [row('4.99'), row('5.00')]), {
+    report: '10.00', notice: '9.99', difference: '-0.01', error: '', offset: '9.99', partial: true,
   });
-  assert.equal(noticeSelection([report('10.00')], [notice('10.01')]).difference, '0.01');
+  assert.equal(noticeSelection([row('5.00'), row('5.00')], [row('10.01')]).offset, '10.00');
+  assert.match(noticeSelection([row('5.00'), row('5.00')], [row('9.99')]).error, /较大的一边只能选一项/);
+  assert.match(noticeSelection([row('9.99')], [row('5.00'), row('5.00')]).error, /较大的一边只能选一项/);
   assert.doesNotThrow(() => readWorkResult({ ok: true, group_id: '12' }, 'notice-matches', {}));
   assert.throws(() => readWorkResult({ ok: true }, 'notice-matches', {}));
   assert.throws(() => readWorkResult({ ok: true, group_id: '13' }, 'notice-match-undo', { group_id: '12' }));

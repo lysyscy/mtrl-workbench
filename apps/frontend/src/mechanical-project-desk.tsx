@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Input, Popconfirm } from 'antd';
-import type { ReconciliationState, ReconciliationMode } from './mechanical-api';
+import type { NoticeTarget, ReconciliationState, ReconciliationMode } from './mechanical-api';
 import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
-import { MonthlyComparison, NoticeMatched, NoticeTotalComparison, Amount } from './mechanical-months';
+import { MonthlyComparison, NoticeMatched, NoticeTotalComparison } from './mechanical-months';
 import type { WorkWrite } from './mechanical-months';
 import { ItemEditor, ItemLedger, PermanentReasonForm } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
-import { validMonth } from './mechanical-fields';
-import { gapClass, monthDraftKey, monthGap, noticeAction, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, signedMoney, workTime } from './mechanical-work-model';
+import { Amount, validMonth } from './mechanical-fields';
+import { monthDraftKey, monthGap, noticeAction, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, workTime } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
 export type ConfirmDraftChange = (change: () => void) => void;
@@ -60,8 +60,8 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
 }) {
   const [editing, setEditing] = useState<{ selection: ItemSelection | null; version: number }>({ selection: null, version: 0 });
   const [editingMonth, setEditingMonth] = useState<string>();
-  const [projectEditor, setProjectEditor] = useState(false);
-  const [projectReason, setProjectReason] = useState('');
+  const [editingNotice, setEditingNotice] = useState<NoticeTarget>();
+  const [noticeReason, setNoticeReason] = useState('');
   const [allMonths, setAllMonths] = useState(false);
   const wh = project.warehouse, report = mode === 'report';
   const notice = mode === 'notice';
@@ -79,8 +79,8 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
   function select(selection: ItemSelection | null) {
     onDraftDirty(false);
     setEditing(previous => ({ selection, version: previous.version + 1 }));
-    setProjectEditor(false);
-    setProjectReason('');
+    setEditingNotice(undefined);
+    setNoticeReason('');
     setEditingMonth(undefined);
   }
   const edit = (selection: ItemSelection | null) => confirmDraftChange(() => select(selection));
@@ -104,15 +104,6 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
     setNote={note => updateDraft(monthKey, note)} disabled={disabled} write={write}
     cancel={() => { updateDraft(monthKey); setEditingMonth(undefined); }}
     saved={() => { updateDraft(monthKey); setEditingMonth(undefined); }}/>;
-  const projectActions = <div className="recon-actions">
-    {gapClass(r.unexplained) !== 'recon-gap-neutral' && <Button disabled={disabled} aria-expanded={projectEditor}
-      onClick={() => confirmDraftChange(() => { select(null); setProjectEditor(!projectEditor); })}>
-      一键不再补平（{signedMoney(r.unexplained)}）
-    </Button>}
-    <Button disabled={disabled} onClick={() => edit({ kind: 'edit', draft: { kind: 'clue', origin: '', amount: '', note: '' } })}>
-      记一条待核实
-    </Button>
-  </div>;
   const canInitialize = data.history_bases.some(b => b.warehouse === wh && b.can_initialize);
   const needsInitialize = canInitialize && r.missing_reasons.includes('累计起点待补');
   const needsI8 = r.missing_reasons.some(reason => ['i8尚未取得', 'i8本次取数待采用', '本次i8来源未齐'].includes(reason));
@@ -137,7 +128,6 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {r.relation === 'notice' && action ? <>
         <div className={`recon-notice-banner recon-notice-banner-${action.tone}`}>
           <div><strong>{action.title}</strong>{action.text && <p>{action.text}</p>}</div>
-          {projectActions}
         </div>
         <dl className="recon-notice-metrics" aria-label="通知书核对累计金额（元）">
           {[
@@ -158,15 +148,10 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
             {term('不再补平', r.permanent_total, true)}{term('未解释', r.unexplained, true)}
           </span>
         </div>
-        {projectActions}
         <span className="recon-unit">单位：元</span>
       </div>}
     </header>
     {feedback}
-    {projectEditor && r.unexplained !== null && gapClass(r.unexplained) !== 'recon-gap-neutral' &&
-      <PermanentReasonForm warehouse={wh} mode={mode} origin="" amount={r.unexplained} note={projectReason}
-        setNote={note => { setProjectReason(note); onDraftDirty(Boolean(note.trim())); }}
-        disabled={disabled} write={write} cancel={cancel} saved={saved}/>}
     {r.missing_reasons.length > 0 && <div className="recon-missing">
       {r.missing_reasons.map(reason => <span className="status-tag status-pending" key={reason}>{reason}</span>)}
       {report && r.left === null && r.recorded_total !== null && <>
@@ -179,12 +164,14 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {needsI8 && <span>请用右上角「抓取 i8」取得并核对数据。</span>}
     </div>}
     {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，请复核下方历史待补平记录。</p>}
-    {selection && ledger}
-    {mode === 'notice' ? <NoticeTotalComparison data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>
+    {mode === 'notice' ? <NoticeTotalComparison data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}
+      editing={editingNotice} reason={noticeReason} changeReason={reason => { setNoticeReason(reason); onDraftDirty(Boolean(reason.trim())); }}
+      resolve={target => confirmDraftChange(() => { select(null); setEditingNotice(target); })}
+      cancel={cancel} saved={saved} confirmDraftChange={confirmDraftChange}/>
     : <MonthlyComparison warehouse={wh} mode={mode} data={breakdown} diff={data.i8_diffs[wh]} revision={data.cycle_map.revision}
       disabled={disabled} write={write} counts={counts} editingMonth={editingMonth} editor={monthForm}
       create={editMonth} hasDraft={ym => drafts.has(monthDraftKey(wh, mode, ym))}/>}
-    {!selection && ledger}
+    {ledger}
     {notice && <NoticeMatched data={breakdown.notice} warehouse={wh} disabled={disabled} write={write}/>}
     {!notice && docs.length > 0 && <section className="recon-section"><h3>单据两额不同</h3>
       <div className="recon-table-scroll"><table className="wb-native-table recon-doc-table" aria-label="单据两额不同">

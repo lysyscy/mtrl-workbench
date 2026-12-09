@@ -341,10 +341,16 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of, manual_ma
 
     left = due + grace
     raw = difference(right, left)
-    amounts = account(raw, items)
+    bound = [item for item in items if item['kind'] == 'permanent' and item.get('notice_target')]
+    partition = match_notices(report_months, included, manual_matches, bound)
+    applied = partition.pop('applied_permanent')
+    due_adjustment = partition.pop('due_adjustment')
+    amounts = account(raw, [{**item, 'original_amount': applied[item['id']]} if item['id'] in applied else item
+                            for item in items])
     permanent = Decimal(amounts['permanent_total'])
     pending = difference(raw, permanent)
-    overdue = max(ZERO, due - right + min(ZERO, permanent))
+    unbound_permanent = permanent - sum(map(Decimal, applied.values()), ZERO)
+    overdue = max(ZERO, due - right + min(ZERO, unbound_permanent) + due_adjustment)
     unexplained = Decimal(amounts['unexplained'])
     over_invoiced = unexplained > ZERO
     clues = sum(item['kind'] == 'clue' and item['status'] == 'open' for item in items)
@@ -363,7 +369,7 @@ def notice_comparison(warehouse, rows, notices, details, items, as_of, manual_ma
                 'notice_tier': tier, 'ignored': '0.00', 'revision': 0, 'i8_revision': 0, 'fetched_at': None,
                 'scope': None, 'recorded_total': None, 'recorded_months': [], 'unknown_documents': [],
                 'i8_usage': None, 'missing_reasons': [], 'i8_checked_at': None, 'i8_source_status': None, 'i6': None}
-    return relation, {**match_notices(report_months, included, manual_matches),
+    return relation, {**partition, 'applied_permanent': applied,
                       'excluded_notices': excluded, 'supplier_hints': hints}
 
 

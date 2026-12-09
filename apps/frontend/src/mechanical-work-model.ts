@@ -150,19 +150,23 @@ export function noticeOverdueSignal(relation: NoticeRelation) {
 }
 
 export function noticeSelection(reports: NoticeComparison['unmatched_reports'], notices: NoticeComparison['unmatched_notices']) {
-  const report = reports.reduce((sum, row) => sum.plus(row.amount), new Decimal(0));
-  const notice = notices.reduce((sum, row) => sum.plus(row.stat_settle), new Decimal(0));
+  const report = reports.reduce((sum, row) => sum.plus(row.remaining_amount), new Decimal(0));
+  const notice = notices.reduce((sum, row) => sum.plus(row.remaining_amount), new Decimal(0));
   const difference = notice.minus(report);
-  return { report: report.toFixed(2), notice: notice.toFixed(2), difference: difference.toFixed(2),
-    canConfirm: reports.length > 0 && notices.length > 0 && difference.isZero() };
+  const largerCount = difference.gt(0) ? notices.length : reports.length;
+  const error = !reports.length || !notices.length ? '请选择两边要抵消的记录。'
+    : !report.gt(0) || !notice.gt(0) ? '两边所选记录的剩余金额合计都须大于零。'
+    : !difference.isZero() && largerCount > 1 ? '部分抵消时，合计金额较大的一边只能选一项，以明确剩余金额归属。' : '';
+  return { report: report.toFixed(2), notice: notice.toFixed(2), difference: difference.toFixed(2), error,
+    offset: Decimal.min(report, notice).toFixed(2), partial: !difference.isZero() };
 }
 
 export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
   const pending = new Decimal(relation.unexplained);
   const reports = data.unmatched_reports;
-  const grace = reports.filter(row => row.is_grace_period).reduce((sum, row) => sum.plus(row.amount), new Decimal(0));
+  const grace = reports.filter(row => row.is_grace_period).reduce((sum, row) => sum.plus(row.remaining_amount), new Decimal(0));
   if (relation.notice_tier === 1) {
-    const months = [...new Set(reports.filter(row => !row.is_grace_period && Number(row.amount) > 0).map(row => row.month))];
+    const months = [...new Set(reports.filter(row => !row.is_grace_period && Number(row.remaining_amount) > 0).map(row => row.month))];
     const period = months.length ? `（${months.join('、')}）` : '';
     return { title: '需催通知书', tone: 'pending',
       text: `超期未出通知 ${mechanicalMoney(relation.overdue_amount)} 元${period}${grace.gt(0) ? `，另有 ${mechanicalMoney(grace.toFixed(2))} 元在宽限期内` : ''}` };
@@ -180,7 +184,8 @@ export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
         : `待跟进差额 ${signedMoney(relation.unexplained)} 元，暂无需催办。` };
   }
   return { title: reports.length || data.unmatched_notices.length ? '累计已对平，仍有明细待核对'
-    : data.matched_groups.length ? '已全部对平' : '暂无外租报表和通知书', tone: 'neutral', text: '' };
+    : data.matched_groups.length ? '已全部对平'
+    : Number(relation.left) || Number(relation.right) ? '明细已处理完毕' : '暂无外租报表和通知书', tone: 'neutral', text: '' };
 }
 
 export const sourceTotals = [['usage', '班组使用'], ['project', '项目结算'], ['team', '班组审批']] as const;

@@ -1,6 +1,7 @@
 """Mechanical routes on guarded PostgreSQL savepoints; no production/i8 reads."""
 from contextlib import contextmanager
 from copy import deepcopy
+from decimal import Decimal
 from io import BytesIO
 import json
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from app.core.errors import AppError, MustReportError
 from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc.models import ProcMechManual
-from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord, MechanicalWorkbenchPreview
+from app.mod06_proc.workbench_models import MechanicalNoticeMatch, MechanicalWorkbenchRecord, MechanicalWorkbenchPreview
 from app.mod06_proc import workbench, workbench_api as API, workbench_i8
 from app.mod02_i8 import browser_broker
 from app.mod02_i8.models import RunRecord
@@ -486,7 +487,6 @@ def test_manual_notice_match_validates_scope_undo_and_stale_sources(api):
     assert stale['stale_manual_matches'][0]['group_id'] == group_id
     assert stale['unmatched_reports'][0]['amount'] == '20.00'
     assert stale['unmatched_notices'][0]['stat_settle'] == '19.00'
-    assert api.client.post(url + '/notice-matches', json=payload).status_code == 400
     with api.factory.begin() as session:
         session.get(PaymentNotice, manual_id).excluded = True
     stale = comparison()
@@ -495,3 +495,158 @@ def test_manual_notice_match_validates_scope_undo_and_stale_sources(api):
     assert stale['unmatched_notices'] == []
     assert api.client.delete(url + '/notice-matches/' + group_id, params={'warehouse': '甲'}).status_code == 200
     assert comparison()['stale_manual_matches'] == []
+
+
+def seed_notice_offset(api, reports, notices):
+    base = '/api/m06/workbench'
+    assert api.client.post(base + '/settings', json={'shown_projects': ['甲'], 'revision': 0}).is_success
+    with api.factory.begin() as session:
+        owner = session.scalar(select(Project.id).where(Project.warehouse_name == '甲'))
+        session.add_all(ProcMechManual(warehouse_name='甲', ym=month, mech_2=amount) for month, amount in reports)
+        documents = [PaymentNotice(ph_id=f'offset-{index}', bill_no=f'offset-{index}', doc_date='2026-12-12',
+                                   stat_settle=amount, ownership_id=owner, category='mechanical', excluded=False)
+                     for index, amount in enumerate(notices)]
+        session.add_all(documents)
+        session.flush()
+        return base, [f'month:{month}' for month, _ in reports], [doc.id for doc in documents]
+
+
+def notice_offset(api, base, report_keys, notice_ids):
+    return api.client.post(base + '/notice-matches', json={
+        'warehouse': '甲', 'report_keys': report_keys, 'notice_ids': notice_ids,
+    })
+
+
+def notice_readback(api, base):
+    state = api.client.get(base + '/reconciliation?as_of=2026-12').json()
+    relation = next(r for r in state['relations'] if r['relation'] == 'notice' and r['warehouse'] == '甲')
+    return relation, state['monthly']['甲']['notice'], state['reconciling_items']
+
+
+@pytest.mark.parametrize('reports,notices,left,right', [
+    ([20, 30], [10, 40], [], []),
+    ([20, 30], [-10, 60], [], []),
+    ([20, 30], [60], [], [('60.00', '10.00')]),
+    ([60], [20, 30], [('60.00', '10.00')], []),
+])
+def test_notice_offsets_allocate_every_selected_cent_and_undo(api, reports, notices, left, right):
+    base, keys, ids = seed_notice_offset(api, [(f'2026-0{i}', value) for i, value in enumerate(reports, 8)], notices)
+    before = notice_readback(api, base)
+    reply = notice_offset(api, base, keys, ids)
+    assert reply.is_success
+    relation, current, _ = notice_readback(api, base)
+    group, = current['matched_groups']
+    assert group['amount'] == '50.00'
+    assert group['partial'] == bool(left or right)
+    assert sum(Decimal(row['amount']) for row in group['report_items']) == 50
+    assert sum(Decimal(row['stat_settle']) for row in group['notices']) == 50
+    assert [(r['amount'], r['remaining_amount']) for r in current['unmatched_reports']] == left
+    assert [(r['stat_settle'], r['remaining_amount']) for r in current['unmatched_notices']] == right
+    assert relation == before[0]
+    assert api.client.delete(base + '/notice-matches/' + group['group_id'], params={'warehouse': '甲'}).is_success
+    assert notice_readback(api, base) == before
+
+
+def test_notice_offsets_replay_in_order_keep_amounts_and_reject_ambiguous_partials(api):
+    base, keys, ids = seed_notice_offset(api, [('2026-08', 100), ('2026-09', 20)], [40, 30, 20])
+    for ambiguous in (notice_offset(api, base, keys, ids[:2]), notice_offset(api, base, keys[1:], ids[:2])):
+        assert ambiguous.status_code == 400 and '较大的一边只能选一项' in ambiguous.json()['message']
+    first = notice_offset(api, base, keys[:1], ids[:1]).json()['group_id']
+    second = notice_offset(api, base, keys[:1], ids[1:]).json()['group_id']
+    assert [(r['item_key'], r['remaining_amount']) for r in notice_readback(api, base)[1]['unmatched_reports']] == [
+        (keys[1], '20.00'), (keys[0], '10.00')]
+    assert api.client.delete(base + '/notice-matches/' + first, params={'warehouse': '甲'}).is_success
+    current = notice_readback(api, base)[1]
+    assert [(g['group_id'], g['amount']) for g in current['matched_groups']] == [(second, '50.00')]
+    assert current['unmatched_reports'][-1]['remaining_amount'] == '50.00'
+    with api.factory.begin() as session:
+        session.get(PaymentNotice, ids[1]).stat_settle = 29
+    current = notice_readback(api, base)[1]
+    assert [(g['group_id'], g['partial']) for g in current['stale_manual_matches']] == [(second, True)]
+    assert current['matched_groups'] == []
+    assert current['unmatched_reports'][-1]['remaining_amount'] == '100.00'
+    assert api.client.delete(base + '/notice-matches/' + second, params={'warehouse': '甲'}).is_success
+
+
+@pytest.mark.parametrize('side,partial', [('report', False), ('report', True), ('notice', False), ('notice', True)])
+def test_bound_notice_permanent_readback_edit_withdrawal_and_totals(api, side, partial):
+    left = side == 'report'
+    base, keys, ids = seed_notice_offset(api, [('2026-08', 100 if left else 40)] if left or partial else [],
+                                       [40 if left else 100] if not left or partial else [])
+    if partial:
+        assert notice_offset(api, base, keys, ids).is_success
+    target = {'kind': 'report', 'item_key': keys[0]} if left else {'kind': 'notice', 'id': ids[0]}
+    origin, sign = ('2026-08', -1) if left else ('2026-12', 1)
+    amount = 60 if partial else 100
+    field = 'unmatched_reports' if left else 'unmatched_notices'
+    save = base + '/reconciling-item-save'
+    before = notice_readback(api, base)
+    payload = {'revision': 0, 'warehouse': '甲', 'relation': 'notice', 'kind': 'permanent',
+               'notice_target': target, 'note': '个人报销', 'quick': True}
+    assert api.client.post(save, json={**payload, 'original_amount': str(-sign * amount)}).status_code == 400
+    saved = api.client.post(save, json={**payload, 'original_amount': str(sign * amount)}).json()
+    assert (saved['origin_month'], saved['notice_target']) == (origin, target)
+    relation, comparison, ledger = notice_readback(api, base)
+    assert comparison[field] == []
+    assert ledger[0]['applied_amount'] == f'{sign * amount:.2f}'
+    assert (relation['permanent_total'], relation['unexplained'], relation['overdue_amount'], relation['notice_tier']) == (
+        f'{sign * amount:.2f}', '0.00', '0.00', 4)
+    updated = api.client.post(save, json={'id': saved['id'], 'revision': saved['revision'],
+                              'original_amount': str(sign * (amount - 5)), 'note': '核对后调整'}).json()
+    relation, comparison, ledger = notice_readback(api, base)
+    assert (updated['notice_target'], comparison[field][0]['remaining_amount'], ledger[0]['note']) == (
+        target, '5.00', '核对后调整')
+    assert relation['unexplained'] == f'{sign * 5:.2f}'
+    assert (relation['overdue_amount'], relation['notice_tier']) == (('5.00', 1) if left else ('0.00', 2))
+    assert api.client.post(save, json={'id': saved['id'], 'revision': updated['revision'],
+                                      'original_amount': str(sign * (amount + 1))}).status_code == 400
+    assert api.client.post(base + '/reconciling-item-delete', json={
+        'id': saved['id'], 'revision': updated['revision']}).is_success
+    assert notice_readback(api, base) == before
+
+
+def test_bound_notice_permanent_caps_to_source_and_preserves_legacy_and_grace(api):
+    base, keys, _ = seed_notice_offset(api, [('2026-10', 100), ('2026-11', 30)], [])
+    save = base + '/reconciling-item-save'
+    payload = {'revision': 0, 'warehouse': '甲', 'relation': 'notice', 'kind': 'permanent', 'note': '历史处理'}
+    assert api.client.post(save, json={**payload, 'original_amount': '-5'}).is_success
+    bound = api.client.post(save, json={**payload, 'original_amount': '-30',
+                                      'notice_target': {'kind': 'report', 'item_key': keys[1]}}).json()
+    relation, _, _ = notice_readback(api, base)
+    assert (relation['unexplained'], relation['overdue_amount']) == ('-95.00', '95.00')
+    for source, expected in [(10, '-10.00'), (None, '0.00')]:
+        with api.factory.begin() as session:
+            session.scalar(select(ProcMechManual).where(ProcMechManual.warehouse_name == '甲',
+                           ProcMechManual.ym == '2026-11')).mech_2 = source
+        relation, comparison, ledger = notice_readback(api, base)
+        item = next(i for i in ledger if i['id'] == bound['id'])
+        assert (item['original_amount'], item['applied_amount']) == ('-30.00', expected)
+        assert relation['unexplained'] == '-95.00'
+        assert [row['item_key'] for row in comparison['unmatched_reports']] == keys[:1]
+
+
+def test_legacy_manual_notice_group_is_read_and_undoable(api):
+    base, keys, ids = seed_notice_offset(api, [('2026-08', 40)], [40])
+    with api.factory.begin() as session:
+        owner = session.scalar(select(Project.id).where(Project.warehouse_name == '甲'))
+        group = MechanicalNoticeMatch(project_id=owner, selection=keys, notice_ids=ids, note='旧对平')
+        session.add(group)
+        session.flush()
+        group_id = str(group.id)
+    persisted, = notice_readback(api, base)[1]['matched_groups']
+    assert (persisted['group_id'], persisted['amount'], persisted['partial']) == (group_id, '40.00', False)
+    assert api.client.delete(base + '/notice-matches/' + group_id, params={'warehouse': '甲'}).is_success
+    assert notice_readback(api, base)[1]['unmatched_reports'][0]['remaining_amount'] == '40.00'
+
+
+def test_bound_notice_overdue_uses_only_notices_available_to_offset(api):
+    base, _, ids = seed_notice_offset(api, [('2026-08', 100)], [80])
+    assert notice_readback(api, base)[0]['overdue_amount'] == '20.00'
+    saved = api.client.post(base + '/reconciling-item-save', json={
+        'revision': 0, 'warehouse': '甲', 'relation': 'notice', 'kind': 'permanent', 'note': '该笔另行核实',
+        'notice_target': {'kind': 'notice', 'id': ids[0]}, 'original_amount': '80.00',
+    })
+    assert saved.is_success
+    relation, _, _ = notice_readback(api, base)
+    assert (relation['permanent_total'], relation['unexplained'], relation['overdue_amount'], relation['notice_tier']) == (
+        '80.00', '-100.00', '100.00', 1)

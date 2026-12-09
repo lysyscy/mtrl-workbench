@@ -124,6 +124,11 @@ const noticeMonthSchema = v.pipe(ymSchema, v.minValue(noticeStartMonth));
 const billKind = v.picklist(sourceKinds);
 const ymOrUnknown = v.union([ymSchema, v.literal('unmapped')]);
 const optionalMonth = v.union([ymSchema, v.literal('')]);
+const noticeTarget = v.variant('kind', [
+  v.object({ kind: v.literal('report'), item_key: id }),
+  v.object({ kind: v.literal('notice'), id: natural }),
+]);
+export type NoticeTarget = v.InferOutput<typeof noticeTarget>;
 const clearing = v.object({
   id, amount: moneySchema, mode: v.picklist(['retrospective', 'prospective']),
   target_month: ymSchema, note: id, created_at: id, operator: v.string(),
@@ -137,7 +142,8 @@ const itemFields = {
 const itemSchema = v.variant('kind', [
   v.object({ ...itemFields, kind: v.literal('timing'), original_amount: moneySchema, remaining_amount: moneySchema,
     origin_month: ymSchema, expected_month: ymSchema, clearings: v.array(clearing), status: v.picklist(['open','cleared']) }),
-  v.object({ ...itemFields, kind: v.literal('permanent'), original_amount: moneySchema, remaining_amount: moneySchema, status: v.literal('permanent') }),
+  v.object({ ...itemFields, kind: v.literal('permanent'), original_amount: moneySchema, remaining_amount: moneySchema,
+    status: v.literal('permanent'), notice_target: v.optional(noticeTarget), applied_amount: v.optional(moneySchema) }),
   v.object({ ...itemFields, kind: v.literal('clue'), original_amount: v.null(), remaining_amount: v.null(), completed: v.boolean(), status: v.picklist(['open','completed']) }),
 ]);
 const bill = v.object({ ...sourceRow.entries, title: v.string(), month: ymOrUnknown, cross_month_hint: v.string() });
@@ -171,15 +177,17 @@ const matchFields = {
 };
 const noticeComparison = v.object({
   matched_groups: v.array(v.variant('match_type', [
-    v.object({ ...matchFields, match_type: v.literal('manual'), evidence_label: v.literal('人工确认已对平'),
-      can_undo: v.literal(true), note: v.string() }),
+    v.object({ ...matchFields, match_type: v.literal('manual'),
+      evidence_label: v.picklist(['人工确认已对平', '人工部分抵消']),
+      can_undo: v.literal(true), note: v.string(), partial: v.boolean() }),
     v.object({ ...matchFields, match_type: v.picklist(['same_month_total', 'title_month_total', 'supplier_detail']),
       evidence_label: v.picklist(['同月整月相等', '标题月份整月相等', '同供应商明细相等']),
       can_undo: v.literal(false), note: v.null() }),
   ])),
-  unmatched_reports: v.array(noticeReport),
-  unmatched_notices: v.array(settlementNotice),
-  stale_manual_matches: v.array(v.object({ group_id: id, note: v.string(), report_keys: v.array(id), notice_ids: v.array(natural) })),
+  unmatched_reports: v.array(v.object({ ...noticeReport.entries, remaining_amount: moneySchema })),
+  unmatched_notices: v.array(v.object({ ...settlementNotice.entries, remaining_amount: moneySchema })),
+  stale_manual_matches: v.array(v.object({ group_id: id, note: v.string(), report_keys: v.array(id),
+    notice_ids: v.array(natural), partial: v.boolean() })),
   excluded_notices: v.array(v.object({ ...noticeFields, amount_approved: moneySchema, exclude_reason: v.string() })),
   supplier_hints: v.array(v.object({ ym: noticeMonthSchema, supplier: id,
     report_amount: moneySchema, notice_amount: moneySchema, diff: moneySchema })),
@@ -295,7 +303,8 @@ export function previewUnexplained(
   nextAmount: string,
   existingItem?: ReconcilingItem,
 ): PreviewUnexplained {
-  const oldRemaining = new Decimal(existingItem && existingItem.kind !== 'clue' ? existingItem.remaining_amount : 0);
+  const oldRemaining = new Decimal(existingItem?.kind === 'permanent' ? existingItem.applied_amount ?? existingItem.remaining_amount
+    : existingItem?.kind === 'timing' ? existingItem.remaining_amount : 0);
   const before = currentUnexplained === null ? null : new Decimal(currentUnexplained);
   if (nextKind === 'clue') return { kind: 'clue', unchanged: before?.plus(oldRemaining).toFixed(2) ?? null };
   const parsed = parseSignedAmount(nextAmount);
@@ -303,7 +312,8 @@ export function previewUnexplained(
   if (before === null) return { kind: 'valid', before: null, after: null, signReversed: false };
 
   const cleared = existingItem?.kind === 'timing' ? new Decimal(existingItem.original_amount).minus(oldRemaining) : 0;
-  const newRemaining = new Decimal(parsed).minus(cleared);
+  const unchanged = existingItem?.kind === 'permanent' && new Decimal(parsed).eq(existingItem.original_amount);
+  const newRemaining = unchanged ? oldRemaining : new Decimal(parsed).minus(cleared);
   const base = before.plus(oldRemaining);
   const after = base.minus(newRemaining);
   return {
@@ -339,6 +349,12 @@ function itemReceipt(value: Record<string,unknown>, action: string, payload: Rec
       && (payload.completed === undefined || (value.kind === 'clue' && value.completed === payload.completed))
       && (value.kind !== 'timing' || !payload.expected_month || value.expected_month === payload.expected_month)
       && (payload.note === undefined || value.note === String(payload.note).trim())
+      && (payload.notice_target === undefined || (value.kind === 'permanent' && v.is(noticeTarget, payload.notice_target)
+        && value.notice_target?.kind === payload.notice_target.kind
+        && (value.notice_target.kind === 'report' && payload.notice_target.kind === 'report'
+          ? value.notice_target.item_key === payload.notice_target.item_key
+          : value.notice_target.kind === 'notice' && payload.notice_target.kind === 'notice'
+            && value.notice_target.id === payload.notice_target.id)))
       && (payload.original_amount === undefined || (payload.original_amount === null ? value.original_amount === null : detailSum([payload.original_amount]) === value.original_amount));
   }
   return action === 'reconciling-item-unclear' && value.kind === 'timing'

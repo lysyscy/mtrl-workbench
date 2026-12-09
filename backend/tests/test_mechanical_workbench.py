@@ -97,7 +97,8 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
 
     class CapturedSession:
         def scalars(self, statement):
-            return records if statement.column_descriptions[0]['entity'] is W.Record else manual
+            entity = statement.column_descriptions[0]['entity']
+            return {W.Record: records, ProcMechManual: manual}.get(entity, [])
 
         def execute(self, statement):
             return manual

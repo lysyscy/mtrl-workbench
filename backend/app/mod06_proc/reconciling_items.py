@@ -103,6 +103,8 @@ def edit_item(old, data):
         raise MustReportError('事项附注格式无效')
     if kind == 'clue' or 'metadata' in data:
         item['metadata'] = {**old.get('metadata', {}), **data.get('metadata', {})}
+    if 'notice_target' in data:
+        item['notice_target'] = data['notice_target']
     return item
 
 

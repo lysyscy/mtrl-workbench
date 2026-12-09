@@ -3,7 +3,7 @@ import { Button, Checkbox, Segmented } from 'antd';
 import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
 import type { I8Preview } from './mechanical-api';
-import { Amount } from './mechanical-months';
+import { Amount } from './mechanical-fields';
 import { reconciliationLabels, sourceTotals, workTime } from './mechanical-work-model';
 
 type Project = I8Preview['projects'][number];
