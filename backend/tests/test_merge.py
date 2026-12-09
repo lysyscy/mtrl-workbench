@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
+import pytest
+
 from app.mod03_notice.domain import F_STAT_PAID, F_STAT_SETTLE, StatTrace
 from app.mod03_notice.merge import PROTECTED, plan_merge
 
@@ -50,24 +52,24 @@ def test_源字段跟随i8新值():
     assert "doc_date" not in plan.values                              # 值没变 ⇒ 不写
 
 
-def test_统计金额未手改则跟随新审批金额():
+def test_审批金额调小时保留流水统计付款并提醒():
     cur = _current()
     inc = {"amount_approved": Decimal("8000.00")}
     plan = plan_merge(cur, inc, [], notice_id=1)
-    # 无留痕 ⇒ 两个统计字段都跟着调到 8000
     assert plan.values[F_STAT_SETTLE] == Decimal("8000.00")
-    assert plan.values[F_STAT_PAID] == Decimal("8000.00")
-    assert plan.alerts == []
+    assert F_STAT_PAID not in plan.values
+    alert, = plan.structured_alerts
+    assert (alert.field, alert.retained_amount, alert.approved_amount) == (F_STAT_PAID, "10000.00", "8000.00")
+    assert "已保留有效流水合计" in alert.message
 
 
-def test_统计金额手改过则保留人工值():
-    cur = _current(stat_settle=Decimal("9000.00"), stat_paid=Decimal("9000.00"))
+def test_统计结算手改过则保留人工值():
+    cur = _current(stat_settle=Decimal("9000.00"), stat_paid=Decimal("7000.00"))
     traces = [_trace(1, F_STAT_SETTLE, "10000.00", "9000.00")]
     plan = plan_merge(cur, {"amount_approved": Decimal("8000.00")}, traces, notice_id=1)
-    # 手改过的统计结算**保留 9000**（现值已是它 ⇒ 正确行为是"不动它"）；
-    # 没手改的那个**跟随**新审批金额 ⇒ **两个字段各判各的**
     assert F_STAT_SETTLE not in plan.values
-    assert plan.values[F_STAT_PAID] == Decimal("8000.00")
+    assert F_STAT_PAID not in plan.values
+    assert [alert.field for alert in plan.structured_alerts] == [F_STAT_SETTLE]
 
 
 def test_越界只提醒绝不代替用户改写():
@@ -81,7 +83,7 @@ def test_越界只提醒绝不代替用户改写():
     assert F_STAT_SETTLE not in plan.values and F_STAT_PAID not in plan.values
     # 但必须挂提醒（提醒与"写不写"无关）
     assert len(plan.alerts) == 2
-    assert "已超过新的审批金额" in plan.alerts[0] and "保留人工值" in plan.alerts[0]
+    assert all("已超过新的审批金额" in alert and "保留人工值" in alert for alert in plan.alerts)
 
 
 def test_审批金额没变就什么都不做():
@@ -112,12 +114,22 @@ def test_审批金额没变就什么都不做():
     assert calls == [], f"审批金额没变 ⇒ 不该调用重算，实际调了 {len(calls)} 次"
 
 
-def test_审批金额调大时未手改值跟着涨():
-    """这是"跟随"的应有结果（本就等于新审批金额），不是 bug。"""
-    cur = _current()
-    plan = plan_merge(cur, {"amount_approved": Decimal("15000.00")}, [], notice_id=1)
-    assert plan.values[F_STAT_SETTLE] == Decimal("15000.00")
-    assert plan.alerts == []          # 跟随不会越界 ⇒ 无提醒
+@pytest.mark.parametrize(
+    ("approved", "paid", "traces"),
+    [
+        pytest.param("1.00", "0.00", [], id="unpaid"),
+        pytest.param("20000.00", "10000.00", [], id="partial"),
+        pytest.param("20000.00", "7500.00", [_trace(1, F_STAT_PAID, "10000.00", "7500.00")], id="manual"),
+    ],
+)
+def test_reimport_keeps_stat_paid_when_approval_increases(approved, paid, traces):
+    cur = _current(amount_approved=Decimal(approved), stat_settle=Decimal(approved), stat_paid=Decimal(paid))
+    plan = plan_merge(cur, {"amount_approved": Decimal("25000.00")}, traces, notice_id=1)
+    merged = cur | plan.values
+    assert merged[F_STAT_SETTLE] == Decimal("25000.00")
+    assert merged[F_STAT_PAID] == Decimal(paid)
+    assert F_STAT_PAID not in plan.values
+    assert plan.alerts == []
 
 
 # ---------------------------------------------------------------- 被保护的字段
@@ -143,10 +155,7 @@ def test_分类剔除撤单归属一律不被覆盖():
 
 
 def test_新行初始赋值含分类剔除与统计两金额初值():
-    """§4.2.5：**新行**的统计结算金额 = 审批金额、统计付款金额 = 付款金额（源）。
-
-    ⚠️ 少了这一步，新抓回来的行两个统计字段会是 0 ⇒ 欠款统计直接算错（真机联调时踩到过）。
-    """
+    """新行统计结算取审批金额，统计付款取有效流水合计。"""
     from app.mod03_notice.classify import decide_placement
     from app.mod03_notice.merge import apply_placement_to_new
 

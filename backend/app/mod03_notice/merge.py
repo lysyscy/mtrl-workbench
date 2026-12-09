@@ -8,15 +8,15 @@
 | 字段 | 再次导入时 |
 |---|---|
 | 审批金额（**唯一 i8 源字段**） | **跟随 i8 新值**（源数据；"不被覆盖"指的是**不被人工改覆盖**，不是不被 i8 覆盖） |
-| 统计结算金额 / 统计付款金额 | **未手改**（无留痕）⇒ 跟随新审批金额；**手改过** ⇒ **保留人工值**（两个字段**各判各的**） |
+| 统计结算金额 | 自动值跟随新审批金额，人工覆盖保留原值 |
+| 统计付款金额 | 沿用当前值，自动值由有效付款流水维护 |
 | 分类 / 集采实际供应商 / 调整单 / **剔除标记** / **i8 已撤单标记** | **一律不被覆盖** |
 | 归属（`ownership_id`） | 不被覆盖（§9.8 铁律 5/6：按档案 id 写入） |
 
 ## 两条容易漏的
 
-- **越界只提醒、不改数**：已手改的统计值若因 i8 把审批金额**调小**而越界（> 新审批金额），
-  系统**只提醒、绝不代替用户改写**（自动下调会丢掉"油卡抵扣"这类**业务判断**，且不留痕、事后查不出来）。
-- **值没变就不动**：本次抓回的审批金额与现有值**相同** ⇒ **什么都不做**（不做无意义的"重算"）。
+- 审批金额变化时，提醒复核超过新审批金额的人工统计值或有效流水合计。
+- 审批金额相同时，沿用原统计金额。
 
 ⚠️ 判据为什么用留痕而不是"是否手改"开关：留痕本就是"这条被人工改过没有"的**既有事实来源**，
    另开状态位等于把同一件事存两份 —— 而**副本必然静默过期**（§4.2.7 原话）。
@@ -33,6 +33,7 @@ from app.mod03_notice.domain import (
     STAT_LABELS,
     THREE_AMOUNT_FIELDS,
     default_stat_value,
+    stat_paid_is_manual,
     stat_value_on_reimport,
 )
 from app.mod03_notice.fetch_changes import FieldChange, MergeAlert
@@ -134,8 +135,6 @@ def plan_merge(
     approved_new = to_money(incoming.get("amount_approved", current.get("amount_approved") or 0))
     approved_old = to_money(current.get("amount_approved") or 0)
 
-    # ② 统计两金额：按留痕（未手改跟随 / 手改保留）；
-    #    ⚠️「值没变就不动」—— 审批金额没变 ⇒ **连重算都不做**
     if approved_old != approved_new:
         for field_name in TRACED_FIELDS:
             new_value = stat_value_on_reimport(
@@ -145,14 +144,18 @@ def plan_merge(
                 traces=traces,
                 notice_id=notice_id,
             )
-            # 越界只提醒、绝不代替用户改写（自动下调会丢掉业务判断）
             if new_value > approved_new:
                 label = STAT_LABELS[field_name]
-                message = f"{label}（{new_value}）已超过新的审批金额（{approved_new}）。已保留人工值，请复核。"
+                retained_source = (
+                    "有效流水合计"
+                    if field_name == F_STAT_PAID and not stat_paid_is_manual(traces, notice_id)
+                    else "人工值"
+                )
+                message = f"{label}（{new_value}）已超过新的审批金额（{approved_new}）。已保留{retained_source}，请复核。"
                 plan.alerts.append(message)
                 plan.structured_alerts.append(MergeAlert(field=field_name, label=label, retained_amount=str(new_value),
                                                           approved_amount=str(approved_new), message=message))
-            if _record_change(plan, field_name, current.get(field_name), new_value):
+            if field_name == F_STAT_SETTLE and _record_change(plan, field_name, current.get(field_name), new_value):
                 plan.values[field_name] = new_value
 
     # ③ 被保护的字段：**一个都不写**（分类 / 供应商 / 调整单 / 剔除 / 撤单 / 归属）
@@ -164,15 +167,7 @@ def plan_merge(
 
 def apply_placement_to_new(placement, incoming: dict, *, paid_total=0,
                            ownership_id: int | None = None) -> dict:
-    """**新行**的初始赋值：分类 / 剔除 / 剔除来源（§4.2.2 / §4.2.3）
-    ＋ **统计两金额的初值**（§4.2.5 / §4.4.7：统计结算金额 = 审批金额、
-    ⭐ 统计付款金额 = **已付金额**（`paid_total`，该单已有的有效流水汇总 —— 首次落库通常是 0，
-    但"补抓一个已导过流水的月份"时必须带上真实值）。
-
-    ⚠️ 只用于**首次落库**。已存在的行**永不**用这几个字段去覆盖（§4.2.7「剔除标记不被覆盖」、
-       §4.2.4「分类不被覆盖」、§4.2.5「统计两金额保护人工值」）
-       —— 所以 `plan_merge()` 里它们落在 `PROTECTED` / 留痕判定里。
-    """
+    """首次落库时设置分类、剔除和归属，统计结算取审批金额，统计付款取有效流水合计。"""
     approved = incoming.get("amount_approved") or 0
     return {
         **incoming,

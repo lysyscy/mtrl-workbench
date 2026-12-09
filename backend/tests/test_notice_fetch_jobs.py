@@ -18,6 +18,7 @@ from app.mod02_i8.models import RunRecord
 from app.mod03_notice import fetch_jobs, notice_executors
 from app.mod03_notice.models import NoticeFetchJob, NoticeStatLog, PaymentNotice
 from app.mod03_notice.router import router
+from app.mod05_flow import service as flows
 from app.mod11_jc import repository as jc, service as links
 from app.mod11_jc.models import JcContract
 from tests.test_acc_jc_pay_link import _project
@@ -233,13 +234,14 @@ def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_ap
         project = _project(s, "__抓取变更明细__")
         project.name_full = "项目全名"
         rows = [
-            notice(s, project, "UPDATED", title="原单据名", approve_status="未批", stat_settle="90.00", stat_paid="100.01"),
+            notice(s, project, "UPDATED", title="原单据名", approve_status="未批", stat_settle="90.00"),
             notice(s, project, "RAW", title="原单据名", doc_date="2026-10-04", payee="普通材料"),
             notice(s, project, "REORDERED", title="原单据名", remark="甲", doc_date="2026-10-04", payee="普通材料"),
             notice(s, project, "OLD-EXCLUDED", title="房租", excluded=True, doc_date="2026-10-04", payee="普通材料"),
         ]
         rows[0].doc_date, rows[0].payee, rows[0].category = "2026-10-04", "普通材料", "material"
         s.flush()
+        flows.create_flow(s, notice_id=rows[0].id, project_id=project.id, amount="100.01")
         s.add(NoticeStatLog(notice_id=rows[0].id, field="stat_settle", before_amount="100.01", after_amount="90.00"))
     input_rows = [
         fetched_row("UPDATED", "新单据名", amount_approved="80.00", payee="普通材料"),
@@ -271,12 +273,16 @@ def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_ap
     assert [row["bill_no"] for row in updated] == ["UPDATED"]
     assert {row["field"]: (row["before"], row["after"]) for row in updated[0]["changes"]} == {
         "bill_name": ("原单据名", "新单据名"), "approve_status": ("未批", "已批"),
-        "amount_approved": ("100.01", "80.00"), "stat_paid": ("100.01", "80.00"),
+        "amount_approved": ("100.01", "80.00"),
     }
-    alert, = updated[0]["alerts"]
-    assert (alert["code"], alert["field"], alert["retained_amount"], alert["approved_amount"]) == (
-        "stat_above_approved", "stat_settle", "90.00", "80.00",
-    )
+    settle_alert, paid_alert = updated[0]["alerts"]
+    assert [(alert["code"], alert["field"], alert["retained_amount"], alert["approved_amount"])
+            for alert in (settle_alert, paid_alert)] == [
+        ("stat_above_approved", "stat_settle", "90.00", "80.00"),
+        ("stat_above_approved", "stat_paid", "100.01", "80.00"),
+    ]
+    assert "已保留人工值" in settle_alert["message"]
+    assert "已保留有效流水合计" in paid_alert["message"]
     excluded = api.get(changes_path, params={"group": "excluded"}).json()["items"]
     assert [(row["bill_no"], row["rule_kind"], row["matched_values"]) for row in excluded] == [
         ("NEW-EXCLUDED", "bill_name", ["水费", "房租"]),
@@ -290,7 +296,7 @@ def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_ap
         reordered = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "REORDERED"))
         assert list(reordered.fields) == ["Remark", "BillName"]
         saved = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "UPDATED"))
-        assert str(saved.stat_settle) == "90.00"
+        assert (str(saved.amount_approved), str(saved.stat_settle), str(saved.stat_paid)) == ("80.00", "90.00", "100.01")
 
 
 @pytest.mark.parametrize("mode", ["all_local", "empty", "no_match", "payable_failure", "fetch_failure", "save_failure"])

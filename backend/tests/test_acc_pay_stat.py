@@ -77,7 +77,6 @@ def test_两个统计金额可手改且是否手改的唯一事实来源是留�
     )
     assert manual_edited_fields(traces, 7) == (F_STAT_SETTLE, F_STAT_PAID)
 
-    # 再次导入：留痕是唯一判据 —— 手改过保留人工值、未手改跟随新审批金额（§4.2.7）
     assert stat_value_on_reimport(
         field=F_STAT_SETTLE, current=to_money("9000.00"), approved_new=to_money("9500.00"),
         traces=traces, notice_id=7,
@@ -85,7 +84,7 @@ def test_两个统计金额可手改且是否手改的唯一事实来源是留�
     assert stat_value_on_reimport(
         field=F_STAT_PAID, current=PAID_TOTAL, approved_new=to_money("9500.00"),
         traces=[traces[0]], notice_id=7,
-    ) == to_money("9500.00")
+    ) == PAID_TOTAL
 
 
 def test_超过审批金额必须拦截并保留原值():

@@ -185,14 +185,10 @@ def stat_value_on_reimport(
     traces: list[StatTrace] | tuple | None,
     notice_id: int,
 ) -> Decimal:
-    """**再次导入**时该统计字段取何值（§4.2.7）：
-
-    - **未手改过**（无留痕）⇒ **跟随**新审批金额
-    - **手改过**（有留痕）⇒ **保留人工值**（哪怕已越界也**只提醒、绝不代替用户改写**）
-    """
-    if was_manually_edited(traces, notice_id, field):
-        return to_money(current)
-    return to_money(approved_new)
+    """再次导入时，自动统计结算取新审批金额，统计付款沿用当前值。"""
+    if field == F_STAT_SETTLE and not was_manually_edited(traces, notice_id, field):
+        return to_money(approved_new)
+    return to_money(current)
 
 
 def apply_trace(view: NoticeDebtView, trace: StatTrace | None) -> NoticeDebtView:
