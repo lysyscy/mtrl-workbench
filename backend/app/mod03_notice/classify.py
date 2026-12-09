@@ -75,7 +75,7 @@ class ExcludeRule:
 # §4.2.2 的 4 类规则（**逐字照抄口径表**；`|` 分隔在原文里是"多个值"）
 DEFAULT_RULES: tuple[ExcludeRule, ...] = (
     ExcludeRule(KIND_BIZ_TYPE, (
-        "付劳务公司款", "付分包工程款", "付劳务工工资", "付材料采购款", "付其他款",
+        "付劳务公司款", "付分包工程款", "付劳务工工资", "付其他款",
     )),
     ExcludeRule(KIND_PROJECT_NAME, (
         "杭州山亚南方水泥日产5000吨孰料水泥生产线技改工程",
@@ -136,18 +136,55 @@ def match_exclude_rule(rec: dict, rules=DEFAULT_RULES) -> ExcludeRule | None:
     return match[0] if match else None
 
 
-def _matching_rule(rec: dict, rules) -> tuple[ExcludeRule, tuple[str, ...]] | None:
-    for rule in rules or ():
-        value = _value_of(rec, rule.kind)
-        if not value:
-            continue
-        if rule.kind == KIND_BILL_NAME:
-            matched = tuple(kw for kw in rule.values if kw and kw in value)
-            if matched:
-                return rule, matched
-        elif value in tuple(str(v).strip() for v in rule.values):
-            return rule, (value,)
+def _rule_hit(rec: dict, rule: ExcludeRule) -> tuple[ExcludeRule, tuple[str, ...]] | None:
+    value = _value_of(rec, rule.kind)
+    if not value:
+        return None
+    if rule.kind == KIND_BILL_NAME:
+        matched = tuple(kw for kw in rule.values if kw and kw in value)
+        return (rule, matched) if matched else None
+    if value in tuple(str(v).strip() for v in rule.values):
+        return rule, (value,)
     return None
+
+
+def _matching_rule(rec: dict, rules) -> tuple[ExcludeRule, tuple[str, ...]] | None:
+    """剔除优先级：付款项目名剔除 > 集采收款单位保护 > 其余规则（业务类型/单据名称/录入人）。"""
+    all_rules = tuple(rules or ())
+    for rule in all_rules:
+        if rule.kind == KIND_PROJECT_NAME:
+            hit = _rule_hit(rec, rule)
+            if hit:
+                return hit
+    if str(rec.get("payee") or "").strip() == FORBIDDEN_PAYEE_VALUE:
+        return None
+    for rule in all_rules:
+        if rule.kind != KIND_PROJECT_NAME:
+            hit = _rule_hit(rec, rule)
+            if hit:
+                return hit
+    return None
+
+
+def jc_contract_mismatch_warning(
+    rec: dict,
+    included_contracts_by_bill_name: dict[str, tuple[str, ...]],
+) -> str:
+    """非集采收款单位（且非资产管理部代付）但原单合同命中已纳入集采台账时返回提醒。"""
+    if not included_contracts_by_bill_name:
+        return ""
+    if str(rec.get("payee") or "").strip() == FORBIDDEN_PAYEE_VALUE:
+        return ""
+    fields = rec.get("fields") or {}
+    if str(fields.get("PhidDept_EXName") or "").strip() == "资产管理部":
+        return ""
+    htxx = str(fields.get("user_htxx_EXName") or "").strip()
+    if not htxx:
+        return ""
+    nos = included_contracts_by_bill_name.get(htxx)
+    if not nos:
+        return ""
+    return f"收款单位非{FORBIDDEN_PAYEE_VALUE}，但原单合同命中集采台账（{'、'.join(nos)}），请核对是否挂错"
 
 
 def is_excluded(rec: dict, rules=DEFAULT_RULES) -> bool:

@@ -51,6 +51,22 @@ def plan_audit_contexts(conn, *, lock=False):
             for r in rows}
 
 
+def included_contract_nos_by_bill_name(s: Session) -> dict[str, tuple[str, ...]]:
+    """返回已纳入集采台账合同的 `bill_name -> (contract_no, ...)` 映射。"""
+    rows = s.execute(
+        select(JcContract.bill_name, JcContract.contract_no)
+        .where(JcContract.tag == TAG_IN)
+        .order_by(JcContract.id.asc())
+    ).all()
+    grouped: dict[str, list[str]] = {}
+    for bill_name, contract_no in rows:
+        name = str(bill_name or "").strip()
+        no = str(contract_no or "").strip()
+        if name and no:
+            grouped.setdefault(name, []).append(no)
+    return {k: tuple(dict.fromkeys(v)) for k, v in grouped.items()}
+
+
 def list_contracts(
     s: Session,
     *,

@@ -33,6 +33,10 @@ from app.mod11_jc.models import (
 from app.core.money import sum_money
 
 
+def included_contract_nos_by_bill_name(s: Session) -> dict[str, tuple[str, ...]]:
+    return R.included_contract_nos_by_bill_name(s)
+
+
 def plan_audit_contexts(connection, *, lock=False):
     return R.plan_audit_contexts(connection, lock=lock)
 

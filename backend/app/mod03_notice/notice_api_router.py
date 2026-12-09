@@ -463,6 +463,7 @@ def _api_item(rec: dict, *, consume=False) -> dict:
         "is_excluded": bool(row.excluded),
         "exclude_source": row.exclude_source,
         "exclude_rule_hint": row.exclude_rule_hint,
+        "jc_contract_warning": row.jc_contract_warning,
         "is_revoked": bool(row.i8_revoked),
         "is_manual": bool(row.is_manual),
         "edited_fields": list(row.edited_fields or ()),

@@ -70,6 +70,7 @@ class NoticeRow:
     excluded: bool = False
     exclude_source: str = EXCLUDE_NONE
     exclude_rule_hint: str = ""
+    jc_contract_warning: str = ""
     i8_revoked: bool = False
     is_manual: bool = False                 # 手动新增行 ⇒ 「操作」列才有编辑 / 删除（§4.2.6）
     ownership_id: int | None = None
@@ -196,14 +197,16 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
     if flows_of is None:
         flows_of = _flows_by_notice(session, notice_ids)
     suppliers = {}
+    included_jc_contracts: dict[str, tuple[str, ...]] = {}
     if links_of is None:
         from app.mod11_jc import service as contracts
         suppliers = contracts.linked_suppliers(session, notice_ids)
+        included_jc_contracts = contracts.included_contract_nos_by_bill_name(session)
         links_of = _links_by_notice(session, notice_ids)
     if traces_of is None:
         traces_of = _traces_by_notice(session, notice_ids)
 
-    from app.mod03_notice.classify import current_exclude_hint
+    from app.mod03_notice.classify import current_exclude_hint, jc_contract_mismatch_warning
     from app.mod03_notice.rules_repository import effective_rules
 
     rules = None
@@ -217,7 +220,13 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
             if rules is None:
                 rules = effective_rules(session)
             hint = current_exclude_hint({"biz_type": n.biz_type, "project_name": n.project_name,
-                                         "input_by": n.input_by, "fields": n.fields}, rules)
+                                         "payee": n.payee, "input_by": n.input_by, "fields": n.fields}, rules)
+        jc_warning = ""
+        if not n.excluded and not bool(getattr(n, "is_manual", False)) and included_jc_contracts:
+            jc_warning = jc_contract_mismatch_warning(
+                {"payee": n.payee, "fields": n.fields},
+                included_jc_contracts,
+            )
         rows.append(
             NoticeRow(
                 notice_id=int(n.id),
@@ -237,6 +246,7 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
                 excluded=bool(n.excluded),
                 exclude_source=str(n.exclude_source or EXCLUDE_NONE),
                 exclude_rule_hint=hint,
+                jc_contract_warning=jc_warning,
                 i8_revoked=bool(n.i8_revoked),
                 is_manual=bool(getattr(n, "is_manual", False)),
                 ownership_id=n.ownership_id,

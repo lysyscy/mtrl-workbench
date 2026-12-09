@@ -87,6 +87,16 @@ function noticeElement<K extends keyof HTMLElementTagNameMap>(parent: HTMLElemen
 const NoticeText = noticeCell((gui, {value, node}) => {
   if (!node.rowPinned) syncEllipsisSpan(noticeElement(gui, 'span'), {text:String(value ?? '')});
 });
+const NoticePayee = noticeCell((gui, {data: row, value, node}) => {
+  if (node.rowPinned) return;
+  syncEllipsisSpan(noticeElement(gui, 'span'), {text: String(value ?? '')});
+  if (row?.jc_contract_warning) {
+    const tag = noticeElement(gui, 'span', 1);
+    tag.className = 'notice-tag rule';
+    tag.textContent = '疑挂集采合同';
+    tag.title = row.jc_contract_warning;
+  } else gui.children[1]?.remove();
+});
 function noticePaidCell(published: () => ReadonlyMap<number, NoticeRow>) {
   return noticeCell((gui, {data, node, value}) => {
     const row = data && (published().get(data.notice_id) ?? data);
@@ -699,7 +709,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         });
         if (button.firstElementChild instanceof HTMLSpanElement) syncEllipsisSpan(button.firstElementChild, {text});
         noticeElement(button, 'small', 1).textContent = row.has_link ? '已关联合同' : '未关联合同';
-      }) } : key==='bill_name'||key==='payee' ? {cellRenderer: NoticeText} : {}) })),
+      }) } : key === 'payee' ? {cellRenderer: NoticePayee} : key === 'bill_name' ? {cellRenderer: NoticeText} : {}) })),
     ...moneyKeys.map((key): ColDef<NoticeRow> => {
       const column: ColDef<NoticeRow> = { field: key, headerName: amountNames[key], ...noticeAmountWidth(key),
         cellClass: 'money', comparator: compareAmounts, valueFormatter: ({value}) => value == null ? '' : money(String(value)) };

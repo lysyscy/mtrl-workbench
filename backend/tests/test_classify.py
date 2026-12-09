@@ -23,6 +23,7 @@ from app.mod03_notice.classify import (
     apply_manual_exclude,
     decide_placement,
     is_excluded,
+    jc_contract_mismatch_warning,
     match_exclude_rule,
     restore_excluded,
     validate_rules,
@@ -43,7 +44,8 @@ def _rec(**kw) -> dict:
 def test_四类规则各自命中():
     # ① 业务类型（等值）
     assert match_exclude_rule(_rec(biz_type="付劳务公司款")) is not None
-    assert match_exclude_rule(_rec(biz_type="付材料采购款")) is not None
+    assert match_exclude_rule(_rec(biz_type="付分包工程款")) is not None
+    assert match_exclude_rule(_rec(biz_type="付材料采购款")) is None
     # ② 付款项目名（等值）
     assert match_exclude_rule(_rec(project_name="集团公司第四分公司机关工程")) is not None
     # ③ 单据名称**关键字**（包含）—— 走 fields.BillName（表里没有独立列）
@@ -61,8 +63,8 @@ def test_不命中的记录不算剔除():
 
 
 def test_业务类型是等值而不是包含():
-    """口径给的是完整值 ⇒ 「付材料采购款」不得因为"包含"而误命中别的写法。"""
-    assert match_exclude_rule(_rec(biz_type="付材料采购款项下")) is None
+    """口径给的是完整值 ⇒ 「付劳务公司款」不得因为"包含"而误命中别的写法。"""
+    assert match_exclude_rule(_rec(biz_type="付劳务公司款项下")) is None
 
 
 # ---------------------------------------------------------------- 集采不走剔除（硬约束）
@@ -72,6 +74,31 @@ def test_集采收款单位不参与剔除():
     r = _rec(biz_type="", payee=FORBIDDEN_PAYEE_VALUE)
     assert match_exclude_rule(r) is None           # **不剔除**
     assert decide_placement(r).category == CATEGORY_JC   # 而是**参与分类**
+
+
+def test_C2优先级_项目剔除优先于集采保护_集采保护优先于其余规则():
+    assert match_exclude_rule(_rec(biz_type="付劳务公司款", payee=FORBIDDEN_PAYEE_VALUE)) is None
+    assert match_exclude_rule(_rec(fields={"BillName": "项目水电集采"}, payee=FORBIDDEN_PAYEE_VALUE)) is None
+    assert match_exclude_rule(_rec(input_by="梁丽佳", payee=FORBIDDEN_PAYEE_VALUE)) is None
+    hit = match_exclude_rule(_rec(project_name="集团公司第四分公司机关工程", payee=FORBIDDEN_PAYEE_VALUE))
+    assert hit is not None and hit.kind == "project_name"
+
+
+def test_直付供应商却挂集采合同触发提醒():
+    contracts = {"四分内蒙古宜化油漆合同": ("CGHT2026040058",)}
+    warn = jc_contract_mismatch_warning(
+        _rec(payee="洛阳桐玺商贸有限公司", fields={"user_htxx_EXName": "四分内蒙古宜化油漆合同", "PhidDept_EXName": "第四工程公司待安办"}),
+        contracts,
+    )
+    assert "CGHT2026040058" in warn
+    assert jc_contract_mismatch_warning(
+        _rec(payee=FORBIDDEN_PAYEE_VALUE, fields={"user_htxx_EXName": "四分内蒙古宜化油漆合同"}),
+        contracts,
+    ) == ""
+    assert jc_contract_mismatch_warning(
+        _rec(payee="洛阳桐玺商贸有限公司", fields={"user_htxx_EXName": "四分内蒙古宜化油漆合同", "PhidDept_EXName": "资产管理部"}),
+        contracts,
+    ) == ""
 
 
 def test_规则集里出现集采收款单位要显式拒绝():
