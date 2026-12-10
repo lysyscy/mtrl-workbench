@@ -3,9 +3,10 @@ import { DialogPresence } from './workspace-motion';
 import Button from 'antd/es/button';
 import Input from 'antd/es/input';
 import Segmented from 'antd/es/segmented';
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColDef, ColGroupDef, ICellRendererParams, IHeaderParams } from 'ag-grid-community';
+import type { CellMouseOverEvent, ColDef, ColGroupDef, ICellRendererParams, IHeaderParams } from 'ag-grid-community';
 import { Link } from 'react-router';
 import { readProjects, requestJson } from './api';
 import type { Identity, Project } from './api';
@@ -17,8 +18,8 @@ import { useCellSaveQueue } from './use-cell-save';
 import { BusinessModal } from './business-modal';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { cents, money } from './notices-api';
-import { categories, companyRentalColumn, dataKeys, getProcess, mechKeys, mechLabels, saveProcess, tabLabels } from './process-api';
-import type { Confirmation, Difference, ProcessData, ProcessRow } from './process-api';
+import { categories, companyRentalColumn, dataKeys, getProcess, hoverGroupSummary, mechKeys, mechLabels, saveProcess, tabLabels } from './process-api';
+import type { Confirmation, Difference, HoverGroupSummary, ProcessData, ProcessRow } from './process-api';
 import { ProcessExport } from './process-export';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
@@ -272,6 +273,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
 }
 
 type MatrixRow=ProcessRow&{rowkind?:'total'|'segments'};
+type HoverTip=HoverGroupSummary&{left:number;top:number;placement:'above'|'below'};
 function MatrixHeader(p:IHeaderParams){useLayoutEffect(()=>{const label=p.column.getColDef().headerTooltip;p.eGridHeader.setAttribute('aria-label',typeof label==='string'?label:p.displayName);},[p]);return <span>{p.displayName}</span>;}
 function MatrixCell(p:ICellRendererParams<MatrixRow>&{adjusted?:(row:MatrixRow|undefined,field:string)=>boolean}){
   const row=p.data!,field=p.colDef!.field!;
@@ -329,7 +331,37 @@ const MatrixGrid=memo(function MatrixGrid({matrix,rows,kind,warehouse,scale,sour
       })),
     ];
   },[matrix,rows,kind,scale]);
-  return <div className="process-matrix-scroll page-fill-stage" role="region" aria-label="过程资料月度表，可横向滚动"><BusinessGrid table="process-matrix" className="process-matrix-view" gridClassName="process-matrix" label={tabLabels[kind==='raw'?0:1]+'，金额单位：元'} domLayout="normal" rows={rows} totals={totals} columns={columns} measurement={measurement} rowId={matrixRowId} scope={warehouse+':'+kind} scale={scale} rowMinimum={56*scale} style={{height:'100%'}} grid={{overlayNoRowsTemplate:'当前项目没有月度记录',groupHeaderHeight:34*scale,rowBuffer:1}}/></div>;
+  const [hoverTip,setHoverTip]=useState<HoverTip|null>(null);
+  useEffect(()=>{setHoverTip(null);},[warehouse,kind,rows]);
+  const clearHoverTip=useCallback(()=>setHoverTip(null),[]);
+  const handleCellMouseOver=useCallback((event:CellMouseOverEvent<MatrixRow>)=>{
+    if(event.node.rowPinned||!event.data||event.data.rowkind){setHoverTip(null);return;}
+    const field=event.colDef.field;
+    if(!field){setHoverTip(null);return;}
+    const summary=hoverGroupSummary(event.data,field);
+    if(!summary){setHoverTip(null);return;}
+    const target=event.event?.target instanceof Element?event.event.target:null;
+    if(target?.closest('.read-mode-cell-editor')){setHoverTip(null);return;}
+    const cell=target?.closest<HTMLElement>('.ag-cell')??null;
+    if(!cell||cell.querySelector('input')){setHoverTip(null);return;}
+    const rect=cell.getBoundingClientRect();
+    const placement=rect.top<72?'below':'above';
+    const margin=Math.min(120,window.innerWidth/2);
+    const left=Math.min(Math.max(rect.left+rect.width/2,margin),window.innerWidth-margin);
+    const top=placement==='above'?rect.top-8:rect.bottom+8;
+    setHoverTip(current=>current&&current.ym===summary.ym&&current.key===summary.key
+      &&current.total===summary.total&&current.placement===placement
+      &&Math.abs(current.left-left)<1&&Math.abs(current.top-top)<1
+      ?current:{...summary,left,top,placement});
+  },[]);
+  return <div className="process-matrix-scroll page-fill-stage" role="region" aria-label="过程资料月度表，可横向滚动"
+    onMouseLeave={clearHoverTip} onFocusCapture={clearHoverTip} onPointerDownCapture={clearHoverTip} onWheel={clearHoverTip}>
+    <BusinessGrid table="process-matrix" className="process-matrix-view" gridClassName="process-matrix" label={tabLabels[kind==='raw'?0:1]+'，金额单位：元'} domLayout="normal" rows={rows} totals={totals} columns={columns} measurement={measurement} rowId={matrixRowId} scope={warehouse+':'+kind} scale={scale} rowMinimum={56*scale} style={{height:'100%'}} grid={{overlayNoRowsTemplate:'当前项目没有月度记录',groupHeaderHeight:34*scale,rowBuffer:1,onCellMouseOver:handleCellMouseOver,onBodyScroll:clearHoverTip}}/>
+    {hoverTip&&createPortal(<div className="process-hover-sum" role="tooltip" data-placement={hoverTip.placement} style={{left:hoverTip.left,top:hoverTip.top}}>
+      <span className="process-hover-sum-label">{hoverTip.ym} {hoverTip.label}</span>
+      <strong className="process-hover-sum-value">{hoverTip.total??'—'}</strong>
+    </div>,document.body)}
+  </div>;
 });
 function DifferenceGrid({matrix,warehouse,scale,active}: {
   matrix: ProcessData['matrices'][string]; warehouse: string; scale: number; active: boolean;

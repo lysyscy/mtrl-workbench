@@ -65,3 +65,7 @@
 .process-uncertain p{margin-block:calc(4px * var(--fscale));white-space:normal}
 .process-matrix .process-segment-total{display:flex;flex-wrap:wrap;justify-content:flex-end;column-gap:.35em;line-height:1.5}
 .process-matrix .process-segment-total>span{white-space:nowrap}
+.process-hover-sum{position:fixed;z-index:1050;pointer-events:none;transform:translate(-50%,-100%);display:inline-flex;align-items:baseline;gap:calc(8px * var(--fscale));padding:calc(6px * var(--fscale)) calc(10px * var(--fscale));border:1px solid var(--bd2);border-radius:var(--radius-input);background:var(--sf);color:var(--tx);box-shadow:var(--shadow-pop);font-size:calc(12px * var(--fscale));line-height:1.4;white-space:nowrap}
+.process-hover-sum[data-placement="below"]{transform:translate(-50%,0)}
+.process-hover-sum-label{color:var(--tx2)}
+.process-hover-sum-value{font-weight:600;font-variant-numeric:tabular-nums}

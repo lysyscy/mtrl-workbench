@@ -1,4 +1,4 @@
-import { ApiError, assertAmountText, record, requestJson } from './api';
+import { ApiError, assertAmountText, cents, decimal, money, record, requestJson } from './api';
 import { body } from './notices-api';
 import { is, picklist } from 'valibot';
 import type { InferOutput } from 'valibot';
@@ -9,6 +9,27 @@ export const mechKeys = mechLabels.map((_, i) => `mech_${i}`);
 export const companyRentalColumn = 'mech_0';
 export const materialKeys = ['in','out'].flatMap(direction => categories.map(name => `${direction}_${name}`));
 export const dataKeys = [...materialKeys,...mechKeys];
+export interface HoverSumGroup { key:'in'|'out'|'mech_tax'|'mech_net'; label:string; fields:readonly string[] }
+export const hoverSumGroups:readonly HoverSumGroup[] = [
+  { key:'in', label:'入库合计', fields:categories.map(name => `in_${name}`) },
+  { key:'out', label:'出库合计', fields:categories.map(name => `out_${name}`) },
+  { key:'mech_tax', label:'零租+包月（含税）', fields:['mech_2','mech_3'] },
+  { key:'mech_net', label:'零租+包月（不含税）', fields:['mech_4','mech_5'] },
+];
+const hoverGroupByField = new Map(hoverSumGroups.flatMap(group => group.fields.map(field => [field, group] as const)));
+export interface HoverGroupSummary { key:HoverSumGroup['key']; label:string; ym:string; total:string|null }
+export function hoverGroupSummary(row:ProcessRow,field:string):HoverGroupSummary|null {
+  const group = hoverGroupByField.get(field);
+  if (!group) return null;
+  let sum = 0n, hasValue = false;
+  for (const key of group.fields) {
+    const raw = row[key];
+    if (raw == null || !raw.trim()) continue;
+    sum += cents(raw);
+    hasValue = true;
+  }
+  return { key:group.key, label:group.label, ym:row.ym, total:hasValue ? money(decimal(sum)) : null };
+}
 export const tabLabels = ['表① 原始表','表② 调整后表','差异表'];
 export type Amounts = Record<string,string|null>;
 const companyRentalSource = picklist(['unlinked', 'history', 'equipment', 'unopened', 'unconfirmed']);
