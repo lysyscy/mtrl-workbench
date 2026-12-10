@@ -2,11 +2,11 @@
 
 ## Sub-features
 
-Search project archives, create or promote normal/concrete-micro projects (including automatic oil-card linkage initialization), edit the display name, reorder/sort with Chinese numeric collation, export filtered order, and recover a lost save reply.
+Search project archives, create normal placeholder projects (`+ 手工建档`, including automatic oil-card linkage initialization on creation) or promote placeholders to real warehouses (with legacy big-table oil protection), edit the display name, reorder/sort with Chinese numeric collation, export filtered order, and recover a lost save reply.
 
 ## How to get to it (user POV)
 
-Open **项目档案** at `/preview/projects`. Use **项目搜索** to locate a project or warehouse, **手工建档** / warehouse-based creation or promotion to add archives, drag or edit sequence numbers within the same status group, or click headers to sort with archived rows kept at the end.
+Open **项目档案** at `/preview/projects`. Use **项目搜索** to locate a project or warehouse, **+ 手工建档** / **同步仓库名单** / **同步常用项目列表** / **选择档案扶正**（**扶正**）/ **选择仓库建档** to create or promote archives, drag or edit sequence numbers within the same status group, or click headers to sort with archived rows kept at the end.
 
 ## Driving it with Playwright/pytest
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_project_history.py::test_project_confirmed_save_re
 
 ## Gotchas
 
-The history tests insert a synthetic project through the API and require the `disposable` fixture. Creating or promoting a formal project (excluding micro-shells) auto-enables special-fee oil linkage only when no legacy fee basis exists, and auto-enables big-table oil linkage only when special-fee linkage is enabled and the warehouse has no legacy big-table oil amount (check `GET /api/m13/linkage?ym=YYYY-MM`). Use the row ID when names repeat; multiple normal projects sharing a normalized full name remain pending manual choice during notice and contract fetches. In `test_project_unknown_readback_refreshes_history_without_resubmission`, the PUT interception is removed before clicking **重读核对**; readback uses the list GET endpoint rather than a single-row GET.
+The history tests and `test_project_native_drag_uses_complete_business_order` mutate the disposable schema and require the `disposable` fixture. Only creating a non-shell project (`create_project`) auto-enables special-fee oil linkage (when no legacy fee basis exists) and big-table oil linkage (when special-fee linkage is enabled and the warehouse has no legacy big-table oil amount; check `GET /api/m13/linkage?ym=YYYY-MM`). Promoting a placeholder (`promote_placeholder`) does **not** auto-enable linkage; instead it protects legacy warehouse oil by stripping initial `project_creation` big-table linkage or rejecting conflicting custom/historical bindings. Concrete-micro (`small`) projects are created via warehouse auto-recovery or API rather than the `+ 手工建档` modal. Use the row ID when names repeat; multiple normal projects sharing a normalized full name remain pending manual choice during notice and contract fetches. In `test_project_unknown_readback_refreshes_history_without_resubmission`, the PUT interception is removed before clicking **重读核对**; readback uses the list GET endpoint rather than a single-row GET.

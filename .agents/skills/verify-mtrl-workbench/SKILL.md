@@ -1,6 +1,6 @@
 ---
 name: verify-mtrl-workbench
-description: Verify mtrl-workbench through its registered local preview and isolated pytest entry points. Use for project, home todo, notice association and statistics, inventory adjustment, oil-card invoice, mechanical reconciliation, equipment ledger, process difference, monthly big table, special fees, and contract subtable checks.
+description: Verify mtrl-workbench through its registered local preview and isolated pytest entry points. Use for project, home todo, notice association and statistics, debt ledger, inventory adjustment, oil-card invoice, mechanical reconciliation, equipment ledger, process difference, monthly big table, special fees, and contract subtable checks.
 ---
 
 # Verify mtrl-workbench
@@ -35,7 +35,7 @@ Use [frontend_preview.py](../../../tools/dev/frontend_preview.py) and the [previ
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run "$run" --prepare-build "$run/work/<fresh-build-dir>"
 ~~~
 
-Start the instance with that same run, an unused loopback port (8065, 8066, or 8067; one preview per worktree), and explicit `--source-env <approved-env> --copy-source --disposable` (see [preview guide](../../../docs/guides/frontend-preview.md)). The file must declare the read-only source `DATABASE_URL` and a distinct dedicated `TEST_DATABASE_URL`. The entry verifies effective identities before connecting. Keep existing preview registrations in place. Use local writes only in the run's own disposable schema. External i8 and printer calls require separate authorization.
+Start the instance with that same run, an unused loopback port (8065, 8066, or 8067; one preview per worktree), and explicit `--source-env <approved-env> --copy-source --disposable` (see [preview guide](../../../docs/guides/frontend-preview.md)). When handing off a long-lived preview command to the user, generate the validated one-line command via `frontend_preview.py --print-command` with the same flags instead of assembling it by hand. The file must declare the read-only source `DATABASE_URL` and a distinct dedicated `TEST_DATABASE_URL`. The entry verifies effective identities before connecting. Keep existing preview registrations in place. Use local writes only in the run's own disposable schema. External i8 and printer calls require separate authorization.
 
 Fresh `--copy-source --disposable` previews enable automatic loopback sign-in (`preview-admin`) on the first `/preview` document navigation to the registered `127.0.0.1:<port>` host. API/asset requests do not trigger auto-login, existing ordinary user sessions are preserved, and explicit logout writes a 30-minute suppression cookie (`--existing` and `--browser-notice-check` still use explicit login). Anonymous browser checks must sign out before navigating (`open_page(..., authenticated=False)` handles this).
 

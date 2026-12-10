@@ -494,6 +494,7 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     with page.expect_response('**/api/m06/workbench/notice-matches') as offset:
         page.get_by_role('button', name='确认部分抵消', exact=True).click()
     assert offset.value.ok
+    offset_group_id = offset.value.json()['group_id']
     gap = Decimal(notice['remaining_amount']) - Decimal(month['remaining_amount'])
     target_pick, removed_pick = (report_pick, notice_pick) if gap < 0 else (notice_pick, report_pick)
     expect(removed_pick).to_have_count(0)
@@ -528,7 +529,7 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     expect(target).to_contain_text(f'剩余 {abs(gap):,.2f}')
     drawer.locator('summary').first.click()
     with page.expect_response(lambda response: response.request.method == 'DELETE'
-                              and urlparse(response.url).path.endswith('/notice-matches/' + offset.value.json()['group_id'])) as undone:
+                              and urlparse(response.url).path.endswith('/notice-matches/' + offset_group_id)) as undone:
         drawer.get_by_role('region', name='人工部分抵消', exact=True).filter(has_text='隔离验证部分抵消').get_by_role(
             'button', name='撤销抵消').click()
     assert undone.value.ok

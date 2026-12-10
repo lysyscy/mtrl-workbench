@@ -6,11 +6,11 @@ Edit a supplier, choose a contract, confirm association, rebind or remove an exi
 
 ## How to get to it (user POV)
 
-Open `/preview/notices?notice=<id>` for a procurement notice. Open **供应商与合同关联** for its row and choose **下一步：选择合同** (already-linked rows open directly on step 2; revoked, excluded, or changed-to-non-procurement rows still allow viewing and unlinking when an existing contract association is present). Toggle **显示统计列** in the toolbar to inspect statistics and edit manual approval amounts, or open payment execution to review over-settlement warnings.
+Open `/preview/notices?notice=<id>` for a procurement notice. Open **供应商与合同关联** for its row and choose **下一步：选择合同** (already-linked rows open directly on step 2; revoked, excluded, or changed-to-non-procurement rows still allow viewing and unlinking when an existing contract association is present). Toggle **显示统计列** in the toolbar to inspect read-only statistics columns, open **调整统计口径** to edit statistics overrides, edit manual **审批金额** inline (`ReadModeCell`, available regardless of the toggle), or open payment execution to review over-settlement warnings.
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_notice_association.py::test_real_two_step_association_and_uncertain_hint`. Open `[data-contract-notice="<id>"]`, scope to the named dialog, and select a radio in `.contract-candidates`. Check API readback after **确认关联**. Run `apps/frontend/tests/test_notice_statistics.py::test_notice_statistics_disclosure_and_manual_approval_widths` and `test_notice_contract_warning_allows_real_payment` for statistics columns, manual approval widths, and procurement over-settlement warnings. Use `backend/tests/test_notice_association.py` for matching/save rules and `backend/tests/test_jc_link_recommendations.py` for invoice combination recommendations.
+Run `apps/frontend/tests/test_notice_association.py::test_real_two_step_association_and_uncertain_hint`. Open `[data-contract-notice="<id>"]`, scope to the named dialog, and select a radio in `.contract-candidates`. Check API readback after **确认关联**. Run `apps/frontend/tests/test_notice_statistics.py::test_notice_statistics_disclosure_and_manual_approval_widths` and `test_notice_contract_warning_allows_real_payment` for statistics columns, manual approval widths, and procurement over-settlement warnings. Use `backend/tests/test_notice_association.py` for two-step draft/authority/unlink rules, `backend/tests/test_jc_auto_link.py` for batch auto-link rules, `backend/tests/test_acc_sup_match.py` for supplier fuzzy matching, `backend/tests/test_jc_payment_context.py` for over-settlement checks, and `backend/tests/test_jc_link_recommendations.py` for invoice combination recommendations.
 
 ## Gotchas
 

@@ -2,16 +2,17 @@
 
 ## Sub-features
 
-Review monthly reconciliation queue, record and revoke no-further-fill items without losing drilldown, export the three-sheet workbook, and edit rental-company internal rent while keeping engineering-company internal rent read-only.
+Review prioritized reconciliation queues across **报表核对**, **i8 内部核对**, and **通知书核对**; record/revoke cross-month offsets (`跨月抵消`), quick no-further-fill items (`不再补平`), pending clues (`待核实`), notice manual matches / partial offsets (`确认已对平` / `确认部分抵消`), cumulative opening entries (`补齐累计起点`), and document ignores (`忽略此单差额`) without losing drilldown; export the three-sheet workbook; and edit rental-company internal rent while keeping engineering-company internal rent read-only.
 
 ## How to get to it (user POV)
 
-Open **机械费** at `/preview/mechanical` (defaults to **表1 公司汇总**, where internal-rent editing and **导出台账…** live), then switch to the **核对工作台** tab to select a project from the prioritized queue, inspect monthly report vs i8 differences, and record or revoke reconciling items.
+Open **机械费** at `/preview/mechanical` (defaults to **表1 公司汇总**, where rental-company internal-rent editing lives; **导出台账…** is available on **表1 公司汇总**, **表2 零租明细**, and **表3 包月明细**). Switch to **核对工作台** to toggle between **报表核对**, **i8 内部核对**, and **通知书核对**, select a project from the prioritized queue, inspect monthly/notice differences (cleared or offset months collapse into **已对平 / 已抵消月份（N 个月）**), and record or revoke reconciling items.
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_mechanical_reports.py::test_saved_month_difference_elimination_keeps_drilldown_and_ledger` to sample an active difference, save a **不再补平** item, verify struck-through month difference amount with **已挂平** status and drilldown, and revoke it. Run `apps/frontend/tests/test_mechanical_reports.py::test_actual_three_sheet_download_and_independent_project_preferences` to download and inspect all three sheets. For internal-rent editability, run `apps/frontend/tests/test_mechanical_details.py::test_internal_blur_and_enter_save_only_rental_company_and_keep_later_draft`. Use `backend/tests/test_mechanical_reconciliation.py` and `backend/tests/test_invariant_counterexamples.py` for reconciliation identity, settle target-month validation, and cross-sheet rounding rules.
+Run `apps/frontend/tests/test_mechanical_reports.py::test_reconciliation_queue_and_desk_geometry` to dynamically pick a queued project with active differences and verify queue/desk geometry and month drilldown. Run `apps/frontend/tests/test_mechanical_reports.py::test_report_month_offset_quick_exception_and_cent_residuals` for cross-month offset, quick **不再补平**, and collapsed **已对平 / 已抵消月份** handling; `apps/frontend/tests/test_mechanical_reports.py::test_notice_reconciliation_filters_references_and_saves_permanent_exception` for **通知书核对** filtering, partial offset, and inline **不再补平**; and `apps/frontend/tests/test_mechanical_reports.py::test_actual_three_sheet_download_and_independent_project_preferences` to download and inspect all three sheets. For internal-rent editability, run `apps/frontend/tests/test_mechanical_details.py::test_internal_blur_and_enter_save_only_rental_company_and_keep_later_draft`. Use `backend/tests/test_mechanical_reconciliation.py` and `backend/tests/test_mechanical_workbench.py` for reconciliation identity, offset/matching rules, and cross-sheet rounding rules.
 
 ## Gotchas
 
-`test_reconciliation_queue_and_desk_geometry` depends on specific project/month fixtures (such as 兰考金不换 `2026-11`), whereas `test_saved_month_difference_elimination_keeps_drilldown_and_ledger` samples live differences dynamically. Live i8 fetch (`抓取 i8 → 抓取 i8，变更项目核对 → 确认所选项目`) is blocked in ordinary disposable `/preview` and has no end-to-end browser node yet.
+`test_report_month_offset_quick_exception_and_cent_residuals` depends on specific project/month fixtures (such as 兰考金不换、内蒙宜化项目、龙源纸业项目、广东茂名项目), whereas `test_reconciliation_queue_and_desk_geometry` dynamically selects the first queued project with at least two unmatched months. Live i8 fetch (`抓取 i8 → 抓取 i8，变更项目核对 → 确认所选项目`) is blocked in ordinary disposable `/preview` and has no end-to-end browser node yet.
+

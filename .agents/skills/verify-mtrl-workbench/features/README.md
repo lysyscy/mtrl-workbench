@@ -5,6 +5,7 @@
 | [Projects](projects.md) | `/projects` | `test_project_history.py` |
 | [Home todos](home-todos.md) | `/` | `test_home.py` |
 | [Notice association and statistics](notice-association.md) | `/notices?notice=<id>` | `test_notice_association.py`, `test_notice_statistics.py` |
+| [Debt ledger](debt-ledger.md) | `/debt` | `test_ledger.py`, `test_debt_loading.py` |
 | [Inventory adjustment](inventory-adjustment.md) | `/inventory` | `test_inventory.py` |
 | [Oil-card invoices](oilcard-invoices.md) | `/oilcard` | `test_oilcard_manual.py` |
 | [Mechanical reconciliation](mechanical-reconciliation.md) | `/mechanical` | `test_mechanical_reports.py`, `test_mechanical_details.py` |
