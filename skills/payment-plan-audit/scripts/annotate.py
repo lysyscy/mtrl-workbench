@@ -98,7 +98,7 @@ def instructions(plan):
         if r['doc_no']:
             duplicates[r['doc_no']].append(r['row'])
     for r in plan['rows']:
-        if r['final_status'] == '核对通过' and not r.get('month_payments'):
+        if r['final_status'] == '核对通过' and not r.get('month_payments') and not r.get('acceptance_history') and not r.get('jc_unlinked'):
             continue
         def issue(message, key='doc_no', row=r):
             notes[row['row']].append(message)
@@ -110,23 +110,70 @@ def instructions(plan):
             def day(p):
                 return f"{int(p['pay_date'][5:7])}/{int(p['pay_date'][8:10])}"
             if sum(Decimal(p['amount']) for p in r['month_payments']) == Decimal(r['planned_amount'] or '0'):
-                paid = '、'.join(day(p) for p in r['month_payments'])+('累计' if len(r['month_payments'])>1 else '')+'已付同金额'
+                days = '、'.join(day(p) for p in r['month_payments'])+('累计' if len(r['month_payments'])>1 else '')
+                paid = f"本月计划已付：{days}已付同金额（{amount(r['planned_amount'])}元），无需再付"
             else:
-                paid = '、'.join(f"{day(p)}已付{amount(p['amount'])}元" for p in r['month_payments'])
+                paid = '本月'+'、'.join(f"{day(p)}已付{amount(p['amount'])}元" for p in r['month_payments'])
             notes[r['row']].append(paid)
             paid_targets.update((r['cells']['planned_amount'], f"M{r['row']}"))
         if r.get('plan_already_paid'):
             continue
+        def candidate_hint(row=r):
+            cands = row.get('candidate_notices') or []
+            if not cands:
+                return ''
+            if len(cands) == 1:
+                c = cands[0]
+                return f"；疑似正确单号：{c['bill_no']}（{c['payee']}，审批{amount(c['approved'])}元）"
+            nos = '、'.join(c['bill_no'] for c in cands)
+            return f"；疑似正确单号：{nos}（同项目同金额）"
         if result == '无单据号':
-            issue('缺单据号')
+            issue('缺单据号' + candidate_hint())
         elif result == '单据号查不到':
             if not str(r.get('doc_no') or '').strip().upper().startswith('QTZC'):
-                issue('系统快照中未找到此号')
+                issue('系统快照中未找到此号' + candidate_hint())
         elif result == '重复上报':
-            issue('单号重复，另见'+'、'.join(str(i) for i in duplicates[r['doc_no']] if i != r['row'])+'行')
+            others = '、'.join(str(i) for i in duplicates[r['doc_no']] if i != r['row'])
+            if n and r.get('flow_amount') and Decimal(r['flow_amount']) != Decimal(n['approved']):
+                issue(f"单号重复（另见{others}行），且流程金额{amount(r['flow_amount'])}元与该单审批{amount(n['approved'])}元不符{candidate_hint()}")
+            elif n and r.get('flow_amount') and Decimal(r['flow_amount']) == Decimal(n['approved']):
+                issue(f"单号重复（另见{others}行），本行金额与该单审批一致")
+            else:
+                issue(f"单号重复，另见{others}行")
+        elif result == '金额不符':
+            unpaid = Decimal(n['approved']) - Decimal(n['paid'])
+            issue(
+                f"流程金额{amount(r['flow_amount'])}元与系统审批{amount(n['approved'])}元不符"
+                f"（已付{amount(n['paid'])}元，未付{amount(unpaid)}元）{candidate_hint()}",
+                'flow_amount',
+            )
         elif result == '超过未付':
-            unpaid = Decimal(n['approved'])-Decimal(n['paid'])
-            issue(f"计划{amount(r['planned_amount'])}，系统未付{amount(unpaid)}，超{amount(Decimal(r['planned_amount'])-unpaid)}元", 'planned_amount')
+            paid_total = Decimal(n['paid'])
+            unpaid = Decimal(n['approved'])-paid_total
+            over = Decimal(r['planned_amount'])-unpaid
+            payments = n.get('payments') or []
+            def fmt_pay(p):
+                return f"{str(p['pay_date']).replace('-', '/')}付{amount(p['amount'])}元"
+            if unpaid <= 0:
+                if len(payments) == 1:
+                    detail = fmt_pay(payments[0])
+                elif 1 < len(payments) <= 3:
+                    detail = '、'.join(fmt_pay(p) for p in payments)+f"，合计{amount(paid_total)}元"
+                elif len(payments) > 3:
+                    detail = '、'.join(fmt_pay(p) for p in payments[-2:])+f"等共{len(payments)}笔，合计{amount(paid_total)}元"
+                else:
+                    detail = f"已付{amount(paid_total)}元"
+                issue(f"系统已全额付清（{detail}），未付0元，无需再付", 'planned_amount')
+            else:
+                if len(payments) == 1:
+                    paid_desc = f"系统已付{amount(paid_total)}元（{str(payments[0]['pay_date']).replace('-', '/')}）"
+                elif 1 < len(payments) <= 3:
+                    paid_desc = f"系统已付{amount(paid_total)}元（{'、'.join(fmt_pay(p) for p in payments)}）"
+                elif len(payments) > 3:
+                    paid_desc = f"系统已付{amount(paid_total)}元（{'、'.join(fmt_pay(p) for p in payments[-2:])}等共{len(payments)}笔）"
+                else:
+                    paid_desc = f"系统已付{amount(paid_total)}元"
+                issue(f"{paid_desc}，剩余未付{amount(unpaid)}元；本次计划{amount(r['planned_amount'])}元，超付{amount(over)}元", 'planned_amount')
         for problem in r['input_issues']:
             if '流程金额' in problem:
                 issue(f"缺流程金额，系统审批{amount(n['approved'])}元" if n else '流程金额缺失或无效', 'flow_amount')
@@ -155,6 +202,13 @@ def instructions(plan):
                 issue(f'{label}：{bill_name}' if bill_name else label)
             else:
                 issue(problem)
+        if r.get('jc_unlinked') and not r.get('plan_already_paid'):
+            issue('工作台未关联集采合同，付款方式待核实', 'pay_method')
+        if r.get('acceptance_history') and not r.get('plan_already_paid'):
+            ah = r['acceptance_history']
+            who = f"（{ah['payee']}）" if ah.get('payee') else ''
+            plan_m = r.get('pay_method_raw') or r.get('pay_method') or '现汇'
+            issue(f"该供应商{who}历史上付过承兑（最近{ah['last_paid_on']}），本次计划为{plan_m}，可核实是否改付承兑", 'pay_method')
     for warning in plan['source_warnings']:
         cell = warning['cell'].rsplit('!', 1)[1]
         row = int(''.join(c for c in cell if c.isdigit()))

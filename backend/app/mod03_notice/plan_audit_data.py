@@ -26,6 +26,7 @@ def capture():
             columns = {c['name'] for c in inspect(conn).get_columns('payment_notice')}
             method = 'planned_pay_method' if 'planned_pay_method' in columns else "'' AS planned_pay_method"
             exclude_src = 'exclude_source' if 'exclude_source' in columns else "'' AS exclude_source"
+            jc_sup = 'jc_supplier' if 'jc_supplier' in columns else "'' AS jc_supplier"
             bill_name_expr = (
                 "CASE WHEN strpos(fields::text, '\\u0000') > 0 OR strpos(fields::text, '\\ud') > 0 "
                 "OR strpos(fields::text, '\\uD') > 0 THEN fields "
@@ -34,7 +35,7 @@ def capture():
             )
             notices = [dict(r) for r in conn.execute(text(
                 'SELECT id, bill_no, ownership_id, project_name, payee, amount_approved, '
-                f'approve_status, excluded, {exclude_src}, i8_revoked, fetched_at, {method}, {bill_name_expr} '
+                f'approve_status, excluded, {exclude_src}, i8_revoked, fetched_at, {method}, {jc_sup}, {bill_name_expr} '
                 'FROM payment_notice ORDER BY id')).mappings()]
             flows = {}
             for r in conn.execute(text('SELECT notice_id,amount,pay_date FROM payment_flow '

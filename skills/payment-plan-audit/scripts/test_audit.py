@@ -67,7 +67,7 @@ def test_original_read_audit_and_method_candidates(inputs, tmp_path):
     assert source.read_bytes() == before
 
 
-def test_flow_amount_difference_does_not_mark_workbook(inputs):
+def test_flow_amount_difference_marks_workbook_and_suggests_candidate_notice(inputs):
     source, snapshot = inputs
     wb = load_workbook(source)
     ws = wb['材机付款计划明细']
@@ -75,13 +75,20 @@ def test_flow_amount_difference_does_not_mark_workbook(inputs):
     ws['B11'] = 699
     wb.save(source)
     wb.close()
+    snapshot['notices'].append(dict(
+        id=99, bill_no='FKTZS_RIGHT_99', approved='99.00', paid='0.00',
+        ownership_id=1, project_name='系统甲', payee='单位甲',
+        planned_pay_method='', excluded=False, i8_revoked=False, jc_contract=None,
+    ))
 
     plan = read_plan(source, '2026-10')
     preview = compare(plan, snapshot)
     notes, targets, _ = instructions(plan)
     assert plan['rows'][0]['audit_result'] == '金额不符'
-    assert 3 not in notes and 'B3' not in targets
-    assert '系统未付80' in notes[4] and 'C4' in targets
+    assert '流程金额99元与系统审批100元不符' in notes[3]
+    assert '疑似正确单号：FKTZS_RIGHT_99' in notes[3]
+    assert 'B3' in targets
+    assert '剩余未付80元' in notes[4] and '超付10元' in notes[4] and 'C4' in targets
     assert [c['bill_no'] for c in preview['changes']] == ['E']
 
 
@@ -149,7 +156,7 @@ def test_in_place_notes_preserve_business_cells_clear_resolved_and_keep_manual(i
     ws = wb['材机付款计划明细']
     assert META in wb.sheetnames and wb[META].sheet_state == 'veryHidden'
     assert ws['M3'].value is None
-    assert '系统未付80' in ws['M4'].value
+    assert '剩余未付80元' in ws['M4'].value and '超付10元' in ws['M4'].value
     assert ws['M2'].value == '核对说明'
     assert any(RULE in rule.formula for cf in ws.conditional_formatting for rule in ws.conditional_formatting[cf])
     wb.close()
@@ -474,3 +481,91 @@ def test_excluded_notice_shows_source_and_bill_name_with_online_fallback(inputs,
     notes, _, _ = instructions(plan)
     assert notes[3] == '系统已剔除（规则）：四分安徽国风11月电费（11833.37）'
     assert '系统已剔除（人工）：四分新疆慧能/苏生英/包月吊车' in notes[4]
+
+
+def test_overpaid_and_fully_paid_notes_show_payment_dates_and_amounts(inputs):
+    source, snapshot = inputs
+    snapshot['notices'][1].update(
+        approved='100.00', paid='100.00',
+        payments=[{'amount': '40.00', 'pay_date': '2026-08-27'}, {'amount': '60.00', 'pay_date': '2026-10-13'}],
+    )
+    snapshot['notices'][0].update(
+        approved='100.00', paid='95.00',
+        payments=[{'amount': '95.00', 'pay_date': '2026-09-20'}],
+    )
+    plan = read_plan(source, '2026-11')
+    compare(plan, snapshot)
+    notes, _, _ = instructions(plan)
+    assert notes[3] == '系统已付95元（2026/09/20），剩余未付5元；本次计划10元，超付5元'
+    assert notes[4] == '系统已全额付清（2026/08/27付40元、2026/10/13付60元，合计100元），未付0元，无需再付'
+
+
+def test_duplicate_and_missing_bill_suggest_correct_notice_by_project_and_amount(tmp_path):
+    source = tmp_path / 'dup.xlsx'
+    wb = Workbook()
+    ws = wb.active
+    ws.title = '材机付款计划明细'
+    ws.append(['测试甲项目付款计划'])
+    ws.append(['单据号', '该流程金额', '本月预付款金额', '收款单位', '付款方式'])
+    ws.append(['FKTZS1', 24271, 24271, '肥东县恒荣五金商行', '电汇'])
+    ws.append(['FKTZS1', 28975, 28975, '肥东县恒荣五金商行', '电汇'])
+    ws.append(['', 13400, 13400, '邵武市向武货物运输服务部', '现汇'])
+    ws.append(['合计', 66646, 66646])
+    wb.save(source)
+    wb.close()
+
+    notices = [
+        dict(id=1, bill_no='FKTZS1', approved='24271.00', paid='0.00', ownership_id=1,
+             project_name='系统甲', payee='肥东县恒荣五金商行', planned_pay_method='',
+             excluded=False, i8_revoked=False, jc_contract=None),
+        dict(id=2, bill_no='FKTZS2', approved='28975.00', paid='0.00', ownership_id=1,
+             project_name='系统甲', payee='肥东县恒荣五金商行', planned_pay_method='',
+             excluded=False, i8_revoked=False, jc_contract=None),
+        dict(id=3, bill_no='FKTZS3', approved='13400.00', paid='0.00', ownership_id=1,
+             project_name='系统甲', payee='邵武市向武货物运输服务部', planned_pay_method='',
+             excluded=False, i8_revoked=False, jc_contract=None),
+    ]
+    snapshot = dict(schema=1, complete=True, captured_at='2026-10-15T10:00:00+08:00',
+                    scope='测试完整范围', database_fingerprint='offline', method_column_available=True,
+                    notices=notices, projects=[dict(id=1, disp='测试甲', warehouse_name='测试甲仓库', name_full='')])
+
+    plan = read_plan(source, '2026-11')
+    compare(plan, snapshot)
+    notes, _, _ = instructions(plan)
+    assert '本行金额与该单审批一致' in notes[3]
+    assert '疑似正确单号：FKTZS2' in notes[4]
+    assert '疑似正确单号：FKTZS3' in notes[5]
+
+
+def test_acceptance_history_reminds_when_cash_or_wire_planned(inputs, monkeypatch):
+    source, snapshot = inputs
+    flows = [
+        dict(status='effective', payee='单位甲', pay_method='银承', pay_date='2026-09-15', project_id=1),
+        dict(status='effective', payee='单位甲', pay_method='现汇', pay_date='2026-10-01', project_id=1),
+    ]
+    monkeypatch.setattr('remote.call', lambda path, **kw: dict(year_month='', status='effective', paginated=False, rows=flows))
+    plan = read_plan(source, '2026-10')
+    compare(plan, snapshot, method_history=load_method_history(plan))
+    notes, targets, _ = instructions(plan)
+    assert '历史上付过承兑（最近2026-09-15）' in notes[3]
+    assert '本次计划为电汇' in notes[3]
+    assert 'E3' in targets
+
+
+def test_jc_supplier_indexes_jc_flows_and_flags_unlinked_jc_notice(inputs, monkeypatch):
+    source, snapshot = inputs
+    snapshot['notices'][0].update(payee='资产处集中采购', jc_supplier='河南国烨实业发展有限公司', jc_contract=None)
+    snapshot['notices'].append(dict(
+        id=90, bill_no='OLD_JC', approved='50.00', paid='50.00', ownership_id=1,
+        project_name='系统甲', payee='资产处集中采购', jc_supplier='河南国烨实业发展有限公司',
+        planned_pay_method='承兑', excluded=False, i8_revoked=False, jc_contract=None,
+    ))
+    flows = [
+        dict(status='effective', notice_id=90, payee='资产处集中采购', pay_method='承兑', pay_date='2026-08-20', project_id=1),
+    ]
+    monkeypatch.setattr('remote.call', lambda path, **kw: dict(year_month='', status='effective', paginated=False, rows=flows))
+    plan = read_plan(source, '2026-10')
+    compare(plan, snapshot, method_history=load_method_history(plan))
+    notes, _, _ = instructions(plan)
+    assert '工作台未关联集采合同，付款方式待核实' in notes[3]
+    assert '（河南国烨实业发展有限公司）历史上付过承兑（最近2026-08-20）' in notes[3]

@@ -188,7 +188,8 @@ def needs_method_history(row):
 def load_method_history(plan, *, offline=False, server=None, session_file=None):
     from remote import call
 
-    if not any(needs_method_history(row) and row['payee'] for row in plan['rows']):
+    if not any((needs_method_history(row) or row.get('pay_method') == '现汇') and (row.get('payee') or row.get('remark'))
+               for row in plan['rows']):
         return '未查询', []
     if offline:
         return '离线复核未查付款流水', []
@@ -211,7 +212,7 @@ def enrich_excluded_details(snapshot, *, server=None, session_file=None, offline
     if offline:
         return
     notices = snapshot.get('notices') or []
-    need = [n for n in notices if (n.get('excluded') or n.get('i8_revoked')) and 'bill_name' not in n]
+    need = [n for n in notices if 'jc_supplier' not in n or ((n.get('excluded') or n.get('i8_revoked')) and 'bill_name' not in n)]
     if not need:
         return
     import remote
@@ -226,23 +227,33 @@ def enrich_excluded_details(snapshot, *, server=None, session_file=None, offline
     for n in need:
         info = by_id.get(n.get('id'))
         if info:
-            n['bill_name'] = text(info.get('bill_name'))
-            n['exclude_source'] = text(info.get('exclude_source'))
+            if 'bill_name' not in n:
+                n['bill_name'] = text(info.get('bill_name'))
+                n['exclude_source'] = text(info.get('exclude_source'))
+            if 'jc_supplier' not in n:
+                n['jc_supplier'] = text(info.get('jc_supplier'))
 
 
-def method_history_index(flows):
+def method_history_index(flows, notice_suppliers=None):
     index = defaultdict(list)
+    suppliers = notice_suppliers or {}
     for flow in flows:
         if flow['status'] != 'effective':
             continue
         payee = payee_key(flow['payee'])
+        jc_sup = payee_key(suppliers.get(flow.get('notice_id'), ''))
         method = METHODS.get(text(flow['pay_method']))
         try:
             paid_on = date.fromisoformat(flow['pay_date'])
         except (TypeError, ValueError):
             continue
-        if payee and method:
-            index[payee].append((flow['project_id'], method, paid_on.isoformat()))
+        if not method:
+            continue
+        entry = (flow['project_id'], method, paid_on.isoformat())
+        if payee and payee not in GENERIC_PAYEES:
+            index[payee].append(entry)
+        if jc_sup and jc_sup != payee:
+            index[jc_sup].append(entry)
     return index
 
 
@@ -279,11 +290,17 @@ def extract_payee_candidates(payee_raw, remark_raw):
     return candidates
 
 
-def resolve_payee_history(payee_raw, remark_raw, history):
+def resolve_payee_history(payee_raw, remark_raw, history, *, jc_supplier=''):
+    jc_key = payee_key(jc_supplier)
+    if jc_key and jc_key not in GENERIC_PAYEES:
+        if jc_key in history:
+            return text(jc_supplier), history[jc_key]
     raw_key = payee_key(payee_raw)
     if raw_key and raw_key not in GENERIC_PAYEES and raw_key in history:
         return text(payee_raw), history[raw_key]
     candidates = extract_payee_candidates(payee_raw, remark_raw)
+    if jc_key and jc_key not in GENERIC_PAYEES:
+        candidates = [text(jc_supplier), *[c for c in candidates if payee_key(c) != jc_key]]
     for cand in candidates:
         key = payee_key(cand)
         if key in history:
@@ -295,9 +312,48 @@ def resolve_payee_history(payee_raw, remark_raw, history):
         hits = [k for k in history if key in k]
         if len(hits) == 1:
             return cand, history[hits[0]]
-    if candidates and (raw_key in GENERIC_PAYEES or '/' in text(payee_raw) or '集采' in text(payee_raw)):
+    if raw_key in GENERIC_PAYEES:
+        return (candidates[0] if candidates else text(payee_raw)), ()
+    if candidates and ('/' in text(payee_raw) or '集采' in text(payee_raw)):
         return candidates[0], ()
     return text(payee_raw), history.get(raw_key, ())
+
+
+def suggest_notices(row, expected_id, notices, *, to_money):
+    if expected_id is None or not row.get('flow_amount'):
+        return []
+    try:
+        target_amount = Decimal(row['flow_amount'])
+    except (ValueError, TypeError, ArithmeticError):
+        return []
+    if target_amount <= 0:
+        return []
+    payee_hint = payee_key(row.get('resolved_payee') or row.get('payee') or '')
+    matches = []
+    for item in notices:
+        if item.get('excluded') or item.get('i8_revoked'):
+            continue
+        if item.get('ownership_id') != expected_id:
+            continue
+        if text(item.get('bill_no')) == row.get('doc_no'):
+            continue
+        if to_money(item.get('approved')) != target_amount:
+            continue
+        unpaid = to_money(item.get('approved')) - to_money(item.get('paid'))
+        item_payee = payee_key(item.get('payee') or '')
+        payee_score = 1 if (payee_hint and item_payee and (payee_hint in item_payee or item_payee in payee_hint)) else 0
+        matches.append((1 if unpaid > 0 else 0, payee_score, item.get('id') or 0, {
+            'bill_no': text(item.get('bill_no')),
+            'approved': str(item.get('approved')),
+            'unpaid': str(unpaid),
+            'payee': text(item.get('payee')),
+        }))
+    if not matches:
+        return []
+    if any(m[0] == 1 for m in matches):
+        matches = [m for m in matches if m[0] == 1]
+    matches.sort(key=lambda m: (m[0], m[1], m[2]), reverse=True)
+    return [m[3] for m in matches[:3]]
 
 
 def method_candidates(history, project_id):
@@ -332,27 +388,49 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
     if not confirmed <= {r['row'] for r in plan['rows']}:
         raise ValueError('确认例外的行号不在本次明细中，请核对原表行号')
     history_status, flows = method_history or ('未查询', [])
-    history = method_history_index(flows)
+    notice_suppliers = {n['id']: text(n.get('jc_supplier')) for n in snapshot['notices'] if n.get('jc_supplier')}
+    history = method_history_index(flows, notice_suppliers)
     changes = []
     for row, result in zip(plan['rows'], results, strict=True):
         hits = by_doc.get(row['doc_no'], [])
+        n = hits[0] if len(hits) == 1 else None
+        jc_sup = text((n or {}).get('jc_supplier'))
         match = match_project(row['project'], projects)
         choice = selected.get(row['project'])
         expected_id = choice['project_id'] if choice is not None else match.project_id
         row['project_match'] = next((p.disp or p.warehouse_name for p in projects if p.id == expected_id), '待确认')
         row['project_match_reason'] = choice['reason'] if choice else '现有规则匹配'
         if needs_method_history(row):
-            resolved_payee, matched_flows = resolve_payee_history(row['payee'], row.get('remark', ''), history)
+            resolved_payee, matched_flows = resolve_payee_history(row['payee'], row.get('remark', ''), history, jc_supplier=jc_sup)
             row['resolved_payee'] = resolved_payee if resolved_payee and resolved_payee != text(row['payee']) else ''
             row['method_history_status'] = history_status if (row['payee'] or resolved_payee) else '缺收款单位，无法查付款流水'
             row['method_candidates'] = method_candidates(matched_flows, expected_id)
+        row['acceptance_history'] = None
+        if row.get('pay_method') == '现汇' and history:
+            acc_payee, acc_flows = resolve_payee_history(row['payee'], row.get('remark', ''), history, jc_supplier=jc_sup)
+            acc_dates = [paid_on for _, m, paid_on in acc_flows if m == '承兑']
+            if acc_dates:
+                row['acceptance_history'] = {
+                    'payee': acc_payee if acc_payee != text(row['payee']) else '',
+                    'last_paid_on': max(acc_dates),
+                }
         row['audit_result'] = result
         if len(hits) > 1:
             row['input_issues'].append('系统单据号不唯一，未选择其中一条')
         if any('多个单据号' in s or '金额缺失' in s or '金额缺失或无效' in s for s in row['input_issues']):
             row['audit_result'] = '输入待核对'
-        n = hits[0] if len(hits) == 1 else None
         row['system'] = n
+        row['jc_unlinked'] = bool(
+            n and payee_key(n.get('payee')) in GENERIC_PAYEES
+            and 'jc_contract' in n and n.get('jc_contract') is None
+            and not n.get('excluded') and not n.get('i8_revoked')
+        )
+        need_suggest = (
+            row['audit_result'] in ('金额不符', '无单据号')
+            or (row['audit_result'] == '单据号查不到' and not str(row.get('doc_no') or '').strip().upper().startswith('QTZC'))
+            or (row['audit_result'] == '重复上报' and n is not None and row.get('flow_amount') and to_money(n['approved']) != to_money(row['flow_amount']))
+        )
+        row['candidate_notices'] = suggest_notices(row, expected_id, snapshot['notices'], to_money=to_money) if need_suggest else []
         row['system_owner'] = next((p.disp or p.warehouse_name or f'#{p.id}' for p in projects
                                     if n and p.id == n.get('ownership_id')), '未归属')
         if expected_id is None and '项目未识别' not in row['input_issues']:
