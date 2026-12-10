@@ -3,7 +3,7 @@ allowBuilds:
 minimumReleaseAge: 0
 patchedDependencies:
   '@rc-component/image@1.10.1': patches/rc-component__image@1.10.1.patch
-  ag-grid-community@36.3.0: patches/ag-grid-community@36.3.0.patch
+  ag-grid-community@37.0.0: patches/ag-grid-community@37.0.0.patch
   '@rc-component/cascader@1.27.0': patches/rc-component__cascader@1.27.0.patch
   '@rc-component/menu@1.6.3': patches/rc-component__menu-type-compatibility.patch
 
@@ -12,5 +12,5 @@ overrides:
   '@rc-component/image': 1.10.1
   '@rc-component/cascader': 1.27.0
   '@rc-component/menu': 1.6.3
-  # csstype 3.2.4's pathLength collides with MotionStyle in motion 14.14.0.
+  # csstype 3.2.4's pathLength still collides with MotionStyle in motion 15.0.2.
   '@types/react@19.3.3>csstype': 3.2.3
