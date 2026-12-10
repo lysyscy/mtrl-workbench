@@ -59,16 +59,32 @@ def method_note(row):
     if row['pay_method_raw']:
         return f"方式“{row['pay_method_raw']}”待确认"
     candidates = row.get('method_candidates', [])
+    resolved = row.get('resolved_payee') or ''
+    if row.get('method_prefill') and candidates:
+        last_paid = max(c['last_paid_on'] for c in candidates)
+        who = f'（{resolved}）' if resolved else ''
+        return f"已按唯一历史方式预填：{row['method_prefill']}{who}（最近{last_paid}）"
+    contract = (row.get('system') or {}).get('jc_contract') or {}
+    c_prefix = ''
+    if contract.get('payment_method'):
+        cno = contract.get('contract_no') or ''
+        c_prefix = f"工作台集采合同（{cno}）约定{contract['payment_method']}；" if cno else f"工作台集采合同约定{contract['payment_method']}；"
     if candidates:
         groups = defaultdict(list)
         for candidate in candidates:
             groups[candidate['scope']].append(f"{candidate['method']}（{candidate['last_paid_on']}）")
         evidence = '；'.join(f"{scope}{'、'.join(groups[scope])}"
                             for scope in ('本项目', '其他项目', '项目未核定') if groups[scope])
-        return f'付款方式待确认，历史候选：{evidence}'
+        who = f'（{resolved}）' if resolved else ''
+        if c_prefix:
+            return f'{c_prefix}历史候选{who}：{evidence}'
+        return f'付款方式待确认，历史候选{who}：{evidence}'
     status = row.get('method_history_status')
     if status == '已查询':
-        status = '未查到同收款单位有明确方式的有效流水'
+        status = (f'未查到同实际收款单位（{resolved}）有明确方式的有效流水' if resolved
+                  else '未查到同收款单位有明确方式的有效流水')
+    if c_prefix:
+        return f'{c_prefix}{status}' if status and status != '未查询' else c_prefix.rstrip('；')
     return f'付款方式待确认，{status}' if status and status != '未查询' else '方式“空”待确认'
 
 
@@ -84,14 +100,15 @@ def instructions(plan):
     for r in plan['rows']:
         if r['final_status'] == '核对通过' and not r.get('month_payments'):
             continue
-        def issue(message, key='doc_no'):
-            notes[r['row']].append(message)
-            targets.add(r['cells'].get(key, f"A{r['row']}"))
-            targets.add(f"M{r['row']}")
+        def issue(message, key='doc_no', row=r):
+            notes[row['row']].append(message)
+            targets.add(row['cells'].get(key, f"A{row['row']}"))
+            targets.add(f"M{row['row']}")
         n = r['system']
         result = r['audit_result']
         if r.get('month_payments'):
-            day = lambda p: f"{int(p['pay_date'][5:7])}/{int(p['pay_date'][8:10])}"
+            def day(p):
+                return f"{int(p['pay_date'][5:7])}/{int(p['pay_date'][8:10])}"
             if sum(Decimal(p['amount']) for p in r['month_payments']) == Decimal(r['planned_amount'] or '0'):
                 paid = '、'.join(day(p) for p in r['month_payments'])+('累计' if len(r['month_payments'])>1 else '')+'已付同金额'
             else:
@@ -103,7 +120,8 @@ def instructions(plan):
         if result == '无单据号':
             issue('缺单据号')
         elif result == '单据号查不到':
-            issue('系统快照中未找到此号')
+            if not str(r.get('doc_no') or '').strip().upper().startswith('QTZC'):
+                issue('系统快照中未找到此号')
         elif result == '重复上报':
             issue('单号重复，另见'+'、'.join(str(i) for i in duplicates[r['doc_no']] if i != r['row'])+'行')
         elif result == '超过未付':
@@ -117,13 +135,24 @@ def instructions(plan):
             elif '合同付款方式' in problem:
                 issue(problem, 'pay_method')
             elif '付款方式' in problem:
-                issue(method_note(r), 'pay_method')
+                if r.get('method_prefill'):
+                    notes[r['row']].append(method_note(r))
+                else:
+                    issue(method_note(r), 'pay_method')
             elif '项目未唯一' in problem:
                 issue('项目归属待核：系统为'+r['system_owner'], 'project')
             elif '项目未识别' in problem:
                 issue('项目未识别', 'project')
             elif '剔除或撤单' in problem:
-                issue('系统已'+('/'.join(x for key, x in [('excluded', '剔除'), ('i8_revoked', '撤单')] if n[key])))
+                parts = []
+                if n.get('excluded'):
+                    src = {'rule': '规则', 'manual': '人工'}.get(n.get('exclude_source') or '')
+                    parts.append(f'剔除（{src}）' if src else '剔除')
+                if n.get('i8_revoked'):
+                    parts.append('撤单')
+                label = '系统已' + '/'.join(parts)
+                bill_name = str(n.get('bill_name') or '').strip()
+                issue(f'{label}：{bill_name}' if bill_name else label)
             else:
                 issue(problem)
     for warning in plan['source_warnings']:
@@ -221,8 +250,13 @@ def annotate(plan, backup_dir):
     sheet = next(s for s in children(sheets, 'sheet') if s.getAttribute('name') == plan['sheet'])
     path = path_of(sheet)
     ws = parseString(parts[path])
+    prefills = {
+        r['cells']['pay_method']: r['method_prefill']
+        for r in plan['rows']
+        if r.get('method_prefill') and not r.get('plan_already_paid') and r['cells'].get('pay_method')
+    }
     business_cells = {c.getAttribute('r'): c.toxml() for c in ws.getElementsByTagNameNS(NS, 'c')
-                      if c.getAttribute('r').rstrip('0123456789') != 'M'}
+                      if c.getAttribute('r').rstrip('0123456789') != 'M' and c.getAttribute('r') not in prefills}
     shared = []
     if 'xl/sharedStrings.xml' in parts:
         shared = [''.join(string(t) for t in n.getElementsByTagNameNS(NS, 't'))
@@ -281,6 +315,20 @@ def annotate(plan, backup_dir):
     texts.update({r['row']: '核对说明' for r in plan['structures'] if r['kind'] == '表头'})
     headers = {r['row'] for r in plan['structures'] if r['kind'] == '表头'}
     records = list(other_records)
+    for coord, method in sorted(prefills.items()):
+        col_letters = coord.rstrip('0123456789')
+        row_num = int(coord[len(col_letters):])
+        row = rows[row_num]
+        cell = next((c for c in children(row, 'c') if c.getAttribute('r') == coord), None)
+        if cell is not None and value(cell, shared):
+            continue
+        if cell is None:
+            col_idx = column_index_from_string(col_letters)
+            cell = add(row, 'c', {'r': coord})
+            later = next((c for c in children(row, 'c') if c is not cell and column_index_from_string(c.getAttribute('r').rstrip('0123456789')) > col_idx), None)
+            if later:
+                row.insertBefore(cell, later)
+        write(cell, method)
     for number, note in sorted(texts.items()):
         row = rows[number]
         cell = next((c for c in children(row, 'c') if c.getAttribute('r') == f'M{number}'), None)
@@ -332,14 +380,14 @@ def annotate(plan, backup_dir):
     md = children(meta.documentElement, 'sheetData')[0]
     for i, values in enumerate([(OWNER, plan['snapshot']['captured_at'], plan['month']), *records], 1):
         row = add(md, 'row', {'r': i})
-        for col, v in zip('ABC', values):
+        for col, v in zip('ABC', values, strict=True):
             write(add(row, 'c', {'r': f'{col}{i}'}), v)
     parts.update({path: ws.toxml(encoding='utf-8'), meta_path: meta.toxml(encoding='utf-8'),
                   'xl/styles.xml': styles.toxml(encoding='utf-8'),
                   'xl/workbook.xml': wb.toxml(encoding='utf-8'),
                   'xl/_rels/workbook.xml.rels': rels.toxml(encoding='utf-8')})
     written_cells = {c.getAttribute('r'): c.toxml() for c in parseString(parts[path]).getElementsByTagNameNS(NS, 'c')
-                     if c.getAttribute('r').rstrip('0123456789') != 'M'}
+                     if c.getAttribute('r').rstrip('0123456789') != 'M' and c.getAttribute('r') not in prefills}
     if written_cells != business_cells:
         raise ValueError('标注改变了业务单元格，未替换原件')
     backup_dir = Path(backup_dir)

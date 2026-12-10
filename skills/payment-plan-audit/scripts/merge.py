@@ -49,6 +49,8 @@ class Group:
 class Project:
     title: str
     groups: list[Group] = field(default_factory=list)
+    source_total: Decimal | None = None
+    dropped_zero_rows: int = 0
 
 
 def columns(row):
@@ -65,7 +67,10 @@ def project_key(title):
 
 
 def title_with_blanks(title, sample):
-    heading, _, _ = title.partition('付款计划')
+    heading, _, title_suffix = title.partition('付款计划')
+    existing = re.search(r'[（(]([^）)]+)[）)]', title_suffix)
+    if existing and existing[1].strip():
+        return f'{heading}付款计划（{existing[1].strip()}）'
     _, _, sample_suffix = sample.partition('付款计划')
     label = re.search(r'(本月[^，,。；;：:（）()\r\n]*预计回款)\s*[：:]', sample_suffix)
     payback = label[1] if label else '本月预计回款'
@@ -142,9 +147,19 @@ def read_projects(source, contents, month, confirmed):
                 continue
             labels = {norm(doc), norm(first)}
             if SUBTOTAL in labels or labels & TOTALS:
+                if labels & TOTALS and project is not None and 'planned_amount' in header:
+                    total_val = values.cell(number, header['planned_amount']).value
+                    if type(total_val) in (int, float):
+                        project.source_total = Decimal(str(total_val))
                 group = None
                 continue
             payee = row[header['payee'] - 1].value if 'payee' in header else None
+            if not text(doc) and not text(payee) and any(
+                row[header[k] - 1].data_type == 'f' and text(row[header[k] - 1].value).upper().startswith('=SUM')
+                for k in ('planned_amount', 'flow_amount') if k in header
+            ):
+                group = None
+                continue
             if re.fullmatch(r'(?:项目)?负责人(?:[（(]签字[）)])?[：:]?', text(payee)) and all(
                 cell.value is None or cell.column == header['payee'] for cell in row[:12]
             ):
@@ -160,6 +175,15 @@ def read_projects(source, contents, month, confirmed):
                 if cell.value is not None:
                     detail[key] = (cell.value, cell.data_type, cell.number_format)
             if not (detail.keys() - {'expense_date'}):
+                continue
+            planned = detail.get('planned_amount')
+            if planned is None or (planned[1] != 'e' and (
+                text(planned[0]) == '' or
+                (type(planned[0]) in (int, float) and Decimal(str(planned[0])) == 0) or
+                (isinstance(planned[0], str) and re.fullmatch(r'0+(?:\.0+)?', text(planned[0])))
+            )):
+                if project is not None:
+                    project.dropped_zero_rows += 1
                 continue
             if 'expense_date' in detail and detail['expense_date'][0] != '':
                 value, _, fmt = detail['expense_date']
@@ -388,12 +412,33 @@ def save_merge(result, output, fingerprints):
         temporary.unlink()
 
 
+def project_summary(projects):
+    items = []
+    for project in projects:
+        merged = sum(
+            (Decimal(str(detail['planned_amount'][0]))
+             for group in project.groups for detail in group.rows
+             if 'planned_amount' in detail and type(detail['planned_amount'][0]) in (int, float)),
+            Decimal(0),
+        )
+        diff = None if project.source_total is None else str(merged - project.source_total)
+        items.append({
+            'project': project_key(project.title),
+            'source_total': None if project.source_total is None else str(project.source_total),
+            'merged_total': str(merged),
+            'difference': diff,
+            'dropped_zero_rows': project.dropped_zero_rows,
+        })
+    return items
+
+
 def merge(sources, template, month, output, confirmed=()):
     template_data, projects, output, fingerprints = merge_inputs(sources, template, month, output, confirmed)
     result = render_plan(template_data, projects)
     save_merge(result, output, fingerprints)
     return {'output': str(output), 'projects': len(projects),
-            'rows': sum(len(group.rows) for project in projects for group in project.groups)}
+            'rows': sum(len(group.rows) for project in projects for group in project.groups),
+            'project_totals': project_summary(projects)}
 
 
 def main():

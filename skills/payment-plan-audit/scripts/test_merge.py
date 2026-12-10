@@ -220,3 +220,44 @@ def test_append_to_summary_preserves_edited_blocks_and_recomputes_one_total(tmp_
     with pytest.raises(ValueError, match='另一张业务表!A1'):
         append_plan([submitted], summary, '2026-11', another, [submitted])
     assert not another.exists()
+
+
+def test_merge_drops_zero_or_blank_planned_keeps_title_info_and_skips_unlabeled_sum(tmp_path):
+    configure(Path(__file__).resolve().parents[3])
+    template, src, output = (tmp_path / f'{name}.xlsx' for name in ('template', 'src', 'output'))
+    write_plan(template, '甲项目10月付款计划（账面数：10万，本月预计回款：20万）', HEADERS, [
+        ['材料费', None, 'D0', '单位', 10, 0, 10, 0, None, '现汇'],
+    ], SHEET)
+    write_plan(src, '甲项目11月付款计划（账面数：-49.02万，本月预计回款0万）', HEADERS, [
+        ['材料费', None, 'FKTZS1', '单位甲', 100, 0, 50, 50, None, '现汇'],
+        ['材料费', None, 'FKTZS2', '单位乙', 200, 0, 0, 200, None, '现汇'],
+        ['材料费', None, 'FKTZS3', '单位丙', 300, 0, None, 300, None, '现汇'],
+        [None, None, None, None, '=SUM(E4:E6)', None, '=SUM(G4:G6)'],
+        ['外租机械', None, 'FKTZS4', '单位丁', 80, 0, 0, 80, None, '现汇'],
+        [None, None, '小计：', None, 80, None, 0],
+        [None, None, '合计：', None, 680, None, 50],
+    ])
+    wb = load_workbook(src)
+    content = BytesIO()
+    wb.save(content)
+    wb.close()
+    src.write_bytes(with_formula_cache(content, {'E7': Decimal('600'), 'G7': Decimal('50')}))
+
+    receipt = merge([src], template, '2026-11', output)
+    assert receipt['rows'] == 1
+    assert receipt['project_totals'] == [{
+        'project': '甲',
+        'source_total': '50',
+        'merged_total': '50',
+        'difference': '0',
+        'dropped_zero_rows': 3,
+    }]
+    book = load_workbook(output, data_only=True)
+    try:
+        ws = book[SHEET]
+        assert ws['A1'].value == '甲项目2026年11月份付款计划（账面数：-49.02万，本月预计回款0万）'
+        subtotals = [ws.cell(r, 3).value for r in range(1, ws.max_row + 1) if ws.cell(r, 3).value == '小计']
+        assert len(subtotals) == 1
+        assert ws[f'G{ws.max_row}'].value == 50
+    finally:
+        book.close()

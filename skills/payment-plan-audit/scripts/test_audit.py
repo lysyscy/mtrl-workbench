@@ -11,14 +11,14 @@ from openpyxl.styles import PatternFill
 import pytest
 from sqlalchemy import create_engine, text
 
-from snapshot import configure, validate
-
-configure(Path(__file__).resolve().parents[3])
 from audit import compare, load_method_history, read_plan
 from annotate import META, RULE, INFO_RULE, annotate, instructions
 from projects import context
 from methods import load_approved
-from app.mod03_notice.plan_audit_methods import apply_changes
+from snapshot import configure, validate
+
+configure(Path(__file__).resolve().parents[3])
+from app.mod03_notice.plan_audit_methods import apply_changes  # noqa: E402
 
 
 @pytest.fixture
@@ -401,3 +401,76 @@ def test_paid_plan_keeps_blue_state_even_if_contract_method_changed(inputs):
     preview=compare(plan,snapshot)
     assert plan['rows'][0]['final_status']=='本月已付'
     assert [c['bill_no'] for c in preview['changes']]==['E']
+
+
+def test_qtzc_not_found_suppressed_real_payee_resolved_and_unique_method_prefilled(tmp_path, monkeypatch):
+    source = tmp_path / 'plan.xlsx'
+    wb = Workbook()
+    ws = wb.active
+    ws.title = '材机付款计划明细'
+    ws.append(['测试甲项目付款计划'])
+    ws.append(['单据号', '该流程金额', '本月预付款金额', '收款单位', '付款方式', '备注'])
+    ws.append(['QTZC2025020477', 100, 100, '集团公司资产管理部集采户', '承兑', ''])
+    ws.append(['A', 100, 10, '资产处/洛阳桐玺商贸有限公司', None, ''])
+    ws.append(['B', 100, 10, '资产处集中采购', None, '鄂旗 灿宁管件'])
+    ws.append(['合计', 300, 120])
+    wb.save(source)
+    wb.close()
+
+    notices = [
+        dict(id=1, bill_no='A', approved='100.00', paid='0.00', ownership_id=1,
+             project_name='系统甲', payee='资产处集中采购', planned_pay_method='',
+             excluded=False, i8_revoked=False, jc_contract=None),
+        dict(id=2, bill_no='B', approved='100.00', paid='0.00', ownership_id=1,
+             project_name='系统甲', payee='资产处集中采购', planned_pay_method='',
+             excluded=False, i8_revoked=False,
+             jc_contract={'id': 77, 'contract_no': 'CGHT2026110010', 'payment_method': ''}),
+    ]
+    snapshot = dict(schema=1, complete=True, captured_at='2026-10-15T10:00:00+08:00',
+                    scope='测试完整范围', database_fingerprint='offline', method_column_available=True,
+                    notices=notices, projects=[dict(id=1, disp='测试甲', warehouse_name='测试甲仓库', name_full='')])
+    flows = [
+        dict(status='effective', payee='洛阳桐玺商贸有限公司', pay_method='现汇', pay_date='2026-11-20', project_id=1),
+        dict(status='effective', payee='洛阳桐玺商贸有限公司', pay_method='电汇', pay_date='2026-11-25', project_id=2),
+        dict(status='effective', payee='内蒙古灿宁管件有限公司', pay_method='承兑', pay_date='2026-10-18', project_id=1),
+    ]
+    monkeypatch.setattr('remote.call', lambda path, **kw: dict(year_month='', status='effective', paginated=False, rows=flows))
+
+    plan = read_plan(source, '2026-10')
+    compare(plan, snapshot, method_history=load_method_history(plan))
+    notes, _, _ = instructions(plan)
+    assert 3 not in notes
+    assert plan['rows'][1]['resolved_payee'] == '洛阳桐玺商贸有限公司'
+    assert plan['rows'][1]['method_prefill'] == '现汇'
+    assert plan['rows'][2]['resolved_payee'] == '灿宁管件'
+    assert plan['rows'][2]['method_prefill'] == '承兑'
+
+    annotate(plan, tmp_path / 'backups')
+    out = load_workbook(source)
+    try:
+        s = out['材机付款计划明细']
+        assert s['M3'].value is None
+        assert s['E4'].value == '现汇'
+        assert '已按唯一历史方式预填：现汇（洛阳桐玺商贸有限公司）' in s['M4'].value
+        assert s['E5'].value == '承兑'
+        assert '已按唯一历史方式预填：承兑（灿宁管件）' in s['M5'].value
+    finally:
+        out.close()
+
+
+def test_excluded_notice_shows_source_and_bill_name_with_online_fallback(inputs, monkeypatch):
+    source, snapshot = inputs
+    from audit import enrich_excluded_details
+
+    snapshot['notices'][0].update(excluded=True, exclude_source='rule', bill_name='四分安徽国风11月电费（11833.37）')
+    snapshot['notices'][1].update(excluded=True)
+    monkeypatch.setattr(
+        'remote.call',
+        lambda path, **kw: {'items': [{'notice_id': 2, 'bill_name': '四分新疆慧能/苏生英/包月吊车', 'exclude_source': 'manual'}]},
+    )
+    enrich_excluded_details(snapshot)
+    plan = read_plan(source, '2026-10')
+    compare(plan, snapshot)
+    notes, _, _ = instructions(plan)
+    assert notes[3] == '系统已剔除（规则）：四分安徽国风11月电费（11833.37）'
+    assert '系统已剔除（人工）：四分新疆慧能/苏生英/包月吊车' in notes[4]

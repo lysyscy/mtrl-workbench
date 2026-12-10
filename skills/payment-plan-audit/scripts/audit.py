@@ -110,7 +110,8 @@ def read_plan(source, month, sheet_name=None):
             elif fields and all(v is None or norm(v) in FIELD_OF for v in vals):
                 kind = '表头续行'
             elif header:
-                cell = lambda key: vals[header[key]] if key in header else None
+                def cell(key, _vals=vals, _header=header):
+                    return _vals[_header[key]] if key in _header else None
                 doc = text(cell('doc_no'))
                 label = re.sub(r'[\s：:]', '', doc)
                 if label in ('小计', '合计', '总计', '大合计'):
@@ -206,6 +207,29 @@ def load_method_history(plan, *, offline=False, server=None, session_file=None):
     return '已查询', response['rows']
 
 
+def enrich_excluded_details(snapshot, *, server=None, session_file=None, offline=False):
+    if offline:
+        return
+    notices = snapshot.get('notices') or []
+    need = [n for n in notices if (n.get('excluded') or n.get('i8_revoked')) and 'bill_name' not in n]
+    if not need:
+        return
+    import remote
+    try:
+        response = remote.call('/api/m03/notice-list?period=', server=server, session_file=session_file)
+    except (ValueError, OSError):
+        return
+    items = response.get('items') if isinstance(response, dict) else None
+    if not isinstance(items, list):
+        return
+    by_id = {item.get('notice_id'): item for item in items if isinstance(item, dict) and item.get('notice_id') is not None}
+    for n in need:
+        info = by_id.get(n.get('id'))
+        if info:
+            n['bill_name'] = text(info.get('bill_name'))
+            n['exclude_source'] = text(info.get('exclude_source'))
+
+
 def method_history_index(flows):
     index = defaultdict(list)
     for flow in flows:
@@ -220,6 +244,60 @@ def method_history_index(flows):
         if payee and method:
             index[payee].append((flow['project_id'], method, paid_on.isoformat()))
     return index
+
+
+GENERIC_PAYEES = {'资产处', '资产处集中采购', '集团公司资产管理部集采户', '集采', '贸易公司', '集团公司贸易公司'}
+
+
+def extract_payee_candidates(payee_raw, remark_raw):
+    payee = text(payee_raw)
+    remark = text(remark_raw)
+    candidates = []
+    seen = set()
+
+    def push(name):
+        name = text(name)
+        key = payee_key(name)
+        if key and key not in GENERIC_PAYEES and key not in seen:
+            seen.add(key)
+            candidates.append(name)
+
+    for match in re.findall(r'[（(]([^）)]+)[）)]', payee):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', match.strip()):
+            push(match)
+    if '/' in payee:
+        for part in payee.split('/')[1:]:
+            push(part)
+    if '-' in payee:
+        head, _, tail = payee.partition('-')
+        if any(tag in head for tag in ('资产处', '集采', '贸易')):
+            push(tail)
+    if remark:
+        push(remark)
+        for token in re.split(r'[、，,；;/\s（）()]+', remark):
+            push(token)
+    return candidates
+
+
+def resolve_payee_history(payee_raw, remark_raw, history):
+    raw_key = payee_key(payee_raw)
+    if raw_key and raw_key not in GENERIC_PAYEES and raw_key in history:
+        return text(payee_raw), history[raw_key]
+    candidates = extract_payee_candidates(payee_raw, remark_raw)
+    for cand in candidates:
+        key = payee_key(cand)
+        if key in history:
+            return cand, history[key]
+    for cand in candidates:
+        key = payee_key(cand)
+        if len(key) < 2:
+            continue
+        hits = [k for k in history if key in k]
+        if len(hits) == 1:
+            return cand, history[hits[0]]
+    if candidates and (raw_key in GENERIC_PAYEES or '/' in text(payee_raw) or '集采' in text(payee_raw)):
+        return candidates[0], ()
+    return text(payee_raw), history.get(raw_key, ())
 
 
 def method_candidates(history, project_id):
@@ -256,7 +334,7 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
     history_status, flows = method_history or ('未查询', [])
     history = method_history_index(flows)
     changes = []
-    for row, result in zip(plan['rows'], results):
+    for row, result in zip(plan['rows'], results, strict=True):
         hits = by_doc.get(row['doc_no'], [])
         match = match_project(row['project'], projects)
         choice = selected.get(row['project'])
@@ -264,8 +342,10 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
         row['project_match'] = next((p.disp or p.warehouse_name for p in projects if p.id == expected_id), '待确认')
         row['project_match_reason'] = choice['reason'] if choice else '现有规则匹配'
         if needs_method_history(row):
-            row['method_history_status'] = history_status if row['payee'] else '缺收款单位，无法查付款流水'
-            row['method_candidates'] = method_candidates(history.get(payee_key(row['payee']), ()), expected_id)
+            resolved_payee, matched_flows = resolve_payee_history(row['payee'], row.get('remark', ''), history)
+            row['resolved_payee'] = resolved_payee if resolved_payee and resolved_payee != text(row['payee']) else ''
+            row['method_history_status'] = history_status if (row['payee'] or resolved_payee) else '缺收款单位，无法查付款流水'
+            row['method_candidates'] = method_candidates(matched_flows, expected_id)
         row['audit_result'] = result
         if len(hits) > 1:
             row['input_issues'].append('系统单据号不唯一，未选择其中一条')
@@ -283,17 +363,27 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
             row['input_issues'].append('系统通知书已剔除或撤单')
         contract = (n or {}).get('jc_contract')
         row['method_exception_confirmed'] = False
-        method_problem = ('合同付款方式上下文缺失，请重新取得系统快照核实'
+        row['method_prefill'] = ''
+        method_problem = ('工作台集采合同付款方式上下文缺失，请重新取得系统快照核实'
                           if n and 'jc_contract' not in n else None)
         if contract and row['pay_method']:
             method = contract.get('payment_method') or ''
+            cno = contract.get('contract_no') or ''
+            suffix = f'（{cno}）' if cno else ''
             if not method or method != row['pay_method']:
-                problem = ('合同付款方式未填写，待核实' if not method else
-                           f"合同付款方式为{method}，计划为{row['pay_method']}，请核对")
+                problem = (f'工作台集采合同付款方式未填写{suffix}，待核实' if not method else
+                           f"工作台集采合同付款方式为{method}{suffix}，计划为{row['pay_method']}，请核对")
                 if row['row'] in confirmed:
                     row['method_exception_confirmed'] = True
                 else:
                     method_problem = problem
+        elif needs_method_history(row) and not row['pay_method_raw'] and row.get('method_candidates'):
+            unique_methods = {c['method'] for c in row['method_candidates']}
+            if len(unique_methods) == 1:
+                only_method = next(iter(unique_methods))
+                contract_method = (contract or {}).get('payment_method') or ''
+                if not contract_method or contract_method == only_method:
+                    row['method_prefill'] = only_method
         row['final_status'] = ('核对通过' if row['audit_result'] == '完全匹配' and not row['input_issues']
                                else '待人工核对')
         row['month_payments'] = []
@@ -371,6 +461,7 @@ def main():
     snapshot = (json.loads(Path(args.snapshot).read_text(encoding='utf-8')) if args.snapshot
                 else capture(server=args.server, session_file=args.session_file))
     validate(snapshot)
+    enrich_excluded_details(snapshot, server=args.server, session_file=args.session_file, offline=bool(args.snapshot))
     plan = read_plan(source, args.month, args.sheet)
     if args.prepare:
         for name, data in [('snapshot.json', snapshot), ('context.json', context(plan, snapshot))]:

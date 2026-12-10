@@ -25,9 +25,16 @@ def capture():
             assert conn.exec_driver_sql('SHOW transaction_read_only').scalar_one() == 'on'
             columns = {c['name'] for c in inspect(conn).get_columns('payment_notice')}
             method = 'planned_pay_method' if 'planned_pay_method' in columns else "'' AS planned_pay_method"
+            exclude_src = 'exclude_source' if 'exclude_source' in columns else "'' AS exclude_source"
+            bill_name_expr = (
+                "CASE WHEN strpos(fields::text, '\\u0000') > 0 OR strpos(fields::text, '\\ud') > 0 "
+                "OR strpos(fields::text, '\\uD') > 0 THEN fields "
+                "ELSE json_build_object('BillName', fields->'BillName') END AS fields_bill_name"
+                if 'fields' in columns else "NULL AS fields_bill_name"
+            )
             notices = [dict(r) for r in conn.execute(text(
                 'SELECT id, bill_no, ownership_id, project_name, payee, amount_approved, '
-                f'approve_status, excluded, i8_revoked, fetched_at, {method} '
+                f'approve_status, excluded, {exclude_src}, i8_revoked, fetched_at, {method}, {bill_name_expr} '
                 'FROM payment_notice ORDER BY id')).mappings()]
             flows = {}
             for r in conn.execute(text('SELECT notice_id,amount,pay_date FROM payment_flow '
@@ -38,6 +45,8 @@ def capture():
             )).mappings()]
             contracts = JC.plan_audit_contexts(conn)
             for n in notices:
+                raw_fields = n.pop('fields_bill_name', None)
+                n['bill_name'] = str((raw_fields or {}).get('BillName') or '').strip() if isinstance(raw_fields, dict) else ''
                 n['jc_contract'] = contracts.get(n['id'])
                 n['approved'] = str(n.pop('amount_approved'))
                 n['payments'] = flows.get(n['id'], [])
