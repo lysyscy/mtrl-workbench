@@ -31,6 +31,7 @@ from app.mod03_notice.print.template import (
 )
 from app.mod03_notice.print.typst_template import (
     PX_TO_PT,
+    TypstDocument,
     build_typst_document,
 )
 from app.mod03_notice.service import prepare_batch
@@ -401,6 +402,20 @@ def test_typst_BMP签名自动转PNG可编译且坏图安全跳过():
     assert "签名图格式回归" in text
 
 
+def _make_truncated_pixel_png() -> bytes:
+    ihdr = struct.pack(">IIBBBBB", 10, 10, 8, 2, 0, 0, 0)
+    short_idat = zlib.compress(b"\x00\x00\x00\x00")
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", short_idat) + _chunk(b"IEND", b"")
+
+
+def _make_vp8x_only_webp() -> bytes:
+    vp8x = b"VP8X" + struct.pack("<I", 10) + b"\x00" * 10
+    body = b"WEBP" + vp8x
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
 def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
     garbage = b"X" * 2048
     corrupt_samples = {
@@ -408,6 +423,8 @@ def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
         "假JPEG": "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + garbage).decode("ascii"),
         "假GIF": "data:image/gif;base64," + base64.b64encode(b"GIF89a" + garbage).decode("ascii"),
         "假WEBP": "data:image/webp;base64," + base64.b64encode(b"RIFF\x08\x08\x00\x00WEBP" + garbage).decode("ascii"),
+        "缺像素PNG": "data:image/png;base64," + base64.b64encode(_make_truncated_pixel_png()).decode("ascii"),
+        "无帧VP8X": "data:image/webp;base64," + base64.b64encode(_make_vp8x_only_webp()).decode("ascii"),
     }
     tpl = template(
         [
@@ -416,9 +433,11 @@ def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
             sign_cell(2, 0, "假JPEG"),
             sign_cell(3, 0, "假GIF"),
             sign_cell(4, 0, "假WEBP"),
+            sign_cell(5, 0, "缺像素PNG"),
+            sign_cell(6, 0, "无帧VP8X"),
         ],
         cols=1,
-        rows=5,
+        rows=7,
     )
     doc = build_typst_document(tpl, values={}, detail_rows=[{}], signatures=corrupt_samples)
     assert doc.images == {}
@@ -427,11 +446,20 @@ def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
     renderer = PdfRenderer()
     try:
         pdf = renderer.render_typst_to_pdf(doc)
+        fallback_doc = TypstDocument(
+            source='#set text(font: ("Microsoft YaHei", "SimSun"))\n降级兜底测试 #image("sig_0.png", width: 20pt)',
+            images={"sig_0.png": _make_truncated_pixel_png()},
+            signature_slots=[(0, 0, "坏图", True)],
+        )
+        fallback_pdf = renderer.render_typst_to_pdf(fallback_doc)
     finally:
         renderer.close()
     assert pdf.startswith(b"%PDF-")
     text = (PdfReader(io.BytesIO(pdf)).pages[0].extract_text() or "").replace("\n", "")
     assert "坏图过滤回归" in text
+    assert fallback_pdf.startswith(b"%PDF-")
+    fallback_text = (PdfReader(io.BytesIO(fallback_pdf)).pages[0].extract_text() or "").replace("\n", "")
+    assert "降级兜底测试" in fallback_text
 
 
 def test_缺失静态CJK字体或无中文字形字体立即抛RuntimeError(tmp_path: Path):
@@ -449,6 +477,13 @@ def test_缺失静态CJK字体或无中文字形字体立即抛RuntimeError(tmp_
         assert resolve_static_cjk_fonts(font_paths=(str(arial),)) == ()
         with pytest.raises(RuntimeError, match="静态 CJK 字体"):
             PdfRenderer(font_paths=(str(arial),))
+    msyh = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "msyh.ttc"
+    if msyh.is_file():
+        truncated = tmp_path / "msyh_truncated.ttc"
+        truncated.write_bytes(msyh.read_bytes()[:256 * 1024])
+        assert resolve_static_cjk_fonts(font_paths=(str(truncated),)) == ()
+        with pytest.raises(RuntimeError, match="静态 CJK 字体"):
+            PdfRenderer(font_paths=(str(truncated),))
 
 
 def test_prepare_batch走render_typst主路径():

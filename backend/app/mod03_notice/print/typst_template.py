@@ -234,12 +234,49 @@ def _bmp_to_png(data: bytes) -> bytes | None:
     return _encode_png(width, height, scanlines, rgba=True)
 
 
+_MAX_PNG_DECOMPRESSED_BYTES = 32 * 1024 * 1024
+_PNG_CHANNELS_BY_COLOR_TYPE: dict[int, int] = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+
+
+def _expected_png_raw_size(
+    width: int,
+    height: int,
+    bit_depth: int,
+    color_type: int,
+    interlace: int,
+) -> int | None:
+    channels = _PNG_CHANNELS_BY_COLOR_TYPE.get(color_type)
+    if channels is None or bit_depth not in (1, 2, 4, 8, 16) or interlace not in (0, 1):
+        return None
+    bits_per_pixel = channels * bit_depth
+    if interlace == 0:
+        row_bytes = (width * bits_per_pixel + 7) // 8
+        return height * (1 + row_bytes)
+    adam7 = (
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    )
+    total = 0
+    for x0, y0, dx, dy in adam7:
+        pw = (width - x0 + dx - 1) // dx if width > x0 else 0
+        ph = (height - y0 + dy - 1) // dy if height > y0 else 0
+        if pw > 0 and ph > 0:
+            total += ph * (1 + (pw * bits_per_pixel + 7) // 8)
+    return total
+
+
 def _is_valid_png(raw: bytes) -> bool:
     if len(raw) < 33 or not raw.startswith(_PNG_SIGNATURE):
         return False
     pos = 8
     saw_ihdr = False
     saw_iend = False
+    expected_len: int | None = None
     idat_chunks: list[bytes] = []
     while pos + 12 <= len(raw):
         chunk_len = struct.unpack_from(">I", raw, pos)[0]
@@ -255,8 +292,13 @@ def _is_valid_png(raw: bytes) -> bool:
         if not saw_ihdr:
             if chunk_type != b"IHDR" or chunk_len != 13:
                 return False
-            width, height = struct.unpack_from(">II", raw, data_start)
-            if width <= 0 or height <= 0:
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack_from(
+                ">IIBBBBB", raw, data_start
+            )
+            if width <= 0 or height <= 0 or comp != 0 or filt != 0:
+                return False
+            expected_len = _expected_png_raw_size(width, height, bit_depth, color_type, interlace)
+            if expected_len is None or expected_len <= 0 or expected_len > _MAX_PNG_DECOMPRESSED_BYTES:
                 return False
             saw_ihdr = True
         elif chunk_type == b"IDAT":
@@ -267,13 +309,17 @@ def _is_valid_png(raw: bytes) -> bool:
             saw_iend = True
             break
         pos = data_end + 4
-    if not (saw_ihdr and saw_iend and idat_chunks):
+    if not (saw_ihdr and saw_iend and idat_chunks) or expected_len is None:
         return False
     try:
-        zlib.decompress(b"".join(idat_chunks))
+        decomp = zlib.decompressobj()
+        out = decomp.decompress(b"".join(idat_chunks), expected_len + 1)
+        if not decomp.eof or decomp.unconsumed_tail:
+            return False
+        tail = decomp.flush(1)
     except zlib.error:
         return False
-    return True
+    return len(out) + len(tail) == expected_len
 
 
 def _is_valid_jpeg(raw: bytes) -> bool:
@@ -391,7 +437,21 @@ def _is_valid_webp(raw: bytes) -> bool:
     if chunk_tag == b"VP8L":
         return chunk_size >= 5 and raw[20] == 0x2F
     if chunk_tag == b"VP8X":
-        return chunk_size >= 10
+        if chunk_size < 10:
+            return False
+        pos = 20 + chunk_size + (chunk_size & 1)
+        while pos + 8 <= len(raw):
+            sub_tag = raw[pos : pos + 4]
+            sub_size = struct.unpack_from("<I", raw, pos + 4)[0]
+            data_pos = pos + 8
+            if data_pos + sub_size > len(raw):
+                return False
+            if sub_tag == b"VP8 " and sub_size >= 10 and raw[data_pos + 3 : data_pos + 6] == b"\x9d\x01\x2a":
+                return True
+            if sub_tag == b"VP8L" and sub_size >= 5 and raw[data_pos] == 0x2F:
+                return True
+            pos = data_pos + sub_size + (sub_size & 1)
+        return False
     return False
 
 

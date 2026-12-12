@@ -14,6 +14,7 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import os
+import re
 import shutil
 import struct
 import tempfile
@@ -109,11 +110,22 @@ def _sfnt_face_covers_cjk(data: bytes, face_offset: int) -> bool:
     if records_off + num_tables * 16 > len(data):
         return False
     cmap_offset: int | None = None
+    tables: dict[bytes, tuple[int, int]] = {}
     for i in range(num_tables):
         rec = records_off + i * 16
-        if data[rec : rec + 4] == b"cmap":
-            cmap_offset = struct.unpack_from(">I", data, rec + 8)[0]
-            break
+        tag = data[rec : rec + 4]
+        t_offset, t_length = struct.unpack_from(">II", data, rec + 8)
+        if t_offset + t_length > len(data):
+            return False
+        tables[tag] = (t_offset, t_length)
+        if tag == b"cmap":
+            cmap_offset = t_offset
+    has_truetype = (
+        tables.get(b"glyf", (0, 0))[1] > 0 and tables.get(b"loca", (0, 0))[1] > 0
+    )
+    has_cff = tables.get(b"CFF ", (0, 0))[1] > 0 or tables.get(b"CFF2", (0, 0))[1] > 0
+    if not (has_truetype or has_cff):
+        return False
     if cmap_offset is None or cmap_offset + 4 > len(data):
         return False
     num_subtables = struct.unpack_from(">H", data, cmap_offset + 2)[0]
@@ -225,12 +237,46 @@ def _compile_typst_in_worker(doc_src: str, slot_images: dict[str, bytes]) -> byt
         (_WORKER_ROOT / name).write_bytes(data)
     main_file = _WORKER_ROOT / "main.typ"
     main_file.write_text(doc_src, encoding="utf-8")
-    pdf = typst.compile(
-        str(main_file),
-        root=str(_WORKER_ROOT),
-        font_paths=[str(_WORKER_FONT_DIR)],
-        ignore_system_fonts=True,
-    )
+    try:
+        pdf = typst.compile(
+            str(main_file),
+            root=str(_WORKER_ROOT),
+            font_paths=[str(_WORKER_FONT_DIR)],
+            ignore_system_fonts=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if not slot_images or "failed to decode image" not in str(exc).lower():
+            raise
+        cleaned_src = doc_src
+        probe_file = _WORKER_ROOT / "_probe_sig.typ"
+        for name in slot_images:
+            probe_file.write_text(f'#image("{name}")', encoding="utf-8")
+            try:
+                typst.compile(
+                    str(probe_file),
+                    root=str(_WORKER_ROOT),
+                    font_paths=[str(_WORKER_FONT_DIR)],
+                    ignore_system_fonts=True,
+                )
+            except Exception:  # noqa: BLE001
+                cleaned_src = re.sub(
+                    rf'image\("{re.escape(name)}"[^)]*\)',
+                    "[]",
+                    cleaned_src,
+                )
+        try:
+            probe_file.unlink()
+        except OSError:
+            pass
+        if cleaned_src == doc_src:
+            raise
+        main_file.write_text(cleaned_src, encoding="utf-8")
+        pdf = typst.compile(
+            str(main_file),
+            root=str(_WORKER_ROOT),
+            font_paths=[str(_WORKER_FONT_DIR)],
+            ignore_system_fonts=True,
+        )
     if pdf is None:
         raise RuntimeError("Typst 编译未返回 PDF 字节。")
     return bytes(pdf)
