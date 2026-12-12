@@ -102,7 +102,7 @@ export const PaymentGrid = memo(function PaymentGrid({ rows, due, normalize, war
     };
   }), [initialViews, scale, totalDue]);
   const { bill, approval, actions, payHeader, floors } = measureFixed();
-  const measurePay = useMemo(cachedNumberColumnWidths, [initialViews, scale]);
+  const measurePay = useMemo(() => cachedNumberColumnWidths(), [initialViews, scale]);
   const payFloor = Math.max(payHeader, measurePay('pay', [...views.map(row => row.pay), total.pay], scale, true).minWidth);
   const signature = [bill.minWidth, approval.minWidth, actions.minWidth, ...floors, payFloor].join(':');
   const columns=useMemo<ColDef<PayView>[]>(()=>[

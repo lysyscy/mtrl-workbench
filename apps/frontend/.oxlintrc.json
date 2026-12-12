@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "react"],
   "categories": { "correctness": "error" },
   "jsPlugins": ["./scripts/anti-slop.mjs"],
   "rules": {
@@ -20,6 +20,22 @@
     ],
     "import/default": "off",
     "import/no-cycle": ["error", { "ignoreTypes": false }],
+    "react/rules-of-hooks": "error",
+    "react/hooks": "error",
+    "react/error-boundaries": "error",
+    "react/globals": "error",
+    "react/incompatible-library": "error",
+    "react/purity": "error",
+    "react/set-state-in-render": "error",
+    "react/static-components": "error",
+    "react/unsupported-syntax": "error",
+    "react/use-memo": "error",
+    "react/void-use-memo": "error",
+    "react/exhaustive-deps": "off",
+    "react/immutability": "off",
+    "react/preserve-manual-memoization": "off",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off",
     "typescript/no-explicit-any": "error",
     "typescript/ban-ts-comment": ["error", { "ts-ignore": true, "ts-expect-error": true }],
     "anti-slop/no-double-assertion": "error",
@@ -75,6 +91,12 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "files": ["tests/**/*.mjs"],
+      "rules": {
+        "react/rules-of-hooks": "off"
       }
     }
   ]

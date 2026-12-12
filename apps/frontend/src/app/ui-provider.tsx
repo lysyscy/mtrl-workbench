@@ -32,7 +32,7 @@ function appearance() {
 }
 
 export function UiProvider({ children, appearanceKey }: { children: ReactNode; appearanceKey: string }) {
-  const value = useMemo(appearance, [appearanceKey]);
+  const value = useMemo(() => appearance(), [appearanceKey]);
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
