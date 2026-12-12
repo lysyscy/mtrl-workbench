@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Input, Popconfirm } from 'antd';
 import { noticeStartMonth, parseSignedAmount, previewUnexplained } from './mechanical-api';
 import type { NoticeTarget, ReconcilingItem, ReconciliationMode } from './mechanical-api';
-import type { WorkWrite } from './mechanical-months';
+import type { WorkWrite } from './mechanical-types';
 import { Amount, MonthPicker, ReconField, signedAmountError, useReconValidation, validMonth } from './mechanical-fields';
 import { reconciliationLabels, signedMoney } from './mechanical-work-model';
 

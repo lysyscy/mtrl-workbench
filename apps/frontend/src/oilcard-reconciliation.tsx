@@ -9,20 +9,14 @@ import type { Identity } from './api';
 import { getOilReconciliation } from './oilcard-ledger-api';
 import type { OilReconciliationRow } from './oilcard-ledger-api';
 import { getOilInvoices } from './oilcard-invoice-api';
-import type { OilInvoice, OilInvoiceAllocation } from './oilcard-invoice-api';
 import { OilLedgerSheet } from './oilcard-ledger';
 import { receiptRelations } from './oilcard-receive-detail';
 import type { OilAccount, OilArchives, OilCard } from './oilcard-api';
 import { accountOrder, primaryOrder, useOilArchiveOrder } from './oilcard-order';
 import type { OilOrderScope, SaveOilOrder } from './oilcard-order';
 import { ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
-
-type Scope = { kind: 'all' } | { kind: 'primary'; id: number | null } | { kind: 'account'; id: number };
-export type OilScopeFilter = Scope & {
-  account: OilAccount | undefined;
-  record: (row: Pick<OilInvoiceAllocation, 'account_id' | 'card_id'>) => boolean;
-  invoice: (row: OilInvoice) => boolean;
-};
+import type { OilScope as Scope, OilScopeFilter } from './oilcard-scope-types';
+export type { OilScopeFilter } from './oilcard-scope-types';
 type AccountLine = { account: OilAccount; card: OilCard | undefined; row: OilReconciliationRow; project: string };
 const allScope: Scope = { kind: 'all' };
 const tail = (card?: OilCard) => card?.card_no ? `尾号 ${card.card_no.slice(-4)}` : card ? `卡号待补 #${card.id}` : '未关联卡片';

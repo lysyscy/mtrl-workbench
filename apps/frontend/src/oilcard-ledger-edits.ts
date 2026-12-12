@@ -1,6 +1,6 @@
 import type { OilAccount } from './oilcard-api';
 import type { EntryFields, OilEntry } from './oilcard-ledger-api';
-import type { OilScopeFilter } from './oilcard-reconciliation';
+import type { OilScopeFilter } from './oilcard-scope-types';
 
 export type OilEntryDraft = OilEntry & { original: OilEntry | null; error: string; draftPrimary?: number | null };
 export const entryFields = (row: OilEntry): EntryFields => ({ date_text: row.date_text, kind: row.kind, project_id: row.project_id, account_id: row.account_id, amount: row.amount, remark: row.remark });

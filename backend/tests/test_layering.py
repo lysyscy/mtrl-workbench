@@ -595,3 +595,97 @@ def test_D_放行名单里不许留幽灵条目():
         "`_ALLOW_D` 里有**已经不存在**的条目（那处 import 已经没了 ⇒ 名单该删没删）：\n  "
         + "\n  ".join(f"{f} → {m}" for f, m in stale)
     )
+
+
+_CYCLES_BASELINE = Path(__file__).resolve().with_name("layering_cycles_baseline.json")
+_MOD_EDGE_RE = re.compile(r"^app\.(mod\d+_[a-z0-9_]+)(?:\.|$)")
+
+
+def _scan_mod_scc_edges() -> set[str]:
+    """全 AST 扫描 `app/mod*/**/*.py`（含函数内延迟 import 与 `TYPE_CHECKING`），返回全部非平凡 SCC 内的跨包有向边。"""
+    mods = sorted(d.name for d in APP.iterdir() if d.is_dir() and d.name.startswith("mod"))
+    assert len(mods) >= 12, f"`{APP}` 下只扫到 {len(mods)} 个 mod* 包 —— 路径变了，规则 E 已失效"
+    graph: dict[str, set[str]] = {m: set() for m in mods}
+    scanned = 0
+    for m in mods:
+        for py in _py_files(APP / m):
+            scanned += 1
+            for _, cands in _import_targets(py):
+                for cand in cands:
+                    hit = _MOD_EDGE_RE.match(cand)
+                    if hit and hit.group(1) != m and hit.group(1) in graph:
+                        graph[m].add(hit.group(1))
+    assert scanned >= 100, f"规则 E 只扫到 {scanned} 个业务包 `.py` —— 判据可能失效"
+
+    counter = 0
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    sccs: list[list[str]] = []
+
+    def strongconnect(v: str) -> None:
+        nonlocal counter
+        indices[v] = lowlink[v] = counter
+        counter += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in sorted(graph[v]):
+            if w not in indices:
+                strongconnect(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], indices[w])
+        if lowlink[v] == indices[v]:
+            comp: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1:
+                sccs.append(sorted(comp))
+
+    for v in mods:
+        if v not in indices:
+            strongconnect(v)
+
+    return {
+        f"{u} -> {v}"
+        for comp in sccs
+        for u in comp
+        for v in graph[u]
+        if v in comp
+    }
+
+
+def _load_cycles_baseline() -> set[str]:
+    import json
+
+    if not _CYCLES_BASELINE.exists():
+        return set()
+    data = json.loads(_CYCLES_BASELINE.read_text(encoding="utf-8"))
+    return set(data.get("in_scc_edges", ()))
+
+
+def test_E_跨包强连通环只减不增():
+    """`app/mod*/**` 不得新增任何跨包循环依赖边（Phase 1 解环完成后删去基线文件即转为 0 环硬门禁）。"""
+    actual = _scan_mod_scc_edges()
+    allowed = _load_cycles_baseline()
+    extra = sorted(actual - allowed)
+    assert not extra, (
+        "检测到**新增跨包循环依赖边**（落入强连通分量 SCC）：\n  "
+        + "\n  ".join(extra)
+        + "\n  ⇒ 严禁把新环加进 `layering_cycles_baseline.json`，请改走注册表反转或下沉纯契约。"
+    )
+
+
+def test_E_跨包环基线不许留幽灵条目():
+    actual = _scan_mod_scc_edges()
+    allowed = _load_cycles_baseline()
+    stale = sorted(allowed - actual)
+    assert not stale, (
+        "`layering_cycles_baseline.json` 里有**已经消环**的幽灵条目（请立即从基线中删除，确保棘轮只紧不松）：\n  "
+        + "\n  ".join(stale)
+    )

@@ -29,7 +29,6 @@ from html import unescape
 from pathlib import Path
 
 import openpyxl
-import pandas as pd
 
 from app.report_export import kcdj_export as KE
 from app.report_export import setl_export as SE
@@ -344,12 +343,12 @@ def test_收发结存的显示区也不许留旧行(tmp_path):
     ⚠️ 它**原实现已经会写显示区**（openpyxl 逐行写），所以 2026-09 没暴露 ——
     但**只写新行、不清旧行** ⇒ 仓库变少时旧行残留（模板原本写到第 11 行）。
     """
-    df = pd.DataFrame([{"仓库": "甲仓", "资源分类": "x", "资源编码": "1", "资源名称": "y",
-                        "规格型号": "", "计量单位": "个", "物料性质": "主材",
-                        "期初数量": 0, "期初金额": 0.0, "收数量": 1, "收单价": 1.0,
-                        "收金额": 1.0, "发数量": 0, "发单价": 0.0, "发金额": 0.0,
-                        "结存数量": 1, "结存金额": 1.0}], columns=list(SE.SFJC_HEADER))
-    z = Path(SE.build_zip(df, tmp_path / "out", "2026年9月"))
+    rows = SE.frame_from_rows([{"仓库": "甲仓", "资源分类": "x", "资源编码": "1", "资源名称": "y",
+                                "规格型号": "", "计量单位": "个", "物料性质": "主材",
+                                "期初数量": 0, "期初金额": 0.0, "收数量": 1, "收单价": 1.0,
+                                "收金额": 1.0, "发数量": 0, "发单价": 0.0, "发金额": 0.0,
+                                "结存数量": 1, "结存金额": 1.0}])
+    z = Path(SE.build_zip(rows, tmp_path / "out", "2026年9月"))
     zf = zipfile.ZipFile(z)
     try:
         name = [n for n in zf.namelist() if n.endswith("收发结存表.xlsx")][0]
@@ -364,13 +363,13 @@ def test_收发结存的显示区也不许留旧行(tmp_path):
     assert ws.cell(row=5, column=1).value == "总计"
 
     # 守卫的**区分力**：人为塞一行"上一版的仓库" ⇒ `verify()` 必须报出来
-    pv = df.groupby("仓库")[SE.MONEY_FIELDS].sum()
-    assert SE.verify(str(main), df, pv, pv.sum(), ["甲仓"]) == [], "干净成品不该报问题"
+    pv, grand = SE.aggregate_money(rows)
+    assert SE.verify(str(main), rows, pv, grand, ["甲仓"]) == [], "干净成品不该报问题"
     wb = openpyxl.load_workbook(main)
     wb["Sheet1"].cell(row=6, column=1).value = "上一版的仓库"
     wb["Sheet1"].cell(row=6, column=2).value = 999.0
     wb.save(main)
-    problems = SE.verify(str(main), df, pv, pv.sum(), ["甲仓"])
+    problems = SE.verify(str(main), rows, pv, grand, ["甲仓"])
     assert any("僵尸旧值" in p for p in problems), \
         "人为塞进去的旧行没被报出来 ⇒ 这把尺子守不住：%s" % problems
 

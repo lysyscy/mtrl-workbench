@@ -1,7 +1,7 @@
 import Button from 'antd/es/button';
 import { useContext, useId, useRef, useState } from 'react';
 import { BusinessModalTitle } from './business-modal';
-import { useHistoryGuard } from './history';
+import { useHistoryGuard } from './history-guard';
 import type { ComponentProps, MouseEvent, ReactNode, SyntheticEvent } from 'react';
 
 export function useDialogClose({ busy, dirty, close, beforeRequestClose, active = true, open = true }: {

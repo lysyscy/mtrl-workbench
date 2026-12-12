@@ -7,7 +7,8 @@ import { Amount, MonthPicker, validMonth } from './mechanical-fields';
 import { PermanentReasonForm } from './mechanical-items';
 import { gapClass, monthGap, monthOffsetSelection, noticeSelection, reconciliationLabels, signedMoney } from './mechanical-work-model';
 
-export type WorkWrite = (action: string, payload: Record<string,unknown>, message: string, after?: () => void) => void;
+import type { WorkWrite } from './mechanical-types';
+export type { WorkWrite } from './mechanical-types';
 const kinds = {usage:'班组使用', project:'项目结算', team:'班组审批'} as const;
 const categories = {zero:'零租', monthly:'包月', internal:'内租'} as const;
 const sourceKinds = ['usage','project','team'] as const;

@@ -23,7 +23,7 @@ import { OilDeleteDialog } from './oilcard-delete-dialog';
 import { OilOpeningHistory } from './oilcard-openings';
 import { OilInvoiceSheet } from './oilcard-invoices';
 import type { OilInvoices } from './oilcard-invoice-api';
-import type { OilScopeFilter } from './oilcard-reconciliation';
+import type { OilScopeFilter } from './oilcard-scope-types';
 import { OilPopupCell } from './oilcard-cell-editor';
 import { ReadModeTextCell } from './read-mode-cell';
 import { PageActivity } from './page-activity';

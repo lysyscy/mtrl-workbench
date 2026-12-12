@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import zipfile
@@ -33,7 +34,6 @@ from html import unescape
 from xml.sax.saxutils import escape
 
 import openpyxl
-import pandas as pd
 import xlsxwriter
 
 from app.core.errors import MustReportError, log_exc
@@ -82,31 +82,53 @@ FIELD_TO_HEADER: tuple[tuple[str, str], ...] = (
 TOTAL_WAREHOUSE = "合计"
 
 
+def _is_missing(value) -> bool:
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
 def _num(value):
     """库值 → 数字或 `None`（空 = `None`，⛔ 不冒充 0 —— 与 §7.1「不可得 ≠ 0」同一条纪律）。"""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    return float(value)
+    val = float(value)
+    return None if math.isnan(val) else val
 
 
-def frame_from_rows(detail_rows) -> pd.DataFrame:
-    """`setl_detail` 明细行 → **与导出同构的 DataFrame**（列序 = `SFJC_HEADER`）。
+def frame_from_rows(detail_rows) -> list[dict[str, object]]:
+    """`setl_detail` 明细行 → **与导出同构的记录列表**（列序 = `SFJC_HEADER`）。
 
     ⚠️ 只做**形态转换**，不做任何判定（合计行早在 `mod07_setl.importer` 落库前就剔除了）。
     ⛔ 列映射只此一处 —— `setl_detail` 的列与导出表头**一一对应**（`models.SetlDetail` 的注释即写明）。
     """
-    records = []
+    records: list[dict[str, object]] = []
     for row in detail_rows:
-        rec = {}
+        is_header_dict = isinstance(row, dict) and "仓库" in row and "warehouse_name" not in row
+        rec: dict[str, object] = {}
         for field, header in FIELD_TO_HEADER:
-            v = row.get(field) if isinstance(row, dict) else getattr(row, field, None)
+            if is_header_dict:
+                v = row.get(header)
+            else:
+                v = row.get(field) if isinstance(row, dict) else getattr(row, field, None)
             rec[header] = _num(v) if header in SFJC_NUM_FIELDS else ("" if v is None else str(v))
-        records.append(rec)
-    df = pd.DataFrame(records, columns=SFJC_HEADER)
-    # 防回退：万一库里混进"合计"行，按素材包口径照样剔掉（导出件里它本就不该在）
-    if not df.empty:
-        df = df[df["仓库"] != TOTAL_WAREHOUSE].copy()
-    return df
+        if rec["仓库"] != TOTAL_WAREHOUSE:
+            records.append(rec)
+    return records
+
+
+def aggregate_money(rows: list[dict[str, object]]) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
+    """按仓库汇总 4 个金额列，返回 `(按仓汇总, 总计)`。"""
+    pv: dict[str, dict[str, float]] = {}
+    grand: dict[str, float] = {m: 0.0 for m in MONEY_FIELDS}
+    for row in rows:
+        wh = str(row["仓库"])
+        bucket = pv.setdefault(wh, {m: 0.0 for m in MONEY_FIELDS})
+        for m in MONEY_FIELDS:
+            v = row[m]
+            if isinstance(v, (int, float)) and not math.isnan(v):
+                fv = float(v)
+                bucket[m] += fv
+                grand[m] += fv
+    return pv, grand
 
 
 TEMPLATE = str(SETL_TEMPLATE)
@@ -129,11 +151,11 @@ def write_warehouse_file(df, path):
                              'num_format': '#,##0.00', 'font_size': 11})
     for j, col in enumerate(HEADER_COLS):
         ws.write(0, j, col, header_fmt)
-    for i, (_, row) in enumerate(df.iterrows(), start=1):
+    for i, row in enumerate(df, start=1):
         for j, col in enumerate(HEADER_COLS):
             fmt = text_fmt if col in TEXT_COLS else num_fmt
             v = row[col]
-            if col in NUM_COLS and pd.isna(v):
+            if col in NUM_COLS and _is_missing(v):
                 v = None
             ws.write(i, j, v, fmt)
     for letter, width in COL_WIDTHS.items():
@@ -147,7 +169,7 @@ def write_warehouse_file(df, path):
 def update_sheet_data(df, out_path, show_order, *, template=None):
     wb = openpyxl.load_workbook(template or TEMPLATE)
     ws = wb['报表1']
-    data = df.values.tolist()
+    data = [[row[col] for col in HEADER_COLS] for row in df]
     n = len(data)
     for i in range(n):
         r = 2 + i
@@ -165,14 +187,13 @@ def update_sheet_data(df, out_path, show_order, *, template=None):
     if ws.auto_filter.ref:
         ws.auto_filter.ref = f'A1:Q{n + 1}'
     ws1 = wb['Sheet1']
-    pv = df.groupby('仓库')[MONEY_FIELDS].sum()
-    grand = pv.sum()
+    pv, grand = aggregate_money(df)
     for i, wh in enumerate(show_order):
         r = 4 + i
         ws1.cell(row=r, column=1).value = wh
         ws1.cell(row=r, column=1).data_type = 's'
         for j, m in enumerate(MONEY_FIELDS):
-            ws1.cell(row=r, column=2 + j).value = float(pv.loc[wh, m])
+            ws1.cell(row=r, column=2 + j).value = float(pv[wh][m])
     r_grand = 4 + len(show_order)
     ws1.cell(row=r_grand, column=1).value = '总计'
     for j, m in enumerate(MONEY_FIELDS):
@@ -200,7 +221,7 @@ def patch_pivot(in_path, out_path, df, show_order, *, template=None):
     # ===== 1) cacheDefinition: sharedItems追加 + recordCount + sourceReference =====
     field_maps = []
     new_parts = []
-    for col in df.columns:
+    for col in HEADER_COLS:
         m = re.search(r'<cacheField name="' + re.escape(col) + r'"[^>]*>(.*?)</cacheField>', cd, re.S)
         seg = m.group(1)
         is_num = col in NUM_COLS
@@ -212,8 +233,9 @@ def patch_pivot(in_path, out_path, df, show_order, *, template=None):
             seen = [unescape(x) for x in items]
         idx = {v: i for i, v in enumerate(seen)}
         add_nodes = []
-        for v in df[col]:
-            if v is None or (isinstance(v, float) and pd.isna(v)):
+        for row in df:
+            v = row[col]
+            if _is_missing(v):
                 v = ''
             key = float(v) if is_num else str(v)
             if key not in idx:
@@ -239,18 +261,18 @@ def patch_pivot(in_path, out_path, df, show_order, *, template=None):
     cd_new = re.sub(r'(<cacheFields count="17">).*?(</cacheFields>)',
                     lambda mo: mo.group(1) + ''.join(
                         f'<cacheField name="{escape(col)}" numFmtId="0">{seg}</cacheField>'
-                        for col, seg in zip(df.columns, new_parts, strict=False)) + mo.group(2),
+                        for col, seg in zip(HEADER_COLS, new_parts, strict=False)) + mo.group(2),
                     cd, flags=re.S)
     cd_new = re.sub(r'recordCount="\d+"', f'recordCount="{len(df)}"', cd_new)
     cd_new = re.sub(r'ref="A1:Q\d+"', f'ref="A1:Q{len(df) + 1}"', cd_new)
 
     # ===== 2) records重建 =====
     rows = []
-    for _, row in df.iterrows():
+    for row in df:
         xs = []
-        for j, col in enumerate(df.columns):
+        for j, col in enumerate(HEADER_COLS):
             v = row[col]
-            if v is None or (isinstance(v, float) and pd.isna(v)):
+            if _is_missing(v):
                 v = ''
             key = float(v) if col in NUM_COLS else str(v)
             xs.append(f'<x v="{field_maps[j][key]}"/>')
@@ -261,7 +283,7 @@ def patch_pivot(in_path, out_path, df, show_order, *, template=None):
 
     # ===== 3) pivotTable1: 动态适配新仓库 =====
     # 仓库缓存索引
-    wh_cache_idx = {w: field_maps[0][w] for w in df['仓库'].unique()}
+    wh_cache_idx = {w: field_maps[0][w] for w in dict.fromkeys(row['仓库'] for row in df)}
     axis_items = [wh_cache_idx[w] for w in show_order]
     pt = pt_orig
     # location
@@ -281,7 +303,7 @@ def patch_pivot(in_path, out_path, df, show_order, *, template=None):
     pat_df = re.compile(r'<pivotField dataField="1"[^>]*><items count="\d+">.*?</items></pivotField>', re.S)
     dmatches = list(pat_df.finditer(pt))
     for mm, col in zip(reversed(dmatches), reversed(MONEY_FIELDS), strict=False):
-        uniq_n = len(field_maps[list(df.columns).index(col)])
+        uniq_n = len(field_maps[list(HEADER_COLS).index(col)])
         head = mm.group(0)[:mm.group(0).find('<items')]
         items_xml = (f'<items count="{uniq_n + 1}">'
                      + ''.join(f'<item x="{i}"/>' for i in range(uniq_n))
@@ -350,7 +372,7 @@ def verify(out_path, df, pv, grand, show_order):
         si = f.find(f'{{{NS}}}sharedItems')
         vals = [float(ch.get('v')) if ch.tag.endswith('n') else str(ch.get('v')) for ch in si]
         fvals.append(vals)
-    money_idx = [list(df.columns).index(m) for m in MONEY_FIELDS]
+    money_idx = [list(HEADER_COLS).index(m) for m in MONEY_FIELDS]
     sums = {m: {} for m in MONEY_FIELDS}
     for r in cr.findall(f'{{{NS}}}r'):
         xs = [int(x.get('v', 0)) for x in r.findall(f'{{{NS}}}x')]
@@ -360,7 +382,7 @@ def verify(out_path, df, pv, grand, show_order):
     for m in MONEY_FIELDS:
         for wh in show_order:
             got = round(sums[m].get(wh, 0), 2)
-            exp = round(pv.loc[wh, m], 2)
+            exp = round(pv[wh][m], 2)
             if abs(got - exp) > 0.01:
                 problems.append(f'对账失败 {m}/{wh}: {got} vs {exp}')
         if abs(round(sum(sums[m].values()), 2) - round(grand[m], 2)) > 0.01:
@@ -389,8 +411,8 @@ def build_zip(rows_or_df, out_dir, label, *, company="第四工程公司", templ
     - `label`：期间标签（如 `2026年9月`）；成品名 = `第四工程公司{label}收发结存表`（同素材包命名）
     """
     require_template(template)
-    df = rows_or_df if isinstance(rows_or_df, pd.DataFrame) else frame_from_rows(rows_or_df)
-    if df.empty:
+    df = frame_from_rows(rows_or_df)
+    if not df:
         raise MustReportError(
             '「%s」没有任何收发结存明细 ⇒ **不产出成品文件**'
             '（空文件会被当成"交付了"，比不导出更坏）—— 请先抓取或导入该月数据。' % label
@@ -404,12 +426,12 @@ def build_zip(rows_or_df, out_dir, label, *, company="第四工程公司", templ
             except OSError:
                 pass
     os.makedirs(out_dir, exist_ok=True)
-    show_order = [w for w in df['仓库'].unique() if w == w]
+    show_order = [w for w in dict.fromkeys(row['仓库'] for row in df) if not _is_missing(w)]
     logger.info("收发结存导出：%d 行 | 仓库 %d 个：%s", len(df), len(show_order), show_order)
 
     files = []
     for wh in show_order:
-        sub = df[df['仓库'] == wh].copy()
+        sub = [row for row in df if row['仓库'] == wh]
         fn = os.path.join(out_dir, f'{wh}.xlsx')
         write_warehouse_file(sub, fn)
         files.append(fn)

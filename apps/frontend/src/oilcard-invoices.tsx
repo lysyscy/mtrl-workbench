@@ -36,7 +36,7 @@ import { useCellSaveQueue } from './use-cell-save';
 import { FirstReadRegion, ReadPlaceholder, ReadStatusLane, readPhase } from './read-region';
 import { OilPopupCell } from './oilcard-cell-editor';
 import { ReadModeTextCell } from './read-mode-cell';
-import type { OilScopeFilter } from './oilcard-reconciliation';
+import type { OilScopeFilter } from './oilcard-scope-types';
 
 type Row = OilInvoice & { project: string; account: string; total?: boolean };
 type Draft = { id: number; field: 'remark' | 'allocation'; original: string; value: string; project_id: number; account_id: number; error: string };

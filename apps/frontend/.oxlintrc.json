@@ -1,10 +1,25 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
   "categories": { "correctness": "error" },
   "jsPlugins": ["./scripts/anti-slop.mjs"],
   "rules": {
     "eslint/no-empty": "error",
     "eslint/no-unused-vars": ["error", { "caughtErrors": "all", "ignoreRestSiblings": true }],
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "react",
+            "importNames": ["Activity"],
+            "message": "禁止导入 React <Activity>：隐藏态会卸载 useEffect 并触发 AG Grid onGridPreDestroyed (ag-grid#12268)，请沿用同宽脱流 + inert 保活壳。"
+          }
+        ]
+      }
+    ],
+    "import/default": "off",
+    "import/no-cycle": ["error", { "ignoreTypes": false }],
     "typescript/no-explicit-any": "error",
     "typescript/ban-ts-comment": ["error", { "ts-ignore": true, "ts-expect-error": true }],
     "anti-slop/no-double-assertion": "error",

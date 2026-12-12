@@ -2,7 +2,7 @@ import Button from 'antd/es/button';
 import { useId } from 'react';
 import type { NoticeRow } from './notices-api';
 import { money } from './notices-api';
-import type { Candidate } from './notice-contract';
+import type { Candidate } from './notice-contract-types';
 
 interface Props {
   row: NoticeRow; supplier: string; choose: (value: string) => void;
