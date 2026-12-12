@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readReceipt, readReceiptRows } from '../../src/jc-fetch-receipt-data.ts';
+import { readReceipt, readReceiptRows } from '../../src/features/contracts/jc-fetch-receipt-data.ts';
 
 const base = { id: 12, started_at: '2026-11-12T10:06:00', status: 'success', matched: 3 };
 

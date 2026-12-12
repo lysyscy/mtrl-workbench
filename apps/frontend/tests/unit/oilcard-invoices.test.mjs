@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changeOilInvoice, readOilInvoices, receiveOilInvoice, readOilReceipt } from '../../src/oilcard-invoice-api.ts';
-import { uncertainWrite } from '../../src/api.ts';
-import { CellSaveQueue } from '../../src/cell-save.ts';
-import { OilManualRegistration } from '../../src/oilcard-manual-registration.ts';
+import { changeOilInvoice, readOilInvoices, receiveOilInvoice, readOilReceipt } from '../../src/features/oilcard/oilcard-invoice-api.ts';
+import { uncertainWrite } from '../../src/shared/api/api.ts';
+import { CellSaveQueue } from '../../src/shared/api/cell-save.ts';
+import { OilManualRegistration } from '../../src/features/oilcard/oilcard-manual-registration.ts';
 
 const digest = 'a'.repeat(64);
 const original = { id: 1, invoice_id: 1, sha256: digest, byte_size: 10, outcome: 'received', reason: '', resolution: null, recognized: { invoice_no: null, invoice_date: null, amount: null, card_no: null } };

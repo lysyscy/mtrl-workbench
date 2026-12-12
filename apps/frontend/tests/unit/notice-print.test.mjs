@@ -20,6 +20,7 @@ const pageComponents = {
 };
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    const local = specifier.startsWith('./') || specifier.startsWith('@/') ? './' + specifier.split('/').pop() : specifier;
     if (specifier === 'react/jsx-runtime') return data(
       'export const Fragment = "fragment"; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;',
     );
@@ -34,50 +35,55 @@ registerHooks({
       'export const createContext = () => ({Provider: "provider"}); export const useContext = () => null;' +
       'export const useLayoutEffect = useEffect;',
     );
-    if (specifier === './i8-session') return data(
+    if (local === './i8-session') return data(
       'export const useI8Session = () => globalThis.__noticePrintHooks.session;' +
       'export const I8ConnectionWaitStatus = () => null;' +
       'export const useI8ActionWait = () => ({waiting: false, cancelWaiting() {}, runWhenReady: issue => issue(globalThis.__noticePrintHooks.session)});',
     );
-    if (specifier === './business-modal') return data('export const BusinessModal = props => props.children;');
-    if (specifier === './business-grid') return data('export const ReadGrid = "grid";');
-    if (specifier === './bounded-grid') return data('export const BoundedGrid = "grid";');
-    if (specifier === './grid') return data('export const numberColumnWidth = () => ({}); export const fullTextWidth = numberColumnWidth;' +
+    if (local === './business-modal') return data('export const BusinessModal = props => props.children;');
+    if (local === './business-grid') return data('export const ReadGrid = "grid";');
+    if (local === './bounded-grid') return data('export const BoundedGrid = "grid";');
+    if (local === './grid') return data('export const numberColumnWidth = () => ({}); export const fullTextWidth = numberColumnWidth;' +
       'export const cacheFontMeasurement = fn => fn; export const cachedNumberColumnWidths = () => () => ({minWidth: 40});' +
       'export const contentWidth = numberColumnWidth, fixedWidth = numberColumnWidth, textWidth = numberColumnWidth, gridTheme = {};');
-    if (specifier === './dialog-close') return data('export const DialogContents = props => props.children; export const useDialogClose = ({close}) => ({requestClose: close});');
+    if (local === './dialog-close') return data('export const DialogContents = props => props.children; export const useDialogClose = ({close}) => ({requestClose: close});');
     if (specifier === 'react-router') return data('export const Link = "link"; export const useHref = path => path; export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams()];');
     if (specifier === 'antd/es/app') return data('export default {useApp: () => ({message: {info() {}, error() {}, success() {}}})};');
     if (specifier.startsWith('antd/es/')) return data(placeholder);
     if (specifier === '@tanstack/react-query') return data('export const useQueryClient = () => ({});');
-    if (specifier === './history' || specifier === './history-guard') return data('export const useHistoryGuard = () => {}; export const readHistory = () => {};');
-    if (specifier === './use-amount-comparator') return data('export const useAmountComparator = () => undefined;');
-    if (specifier === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, input: {value: ""}, reset() {}}); export const searchWithinRows = rows => () => rows;');
-    if (specifier === './grid-text') return data('export const completeColumnWidth = () => 40; export const EllipsisText = "ellipsis";');
-    if (specifier === './notice-cell-save') return data('export const noticeAmountKey = (id, field) => `${id}:${field}`; export const useNoticeCellSaves = () => ({drafts: {}, cells: {drafts: {}, disabled: false}});');
-    if (specifier === './read-region') return data('export const readPhase = () => "ready", FirstReadRegion = "read-region", ReadFailure = "error", ReadPlaceholder = "placeholder", ReadStatusLane = "lane";');
-    if (specifier === './grid-presentation') return data('export const PreparedGrid = "prepared-grid", useGridPresentation = props => ({...props, state: "ready"});');
-    if (specifier === './time-picker') return data('export const TimePicker = "TimePicker", timeMatches = () => true, timeRange = () => ({});');
-    if (specifier in pageComponents) return data(pageComponents[specifier].map(name => name === 'NoticeDraftDisabled'
+    if (local === './history' || local === './history-guard') return data('export const useHistoryGuard = () => {}; export const readHistory = () => {};');
+    if (local === './use-amount-comparator') return data('export const useAmountComparator = () => undefined;');
+    if (local === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, input: {value: ""}, reset() {}}); export const searchWithinRows = rows => () => rows;');
+    if (local === './grid-text') return data('export const completeColumnWidth = () => 40; export const EllipsisText = "ellipsis";');
+    if (local === './notice-cell-save') return data('export const noticeAmountKey = (id, field) => `${id}:${field}`; export const useNoticeCellSaves = () => ({drafts: {}, cells: {drafts: {}, disabled: false}});');
+    if (local === './read-region') return data('export const readPhase = () => "ready", FirstReadRegion = "read-region", ReadFailure = "error", ReadPlaceholder = "placeholder", ReadStatusLane = "lane";');
+    if (local === './grid-presentation') return data('export const PreparedGrid = "prepared-grid", useGridPresentation = props => ({...props, state: "ready"});');
+    if (local === './time-picker') return data('export const TimePicker = "TimePicker", timeMatches = () => true, timeRange = () => ({});');
+    if (local in pageComponents) return data(pageComponents[local].map(name => name === 'NoticeDraftDisabled'
       ? `export const ${name} = {Provider: "provider"};` : `export const ${name} = "${name}";`).join(''));
     return nextResolve(specifier, context);
   },
 });
 
-const { NoticePrint, PrinterSettings, recoverNoticePrint } = await import('../../src/notice-print.tsx');
-const { NoticesPage } = await import('../../src/notices.tsx');
+const { NoticePrint, PrinterSettings, recoverNoticePrint } = await import('../../src/features/notices/notice-print.tsx');
+const { NoticesPage } = await import('../../src/features/notices/notices.tsx');
 const rows = [1, 2, 3].map(notice_id => ({notice_id, bill_no: `FKTZS202512000${notice_id}`, amount_approved: '1.00'}));
 const manualRow = {...rows[1], bill_no: 'I6-202512-0192', is_manual: true};
 const legacyRow = {...rows[2], bill_no: 'FKTZS-202512-0192'};
 const root = '/api/m03/print-batches';
 
+const inlineRenderers = new Set(['NoticeToolbar', 'NoticePasteModal', 'NoticeMaintenanceDialogs', 'NoticeWorkspaceDialogs']);
 function walk(value) {
   if (Array.isArray(value)) return value.flatMap(walk);
+  if (typeof value?.type === 'function' && inlineRenderers.has(value.type.name)) {
+    return [value, ...walk(value.type(value.props))];
+  }
   return value?.props ? [value, ...walk(value.props.children), ...walk(value.props.footer)] : [];
 }
 
 function text(value) {
   if (Array.isArray(value)) return value.map(text).join('');
+  if (typeof value?.type === 'function' && inlineRenderers.has(value.type.name)) return text(value.type(value.props));
   if (value?.props) return text(value.props.children) + text(value.props.footer);
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 }

@@ -12,8 +12,8 @@ const hook = registerHooks({
 });
 let randomUUID, deviceId, resetBrowserRelay;
 try {
-  ({ randomUUID } = await import('../../src/random-id.ts'));
-  ({ deviceId, resetBrowserRelay } = await import('../../src/i8-browser-relay.ts'));
+  ({ randomUUID } = await import('../../src/shared/api/random-id.ts'));
+  ({ deviceId, resetBrowserRelay } = await import('../../src/shared/i8/i8-browser-relay.ts'));
 }
 finally { hook.deregister(); }
 const nativeCrypto = globalThis.crypto;

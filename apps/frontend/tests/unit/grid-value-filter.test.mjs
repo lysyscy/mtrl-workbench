@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gridValueFilterNodes } from '../../src/grid-value-filter.tsx';
-import { checkedValueFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree } from '../../src/grid-value-filter-model.ts';
+import { gridValueFilterNodes } from '../../src/shared/grid/grid-value-filter.tsx';
+import { checkedValueFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree } from '../../src/shared/grid/grid-value-filter-model.ts';
 
 test('repeated and equivalent raw values produce the same candidates and counts as one value per row', () => {
   const values = [null, undefined, '', 0, '0.00', '-0', 2, '2.000', '9', '10', '原文'];

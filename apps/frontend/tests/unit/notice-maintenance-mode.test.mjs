@@ -63,13 +63,13 @@ registerHooks({
     if (specifier === 'react-router') {
       return stub("export function Link(p) { return { type: 'link', props: p }; }");
     }
-    if (specifier === './business-modal') {
+    if (specifier === './business-modal' || specifier === '@/shared/ui/business-modal') {
       return stub("export function BusinessModal(p) { return { type: 'wrapper', props: { children: p.children } }; }");
     }
-    if (specifier === './dialog-close') {
+    if (specifier === './dialog-close' || specifier === '@/shared/ui/dialog-close') {
       return stub("export function DialogContents(p) { return { type: 'wrapper', props: { children: p.children } }; } export function useDialogClose() { return { requestClose() {} }; }");
     }
-    if (specifier === './i8-session') {
+    if (specifier === './i8-session' || specifier === '@/shared/i8/i8-session') {
       return stub("export function useI8Session() { return globalThis.__notSession; } " +
         "export const I8ConnectionWaitStatus = () => null; " +
         "export const useI8ActionWait = () => ({waiting: false, cancelWaiting() {}, runWhenReady: issue => {" +
@@ -80,7 +80,7 @@ registerHooks({
   },
 });
 
-const { OwnershipDialog } = await import('../../src/ownership.tsx');
+const { OwnershipDialog } = await import('../../src/shared/ui/ownership.tsx');
 
 class MemoryStorage {
   #m = new Map();

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/mechanical-api.ts';
-import { normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/mechanical-api.ts';
-import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/mechanical-work-model.ts';
-import { ProjectDesk } from '../../src/mechanical-project-desk.tsx';
+import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/features/mechanical/mechanical-api.ts';
+import { normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/features/mechanical/mechanical-api.ts';
+import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/features/mechanical/mechanical-work-model.ts';
+import { ProjectDesk } from '../../src/features/mechanical/mechanical-project-desk.tsx';
 
 test('new difference items reduce the gap by the signed amount while an inquiry leaves it unchanged', () => {
   assert.deepEqual(previewUnexplained('100.30', 'timing', '0.10'), {

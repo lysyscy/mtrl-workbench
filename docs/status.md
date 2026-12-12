@@ -13,7 +13,7 @@
 
 ## 活动任务
 
-- [`mtrl-workbench` 底层增量重构多阶段计划（2026-12-12）](tasks/arch-refactor-plan-20261212.md) · 状态 ready-for-agent · 待验收 Phase 2：前端 209 平铺文件归位 app/ + shared/ + features/*，拆头号热点 notices.tsx 并固化 Node 依赖图守卫 / Phase 3：按半天原型实验卡（Pass/Fail 阈值）逐项验证并落地 OpenAPI 渐进契约、typst-py 打印池与 React Compiler annotation · 下一步 Phase 1 已全绿提交（后端 14 业务包收口为 0 环 4 层 DAG 并固化 test_layering.py 门禁），由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 2（前端 Vertical Slice 归位与拆分 notices.tsx）。
+- [`mtrl-workbench` 底层增量重构多阶段计划（2026-12-12）](tasks/arch-refactor-plan-20261212.md) · 状态 ready-for-agent · 待验收 Phase 3：按半天原型实验卡（Pass/Fail 阈值）逐项验证并落地 OpenAPI 渐进契约、typst-py 打印池与 React Compiler annotation · 下一步 Phase 2 已全绿提交（前端 213 平铺文件归位 app/ + shared/ + 16 个 features/*、热点 notices.tsx 941→361 行、固化 Oxlint 边界与 AST 架构守卫、442 单测与 25 项隔离预览浏览器冒烟全绿），由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 3（原型实验卡 1–3：OpenAPI+Valibot、typst-py、React Compiler annotation）。
 
 ## 工作树状态
 

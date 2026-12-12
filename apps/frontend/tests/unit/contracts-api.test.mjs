@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readContracts, readContractDetail, contractFields, nextArchiveNumbers } from '../../src/contracts-api.ts';
+import { readContracts, readContractDetail, contractFields, nextArchiveNumbers } from '../../src/features/contracts/contracts-api.ts';
 
 const base = {
   id: 1, project_seq: null, contract_no: '', date: '', material: '物料', supplier: '供应商',

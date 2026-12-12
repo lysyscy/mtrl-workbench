@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindGridWidths, gridWidthKey, gridWidthPreferences } from '../../src/grid-width-state.ts';
-import { manualGridColumns, widthModeColumns } from '../../src/grid-manual-widths.ts';
-import { allocateColumnWidths, bindContentColumnWidths, contentColumn } from '../../src/grid-content-widths.ts';
+import { bindGridWidths, gridWidthKey, gridWidthPreferences } from '../../src/shared/grid/grid-width-state.ts';
+import { manualGridColumns, widthModeColumns } from '../../src/shared/grid/grid-manual-widths.ts';
+import { allocateColumnWidths, bindContentColumnWidths, contentColumn } from '../../src/shared/grid/grid-content-widths.ts';
 
 const width = (id, pixels) => ({ id, kind: 'bounded', width: pixels });
 const text = (id, minimum, preferred, pinned = false, typical = preferred) => ({ id, kind: 'demand', minimum, typical, preferred, pinned });

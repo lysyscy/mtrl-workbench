@@ -8,7 +8,7 @@ import {
   snapshotIsEmpty,
   subtableStorageAvailable,
   writeSubtableSnapshot,
-} from '../../src/contract-subtable-recovery.ts';
+} from '../../src/features/contracts/contract-subtable-recovery.ts';
 
 // Node has no sessionStorage: inject a real in-memory Storage so the module's
 // call-time lookup of globalThis.sessionStorage is exercised end to end.

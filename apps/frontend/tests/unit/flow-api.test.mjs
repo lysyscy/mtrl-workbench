@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadFlows, readDebt, readPaymentStats } from '../../src/flow-api.ts';
-import { ApiError, cents, money } from '../../src/api.ts';
+import { loadFlows, readDebt, readPaymentStats } from '../../src/features/flow/flow-api.ts';
+import { ApiError, cents, money } from '../../src/shared/api/api.ts';
 
 const base = {
   id: 1, notice_id: 2, project_id: 3, flow_no: '', doc_no: '', doc_date: '', bill_name: '',

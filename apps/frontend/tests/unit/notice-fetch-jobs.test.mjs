@@ -4,8 +4,8 @@ import {
   acknowledgeNoticeFetchJob, fetchJobPollInterval, fetchJobViews, fetchNoticeJobChanges, isNoticeFetchPeriod,
   latestFetchJob, noticeFetchResultView, pollNoticeFetchJob,
   readNoticeFetchJob, recoverNoticeFetchJob,
-} from '../../src/notice-fetch-job-data.ts';
-import { readMatchPreview, readyLinkSelections, reviewLinkSelections } from '../../src/notice-link-matches.ts';
+} from '../../src/features/notices/notice-fetch-job-data.ts';
+import { readMatchPreview, readyLinkSelections, reviewLinkSelections } from '../../src/features/notices/notice-link-matches.ts';
 
 const account = 'test-account';
 const month = '2026-11';

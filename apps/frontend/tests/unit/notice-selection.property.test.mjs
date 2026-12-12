@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import fc from 'fast-check'
-import { readLinkConfirmation, readMatchPreview } from '../../src/notice-link-matches.ts'
-import { matchNoticeCodes, noticePrintRows } from '../../src/notices-api.ts'
+import { readLinkConfirmation, readMatchPreview } from '../../src/features/notices/notice-link-matches.ts'
+import { matchNoticeCodes, noticePrintRows } from '../../src/features/notices/notices-api.ts'
 
 const options = { seed: 41021, numRuns: 70 }
 const invalidReceipt = { code: 'invalid_response' }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareProjectText, projectPickerProjects } from '../../src/project-picker-order.ts';
+import { compareProjectText, projectPickerProjects } from '../../src/shared/api/project-picker-order.ts';
 
 test('single project candidates follow archive order and preserve equal-ord input order', () => {
   const projects = [

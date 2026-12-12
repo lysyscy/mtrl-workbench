@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ApiError } from '../../src/api.ts';
-import { CellSaveQueue } from '../../src/cell-save.ts';
+import { ApiError } from '../../src/shared/api/api.ts';
+import { CellSaveQueue } from '../../src/shared/api/cell-save.ts';
 import {
   MissingRowDrafts, ReadModeCell, ReadModeTextCell, createReadModeCellSession, discardReadModeCellDraft,
   readModeCellState, readModeEditorKey,
-} from '../../src/read-mode-cell.tsx';
+} from '../../src/shared/grid/read-mode-cell.tsx';
 
 test('read mode renders the custom value and source without mounting an editor', () => {
   const html = renderToStaticMarkup(createElement(ReadModeCell, {

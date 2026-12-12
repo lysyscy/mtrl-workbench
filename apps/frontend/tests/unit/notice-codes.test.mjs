@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchNoticeCodes, noticePrintRows, prioritizeNoticeRows } from '../../src/notices-api.ts';
+import { matchNoticeCodes, noticePrintRows, prioritizeNoticeRows } from '../../src/features/notices/notices-api.ts';
 
 const row = (id, code, extra = {}) => ({notice_id: id, bill_no: code, is_excluded: false, is_revoked: false, pay_status: '未付清', ...extra});
 const idsOf = rows => rows.map(row => row.notice_id);

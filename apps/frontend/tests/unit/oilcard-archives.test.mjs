@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readOilArchives } from '../../src/oilcard-api.ts';
-import { archiveDirectory, archivedSearchCount, archiveTree, archiveTreePaths, lifecycleGuard } from '../../src/oilcard-archive-model.ts';
-import { initialTaskDraft, planArchiveTask, taskTitle } from '../../src/oilcard-archive-tasks.ts';
-import { moveOilArchive } from '../../src/oilcard-order.tsx';
+import { readOilArchives } from '../../src/features/oilcard/oilcard-api.ts';
+import { archiveDirectory, archivedSearchCount, archiveTree, archiveTreePaths, lifecycleGuard } from '../../src/features/oilcard/oilcard-archive-model.ts';
+import { initialTaskDraft, planArchiveTask, taskTitle } from '../../src/features/oilcard/oilcard-archive-tasks.ts';
+import { moveOilArchive } from '../../src/features/oilcard/oilcard-order.tsx';
 
 const version = 'a7a648bc-966b-4847-ba26-e045e97e78a0';
 const requestId = id => `a7a648bc-966b-4847-ba26-${String(id).padStart(12, '0')}`;

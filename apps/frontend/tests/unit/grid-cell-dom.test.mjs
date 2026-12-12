@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from '../../src/grid-cell-dom.ts';
+import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from '../../src/shared/grid/grid-cell-dom.ts';
 
 class Element extends EventTarget {
   attributes = new Map();

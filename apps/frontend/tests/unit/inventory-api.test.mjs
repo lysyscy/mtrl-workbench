@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
-import { getInventory, inventoryAdjustment, inventoryQuery, readInventory, reloadInventory } from '../../src/inventory-api.ts';
-import { ApiError } from '../../src/api.ts';
+import { getInventory, inventoryAdjustment, inventoryQuery, readInventory, reloadInventory } from '../../src/features/inventory/inventory-api.ts';
+import { ApiError } from '../../src/shared/api/api.ts';
 
 const values = {qty:'1.00',price_excl:'2.00',price_incl:'2.00',amount:'2.00',tax_total:'2.00',material_property:'主材'};
 const row = (id, adjusted = false) => ({

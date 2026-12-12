@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CellSaveQueue } from '../../src/cell-save.ts';
-import { ApiError } from '../../src/api.ts';
+import { CellSaveQueue } from '../../src/shared/api/cell-save.ts';
+import { ApiError } from '../../src/shared/api/api.ts';
 
 test('cell_save_snapshots_and_unknown_result_lock', async () => {
   const deferred = () => { let resolve, reject; const promise = new Promise((yes,no) => {resolve=yes;reject=no}); return {promise,resolve,reject}; };

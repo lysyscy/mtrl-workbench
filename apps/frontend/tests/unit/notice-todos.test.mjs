@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { noticeTodosKey, resetNoticeTodos } from '../../src/notice-todos.ts';
+import { noticeTodosKey, resetNoticeTodos } from '../../src/shared/api/notice-todos.ts';
 
 test('a notice write discards a delayed home count and reads again only when home is active', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

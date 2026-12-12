@@ -60,9 +60,9 @@ function ReplayStateControls() {
   }, state)), h(WorkspaceReloadButton, null, '重新加载页面'));
 }
 createRoot(document.getElementById('probe')).render(h(HistoryScope, null, h(ReplayStateControls)));
-""".replace('__HISTORY__', (FRONTEND / 'src/history.tsx').as_posix()).replace(
-        '__PAGE_ERROR__', (FRONTEND / 'src/page-error.tsx').as_posix()).replace(
-        '__DIALOG_CLOSE__', (FRONTEND / 'src/dialog-close.tsx').as_posix())
+""".replace('__HISTORY__', (FRONTEND / 'src/shared/history/history.tsx').as_posix()).replace(
+        '__PAGE_ERROR__', (FRONTEND / 'src/app/page-error.tsx').as_posix()).replace(
+        '__DIALOG_CLOSE__', (FRONTEND / 'src/shared/ui/dialog-close.tsx').as_posix())
     bundle = bundle_browser_specimen(source)
     # This page renders only the production guard and its context, with no
     # business requests. Reload still replaces the real browser document.

@@ -1,0 +1,716 @@
+import { layoutCallback } from '@/shared/grid/grid-layout-callback';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { FocusEvent, ReactNode } from 'react';
+import Button from 'antd/es/button';
+import Checkbox from 'antd/es/checkbox';
+import Input from 'antd/es/input';
+import Select from 'antd/es/select';
+import dayjs from 'dayjs';
+import type { ColDef, GridApi, GridReadyEvent, ICellRendererParams } from 'ag-grid-community';
+import { BusinessGrid } from '@/shared/grid/business-grid';
+import { rowsInOrder, useGridRowDrag } from '@/shared/grid/use-grid-row-drag';
+import { equipmentApi as api, exportEquipment } from './equipment-api';
+import type { Billing, Choice, Pending, RentalLine } from './equipment-api';
+import { equipmentFlashDuration, whenEquipmentTargetReady } from './equipment-navigation';
+import type { RentalTarget } from './equipment-navigation';
+import { ProjectAdjustmentMenu, RentalAdjustmentDialogs, RentalConfirmationDialog } from './equipment-rental-dialogs';
+import type { RentalAdjustment } from './equipment-rental-dialogs';
+import { ProjectSignals, RentalProjectQueue } from './equipment-rental-queue';
+import type { QueueProps } from './equipment-rental-queue';
+import {
+  activeRentalProject, canEditRentalQuantity, cellErrorMessage, findEquipmentRentalLine, reconcileCellStates,
+  reconcileEditingRow, rentalCellKey, rentalGroupKey, rentalProject, rentalQueue, reorderRentalProjects,
+  rentalEquipmentIds, visibleRentalLines,
+} from './equipment-rental-model';
+import type {
+  RentalBucket, RentalCellStates, RentalCellState, RentalInlineField, RentalEditField, RentalEditingRow,
+  RentalProject, RentalQueueMode,
+} from './equipment-rental-model';
+import { pageGridGeometry } from '@/shared/grid/grid';
+import { contentColumn } from '@/shared/grid/grid-content-widths';
+import { EllipsisText } from '@/shared/grid/grid-text';
+import {
+  DateField, formatNum, formatMoney, invalidateRentalConsumers, LedgerModal,
+  LoadState, options, rowId, useAccess, useLedgerAction, useLedgerQuery,
+} from './equipment-ui';
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+
+const billing = { normal: '正常计租', skip_month: '仅本月不收', stopped: '从本月起停收', blank: '留空' };
+const billingOptions = options(billing);
+const choices: Record<Exclude<Pending, 'none'>, [Choice, string][]> = {
+  transfer_attribution: [['from_project', '归调出'], ['to_project', '归调入']],
+  new_purchase_start: [['this_month', '当月起收'], ['next_month', '次月起收']],
+  scrap_stop: [['stop_this_month', '本月停收'], ['charge_this_month', '本月照收']],
+};
+const rowSelector = (id: number) => '.ag-row[row-id="' + id + '"]';
+const subtotalId = -1;
+
+type RentalActions = {
+  locked: boolean;
+  editing: RentalEditingRow | null;
+  cells: RentalCellStates;
+  start: (row: RentalLine, field: RentalEditField) => void;
+  change: (row: RentalLine, field: RentalInlineField, draft: string) => void;
+  saveCell: (row: RentalLine, field: RentalInlineField) => void;
+  cancelCell: (lineId: number, field: RentalInlineField) => void;
+  selectOpen: (open: boolean) => void;
+  changeBilling: (row: RentalLine, value: Billing) => void;
+  adjustLine: (row: RentalLine) => void;
+  act: (fn: () => Promise<unknown>) => Promise<void>;
+  goToDistribution: (ids: readonly number[]) => void;
+};
+const RentalContext = createContext<RentalActions | null>(null);
+type Cell = ICellRendererParams<RentalLine>;
+
+function Note({ data: row, node, api: grid }: Cell) {
+  const field = 'distribution_note';
+  const actions = useContext(RentalContext);
+  const editor = useRef<HTMLDivElement>(null);
+  const expanded = useRef(false);
+  const cell = row && actions?.cells[rentalCellKey(row.id, field)];
+  const error = cellErrorMessage(cell);
+  useLayoutEffect(() => {
+    if (!grid) return;
+    const lineId = row?.id;
+    const adjust = () => {
+      if (grid.isDestroyed()) return;
+      const content = editor.current;
+      if (error && content) {
+        const cellElement = content.closest('.ag-cell');
+        if (!cellElement) return;
+        const style = getComputedStyle(cellElement);
+        const height = Math.ceil(content.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + 1);
+        if (height <= (node.rowHeight ?? 0)) return;
+        expanded.current = true;
+        node.setRowHeight(height);
+        grid.onRowHeightChanged();
+        return;
+      }
+      if (!expanded.current) return;
+      expanded.current = false;
+      grid.resetRowHeights();
+      if (lineId == null) return;
+      const rowElement = content?.closest(rowSelector(lineId));
+      const alerts = rowElement?.querySelectorAll('.equipment-edit-cell:has([role="alert"])');
+      if (!alerts?.length) return;
+      let max = 0;
+      for (const box of alerts) {
+        const cellElement = box.closest('.ag-cell');
+        if (!cellElement) continue;
+        const style = getComputedStyle(cellElement);
+        max = Math.max(max, Math.ceil(box.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + 1));
+      }
+      if (max > (node.rowHeight ?? 0)) {
+        node.setRowHeight(max);
+        grid.onRowHeightChanged();
+      }
+    };
+    const frame = requestAnimationFrame(adjust);
+    return () => cancelAnimationFrame(frame);
+  }, [error, grid, node, row?.id]);
+  useEffect(() => () => {
+    if (!expanded.current || !grid || grid.isDestroyed()) return;
+    expanded.current = false;
+    requestAnimationFrame(() => { if (!grid.isDestroyed()) grid.resetRowHeights(); });
+  }, [grid]);
+  if (node.rowPinned || !row || !actions) return null;
+  const editing = Boolean(grid) && !actions.locked && actions.editing?.lineId === row.id;
+  const inputLabel = row.name + ' 分布';
+  if (editing || error || (grid && cell?.status === 'saving')) {
+    return <div ref={editor} className="equipment-edit-cell">
+      <Input size="small" aria-label={inputLabel} data-editor-field={field}
+        value={cell?.draft ?? row.distribution_note ?? ''}
+        disabled={actions.locked || cell?.status === 'saving'}
+        onFocus={() => { if (!editing) actions.start(row, field); }}
+        onChange={event => actions.change(row, field, event.target.value)}
+        onBlur={() => { if (grid) actions.saveCell(row, field); }}
+        onPressEnter={event => {
+          if (!event.nativeEvent.isComposing && event.keyCode !== 229) event.currentTarget.blur();
+        }}
+      />
+      {error && <span role="alert">
+        {error}
+        <Button size="small" onMouseDown={event => event.preventDefault()}
+          onClick={() => actions.cancelCell(row.id, field)}>取消修改</Button>
+      </span>}
+    </div>;
+  }
+  const shown = row.distribution_note ? <EllipsisText text={row.distribution_note} /> : '—';
+  return actions.locked || !grid ? shown
+    : <button type="button" className="equipment-cell-edit" aria-label={'编辑' + inputLabel}
+      onClick={() => actions.start(row, field)}>{shown}</button>;
+}
+
+function Decision({ data: row, node, api: grid }: Cell) {
+  const actions = useContext(RentalContext);
+  if (node.rowPinned || !row || !actions) return null;
+  const pending = row.pending_action_type;
+  const meta = pending === 'transfer_attribution' ? JSON.parse(row.pending_meta_json || '{}') : null;
+  const label = row.name + ' 本月计租';
+  return <div className="equipment-billing">
+    {meta && <span className="equipment-transfer-note">
+      {meta.from_project} → {meta.to_project} · {meta.transfer_date}（25 日起建议归调出，此前归调入）
+    </span>}
+    {pending !== 'none' && <div className="equipment-actions">
+      {choices[pending].map(([value, text]) => <Button key={value} size="small" disabled={actions.locked}
+        onClick={() => void actions.act(() => api.resolve(row.id, value))}>{text}</Button>)}
+    </div>}
+    {actions.locked || !grid ? <span>{billing[row.billing_status]}</span>
+      : actions.editing?.lineId === row.id
+        ? <div data-editor-field="billing" className="equipment-billing-editor">
+          <Select size="small" aria-label={label} value={row.billing_status} options={billingOptions} popupMatchSelectWidth={false}
+            onOpenChange={actions.selectOpen} onChange={(value: Billing) => actions.changeBilling(row, value)} />
+          <Button size="small" onMouseDown={event => event.preventDefault()}
+            onClick={() => actions.adjustLine(row)}>{canEditRentalQuantity(row) ? '调数量/单价' : '调单价'}</Button>
+        </div>
+        : <button type="button" className="equipment-cell-edit" aria-label={'编辑' + label}
+          onClick={() => actions.start(row, 'billing')}>{billing[row.billing_status]}</button>}
+  </div>;
+}
+
+function EquipmentName({ data, node, api: grid }: Cell) {
+  const actions = useContext(RentalContext);
+  if (node.rowPinned || !data) return data?.name;
+  const ids = rentalEquipmentIds(data);
+  if (!ids.length || !grid || !actions) return <EllipsisText text={data.name} />;
+  const title = ids.length === 1 ? '定位到设备分布' : `定位到设备分布（${ids.length} 台）`;
+  return <button type="button" className="equipment-row-link" title={title}
+    onClick={() => actions.goToDistribution(ids)}><EllipsisText text={data.name} /></button>;
+}
+
+const rentalColumns: ColDef<RentalLine>[] = [
+  {
+    colId: 'sequence', headerName: '序号', wrapText: false, rowDrag: p => !p.node?.rowPinned,
+    ...contentColumn<RentalLine>('bounded', (row, measure) => measure.text(row.row_sort_order + 1, { tabular: true }) + measure.px(37),
+      measure => measure.px(60)),
+    valueGetter: layoutCallback(p => p.node?.rowPinned ? null : (p.node?.rowIndex ?? 0) + 1),
+  },
+  {
+    field: 'name', headerName: '名称', cellRenderer: EquipmentName,
+    ...contentColumn<RentalLine>('demand', undefined, measure => measure.px(84)),
+    tooltipValueGetter: p => p.data?.source_row ? '租赁底稿行 ' + p.data.source_row : p.value,
+  },
+  {
+    field: 'spec', headerName: '规格型号',
+    ...contentColumn<RentalLine>('demand', undefined, measure => measure.px(66)),
+    cellRenderer: ({ value }: Cell) => typeof value === 'string' ? <EllipsisText text={value} /> : null,
+  },
+  { field: 'unit', headerName: '单位', ...contentColumn<RentalLine>('bounded') },
+  {
+    field: 'quantity', headerName: '数量', cellClass: 'money',
+    valueFormatter: ({ value, node }) => node?.rowPinned ? '' : formatNum(value),
+    ...contentColumn<RentalLine>('bounded', (row, measure, pinned) => pinned ? 0 : measure.text(formatNum(row.quantity), { tabular: true }) + measure.px(12),
+      measure => measure.px(49)),
+  },
+  {
+    field: 'unit_price', headerName: '租赁单价(元)', cellClass: 'money',
+    valueFormatter: ({ value, node }) => node?.rowPinned ? '' : formatMoney(value),
+    ...contentColumn<RentalLine>('bounded', (row, measure, pinned) => pinned ? 0 : measure.text(formatMoney(row.unit_price), { tabular: true }) + measure.px(12),
+      measure => measure.px(82)),
+  },
+  {
+    field: 'amount', headerName: '金额(元)', cellClass: 'money',
+    ...contentColumn<RentalLine>('bounded', (row, measure, pinned) => measure.text(formatMoney(row.amount), { weight: pinned ? 600 : 400, tabular: true }) + measure.px(3)),
+    valueFormatter: ({ value }) => formatMoney(value),
+  },
+  { field: 'category_label', headerName: '类别', ...contentColumn<RentalLine>('bounded') },
+  {
+    field: 'distribution_note', headerName: '分布', cellRenderer: Note,
+    ...contentColumn<RentalLine>('demand', (row, measure, pinned) => pinned ? 0 : measure.text(row.distribution_note), measure => measure.px(72)),
+  },
+  {
+    colId: 'billing', headerName: '本月计租', autoHeight: true, cellRenderer: Decision,
+    ...contentColumn<RentalLine>('bounded', undefined, measure => Math.max(
+      measure.text(billing.stopped) + measure.px(32) + measure.buttons(['调数量/单价']),
+      measure.buttons(['当月起收', '次月起收']), measure.px(168),
+    )),
+  },
+];
+
+type RentalJump = { target: RentalTarget; projectKey: string; lineId: number | null };
+function ProjectGrid({ project, month, only, scale, actions, adjustments, adjustingLine, finishEditing, selectOpen, jump, located, clearJump }: {
+  project: RentalProject;
+  month: string;
+  only: boolean;
+  scale: number;
+  actions: RentalActions;
+  adjustments: ReactNode;
+  adjustingLine: boolean;
+  finishEditing: () => void;
+  selectOpen: React.RefObject<boolean>;
+  jump: RentalJump | null;
+  located: (target: RentalTarget) => void;
+  clearJump: (target: RentalTarget) => void;
+}) {
+  const { group } = project;
+  const root = useRef<HTMLElement>(null);
+  const gridApi = useRef<GridApi<RentalLine> | null>(null);
+  const [naturalHeight, setNaturalHeight] = useState(0);
+  const { rowHeight, headerHeight } = pageGridGeometry(scale);
+  const drag = useGridRowDrag<RentalLine>({
+    disabled: actions.locked || only || actions.editing !== null || project.savingCount > 0,
+    sourceId: row => row.id,
+    targetId: (_source, target) => target.id === subtotalId ? null : target.id,
+    orderFor: () => group.lines.map(row => row.id),
+    save: (_, __, ids) => actions.act(() => api.reorder(month, group.project_id, group.project_name, ids)),
+  });
+  const order = drag.preview?.order;
+  const rows = useMemo(() => {
+    const ordered = rowsInOrder(group.lines, order, row => row.id);
+    return visibleRentalLines(ordered, only, actions.editing?.lineId, actions.cells);
+  }, [group.lines, order, only, actions.editing?.lineId, actions.cells]);
+  const totals = useMemo(() => {
+    const [line] = group.lines;
+    return line ? [{
+      ...line, id: subtotalId, name: '合计', amount: group.subtotal,
+      equipment_id: null, equipment_ids: [], spec: null, unit: null, category_label: '', source_row: null,
+    }] : [];
+  }, [group.lines, group.subtotal]);
+  const contentWidths = useMemo(() => ({ rows: group.lines, totals, retainBy: rowId }), [group.lines, totals]);
+  const measurement = useMemo(() => ({
+    fixedHeight: ['name', 'spec'],
+    signature(row: RentalLine, column: string) {
+      if (column === 'billing') return JSON.stringify([row.pending_action_type, row.pending_meta_json, row.billing_status]);
+      return column === 'distribution_note' ? cellErrorMessage(actions.cells[rentalCellKey(row.id, column)]) ?? '' : '';
+    },
+  }), [actions.cells]);
+
+  const updateHeight = useCallback(() => {
+    const grid = gridApi.current;
+    const surface = root.current?.querySelector('.business-grid');
+    if (!grid || grid.isDestroyed() || !surface) return;
+    const last = grid.getDisplayedRowAtIndex(grid.getDisplayedRowCount() - 1);
+    const body = (last?.rowTop ?? 0) + (last?.rowHeight ?? 0);
+    const header = surface.querySelector<HTMLElement>('.ag-header')?.getBoundingClientRect().height
+      ?? grid.getGridOption('headerHeight') ?? headerHeight;
+    const pinned = surface.querySelector<HTMLElement>('.ag-grid-pinned-bottom-rows, .ag-floating-bottom')?.getBoundingClientRect().height
+      ?? grid.getPinnedBottomRow(0)?.rowHeight ?? 0;
+    const scrollbar = surface.querySelector<HTMLElement>('.ag-body-horizontal-scroll')?.getBoundingClientRect().height ?? 0;
+    const style = getComputedStyle(surface);
+    const borders = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+    setNaturalHeight(Math.ceil(header + body + pinned + scrollbar + borders));
+  }, [headerHeight]);
+  const updateHeightRef = useRef(updateHeight);
+  updateHeightRef.current = updateHeight;
+  const onGridReady = useCallback(({ api: grid }: GridReadyEvent<RentalLine>) => {
+    gridApi.current = grid;
+    const observer = new ResizeObserver(() => updateHeightRef.current());
+    for (const selector of ['.ag-body-horizontal-scroll', '.ag-grid-scrolling-rows', '.ag-header', '.ag-grid-pinned-bottom-rows']) {
+      const element = root.current?.querySelector(selector);
+      if (element) observer.observe(element);
+    }
+    grid.addEventListener('gridPreDestroyed', () => {
+      observer.disconnect();
+      gridApi.current = null;
+    });
+    updateHeightRef.current();
+  }, []);
+  useEffect(() => () => { selectOpen.current = false; }, [selectOpen]);
+
+  useEffect(() => {
+    const section = root.current;
+    const editing = actions.editing;
+    if (!section || !editing) return;
+    const frame = requestAnimationFrame(() => {
+      const grid = gridApi.current;
+      if (!grid || grid.isDestroyed()) return;
+      grid.ensureColumnVisible(editing.field);
+      const control = section.querySelector<HTMLElement>(rowSelector(editing.lineId)
+        + ' [data-editor-field="' + editing.field + '"]' + (editing.field === 'billing' ? ' input' : ''));
+      control?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [actions.editing]);
+
+  useEffect(() => {
+    const section = root.current;
+    if (!section || !jump) return;
+    let flash: HTMLElement | undefined;
+    let timer = 0;
+    let scrolled = false;
+    const stop = whenEquipmentTargetReady(section, () => {
+      if (jump.lineId === null) {
+        flash = section.querySelector('h2') ?? undefined;
+      } else {
+        const grid = gridApi.current;
+        if (!grid || grid.isDestroyed() || !section.querySelector('.business-grid[data-layout-state="ready"]:not([inert])')) return false;
+        const line = grid.getRowNode(String(jump.lineId));
+        if (!line) return false;
+        if (!scrolled) {
+          grid.ensureColumnVisible('name');
+          grid.ensureNodeVisible(line, 'middle');
+          scrolled = true;
+        }
+        flash = section.querySelector<HTMLElement>(rowSelector(jump.lineId)) ?? undefined;
+      }
+      if (!flash) return false;
+      flash.classList.add('equipment-flash-row');
+      timer = window.setTimeout(() => {
+        flash?.classList.remove('equipment-flash-row');
+        clearJump(jump.target);
+      }, equipmentFlashDuration);
+      located(jump.target);
+      return true;
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      flash?.classList.remove('equipment-flash-row');
+    };
+  }, [jump, located, clearJump]);
+
+  function leaveRow(event: FocusEvent<HTMLElement>) {
+    const editing = actions.editing;
+    if (adjustingLine || !editing || !(event.target instanceof Element) || !event.target.closest(rowSelector(editing.lineId))) return;
+    const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    if (next?.closest(rowSelector(editing.lineId)) || next?.closest('.ant-select-dropdown') || selectOpen.current) return;
+    finishEditing();
+  }
+
+  return <section ref={root} className="equipment-project" onBlur={leaveRow}>
+    <header className="equipment-project-header">
+      <div className="equipment-project-title-row">
+        <div className="equipment-project-title"><h2>{group.project_name}</h2><ProjectSignals project={project} /></div>
+        {adjustments}
+      </div>
+      <div className="equipment-project-summary">
+        <span>本项目小计 <strong>{group.subtotal === null ? '未计租' : formatMoney(group.subtotal) + ' 元'}</strong></span>
+        {only && <span>当前筛选显示 {rows.length} / {group.lines.length} 条</span>}
+        <span className="equipment-project-unit">金额单位：元</span>
+      </div>
+    </header>
+    {rows.length ? <div className="equipment-project-grid" style={{ flexBasis: naturalHeight || headerHeight + rowHeight * (rows.length + totals.length) + 2 }}>
+      <RentalContext.Provider value={actions}>
+        <BusinessGrid
+          table="equipment-rental"
+          scope={month + ':' + project.key}
+          rows={rows}
+          totals={totals}
+          columns={rentalColumns}
+          rowId={rowId}
+          label={group.project_name + '租赁明细'}
+          domLayout="normal"
+          scale={scale}
+          style={{ height: '100%' }}
+          contentWidths={contentWidths}
+          measurement={measurement}
+          grid={{ ...drag.grid, onGridReady, onModelUpdated: updateHeight, rowBuffer: 5 }}
+        />
+      </RentalContext.Provider>
+    </div> : <p className="equipment-project-empty">{only ? '没有待定项' : '暂无租赁明细'}</p>}
+  </section>;
+}
+
+export function Rental({ target, scale, goToDistribution }: {
+  target: RentalTarget | null;
+  scale: number;
+  goToDistribution: (ids: readonly number[]) => void;
+}) {
+  const [month, setMonth] = useState(dayjs().format('YYYY-MM'));
+  const [only, setOnly] = useState(false);
+  const [search, setSearch] = useState('');
+  const [mode, setMode] = useState<RentalQueueMode>('triage');
+  const [folded, setFolded] = useState<RentalBucket[]>(['零额与未计租']);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [jump, setJump] = useState<RentalJump | null>(null);
+  const [jumpNotice, setJumpNotice] = useState('');
+  const [confirmation, setConfirmation] = useState<'confirm' | 'unconfirm' | null>(null);
+  const [adjustment, setAdjustment] = useState<RentalAdjustment | null>(null);
+  const adjustingLineRef = useRef(false);
+  adjustingLineRef.current = adjustment?.kind === 'line';
+  const [cellStates, setCellStates] = useState<RentalCellStates>({});
+  const cells = useRef(cellStates);
+  const monthEpoch = useRef(0);
+  const [editingRow, setEditingRow] = useState<RentalEditingRow | null>(null);
+  const selectOpen = useRef(false);
+  const resolved = useRef<RentalTarget | null>(null);
+  const client = useQueryClient();
+  const query = useLedgerQuery(['rental', month], async () => {
+    const result = await api.rental(month);
+    await invalidateRentalConsumers(client);
+    return result;
+  });
+  const action = useLedgerAction();
+  const { enabled, writable } = useAccess();
+  const data = query.data;
+  const write = useMutation({
+    mutationKey: ['equipment-rental-edit', month],
+    mutationFn: async ({ id, field, value }: { id: number; field: RentalInlineField; value: string }) => {
+      await api.patchLine(id, { [field]: value || null });
+      try {
+        await Promise.all([
+          invalidateRentalConsumers(client),
+          client.invalidateQueries({ queryKey: ['equipment-ledger', 'rental'] }, { throwOnError: true }),
+        ]);
+      } catch {
+        throw new Error('修改已保存，月租表重读失败。请重新读取后核对。');
+      }
+    },
+  });
+  const savingCells = useIsMutating({ mutationKey: ['equipment-rental-edit', month] }) > 0;
+  const locked = !writable || query.isError || action.busy;
+  const canConfirm = !locked && !savingCells && !query.isFetching && data?.month === month;
+  const canReorder = !locked && !savingCells && (data?.projects.length ?? 0) > 1;
+
+  function updateCells(next: RentalCellStates) {
+    cells.current = next;
+    setCellStates(next);
+  }
+
+  useEffect(() => {
+    if (!data) return;
+    updateCells(reconcileCellStates(cells.current, data.projects));
+    setEditingRow(previous => reconcileEditingRow(previous, data.projects));
+  }, [data]);
+  useEffect(() => {
+    if (!editingRow || locked) selectOpen.current = false;
+  }, [editingRow, locked]);
+  useEffect(() => {
+    if (!target) {
+      setJumpNotice('');
+      setJump(null);
+    } else if (!enabled && resolved.current === target) {
+      setJump(null);
+    }
+  }, [enabled, target]);
+
+  function setCell(key: string, cell: RentalCellState | null) {
+    const next = { ...cells.current };
+    if (cell) next[key] = cell;
+    else delete next[key];
+    updateCells(next);
+  }
+
+  const projects = useMemo(() => data?.projects.map(group => rentalProject(group, cellStates)) ?? [], [data, cellStates]);
+  const queue = rentalQueue(projects, search, only);
+  const project = activeRentalProject(projects, selectedKey, only, editingRow?.projectKey);
+  const projectKey = project?.key;
+  const projectBucket = project?.bucket;
+  useEffect(() => {
+    if (projectKey) setSelectedKey(projectKey);
+    if (projectBucket) setFolded(previous => previous.filter(bucket => bucket !== projectBucket));
+  }, [projectKey, projectBucket]);
+
+  function saveCell(row: RentalLine, field: RentalInlineField, retry = true) {
+    const key = rentalCellKey(row.id, field);
+    const cell = cells.current[key];
+    if (!cell || cell.status === 'saving' || (!retry && cell.status === 'error') || locked) return;
+    const value = cell.draft.trim();
+    if (value === (row[field] ?? '')) {
+      setCell(key, null);
+      return;
+    }
+    setCell(key, { projectKey: cell.projectKey, lineId: row.id, field, draft: cell.draft, status: 'saving' });
+    const epoch = monthEpoch.current;
+    void write.mutateAsync({ id: row.id, field, value }).then(() => {
+      if (epoch === monthEpoch.current && cells.current[key]?.status === 'saving') setCell(key, null);
+    }, failure => {
+      const latest = cells.current[key];
+      if (epoch !== monthEpoch.current || latest?.status !== 'saving') return;
+      setCell(key, {
+        projectKey: latest.projectKey, lineId: latest.lineId, field: latest.field, draft: latest.draft,
+        status: 'error', error: failure instanceof Error ? failure.message : '保存失败，请核对后重试',
+      });
+    });
+  }
+
+  function finishEditing() {
+    const row = project?.group.lines.find(line => line.id === editingRow?.lineId);
+    if (row) saveCell(row, 'distribution_note', false);
+    setEditingRow(null);
+    selectOpen.current = false;
+  }
+  const actions: RentalActions = {
+    locked, editing: editingRow?.projectKey === projectKey ? editingRow : null, cells: cellStates,
+    start(row, field) {
+      if (locked || !projectKey) return;
+      if (editingRow?.lineId !== row.id) finishEditing();
+      setEditingRow({ projectKey, lineId: row.id, field });
+    },
+    change(row, field, draft) {
+      if (!projectKey) return;
+      const key = rentalCellKey(row.id, field);
+      setCell(key, { projectKey, lineId: row.id, field, draft, status: 'editing' });
+    },
+    saveCell,
+    cancelCell(lineId, field) {
+      setCell(rentalCellKey(lineId, field), null);
+    },
+    selectOpen(open) {
+      selectOpen.current = open;
+      if (open || !editingRow) return;
+      requestAnimationFrame(() => {
+        const focus = document.activeElement;
+        if (adjustingLineRef.current || selectOpen.current || focus?.closest(rowSelector(editingRow.lineId)) || focus?.closest('.ant-select-dropdown')) return;
+        setEditingRow(current => current === editingRow ? null : current);
+      });
+    },
+    changeBilling(row, value) {
+      if (value !== row.billing_status) void actions.act(() => api.patchLine(row.id, { billing_status: value }));
+      else finishEditing();
+    },
+    adjustLine(row) {
+      adjustingLineRef.current = true;
+      setAdjustment({ kind: 'line', line: row });
+    },
+    act: fn => {
+      finishEditing();
+      return action.run(async () => { await fn(); });
+    },
+    goToDistribution(ids) {
+      finishEditing();
+      goToDistribution(ids);
+    },
+  };
+
+  function changeMonth(next: string) {
+    finishEditing();
+    monthEpoch.current++;
+    updateCells({});
+    setMonth(next);
+    setSelectedKey(null);
+    setJump(null);
+    setJumpNotice('');
+    resolved.current = target;
+  }
+
+  function selectProject(key: string) {
+    finishEditing();
+    setSelectedKey(key);
+    setQueueOpen(false);
+    setJump(null);
+    setJumpNotice('');
+    resolved.current = target;
+  }
+
+  function moveProject(source: string, destination: string, after: boolean) {
+    if (!canReorder || !data) return;
+    const next = reorderRentalProjects(data.projects, source, destination, after);
+    if (!next) return;
+    const queryKey = ['equipment-ledger', 'rental', month];
+    void action.run(async () => {
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, { ...data, projects: next });
+      try {
+        await api.reorderProjects(month, next);
+      } catch (error) {
+        client.setQueryData(queryKey, data);
+        throw error;
+      }
+    });
+  }
+
+  useEffect(() => {
+    if (!enabled || !target || !data || resolved.current === target) return;
+    const linked = findEquipmentRentalLine(data.projects, target.equipmentId);
+    const group = linked?.group ?? data.projects.find(item => target.projectId !== null
+      ? item.project_id === target.projectId : item.project_name === target.projectName);
+    if (!group) {
+      resolved.current = target;
+      setJumpNotice('本月租赁表未找到对应设备或项目。');
+      return;
+    }
+    setJumpNotice('');
+    setOnly(false);
+    setSearch('');
+    setQueueOpen(false);
+    const key = rentalGroupKey(group);
+    setSelectedKey(key);
+    const lineId = linked?.line.id ?? null;
+    setJump(previous => previous?.target === target && previous.projectKey === key && previous.lineId === lineId
+      ? previous : { target, projectKey: key, lineId });
+  }, [data, enabled, target]);
+
+  const located = useCallback((request: RentalTarget) => { resolved.current = request; }, []);
+  const clearJump = useCallback((request: RentalTarget) => {
+    setJump(previous => previous?.target === request ? null : previous);
+  }, []);
+  const queueProps: QueueProps = {
+    projects: queue, positions: new Map(projects.map((item, index) => [item.key, index + 1])),
+    current: projectKey, mode, setMode, query: search, search: setSearch,
+    folded, toggle: bucket => setFolded(previous => previous.includes(bucket)
+      ? previous.filter(item => item !== bucket) : [...previous, bucket]),
+    select: selectProject, canReorder, move: moveProject,
+  };
+
+  return (
+    <div className="equipment-sheet">
+      <div data-page-chrome className="equipment-toolbar">
+        <DateField
+          month
+          clearable={false}
+          label="租赁月份"
+          value={month}
+          onChange={v => {
+            if (v && v !== month) changeMonth(v);
+          }}
+        />
+        <Checkbox checked={only} onChange={e => { finishEditing(); setOnly(e.target.checked); }}>
+          仅看待定项 ({data?.pending_count ?? '…'})
+        </Checkbox>
+        {data?.confirmation_available && data.line_count > 0 && <>
+          {data.status === 'confirmed' && <span role="status">
+            已确认{data.confirmed_by && ' · ' + data.confirmed_by}
+            {data.confirmed_at && ' · ' + dayjs(data.confirmed_at).format('MM-DD HH:mm')}
+          </span>}
+          {writable && (data.status === 'confirmed'
+            ? <Button disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('unconfirm'); }}>取消确认</Button>
+            : <Button type="primary" disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('confirm'); }}>确认本月租赁费</Button>)}
+        </>}
+        <Button
+          className="equipment-toolbar-actions"
+          disabled={!data || action.busy || savingCells}
+          onClick={() => {
+            finishEditing();
+            void action.run(async () => {
+              try {
+                await exportEquipment('rental', month);
+              } finally {
+                await invalidateRentalConsumers(client);
+              }
+            }, false);
+          }}
+        >
+          导出租赁 Excel
+        </Button>
+      </div>
+      <LoadState query={query} />
+      {!confirmation && action.error && <p role="alert">{action.error}</p>}
+      {confirmation && data && <RentalConfirmationDialog confirmation={confirmation} data={data}
+        busy={action.busy} canConfirm={canConfirm} error={action.error} close={() => setConfirmation(null)}
+        confirm={() => void action.run(async () => {
+          await api.confirmRental(data.month, confirmation);
+          setConfirmation(null);
+        })} />}
+      <RentalAdjustmentDialogs adjustment={adjustment} close={() => setAdjustment(null)} />
+      {jumpNotice && <div className="equipment-receipt" role="status">{jumpNotice}</div>}
+      {data && <div className="equipment-rental-work">
+        <div className="equipment-rental-shell">
+          <aside aria-label="项目队列"><RentalProjectQueue {...queueProps} /></aside>
+          <div className="equipment-rental-main" role="region" aria-label="月租赁明细">
+            <Button className="equipment-queue-choose" onClick={() => { finishEditing(); setQueueOpen(true); }}>
+              切换项目（{queue.length}）
+            </Button>
+            {project ? <ProjectGrid key={month + ':' + project.key} project={project} month={month} only={only} scale={scale}
+              actions={actions} adjustingLine={adjustment?.kind === 'line'} finishEditing={finishEditing} selectOpen={selectOpen}
+              adjustments={writable && project.group.lines.length > 0 && <ProjectAdjustmentMenu project={project} month={month}
+                disabled={actions.locked || project.savingCount > 0} edit={next => { finishEditing(); setAdjustment(next); }}
+                save={request => { void actions.act(() => api.adjustProject(request)); }} />}
+              jump={enabled && target && jump?.target === target && jump.projectKey === project.key ? jump : null}
+              located={located} clearJump={clearJump} />
+              : <p className="equipment-project-empty">{only ? '没有待定项的项目。' : '本月暂无租赁项目。'}</p>}
+          </div>
+        </div>
+      </div>}
+      {queueOpen && enabled && <LedgerModal className="equipment-queue-dialog" title="切换项目" layout="scroll-body"
+        close={() => setQueueOpen(false)}>
+        <RentalProjectQueue {...queueProps} />
+      </LedgerModal>}
+      {data && <div className="equipment-total">
+        <span>本月总计　{formatMoney(data.grand_total)} 元</span>
+        <small>{data.projects.length} 个项目 · {data.line_count} 条 · 零合计项目保留在列表，打印导出时跳过。</small>
+      </div>}
+    </div>
+  );
+}

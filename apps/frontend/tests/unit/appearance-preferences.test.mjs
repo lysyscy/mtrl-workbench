@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AppearanceChoices } from '../../src/appearance-preferences.tsx';
+import { AppearanceChoices } from '../../src/app/appearance-preferences.tsx';
 
 const scales = [
   { key: 'standard', label: '标准', css: '1' },

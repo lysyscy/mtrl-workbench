@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInlineFieldQueue } from '../../src/inline-field-queue.ts';
+import { createInlineFieldQueue } from '../../src/shared/api/inline-field-queue.ts';
 
 const noop = () => {};
 

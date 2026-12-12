@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { ApiError, beginIdentityVerification } from '../../src/api.ts';
+import { ApiError, beginIdentityVerification } from '../../src/shared/api/api.ts';
 import {
   bindBrowserIdentity,
   connectBrowser,
@@ -11,8 +11,8 @@ import {
   resetBrowserRelay,
   runBrowserRelay,
   setRelayConnectionWanted,
-} from '../../src/i8-browser-relay.ts';
-import { maintainBrowserRelay } from '../../src/i8-relay-recovery.ts';
+} from '../../src/shared/i8/i8-browser-relay.ts';
+import { maintainBrowserRelay } from '../../src/shared/i8/i8-relay-recovery.ts';
 
 const identity = { origin: 'https://i8.example.test' };
 const state = {

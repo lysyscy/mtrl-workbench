@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { body, requestJson } from '../../src/api.ts';
+import { body, requestJson } from '../../src/shared/api/api.ts';
 
 for (const [label, init, expected] of [
   ['no caller headers', {}, { accept: 'application/json' }],

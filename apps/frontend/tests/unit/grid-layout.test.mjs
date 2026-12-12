@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { textMeasurementContext } from '../../src/appearance-ready.ts';
-import { applyGridRowHeights, plainTextFitsLine, planGridRowHeights } from '../../src/grid-layout.ts';
+import { textMeasurementContext } from '../../src/shared/ui/appearance-ready.ts';
+import { applyGridRowHeights, plainTextFitsLine, planGridRowHeights } from '../../src/shared/grid/grid-layout.ts';
 
 const rows = [{id: 'a', text: '长文本'}, {id: 'b', text: '短'}, {id: 'c', text: '长文本'}];
 const rowId = row => row.id;

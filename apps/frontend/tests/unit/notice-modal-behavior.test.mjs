@@ -14,8 +14,8 @@ registerHooks({
   },
 });
 
-const { validatePaymentAmount } = await import('../../src/notice-payment.tsx');
-const { ReviewMatchItem } = await import('../../src/notice-match-list.tsx');
+const { validatePaymentAmount } = await import('../../src/features/notices/notice-payment.tsx');
+const { ReviewMatchItem } = await import('../../src/features/notices/notice-match-list.tsx');
 
 test('付款校验拒绝空值、过多小数和非正金额，允许修正后提交', () => {
   for (const input of ['', 'abc', '1.001', '0', '-0.01']) {

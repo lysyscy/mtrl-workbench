@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { currentMonth, timeRange, timeMatches } from '../../src/business-time.ts';
-import { coarseRows } from '../../src/inventory-api.ts';
+import { currentMonth, timeRange, timeMatches } from '../../src/shared/api/business-time.ts';
+import { coarseRows } from '../../src/features/inventory/inventory-api.ts';
 
 test('periods retain UTC closed boundaries', () => {
   for (const [period, from, to] of [

@@ -37,8 +37,8 @@ import {
   setRelayExtensionId,
   setRelayMode,
   unbindBrowserIdentity,
-} from '../../src/i8-browser-relay.ts';
-import { ApiError } from '../../src/api.ts';
+} from '../../src/shared/i8/i8-browser-relay.ts';
+import { ApiError } from '../../src/shared/api/api.ts';
 
 class MemoryStorage {
   #m = new Map();

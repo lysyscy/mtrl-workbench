@@ -7,15 +7,16 @@ import {
   allocateBoundedHeights,
   boundedGridMinHeight,
   estimateBoundedGridHeight,
-} from '../../src/bounded-grid-layout.ts';
+} from '../../src/shared/grid/bounded-grid-layout.ts';
 
 const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
 
 function readSrcFiles(ext) {
-  return fs.readdirSync(srcDir)
+  return fs.readdirSync(srcDir, { recursive: true })
+    .map(name => String(name).replaceAll('\\', '/'))
     .filter(name => name.endsWith(ext))
     .sort()
-    .map(name => ({ name, text: fs.readFileSync(path.join(srcDir, name), 'utf8') }));
+    .map(name => ({ name, base: path.posix.basename(name), text: fs.readFileSync(path.join(srcDir, name), 'utf8') }));
 }
 
 function stripCssComments(css) {
@@ -105,8 +106,8 @@ test('static guard: modal TSX files never use ReadGrid(domLayout="autoHeight") i
   ]);
   const violations = [];
 
-  for (const { name, text } of readSrcFiles('.tsx')) {
-    if (modalSubcomponentFiles.has(name)) {
+  for (const { name, base, text } of readSrcFiles('.tsx')) {
+    if (modalSubcomponentFiles.has(base)) {
       for (const match of text.matchAll(/<ReadGrid\b[^>]*domLayout\s*=\s*["'{]\s*autoHeight/g)) {
         const line = text.slice(0, match.index).split('\n').length;
         violations.push(`${name}:${line} uses ReadGrid domLayout="autoHeight" inside modal component`);
@@ -140,8 +141,8 @@ test('static guard: no business CSS bypasses business-modal.css to alter .ant-mo
     '.export-table',
   ];
 
-  for (const { name, text } of readSrcFiles('.css')) {
-    if (name === 'business-modal.css') continue;
+  for (const { name, base, text } of readSrcFiles('.css')) {
+    if (base === 'business-modal.css') continue;
     const clean = stripCssComments(text);
 
     for (const match of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -184,10 +185,10 @@ test('static guard: all BusinessModal layout props use one of compact | scroll-b
 test('surfaces leave edge focus rings visible and modal sections need no reset', () => {
   const surface = /\.wb-surface(?![\w-])/;
   const sheets = readSrcFiles('.css');
-  assert.match(sheets.find(file => file.name === 'ui.css').text, surface);
-  for (const { name, text } of sheets) {
+  assert.match(sheets.find(file => file.base === 'ui.css').text, surface);
+  for (const { name, base, text } of sheets) {
     const css = stripCssComments(text);
-    if (name === 'business-modal.css') assert.doesNotMatch(css, /(?:^|[\s>+~])section\s*\{/m);
+    if (base === 'business-modal.css') assert.doesNotMatch(css, /(?:^|[\s>+~])section\s*\{/m);
     for (const [, selector, declarations] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (!surface.test(selector)) continue;
       assert.doesNotMatch(declarations, /\boverflow(?:-[\w-]+)?\s*:\s*(?:hidden|clip)\b/, name);
@@ -196,8 +197,8 @@ test('surfaces leave edge focus rings visible and modal sections need no reset',
 });
 
 test('contract detail panes can shrink the frame while reserving the draft and footer', () => {
-  const modal = stripCssComments(fs.readFileSync(path.join(srcDir, 'business-modal.css'), 'utf8'));
-  const subtable = stripCssComments(fs.readFileSync(path.join(srcDir, 'contract-subtables.css'), 'utf8'));
+  const modal = stripCssComments(fs.readFileSync(path.join(srcDir, 'shared/ui/business-modal.css'), 'utf8'));
+  const subtable = stripCssComments(fs.readFileSync(path.join(srcDir, 'features/contracts/contract-subtables.css'), 'utf8'));
   assert.match(modal, /\.ant-modal-body>\.contract-subtable-dialog,\s*[^{}]+\.dialog-frame:not\(\[hidden\]\)\{min-height:0\}/);
   assert.match(subtable, /\.subtable-invoices>section,\s*\.contract-subtable-dialog \.subtable-detail-scroll\{display:contents\}/);
   assert.match(subtable, /:is\(\.subtable-entry,\.subtable-summary,\.subtable-section-head\)\{flex:none\}/);

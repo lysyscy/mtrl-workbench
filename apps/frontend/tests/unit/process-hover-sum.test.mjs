@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dataKeys, hoverGroupSummary } from '../../src/process-api.ts';
+import { dataKeys, hoverGroupSummary } from '../../src/features/process/process-api.ts';
 
 function makeRow(values = {}, ym = '2026-11') {
   return {

@@ -18,7 +18,7 @@ registerHooks({
   },
 });
 
-const { ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } = await import('../../src/read-region.tsx');
+const { ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } = await import('../../src/shared/ui/read-region.tsx');
 
 const read = (value) => ({
   isPending: false,

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDeliveryBatch, findDeliveryBatch, readDeliveryBatch, runDeliveryItem } from '../../src/oilcard-batch-api.ts';
-import { uncertainWrite } from '../../src/api.ts';
+import { createDeliveryBatch, findDeliveryBatch, readDeliveryBatch, runDeliveryItem } from '../../src/features/oilcard/oilcard-batch-api.ts';
+import { uncertainWrite } from '../../src/shared/api/api.ts';
 
 const requestId = '00000000-0000-4000-8000-000000000001';
 const item = { id: 1, position: 1, status: 'pending', message: '请确认归属', invoice_id: 1, original_id: 2, can_run: false };

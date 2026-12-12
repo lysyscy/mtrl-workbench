@@ -118,8 +118,10 @@ def copy_snapshot(source, target, source_schema, target_schema):
         target.execute(text('SELECT setval(CAST(:name AS regclass), :value, :called)'), {'name': f'{target_schema}.{sequence}', 'value': value, 'called': called})
         receipt['sequences'] += 1
     target.exec_driver_sql('SET CONSTRAINTS ALL IMMEDIATE')
-    from app import core_bindings
+    from app import core_bindings, domain_bindings, project_lifecycle_bindings
     core_bindings.register_all()
+    project_lifecycle_bindings.register_all()
+    domain_bindings.register_all()
     from app.mod05_flow.service import build_ledger
     with Session(bind=source, join_transaction_mode='rollback_only') as left, Session(bind=target, join_transaction_mode='rollback_only') as right:
         projects = source.exec_driver_sql(f"SELECT id FROM {identifier(source_schema)}.project WHERE project_type <> 'shell' ORDER BY id").scalars().all()

@@ -158,13 +158,13 @@ components:
 
 桌面以侧栏导航和业务工作区组成。侧栏与正文分别滚动；页头、范围筛选、批量操作和表区按任务组织。分组节奏沿前置间距令牌，实际控件内部另有更小间隔，不把三档节奏强加到所有内部尺寸。
 
-常规控件用 `--control-h`（32px × `--fscale`），网格及行内紧凑控件用 `--control-sm`（28px × `--fscale`）。两者在[共享控件样式](apps/frontend/src/ui.css)定义。数据行基准 36px，表头 34px，随应用字号缩放。`.wb-toolbar` 让标签在控件左侧对齐，常规桌面使用紧凑单行，较窄或较大字号时自然换行。
+常规控件用 `--control-h`（32px × `--fscale`），网格及行内紧凑控件用 `--control-sm`（28px × `--fscale`）。两者在[共享控件样式](apps/frontend/src/shared/ui/ui.css)定义。数据行基准 36px，表头 34px，随应用字号缩放。`.wb-toolbar` 让标签在控件左侧对齐，常规桌面使用紧凑单行，较窄或较大字号时自然换行。
 
 既有字段、列序及完整内容要求见[前端设计规范](docs/guides/frontend-design.md#阅读与操作)。新页面可提出主表与详情的组织方案，具体字段安排须逐页确认；不据此改变现有表格。
 
 业务数据表统一使用AG Grid Community，表单和常规交互控件复用Ant Design。自动列宽使用既有原生内容拟宽/flex，编辑和保存读回期间不重新排宽；账号手调偏好沿既有存储和恢复规则。通知书、集采台账及机械费的单行显示有明确适用范围，不推广成全站禁止换行；长文本截断提示与手调列宽的适用范围见[前端设计规范](docs/guides/frontend-design.md#密集表格单行)。
 
-页面根节点配对声明 `data-page-layout` 和 `page-shell--*`。`flow` 让报表、概览和配置页面自然增高。`fill` 把剩余高度留给主工作表，首读占位与表格共用表区。`split` 把剩余高度分给活动页签内的分栏，各表在所属栏内滚动。内容区宽度不超过 780px 时，已接入的分栏在 `.page-split-panels` 内改为上下排列。内容较少的 `flow` 区块可通过 `.wb-flow-width` 限宽 1520px，密集数据表使用可用空间。矮窗由页面承接外层滚动。实现见[共享页面布局](apps/frontend/src/page-layout.css)。
+页面根节点配对声明 `data-page-layout` 和 `page-shell--*`。`flow` 让报表、概览和配置页面自然增高。`fill` 把剩余高度留给主工作表，首读占位与表格共用表区。`split` 把剩余高度分给活动页签内的分栏，各表在所属栏内滚动。内容区宽度不超过 780px 时，已接入的分栏在 `.page-split-panels` 内改为上下排列。内容较少的 `flow` 区块可通过 `.wb-flow-width` 限宽 1520px，密集数据表使用可用空间。矮窗由页面承接外层滚动。实现见[共享页面布局](apps/frontend/src/app/page-layout.css)。
 
 页面和弹窗的限高表格复用 `BoundedGrid`。短表随末行结束，合计紧跟。长表在 AG Grid 内部滚动，表头及固定合计留在本表可见位置。列少的容器按内容收敛，列多的工作区充分使用宽度。完整金额、选择和动作的可达性优先。
 
@@ -193,9 +193,9 @@ components:
 
 ### Motion
 
-页面切换已由仅标题短反馈改为保活工作区的短距离纵向接续，方向沿导航顺序；侧栏选中背景移动，工作区标签横向接续并移动下划线。共同弹簧由[workspace-motion.tsx](apps/frontend/src/workspace-motion.tsx)持有，保持原节点和业务上下文；旧内容退出时立即停止交互，操作不等待动画。
+页面切换已由仅标题短反馈改为保活工作区的短距离纵向接续，方向沿导航顺序；侧栏选中背景移动，工作区标签横向接续并移动下划线。共同弹簧由[workspace-motion.tsx](apps/frontend/src/shared/ui/workspace-motion.tsx)持有，保持原节点和业务上下文；旧内容退出时立即停止交互，操作不等待动画。
 
-业务弹窗保Ant Design的遮罩、关闭和焦点机制，由BusinessModal提供轻缩放与纵向进入、更快退出，条件挂载通过DialogPresence接续；原生details使用尺寸展开，不支持时即时开合。普通颜色反馈约130ms、组件状态约240ms、浮层进入320ms/退出180ms、展开280ms；曲线归[ui-theme.css](apps/frontend/src/ui-theme.css)，组件令牌归[ui-provider.tsx](apps/frontend/src/ui-provider.tsx)。这些是当前实现的提取值，侧车扩展同步展示，不新增运行时令牌。
+业务弹窗保Ant Design的遮罩、关闭和焦点机制，由BusinessModal提供轻缩放与纵向进入、更快退出，条件挂载通过DialogPresence接续；原生details使用尺寸展开，不支持时即时开合。普通颜色反馈约130ms、组件状态约240ms、浮层进入320ms/退出180ms、展开280ms；曲线归[ui-theme.css](apps/frontend/src/app/ui-theme.css)，组件令牌归[ui-provider.tsx](apps/frontend/src/app/ui-provider.tsx)。这些是当前实现的提取值，侧车扩展同步展示，不新增运行时令牌。
 
 普通筛选、排序、刷新和保存不重播整表或逐行入场，网格内控件即时更新；库存局部反馈和项目拖拽沿既有处理。减少动态效果关闭空间运动并保退出收尾，运行中切换不重建账号树、弹窗或草稿。完整交互约束与选型依据见[动效与连续操作](docs/guides/frontend-design.md#动效与连续操作)。
 
@@ -229,7 +229,7 @@ components:
 
 ### i8 会话桥
 
-[i8 接入](apps/frontend/src/i8.tsx)沿工作台主题显示取数方式、连接状态及连接操作。需要授予站点权限时，入口打开 MV3 扩展的[授权页](apps/browser-extension/permission.html)。该页使用浏览器默认排版和按钮，展示具体站点、授权动作及状态反馈，实际权限由浏览器确认。短暂中断期间，工作台显示连接恢复状态，已发出的抓取可在执行记录核对。扩展工作方式见[会话桥说明](apps/browser-extension/README.md)。
+[i8 接入](apps/frontend/src/features/i8/i8.tsx)沿工作台主题显示取数方式、连接状态及连接操作。需要授予站点权限时，入口打开 MV3 扩展的[授权页](apps/browser-extension/permission.html)。该页使用浏览器默认排版和按钮，展示具体站点、授权动作及状态反馈，实际权限由浏览器确认。短暂中断期间，工作台显示连接恢复状态，已发出的抓取可在执行记录核对。扩展工作方式见[会话桥说明](apps/browser-extension/README.md)。
 
 ## Do's and Don'ts
 

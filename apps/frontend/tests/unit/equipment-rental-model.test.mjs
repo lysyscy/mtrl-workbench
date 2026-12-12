@@ -5,7 +5,7 @@ import {
   previewDiscountedSubtotal, projectAdjustmentSummary, reconcileCellStates, rentalEquipmentIds,
   reconcileEditingRow, rentalCellKey, rentalGroupKey, rentalProject, rentalQueue, reorderRentalProjects,
   validateDiscountRate, validateRentalDraft, visibleRentalLines,
-} from '../../src/equipment-rental-model.ts';
+} from '../../src/features/equipment/equipment-rental-model.ts';
 
 const line = (id, pending_action_type = 'none') => ({ id, pending_action_type });
 const group = (project_id, project_name, subtotal, lines = []) => ({ project_id, project_name, subtotal, lines });

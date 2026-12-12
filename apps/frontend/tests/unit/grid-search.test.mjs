@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scheduleGridSearch, searchWithinRows } from '../../src/grid-search.ts';
+import { scheduleGridSearch, searchWithinRows } from '../../src/shared/grid/grid-search.ts';
 
 test('substring search narrows only within the current rows and searchable labels', () => {
   const rows = ['N-10', 'N-11', 'N-20'].map((bill, id) => ({id, bill}));

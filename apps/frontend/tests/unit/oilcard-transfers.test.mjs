@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readOilLedger, transferOilEntries } from '../../src/oilcard-ledger-api.ts';
-import { CellSaveQueue } from '../../src/cell-save.ts';
+import { readOilLedger, transferOilEntries } from '../../src/features/oilcard/oilcard-ledger-api.ts';
+import { CellSaveQueue } from '../../src/shared/api/cell-save.ts';
 
 const transfer='10000000-0000-4000-8000-000000000000';
 const version='20000000-0000-4000-8000-000000000000';

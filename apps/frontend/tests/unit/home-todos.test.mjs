@@ -4,8 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { HomePage } from '../../src/home.tsx';
-import { noticeTodosKey } from '../../src/notice-todos';
+import { HomePage } from '../../src/features/home/home.tsx';
+import { noticeTodosKey } from '../../src/shared/api/notice-todos.ts';
 
 function render(counts) {
   const client = new QueryClient();

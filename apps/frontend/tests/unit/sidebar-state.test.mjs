@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveSidebarCollapsed, toggleSidebarPreference } from '../../src/sidebar-state.ts';
+import { resolveSidebarCollapsed, toggleSidebarPreference } from '../../src/app/sidebar-state.ts';
 
 test('sidebar automatically narrows at 1080px and below', () => {
   assert.equal(resolveSidebarCollapsed('auto', 1920), false);

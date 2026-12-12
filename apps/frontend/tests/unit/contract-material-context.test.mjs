@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ContractMaterialContext } from '../../src/contract-dialog.tsx';
+import { ContractMaterialContext } from '../../src/features/contracts/contract-dialog.tsx';
 
 const contract = { contract_no: 'CGHT202611280001-补充协议-002', supplier: '材料供应商', date: '2026-11-28' };
 const render = (details, project = '项目展示名') =>

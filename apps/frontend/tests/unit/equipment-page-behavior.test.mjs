@@ -14,7 +14,7 @@ const hook = registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const equipment = await import('../../src/equipment-ui.tsx').finally(() => hook.deregister());
+const equipment = await import('../../src/features/equipment/equipment-ui.tsx').finally(() => hook.deregister());
 const { decimalField, decimalInput, formatMoney, formatNum, issue, moneyField, projectTitle, SyncTag, syncReceipt } = equipment;
 
 test('R02 and R18: money keeps exact cents across numeric(18,2) and rounds half up', () => {
@@ -75,7 +75,7 @@ test('sync tags identify exceptions and give each visible status a text label', 
   }
 });
 
-const src = new URL('../../src/', import.meta.url);
+const src = new URL('../../src/features/equipment/', import.meta.url);
 const read = file => readFileSync(new URL(file, src), 'utf8');
 const distribution = read('equipment-distribution.tsx');
 const inventory = read('equipment-inventory.tsx');

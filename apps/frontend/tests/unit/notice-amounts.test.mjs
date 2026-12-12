@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmNoticeAmount, noticeAmountMatches, saveNoticeAmount } from '../../src/notices-api.ts';
-import { cents, money, uncertainWrite } from '../../src/api.ts';
-import { settlementWarnings } from '../../src/payment-context.ts';
+import { confirmNoticeAmount, noticeAmountMatches, saveNoticeAmount } from '../../src/features/notices/notices-api.ts';
+import { cents, money, uncertainWrite } from '../../src/shared/api/api.ts';
+import { settlementWarnings } from '../../src/features/notices/payment-context.ts';
 
 test('settlement advisories aggregate selected notices by contract and compare exact cents', () => {
   const rows = [1, 2, 3].map(notice_id => ({ notice_id, contract_id: 9, contract_no: 'JC-1',

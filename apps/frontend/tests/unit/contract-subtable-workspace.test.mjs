@@ -1,7 +1,7 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { ContractSubtableWorkspace } from '../../src/contract-subtable-workspace.ts';
-import { readSubtableSnapshot, writeSubtableSnapshot } from '../../src/contract-subtable-recovery.ts';
+import { ContractSubtableWorkspace } from '../../src/features/contracts/contract-subtable-workspace.ts';
+import { readSubtableSnapshot, writeSubtableSnapshot } from '../../src/features/contracts/contract-subtable-recovery.ts';
 
 class MemoryStorage {
   data = new Map();

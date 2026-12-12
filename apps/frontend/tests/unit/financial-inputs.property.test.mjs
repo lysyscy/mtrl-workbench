@@ -4,14 +4,14 @@ import test from 'node:test'
 import fc from 'fast-check'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ApiError } from '../../src/api.ts'
-import { nextArchiveNumbers } from '../../src/contracts-api.ts'
-import { loadFlows, readDebt, readPaymentStats } from '../../src/flow-api.ts'
-import { effectiveValues, readInventory, sumRows } from '../../src/inventory-api.ts'
-import { editable, saveLedgerCell } from '../../src/ledger-api.ts'
-import { editDetailRow } from '../../src/mechanical-api.ts'
-import { changeOilInvoice, readOilInvoice } from '../../src/oilcard-invoice-api.ts'
-import { projectPickerProjects } from '../../src/project-picker-order.ts'
+import { ApiError } from '../../src/shared/api/api.ts'
+import { nextArchiveNumbers } from '../../src/features/contracts/contracts-api.ts'
+import { loadFlows, readDebt, readPaymentStats } from '../../src/features/flow/flow-api.ts'
+import { effectiveValues, readInventory, sumRows } from '../../src/features/inventory/inventory-api.ts'
+import { editable, saveLedgerCell } from '../../src/features/flow/ledger-api.ts'
+import { editDetailRow } from '../../src/features/mechanical/mechanical-api.ts'
+import { changeOilInvoice, readOilInvoice } from '../../src/features/oilcard/oilcard-invoice-api.ts'
+import { projectPickerProjects } from '../../src/shared/api/project-picker-order.ts'
 
 // constraint: Node renders the dialog content without Ant Design's browser controls or modal portal.
 const reactUrl = JSON.stringify(import.meta.resolve('react'))
@@ -22,7 +22,7 @@ const hook = registerHooks({
       const control = 'const Control = () => null; Control.TextArea = Control; export default Control;'
       return { url: 'data:text/javascript,' + encodeURIComponent(control), shortCircuit: true }
     }
-    if (specifier === './business-modal') {
+    if (specifier === './business-modal' || specifier === '@/shared/ui/business-modal') {
       const modal = `import { createContext } from ${reactUrl};
         export const BusinessModalTitle = createContext(null);
         export const BusinessModal = ({ children }) => children;`
@@ -31,8 +31,8 @@ const hook = registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const { validatePaymentAmount } = await import('../../src/notice-payment.tsx')
-const { OilInvoiceDialog } = await import('../../src/oilcard-invoice-dialogs.tsx')
+const { validatePaymentAmount } = await import('../../src/features/notices/notice-payment.tsx')
+const { OilInvoiceDialog } = await import('../../src/features/oilcard/oilcard-invoice-dialogs.tsx')
 hook.deregister()
 
 const options = { seed: 4011820, numRuns: 64 }

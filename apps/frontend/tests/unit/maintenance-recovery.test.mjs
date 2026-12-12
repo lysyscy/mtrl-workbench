@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError } from '../../src/api.ts';
-import { readProjectPending, readProjectTrails } from '../../src/project-maintenance-reads.ts';
-import { countNewRuleMatches } from '../../src/rule-add-recovery.ts';
+import { ApiError } from '../../src/shared/api/api.ts';
+import { readProjectPending, readProjectTrails } from '../../src/features/projects/project-maintenance-reads.ts';
+import { countNewRuleMatches } from '../../src/features/rules/rule-add-recovery.ts';
 
 const candidate = { id: 1, disp: '', warehouse_name: '未建仓-1', status: 'archived', is_placeholder: true };
 const promote = { full_name: '待指认', warehouse_name: '材料仓', candidates: [candidate] };

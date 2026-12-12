@@ -79,7 +79,7 @@ process.stdout.write(JSON.stringify((Array.isArray(result)?result[0]:result).out
 
 @pytest.fixture(scope='module')
 def actual_hook_bundle():
-    return bundle_browser_specimen(HARNESS.replace('__HOOK__', (FRONTEND / 'src/grid-layout.ts').as_posix()))
+    return bundle_browser_specimen(HARNESS.replace('__HOOK__', (FRONTEND / 'src/shared/grid/grid-layout.ts').as_posix()))
 
 
 @pytest.mark.parametrize('interleaving', ['same-effect', 'cross-effect'])

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { subtableOverage } from '../../src/contract-subtable-overage.ts';
+import { subtableOverage } from '../../src/features/contracts/contract-subtable-overage.ts';
 
 const base = (overrides = {}) => ({
   side: 'supplier',

@@ -10,10 +10,9 @@ worktree_state: null
 branch: null
 managed_runs: []
 remaining_acceptance:
-  - "Phase 2：前端 209 平铺文件归位 app/ + shared/ + features/*，拆头号热点 notices.tsx 并固化 Node 依赖图守卫"
   - "Phase 3：按半天原型实验卡（Pass/Fail 阈值）逐项验证并落地 OpenAPI 渐进契约、typst-py 打印池与 React Compiler annotation"
-next_step: "Phase 1 已全绿提交（后端 14 业务包收口为 0 环 4 层 DAG 并固化 test_layering.py 门禁），由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 2（前端 Vertical Slice 归位与拆分 notices.tsx）。"
-updated_at: "2026-12-12T21:40:00+08:00"
+next_step: "Phase 2 已全绿提交（前端 213 平铺文件归位 app/ + shared/ + 16 个 features/*、热点 notices.tsx 941→361 行、固化 Oxlint 边界与 AST 架构守卫、442 单测与 25 项隔离预览浏览器冒烟全绿），由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 3（原型实验卡 1–3：OpenAPI+Valibot、typst-py、React Compiler annotation）。"
+updated_at: "2026-12-12T22:02:00+08:00"
 ---
 
 # `mtrl-workbench` 底层增量重构多阶段计划（2026-12-12）
@@ -92,12 +91,12 @@ flowchart LR
   - 删除 `backend/tests/layering_cycles_baseline.json`，将 `test_layering.py` 规则 B2 扩展至全部 5 个叶子注册表、规则 E/E2 升级为 0 环 + 4 层拓扑硬门禁。
 - **Stop Criteria**：全仓 `mod*` 依赖图 SCC 数量 = 0；全部 `*_registry.py` 对 `app.*` 出度 = 0；移除 `layering_cycles_baseline.json` 切换为 `test_layering.py` 4 层静态硬门禁；全量后端隔离 pytest + `ty check` 全绿。
 
-### Phase 2：前端 209 平铺文件 Vertical Slice 归位与热点拆分
-- [ ] **2.1 路径别名与反 Barrel 规范**：在 `apps/frontend/vite.config.ts` 开启 Vite 8 原生 `resolve: { tsconfigPaths: true }`，`tsconfig.json` 配 `"@/*": ["./src/*"]`，`package.json` 确认 `"sideEffects": ["**/*.css"]`，严禁创建 `export *` 大 barrel。
-- [ ] **2.2 提取 `src/app/`（~8 文件）与 `src/shared/`（`api/`、`grid/`、`ui/`、`history/` ~45 文件）**：严格保持 `shared/` 对 `features/*` 与 `app/*` 零导入；`notices-api.ts` 归属 `features/notices/`，不进 `shared/`。
-- [ ] **2.3 按路由域分批 `git mv` 14 个 `src/features/<domain>/`**（.css 就近托管，跨特征导入仅经显式命名 `public.ts`）。
-- [ ] **2.4 拆分头号热点 `notices.tsx`（941 行）**：拆出列表编排、工具栏、弹窗群与动作 Hook，主文件降至 ≤ 400 行，**严守 `cell-save.ts` 与同宽脱流保活 DOM 零行为改动**。
-- [ ] **2.5 固化前端架构守卫**：在 `.oxlintrc.json` 配置 `no-restricted-imports` 边界表，并在本仓原生 Node 单测体系新增 `apps/frontend/tests/unit/architecture-guard.test.mjs`（规范化真实路径，强制 0 环 + 0 `shared → features` + 跨特征仅经 `public.ts`）。
+### Phase 2：前端 209 平铺文件 Vertical Slice 归位与热点拆分（已完成）
+- [x] **2.1 路径别名与反 Barrel 规范**：在 `apps/frontend/vite.config.ts` 开启 Vite 8 原生 `resolve: { tsconfigPaths: true }`，`tsconfig.json` 配 `"@/*": ["./src/*"]`，`package.json` 确认 `"sideEffects": ["**/*.css"]`，严禁创建 `export *` 大 barrel。
+- [x] **2.2 提取 `src/app/`（11 文件）与 `src/shared/`（`api/`、`grid/`、`ui/`、`history/`、`i8/` 61 文件）**：严格保持 `shared/` 对 `features/*` 与 `app/*` 零导入；`notices-api.ts` 归属 `features/notices/`，不进 `shared/`；同步将 `LedgerExport` 与 `ProjectPicker` 拆离，公共工具下沉 `shared/api/api.ts`。
+- [x] **2.3 按路由域分批 `git mv` 16 个 `src/features/<domain>/`**（.css 就近托管，跨特征导入仅经 5 个显式命名 `public.ts` 出口，严禁 `export *`）。
+- [x] **2.4 拆分头号热点 `notices.tsx`（941 行 → 361 行）**：拆出 `notice-types.ts`、`notice-grid-columns.tsx`、`notice-toolbar.tsx`、`notice-dialogs.tsx`、`use-notice-actions.ts`，**严守 `cell-save.ts` 与同宽脱流保活 DOM 零行为改动**。
+- [x] **2.5 固化前端架构守卫与隔离预览冒烟**：在 `.oxlintrc.json` 配置 `no-restricted-imports` 边界表，新增 `apps/frontend/tests/unit/architecture-guard.test.mjs`（Vite AST 规范化真实路径，强制 0 根层业务文件 + 0 `export *` + 0 环 + 0 `shared → features/app` + 跨特征仅经 `public.ts` + `notices.tsx` ≤ 400 行）；`pnpm lint`/`typecheck`/`build`/`test:unit`（442/442）与隔离预览 25 项浏览器冒烟全绿，并同步补齐 `tools/dev/frontend_preview_copy.py` 的 Phase 1 绑定装配。
 - **Stop Criteria**：`apps/frontend/src/` 根层平铺业务文件 = 0；`notices.tsx` ≤ 400 行；`pnpm lint`、`typecheck`、`test:unit`、`build` 全绿；隔离预览关键业务路由冒烟无回归。
 
 ### Phase 3：半天原型实验驱动的高阶演进（不达 Pass 阈值即止损回退）

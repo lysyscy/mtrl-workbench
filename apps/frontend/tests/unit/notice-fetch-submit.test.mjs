@@ -25,6 +25,7 @@ const stub = (source) => ({ url: `data:text/javascript,${encodeURIComponent(sour
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    const local = specifier.startsWith('./') || specifier.startsWith('@/') ? './' + specifier.split('/').pop() : specifier;
     if (specifier === 'react/jsx-runtime') {
       return stub("export const Fragment = 'fragment'; export const jsx = (type, props) => ({ type, props }); export const jsxs = (type, props) => ({ type, props });");
     }
@@ -68,36 +69,36 @@ registerHooks({
         export function useQueryClient() { return { invalidateQueries() {} }; }
       `);
     }
-    if (specifier === './notice-fetch-jobs') {
+    if (local === './notice-fetch-jobs') {
       return stub("export function useNoticeFetchJobs() { return globalThis.__noticeJobs; }");
     }
-    if (specifier === './notice-match-list') {
+    if (local === './notice-match-list') {
       return stub("export const MatchItems = 'match-list'; export const ReadyMatchItem = 'ready-match'; export const ReviewMatchItem = 'review-match';");
     }
-    if (specifier === './business-modal') {
+    if (local === './business-modal') {
       return stub("export const BusinessModalTitle = {}; export function BusinessModal(p) { return { type: 'wrapper', props: p }; }");
     }
     if (specifier === 'motion/react') return stub('export const useIsPresent = () => true;');
-    if (specifier === './history' || specifier === './history-guard') {
+    if (local === './history' || local === './history-guard') {
       return stub('export function useHistoryGuard() {}');
     }
-    if (specifier === './read-region') {
+    if (local === './read-region') {
       return stub('export function ReadFailure() {}');
     }
-    if (specifier === './time-picker') {
+    if (local === './time-picker') {
       return stub("export const TimePicker = 'time-picker'; export const BusinessDate = 'business-date'; export const timeLabel = value => value;");
     }
-    if (specifier === './workspace-motion') return stub("export const DialogPresence = 'presence';");
-    if (specifier === './business-grid') return stub("export const ReadGrid = 'grid'; export const BusinessGrid = 'grid';");
-    if (specifier === './bounded-grid') return stub("export const BoundedGrid = 'grid';");
-    if (specifier === './ownership') return stub(
+    if (local === './workspace-motion') return stub("export const DialogPresence = 'presence';");
+    if (local === './business-grid') return stub("export const ReadGrid = 'grid'; export const BusinessGrid = 'grid';");
+    if (local === './bounded-grid') return stub("export const BoundedGrid = 'grid';");
+    if (local === './ownership') return stub(
       "export const OwnershipDialog = 'ownership'; export const OwnershipProjectLink = 'project-link';" +
       "export function useContractOwnershipPending() {return {read: globalThis.__contractPending ?? {}, omit() {}};}",
     );
     if (specifier === 'react-router') return stub("export const Link = 'link';");
-    if (specifier === './grid') return stub("export const numberColumnWidth = () => ({}); export const textWidth = numberColumnWidth;");
-    if (specifier === './grid-text') return stub("export const EllipsisText = 'ellipsis'; export const completeColumnWidth = () => ({});");
-    if (specifier === './mechanical-details') return stub("export const MechanicalDialog = 'mechanical-dialog';");
+    if (local === './grid') return stub("export const numberColumnWidth = () => ({}); export const textWidth = numberColumnWidth;");
+    if (local === './grid-text') return stub("export const EllipsisText = 'ellipsis'; export const completeColumnWidth = () => ({});");
+    if (local === './mechanical-details') return stub("export const MechanicalDialog = 'mechanical-dialog';");
     if (specifier === 'antd') return stub("export const App = { useApp: () => ({ message: { success() {} } }) }; export const Button = 'button'; export const Checkbox = 'checkbox'; export const Input = {}; export const Select = 'select'; export const Segmented = 'segmented'; export const Popconfirm = 'popconfirm';");
     if (specifier.startsWith('antd/es/')) {
       return stub('export default function Stub(p) { return { type: "antd", props: p }; }');
@@ -106,16 +107,16 @@ registerHooks({
   },
 });
 
-const { NoticeFetch } = await import('../../src/notice-fetch.tsx');
-const { AutoLinkDialog } = await import('../../src/notice-auto-link.tsx');
-const { I8ReportFetch } = await import('../../src/i8-report-fetch.tsx');
-const { ContractFetch } = await import('../../src/contract-tools.tsx');
-const { MechanicalWork } = await import('../../src/mechanical-work.tsx');
-const { I8Review } = await import('../../src/mechanical-i8-review.tsx');
-const { useI8KickConfirmation } = await import('../../src/i8-kick-confirmation.tsx');
-const { ApiError } = await import('../../src/api.ts');
-const { I8FetchActions, I8FetchStatus, useI8FetchAction } = await import('../../src/i8-fetch.tsx');
-const { readReportFetchResult } = await import('../../src/i8-report-fetch-api.ts');
+const { NoticeFetch } = await import('../../src/features/notices/notice-fetch.tsx');
+const { AutoLinkDialog } = await import('../../src/features/notices/notice-auto-link.tsx');
+const { I8ReportFetch } = await import('../../src/shared/i8/i8-report-fetch.tsx');
+const { ContractFetch } = await import('../../src/features/contracts/contract-tools.tsx');
+const { MechanicalWork } = await import('../../src/features/mechanical/mechanical-work.tsx');
+const { I8Review } = await import('../../src/features/mechanical/mechanical-i8-review.tsx');
+const { useI8KickConfirmation } = await import('../../src/shared/i8/i8-kick-confirmation.tsx');
+const { ApiError } = await import('../../src/shared/api/api.ts');
+const { I8FetchActions, I8FetchStatus, useI8FetchAction } = await import('../../src/shared/i8/i8-fetch.tsx');
+const { readReportFetchResult } = await import('../../src/shared/i8/i8-report-fetch-api.ts');
 
 class MemoryStorage {
   #m = new Map();

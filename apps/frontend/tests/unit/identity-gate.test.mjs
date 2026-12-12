@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beginIdentityVerification, requestJson, setRequestIdentity, uncertainWrite } from '../../src/api.ts';
+import { beginIdentityVerification, requestJson, setRequestIdentity, uncertainWrite } from '../../src/shared/api/api.ts';
 
 test('identity_gate_blocks_stale_and_unverified_intents', async () => {
   const sent=[];

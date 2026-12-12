@@ -18,18 +18,18 @@ function forbidCopy(candidates, phrases) {
 
 test('R05: single-line mode stays on the approved pages and their shared grids', () => {
   const allowed = new Set([
-    'notices.tsx', 'notices.css', 'notice-payment-grid.tsx',
-    'contracts.tsx', 'contract-subtables.tsx', 'contract-subtables.css',
-    'grid-single-line.css', 'business-grid.tsx', 'bounded-grid.tsx',
+    'features/notices/notices.tsx', 'features/notices/notices.css', 'features/notices/notice-payment-grid.tsx',
+    'features/contracts/contracts.tsx', 'features/contracts/contract-subtables.tsx', 'features/contracts/contract-subtables.css',
+    'shared/grid/grid-single-line.css', 'shared/grid/business-grid.tsx', 'shared/grid/bounded-grid.tsx',
   ]);
   const usage = /(?<![\w-])(?:grid-single-line|singleLine)(?![\w-])/g;
   for (const file of files.filter(name => /\.(tsx|css)$/.test(name))) {
-    if (allowed.has(file) || /^mechanical(?:-[\w-]+)?\.tsx$/.test(file)) continue;
+    if (allowed.has(file) || /^features\/mechanical\/mechanical(?:-[\w-]+)?\.tsx$/.test(file)) continue;
     let source = read(file);
     if (file.endsWith('.css')) source = source.replace(/\/\*[\s\S]*?\*\//g, '');
-    if (file === 'styles.css') source = source.replace(/^\s*@import\s+['"]\.\/grid-single-line\.css['"]\s*;\s*$/m, '');
+    if (file === 'app/styles.css') source = source.replace(/^\s*@import\s+['"]\.\.\/shared\/grid\/grid-single-line\.css['"]\s*;\s*$/m, '');
 
-    if (file === 'equipment-distribution.tsx') {
+    if (file === 'features/equipment/equipment-distribution.tsx') {
       assert.match(source, /<BusinessGrid\s+key=\{category\}\s+table=\{\s*['"]equipment-['"]\s*\+\s*category\s*\}[^<]*\s+singleLine\s+className="equipment-grid-slot"/);
       assert.deepEqual([...source.matchAll(usage)].map(match => match[0]), ['singleLine'], file);
       continue;
@@ -52,9 +52,9 @@ test('R07: global undo shortcuts stay out of key handlers and the grid leaves te
     assert.ok(!(keydown.test(source) && modifiers.test(source) && undoKeys.test(source)), file + ' handles Ctrl/Cmd undo');
     if (/\bsuppressKeyboardEvent\b/.test(source)) owners.push(file);
   }
-  assert.deepEqual(owners, ['grid.ts']);
+  assert.deepEqual(owners, ['shared/grid/grid.ts']);
 
-  const grid = read('grid.ts');
+  const grid = read('shared/grid/grid.ts');
   assert.equal([...grid.matchAll(/\bsuppressKeyboardEvent\b/g)].length, 1);
   assert.match(grid, /suppressKeyboardEvent:\s*suppressEditorKeyboardEvent\b/);
   const nativeEditor = grid.match(/function suppressEditorKeyboardEvent\b[\s\S]*?^\}/m)?.[0];
@@ -65,7 +65,7 @@ test('R07: global undo shortcuts stay out of key handlers and the grid leaves te
 });
 
 test('R08: discard confirmation puts the initial focus on continuing to edit', () => {
-  const close = read('dialog-close.tsx');
+  const close = read('shared/ui/dialog-close.tsx');
   const discard = close.split('export function DiscardConfirmation(')[1]?.split('export function DialogContents(')[0];
   assert.ok(discard);
   assert.match(discard, />\s*放弃未保存的修改？\s*<\/DialogHeading>/);
@@ -77,24 +77,24 @@ test('R08: discard confirmation puts the initial focus on continuing to edit', (
   assert.doesNotMatch(buttons[1][1], /\bautoFocus\b/);
   assert.match(buttons[1][1], /onClick=\{closing\.discard\}/);
 
-  const modal = read('business-modal.tsx');
+  const modal = read('shared/ui/business-modal.tsx');
   assert.match(modal, /onCancel=\{[^}]*\brequestClose\(\)/);
   assert.doesNotMatch(modal, /放弃未保存的修改|放弃并关闭/);
 });
 
 test('R13: contracts do not show 最近抓取结果', () => {
-  forbidCopy(uiSources.filter(file => /^(?:contracts|contract-).*\.tsx$/.test(file)), ['最近抓取结果']);
+  forbidCopy(uiSources.filter(file => /^features\/contracts\/.*\.tsx$/.test(file)), ['最近抓取结果']);
 });
 
 test('R14: process history stops at November 2025 and mechanical confirmation shows both amounts', () => {
-  const process = read('process.tsx');
+  const process = read('features/process/process.tsx');
   assert.match(process, /<Input\b[^>]*\btype="month"[^>]*\bmax="2025-11"/);
   const text = process.replace(/\{\s*['"] ['"]\s*\}/g, ' ');
   assert.match(text, /<p>\s*原金额\s*\{\s*source\.draft\.expected\b[^}]+\}\s*→\s*新金额\s*\{\s*source\.draft\.value\b[^}]+\}\s*<\/p>/);
 });
 
 test('R15: inventory renders every column and buffers at least 20 rows', () => {
-  const inventory = read('inventory.tsx');
+  const inventory = read('features/inventory/inventory.tsx');
   assert.match(inventory, /\bsuppressColumnVirtualisation:\s*true\b/);
   const buffers = [...inventory.matchAll(/\browBuffer:\s*(\d+)\b/g)];
   assert.ok(buffers.length > 0);

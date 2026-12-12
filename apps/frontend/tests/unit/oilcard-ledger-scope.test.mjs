@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { oilArchiveKey, refreshOilArchiveAvailability } from '../../src/oilcard-api.ts';
-import { editOilEntry, oilDraftInScope } from '../../src/oilcard-ledger-edits.ts';
+import { oilArchiveKey, refreshOilArchiveAvailability } from '../../src/features/oilcard/oilcard-api.ts';
+import { editOilEntry, oilDraftInScope } from '../../src/features/oilcard/oilcard-ledger-edits.ts';
 
 const accountA = { id: 1, project_id: 10, card_id: 11 };
 const accountB = { id: 2, project_id: 20, card_id: 22 };

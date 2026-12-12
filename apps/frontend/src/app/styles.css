@@ -1,0 +1,109 @@
+/* Stable order on direct entry and SPA navigation; business JS stays lazy. */
+@import './style.css';
+@import '../shared/ui/ui.css';
+@import './page-layout.css';
+@import '../shared/ui/read-region.css';
+@import './appearance-preferences.css';
+@import '../features/big/big.css';
+@import '../features/contracts/contract-subtables.css';
+@import '../features/contracts/contracts.css';
+@import '../features/fees/fees.css';
+@import '../features/flow/flow.css';
+@import '../features/home/home.css';
+@import '../features/i8/i8.css';
+@import '../features/settlement/settlement.css';
+@import '../features/inventory/inventory.css';
+@import '../features/flow/ledger.css';
+@import '../features/mechanical/mechanical.css';
+@import '../features/notices/notice-contract.css';
+@import '../features/notices/notice-association.css';
+@import '../features/notices/notices.css';
+@import '../features/oilcard/oilcard.css';
+@import '../features/equipment/equipment.css';
+@import '../features/process/process.css';
+@import '../features/projects/projects.css';
+@import '../features/rules/rules.css';
+@import '../shared/ui/business-period.css';
+@import '../features/users/users.css';
+@import '../shared/grid/grid-single-line.css';
+@import '../shared/grid/grid-value-filter.css';
+@import '../shared/ui/business-modal.css';
+@import '../shared/history/history-details.css';
+@import './ui-theme.css';
+
+.read-mode-cell {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1.4;
+}
+.read-mode-cell,
+.read-mode-cell-trigger,
+.read-mode-cell-editor,
+.read-mode-cell-editor > * {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.read-mode-cell-slot { position: relative; flex: 1; min-width: 0; }
+.read-mode-cell-trigger {
+  display: block;
+  min-height: var(--control-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  padding: 0 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.read-mode-cell-trigger:enabled:not([aria-disabled="true"]) { cursor: text; }
+.read-mode-cell-trigger:enabled:not([aria-disabled="true"]):hover {
+  background: var(--pri-l);
+  border-color: var(--pri-bd);
+}
+.read-mode-cell-trigger:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
+.read-mode-cell-trigger[data-editing] { visibility: hidden; }
+.read-mode-cell-editor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+}
+.read-mode-cell-editor > * { height: var(--control-sm); min-height: 0; }
+.read-mode-cell-editor > input {
+  font: inherit;
+  text-align: inherit;
+  padding: 0 4px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-input);
+  background: var(--sf);
+  color: inherit;
+}
+.read-mode-cell-editor > :focus-within {
+  border-color: var(--pri);
+  box-shadow: inset 0 0 0 1px var(--pri);
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+.read-mode-cell-feedback {
+  display: block;
+  contain: inline-size;
+  color: var(--tx2);
+  font-size: calc(11px * var(--fscale));
+  line-height: calc(14px * var(--fscale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.read-mode-cell-slot:has(> .read-mode-cell-feedback) .read-mode-cell-trigger {
+  min-height: 0;
+  height: calc(16px * var(--fscale));
+  line-height: 1;
+}
+.read-mode-cell-feedback[role="alert"] { color: var(--dg-d); }
+.read-mode-cell-recovery { display: inline-flex; gap: 2px; }
+.read-mode-cell-recovery button { padding: 0 2px; font: inherit; }

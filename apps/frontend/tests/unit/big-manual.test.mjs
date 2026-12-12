@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bigManualRead } from '../../src/big-manual.ts';
+import { bigManualRead } from '../../src/features/big/big-manual.ts';
 
 test('大表带入、改写和清空读回各自显示正确的来源', () => {
   const prior = { value: '1234.50', from: '2026-11' };

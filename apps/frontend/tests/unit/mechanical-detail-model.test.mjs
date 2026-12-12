@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeDetailProject, detailProject, detailQueue } from '../../src/mechanical-detail-model.ts'
+import { activeDetailProject, detailProject, detailQueue } from '../../src/features/mechanical/mechanical-detail-model.ts'
 
 const complete = { id: 'complete', device: '挖机', amount: '100', tax: '普票', plate: '豫A12345' }
 const missing = { id: 'missing', device: '吊车', amount: '50', tax: '', plate: '豫B12345' }

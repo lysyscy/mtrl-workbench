@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { editOilEntry as editByKey, rebaseOilEntryDraft } from '../../src/oilcard-ledger-edits.ts';
+import { editOilEntry as editByKey, rebaseOilEntryDraft } from '../../src/features/oilcard/oilcard-ledger-edits.ts';
 
 // Cell props may keep an older row; the page forwards its stable identity only.
 const editOilEntry=(drafts,entries,rendered,...args)=>editByKey(drafts,entries,rendered.request_id,...args);

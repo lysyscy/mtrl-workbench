@@ -22,7 +22,7 @@ test('style contract: colors are supplied by theme variables', () => {
 });
 
 test('style contract: sections and sticky table headers require explicit classes', () => {
-  for (const file of ['style.css', 'ui-theme.css']) {
+  for (const file of ['app/style.css', 'app/ui-theme.css']) {
     for (const [, selectors, declarations] of rules(file)) {
       for (const selector of selectors.split(',').map(value => value.trim())) {
         assert.doesNotMatch(selector, /(?:^|[\s>+~])section$/, file + ' styles an unclassed section');
@@ -36,7 +36,7 @@ test('style contract: sections and sticky table headers require explicit classes
 
 test('style contract: deferred and mounted contract payment methods share control and tag geometry', () => {
   const controls = ['.contracts-grid .contract-scroll-method', '.contracts-grid .contract-inline-select'];
-  const sheet = rules('contracts.css');
+  const sheet = rules('features/contracts/contracts.css');
   for (const [suffix, required] of [
     ['', ['height:var(--control-sm)', 'min-height:var(--control-sm)', 'padding-inline:calc(4px * var(--fscale))',
       'line-height:1.5', 'align-items:center', 'box-sizing:border-box']],
@@ -56,10 +56,10 @@ test('style contract: deferred and mounted contract payment methods share contro
 test('style contract: domain classes have one owner', () => {
   const owners = {
     'contract-selection': [],
-    'contract-inline-editor': ['contract-subtables.css'],
-    'flow-revoke': ['business-modal.css'],
-    'jc-bulk-selection': ['contracts.css'],
-    'notice-contract-summary': ['notice-contract.css'],
+    'contract-inline-editor': ['features/contracts/contract-subtables.css'],
+    'flow-revoke': ['shared/ui/business-modal.css'],
+    'jc-bulk-selection': ['features/contracts/contracts.css'],
+    'notice-contract-summary': ['features/notices/notice-contract.css'],
   };
   for (const [className, expected] of Object.entries(owners)) {
     const selector = new RegExp('\\.' + className + '(?![\\w-])');
@@ -68,8 +68,11 @@ test('style contract: domain classes have one owner', () => {
 });
 
 test('style contract: styles.css loads every component sheet and only main imports CSS', () => {
-  const imports = [...css('styles.css').matchAll(/@import\s+['"]([^'"]+)['"]/g)].map(match => match[1]);
-  assert.deepEqual(imports.sort(), sheets.filter(file => file !== 'styles.css').map(file => './' + file));
+  const stylesDir = new URL('app/', src);
+  const imports = [...css('app/styles.css').matchAll(/@import\s+['"]([^'"]+)['"]/g)].map(match =>
+    new URL(match[1], stylesDir).pathname.slice(src.pathname.length),
+  );
+  assert.deepEqual(imports.sort(), sheets.filter(file => file !== 'app/styles.css'));
 
   const componentImports = [];
   for (const file of files.filter(name => /\.tsx?$/.test(name))) {
@@ -77,5 +80,5 @@ test('style contract: styles.css loads every component sheet and only main impor
       componentImports.push([file, path]);
     }
   }
-  assert.deepEqual(componentImports, [['main.tsx', './styles.css']]);
+  assert.deepEqual(componentImports, [['app/main.tsx', './styles.css']]);
 });

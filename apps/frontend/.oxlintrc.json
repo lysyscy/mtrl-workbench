@@ -25,5 +25,57 @@
     "anti-slop/no-double-assertion": "error",
     "anti-slop/no-empty-catch": "error",
     "anti-slop/no-lint-exemption": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/shared/**/*.ts", "src/shared/**/*.tsx"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["Activity"],
+                "message": "禁止导入 React <Activity>：隐藏态会卸载 useEffect 并触发 AG Grid onGridPreDestroyed (ag-grid#12268)，请沿用同宽脱流 + inert 保活壳。"
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@/features/*", "@/features/**", "**/features/*"],
+                "message": "架构边界红线：src/shared/ 禁止导入 src/features/*。"
+              },
+              {
+                "group": ["@/app/*", "@/app/**", "**/app/*"],
+                "message": "架构边界红线：src/shared/ 禁止导入 src/app/*。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/**/*.ts", "src/features/**/*.tsx"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["Activity"],
+                "message": "禁止导入 React <Activity>：隐藏态会卸载 useEffect 并触发 AG Grid onGridPreDestroyed (ag-grid#12268)，请沿用同宽脱流 + inert 保活壳。"
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@/app/*", "@/app/**", "**/app/*"],
+                "message": "架构边界红线：src/features/* 禁止反向导入 src/app/*。"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }
