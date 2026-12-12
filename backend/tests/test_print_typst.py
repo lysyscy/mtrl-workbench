@@ -416,6 +416,20 @@ def _make_vp8x_only_webp() -> bytes:
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
+def _make_animated_webp() -> bytes:
+    vp8x_payload = b"\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    vp8x = b"VP8X" + struct.pack("<I", len(vp8x_payload)) + vp8x_payload
+    anim_payload = b"\x00\x00\x00\x00\x00\x00"
+    anim = b"ANIM" + struct.pack("<I", len(anim_payload)) + anim_payload
+    vp8l_payload = bytes([0x2F, 0x00, 0x00, 0x00, 0x00, 0x88, 0x88, 0x08, 0x00])
+    vp8l_chunk = b"VP8L" + struct.pack("<I", len(vp8l_payload)) + vp8l_payload + b"\x00"
+    anmf_header = b"\x00" * 16
+    anmf_payload = anmf_header + vp8l_chunk
+    anmf = b"ANMF" + struct.pack("<I", len(anmf_payload)) + anmf_payload
+    body = b"WEBP" + vp8x + anim + anmf
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
 def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
     garbage = b"X" * 2048
     corrupt_samples = {
@@ -442,6 +456,12 @@ def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
     doc = build_typst_document(tpl, values={}, detail_rows=[{}], signatures=corrupt_samples)
     assert doc.images == {}
     assert all(has_img is False for *_head, has_img in doc.signature_slots)
+
+    anim_uri = "data:image/webp;base64," + base64.b64encode(_make_animated_webp()).decode("ascii")
+    anim_tpl = template([text_cell(0, 0, "动画WebP回归"), sign_cell(1, 0, "动画签名")], cols=1, rows=2)
+    anim_doc = build_typst_document(anim_tpl, values={}, detail_rows=[{}], signatures={"动画签名": anim_uri})
+    assert list(anim_doc.images.keys()) == ["sig_0.webp"]
+    assert anim_doc.signature_slots == [(1, 0, "动画签名", True)]
 
     renderer = PdfRenderer()
     try:

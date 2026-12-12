@@ -422,6 +422,25 @@ def _is_valid_gif(raw: bytes) -> bool:
     return False
 
 
+def _has_webp_bitstream_chunk(raw: bytes, start: int, end: int) -> bool:
+    pos = start
+    while pos + 8 <= end:
+        sub_tag = raw[pos : pos + 4]
+        sub_size = struct.unpack_from("<I", raw, pos + 4)[0]
+        data_pos = pos + 8
+        if data_pos + sub_size > end:
+            return False
+        if sub_tag == b"VP8 " and sub_size >= 10 and raw[data_pos + 3 : data_pos + 6] == b"\x9d\x01\x2a":
+            return True
+        if sub_tag == b"VP8L" and sub_size >= 5 and raw[data_pos] == 0x2F:
+            return True
+        if sub_tag == b"ANMF" and sub_size >= 24:
+            if _has_webp_bitstream_chunk(raw, data_pos + 16, data_pos + sub_size):
+                return True
+        pos = data_pos + sub_size + (sub_size & 1)
+    return False
+
+
 def _is_valid_webp(raw: bytes) -> bool:
     if len(raw) < 20 or not raw.startswith(b"RIFF") or raw[8:12] != b"WEBP":
         return False
@@ -440,18 +459,7 @@ def _is_valid_webp(raw: bytes) -> bool:
         if chunk_size < 10:
             return False
         pos = 20 + chunk_size + (chunk_size & 1)
-        while pos + 8 <= len(raw):
-            sub_tag = raw[pos : pos + 4]
-            sub_size = struct.unpack_from("<I", raw, pos + 4)[0]
-            data_pos = pos + 8
-            if data_pos + sub_size > len(raw):
-                return False
-            if sub_tag == b"VP8 " and sub_size >= 10 and raw[data_pos + 3 : data_pos + 6] == b"\x9d\x01\x2a":
-                return True
-            if sub_tag == b"VP8L" and sub_size >= 5 and raw[data_pos] == 0x2F:
-                return True
-            pos = data_pos + sub_size + (sub_size & 1)
-        return False
+        return _has_webp_bitstream_chunk(raw, pos, len(raw))
     return False
 
 
