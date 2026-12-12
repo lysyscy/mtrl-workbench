@@ -463,6 +463,18 @@ def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
     assert list(anim_doc.images.keys()) == ["sig_0.webp"]
     assert anim_doc.signature_slots == [(1, 0, "动画签名", True)]
 
+    nested = b""
+    for _ in range(1200):
+        inner = b"\x00" * 16 + nested
+        nested = b"ANMF" + struct.pack("<I", len(inner)) + inner
+    vp8x_nested = b"VP8X" + struct.pack("<I", 10) + b"\x02" + b"\x00" * 9
+    nested_body = b"WEBP" + vp8x_nested + nested
+    nested_webp = b"RIFF" + struct.pack("<I", len(nested_body)) + nested_body
+    nested_uri = "data:image/webp;base64," + base64.b64encode(nested_webp).decode("ascii")
+    nested_doc = build_typst_document(anim_tpl, values={}, detail_rows=[{}], signatures={"动画签名": nested_uri})
+    assert nested_doc.images == {}
+    assert nested_doc.signature_slots == [(1, 0, "动画签名", False)]
+
     renderer = PdfRenderer()
     try:
         pdf = renderer.render_typst_to_pdf(doc)

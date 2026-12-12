@@ -422,7 +422,9 @@ def _is_valid_gif(raw: bytes) -> bool:
     return False
 
 
-def _has_webp_bitstream_chunk(raw: bytes, start: int, end: int) -> bool:
+def _has_webp_bitstream_chunk(
+    raw: bytes, start: int, end: int, *, allow_anmf: bool = True
+) -> bool:
     pos = start
     while pos + 8 <= end:
         sub_tag = raw[pos : pos + 4]
@@ -434,8 +436,8 @@ def _has_webp_bitstream_chunk(raw: bytes, start: int, end: int) -> bool:
             return True
         if sub_tag == b"VP8L" and sub_size >= 5 and raw[data_pos] == 0x2F:
             return True
-        if sub_tag == b"ANMF" and sub_size >= 24:
-            if _has_webp_bitstream_chunk(raw, data_pos + 16, data_pos + sub_size):
+        if allow_anmf and sub_tag == b"ANMF" and sub_size >= 24:
+            if _has_webp_bitstream_chunk(raw, data_pos + 16, data_pos + sub_size, allow_anmf=False):
                 return True
         pos = data_pos + sub_size + (sub_size & 1)
     return False
