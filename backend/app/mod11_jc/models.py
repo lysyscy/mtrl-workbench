@@ -40,13 +40,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, MONEY
-
-#: **两态**标记（§6.5.3 · `TAIL-97`）：**抓来即「纳入台账」**，可人工改「不纳入」；
-#: ⛔ 人工标记**不被后续抓取覆盖**（域层保证 —— 这条铁律在"取消待确认"之后**必须保留**）。
-#: ⚠️ 「待确认」这个值**已取消**（存量 258 条已迁移）⇒ 常量一并删除，⛔ 别在别处再写它。
-TAG_IN = "纳入台账"
-TAG_OUT = "不纳入"
-TAGS: tuple[str, ...] = (TAG_IN, TAG_OUT)
+from app.core.payment_contracts import (
+    TAGS as TAGS,
+    TAG_IN as TAG_IN,
+    TAG_OUT as TAG_OUT,
+)
 
 #: 发票子表的两种 `kind`（§6.4.2）：供应商发票 / 贸易公司发票（后者仅"有贸易公司"时启用）
 KIND_SUPPLIER = "supplier"

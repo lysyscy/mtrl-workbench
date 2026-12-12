@@ -8,7 +8,7 @@ from pathlib import Path
 from app.mod03_notice import page, theme_react
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
-THEME_SOURCE = APP_DIR / "mod03_notice" / "page.py"
+THEME_SOURCE = APP_DIR / "core" / "ui_theme.py"
 # ⛔ 打印件（印在纸上的样子）—— 它的颜色**不属于**站点主题，必须排除
 PRINT_DIR = APP_DIR / "mod03_notice" / "print"
 # ⛔ **成品件**（导出给 Excel 的工作簿样式，如 `report_export/setl_export.py` 里的表头底色
@@ -112,7 +112,7 @@ def test_主题只在一处定义_不得出现第二份副本():
     for f in _iter_app_py():
         if f.name != 'theme_react.py' and ":root{" in f.read_text(encoding="utf-8"):
             owners.append(f.name)
-    assert owners == ["page.py"], f"主题调色板只能由page.py持有，实际：{owners}"
+    assert owners == ["ui_theme.py"], f"主题调色板只能由ui_theme.py持有，实际：{owners}"
     assert theme_react.REACT_THEME_SPEC is page.REACT_THEME_SPEC
 
 

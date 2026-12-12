@@ -297,7 +297,7 @@ def api_revoke(
         flow = repo.get_flow(s, flow_id, for_update=True)
         if flow is None:
             raise MustReportError(f"流水 {flow_id} 不存在")
-        from app.mod11_jc import service as jc
+        from app import payment_enrichment_registry as jc
         from app.mod03_notice import service as notices
 
         nid = int(flow.notice_id or 0)

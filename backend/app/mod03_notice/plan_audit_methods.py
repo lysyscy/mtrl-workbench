@@ -1,7 +1,7 @@
 """Atomic notice planned-method updates; no payment or amount writes."""
 import re
 from app.core.money import to_money
-from app.mod05_flow.models import PAY_METHODS
+from app.core.payment_contracts import PAY_METHODS
 
 
 def validate_changes(preview):
@@ -44,7 +44,7 @@ def apply_changes(conn, preview):
     # 单据号并非唯一约束；锁表防止检查与更新之间插入重号。
     if conn.dialect.name == 'postgresql':
         conn.exec_driver_sql('LOCK TABLE payment_notice, payment_flow IN SHARE ROW EXCLUSIVE MODE')
-    from app.mod11_jc import service as JC
+    from app import payment_enrichment_registry as JC
     contracts = JC.plan_audit_contexts(conn, lock=True)
     for c in preview['changes']:
         contract = contracts.get(c['id'])

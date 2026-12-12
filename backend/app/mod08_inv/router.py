@@ -112,7 +112,7 @@ def _month_bounds(period: str | None) -> tuple[str, str] | None:
 
 def _inventory(s, period, *, numeric_text=False) -> dict:
     """按核算期间返回原单、调整单与完整仓库候选。"""
-    from app.mod06_proc.domain import to_category, MATERIAL_PROPERTIES
+    from app.core.material_catalog import MATERIAL_PROPERTIES, to_category
     from app.mod08_inv.adjustment_values import adjustment_values, effective_value, original_values_and_token
 
     bounds = _month_bounds(period)

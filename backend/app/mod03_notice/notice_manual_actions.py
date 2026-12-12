@@ -24,7 +24,7 @@ from app.core.errors import MustReportError
 from app.core.money import MoneyError, require_non_negative, to_money
 from app.mod03_notice.models import EXCLUDE_NONE
 from app.mod03_notice.notice_actions import CATEGORY_CHOICES, category_name
-from app.mod05_flow.domain import classify
+from app.core.payment_contracts import classify
 
 # 审批状态字面量 ⛔ **同一个出口**（§4.4.1 唯一需要识别的字面量 =「已批」，附录 E 枚举 = 已批 / 未批）
 # —— 另有一处同值声明在 `mod02_i8.notice_source`，`tests/test_i8_contract.py` 钉着两处不漂移。

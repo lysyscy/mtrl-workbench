@@ -26,8 +26,7 @@ from app.mod03_notice.classify import (  # noqa: F401  ← 「恢复剔除」直
     restore_excluded,
 )
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, EXCLUDE_NONE
-from app.mod05_flow.domain import CATEGORY_MATERIAL
-from app.mod05_flow.models import CATEGORIES
+from app.core.payment_contracts import CATEGORIES, CATEGORY_MATERIAL
 
 
 # ============================================================ 恢复剔除时回填归属（2026-10-08）
@@ -257,7 +256,7 @@ def apply_stat_change(
       · `message` 给出改前改后金额、改动人和欠款重算结果。
     """
     from app.mod03_notice import repository as repo
-    from app.mod05_flow import service as flow_service
+    from app import payment_enrichment_registry as flow_service
 
     notice = repo.get_notice(session, int(notice_id))
     if notice is None:

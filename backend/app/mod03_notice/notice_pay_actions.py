@@ -65,11 +65,10 @@ def apply_batch_pay(
 
     返回 `(created, message)`：`created` = 落了流水的 `notice_id` 列表。
     """
+    from app import payment_enrichment_registry as pay_reg
+    from app.core.payment_contracts import CATEGORY_MATERIAL, effective_total
     from app.mod03_notice.domain import PayDraft, PayRow, confirm_batch
     from app.mod03_notice.repository import get_notices_by_ids
-    from app.mod05_flow import service as flow_service
-    from app.mod05_flow.domain import CATEGORY_MATERIAL, effective_total
-    from app.mod11_jc import service as contracts
 
     selected_ids = list(dict.fromkeys(ids))
     if not selected_ids:
@@ -82,9 +81,9 @@ def apply_batch_pay(
             raise MustReportError(f"勾选的通知书 {notice_id} 不存在、已撤单或已剔除，整批未产生任何流水")
         targets.append(row)
     flows: dict[int, list[dict]] = {}
-    for f in flow_service.flows_of_notices(session, selected_ids):
+    for f in pay_reg.flows_of_notices(session, selected_ids):
         flows.setdefault(int(f.notice_id), []).append({"amount": f.amount, "status": f.status})
-    links = contracts.links_by_notice(session, notice_ids=selected_ids)
+    links = pay_reg.links_by_notice(session, notice_ids=selected_ids)
     pay_rows = [
         PayRow(
             notice_id=int(r.id),
@@ -96,7 +95,7 @@ def apply_batch_pay(
         )
         for r in targets
     ]
-    context = contracts.payment_contexts(session, selected_ids)
+    context = pay_reg.payment_contexts(session, selected_ids)
     submitted = {}
     for r in targets:
         d = (drafts or {}).get(int(r.id)) or {}
@@ -112,14 +111,14 @@ def apply_batch_pay(
         raise MustReportError("整批未产生任何流水 —— " + "；".join(result.errors[:6]))
 
     rid = str(request_id or "").strip()
-    if flow_service.has_request_id(session, rid):
+    if pay_reg.has_request_id(session, rid):
         raise MustReportError(f"该提交（request_id={rid}）已经登记过流水 —— 已拒绝重复提交（§4.4.4）")
 
     created: list[int] = []
     total = Decimal("0")
     for item in result.flows:
         row = by_id[int(item["notice_id"])]
-        flow_service.create_flow(
+        pay_reg.create_flow(
             session,
             notice_id=int(row.id),
             project_id=row.ownership_id,
@@ -146,18 +145,17 @@ __all__ = [
 
 def payment_context(session, *, ids: list[int], pay_date: str) -> dict:
     from datetime import date
+    from app import payment_enrichment_registry as pay_reg
+    from app.core.payment_contracts import effective_total
     from app.mod03_notice.repository import get_notices_by_ids
-    from app.mod05_flow import service as flows
-    from app.mod05_flow.domain import effective_total
-    from app.mod11_jc import service as contracts
     try:
         day = date.fromisoformat(pay_date).isoformat()
     except (ValueError, TypeError):
         raise MustReportError("请选择完整付款日期") from None
     selected = list(dict.fromkeys(ids))
-    linked = contracts.payment_contexts(session, selected, day)
+    linked = pay_reg.payment_contexts(session, selected, day)
     payments = {}
-    for flow in flows.flows_of_notices(session, selected):
+    for flow in pay_reg.flows_of_notices(session, selected):
         payments.setdefault(int(flow.notice_id), []).append({"amount": flow.amount, "status": flow.status})
     result = []
     notices = {int(n.id): n for n in get_notices_by_ids(session, selected)}

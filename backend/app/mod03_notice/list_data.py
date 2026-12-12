@@ -11,7 +11,7 @@ from app.mod03_notice.list_view import (
     filter_rows,
 )
 from app.mod03_notice.list_page import sort_rows
-from app.mod05_flow.domain import PAY_STATUS_PAID
+from app.core.payment_contracts import PAY_STATUS_PAID
 
 # ⚠️ 默认年月的**口径键** —— 必须是 `period.default_period()` 认得的付款侧键（"notice"），
 #    不是控件标识 "nt"。§9.2：付款域类表默认 = **当月**（此前误传 "nt" ⇒ 落到"上月"分支）。

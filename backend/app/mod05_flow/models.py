@@ -15,27 +15,19 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, MONEY
-
-# 分类（§4.2.3 三类，**没有"其他"类**）
-CATEGORY_MATERIAL = "material"     # 辅材
-CATEGORY_MECH = "mechanical"       # 机械
-CATEGORY_JC = "jc"                 # 集采
-CATEGORIES = (CATEGORY_MATERIAL, CATEGORY_MECH, CATEGORY_JC)
-
-# 流水状态
-FLOW_EFFECTIVE = "effective"       # 生效
-FLOW_REVOKED = "revoked"           # 已撤销
-
-# ⭐ 流水来源（§4.4.6）—— 用于区分「付款动作产生」与「历史 Excel 台账导入」
-FLOW_SOURCE_MANUAL = "manual"      # 付款动作产生（§4.4.4）
-FLOW_SOURCE_IMPORTED = "imported"  # 历史 Excel 台账导入（§4.4.6）
-
-# 付款状态（**只有两态**，§4.4.2）
-PAY_STATUS_PAID = "paid"           # 已付清
-PAY_STATUS_UNPAID = "unpaid"       # 未付清
-
-# 实际付款方式（§4.4.2）
-PAY_METHODS = ("现汇", "承兑", "供应链", "其他")
+from app.core.payment_contracts import (
+    CATEGORIES as CATEGORIES,
+    CATEGORY_JC as CATEGORY_JC,
+    CATEGORY_MATERIAL as CATEGORY_MATERIAL,
+    CATEGORY_MECH as CATEGORY_MECH,
+    FLOW_EFFECTIVE as FLOW_EFFECTIVE,
+    FLOW_REVOKED as FLOW_REVOKED,
+    FLOW_SOURCE_IMPORTED as FLOW_SOURCE_IMPORTED,
+    FLOW_SOURCE_MANUAL as FLOW_SOURCE_MANUAL,
+    PAY_METHODS as PAY_METHODS,
+    PAY_STATUS_PAID as PAY_STATUS_PAID,
+    PAY_STATUS_UNPAID as PAY_STATUS_UNPAID,
+)
 
 
 class PaymentFlow(Base):

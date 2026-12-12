@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 
 from app.core.errors import MustReportError
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, EXCLUDE_NONE
-from app.mod05_flow.domain import classify
+from app.core.payment_contracts import classify
 
 # ---------------------------------------------------------------- 规则结构
 

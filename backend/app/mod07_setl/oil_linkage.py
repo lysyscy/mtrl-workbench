@@ -9,7 +9,7 @@ from app.core.money import to_money
 from app.core.references import PROJECT_CREATION_REVIEW, is_project_creation_review
 from app.mod01_projects import service as projects
 from app.mod09_fee import service as fees
-from app.mod13_oilcard import service as oilcards
+from app import oil_linkage_registry as oilcards
 from .models import AnalysisBigManual, BigOilBinding
 
 

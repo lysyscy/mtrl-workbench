@@ -335,7 +335,7 @@ def _record_notice_change(changes: NoticeFetchChanges, write: FetchedNoticeWrite
 
 
 def run_notice_fetch(period: NoticeFetchPeriod | str, client: I8Client, *, progress: FetchProgress | None = None) -> FetchResponse:
-    from app.mod11_jc import service as jc
+    from app import payment_enrichment_registry as jc
 
     period = parse_notice_fetch_period(period) if isinstance(period, str) else period
     with serialize_fetch("payment_notice"):
@@ -367,7 +367,7 @@ def run_notice_fetch(period: NoticeFetchPeriod | str, client: I8Client, *, progr
 def _match_saved_notices(
     ids: list[int], result: FetchResponse, payables: list[dict] | None, progress: FetchProgress | None,
 ) -> FetchResponse:
-    from app.mod11_jc import service as jc
+    from app import payment_enrichment_registry as jc
 
     with session_scope() as session:
         matches = jc.auto_link_plan(session, ids, payables,
@@ -375,8 +375,8 @@ def _match_saved_notices(
         review = [row.as_row() for row in matches if row.outcome.bucket == "needs_review"]
         ready = [row for row in matches if row.outcome.target is not None]
         selections = [
-            jc.LinkSelection(row.notice_id, row.outcome.target.contract_id, row.expected_amount,
-                             row.expected_jc_supplier, row.expected_warehouse_key, row.outcome.target.supplier_name)
+            jc.make_link_selection(row.notice_id, row.outcome.target.contract_id, row.expected_amount,
+                                   row.expected_jc_supplier, row.expected_warehouse_key, row.outcome.target.supplier_name)
             for row in ready
         ]
         linked = []

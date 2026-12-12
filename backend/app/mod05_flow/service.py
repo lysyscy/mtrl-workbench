@@ -256,7 +256,7 @@ def mechanical_settlements(
     s: Session, *, project_id: int | None = None, projects: dict[int, Project] | None = None,
 ) -> dict[int, dict[str, Decimal]]:
     """读取历史机械结算的过程资料基础额。"""
-    from app.mod06_proc import service as proc
+    from app import domain_query_registry as proc
     projects = project_index(s) if projects is None else projects
     index = {project_key(p): pid for pid, p in projects.items() if project_key(p)}
     if not index:
@@ -283,14 +283,14 @@ def _mechanical_settlements_of(index: dict[str, int], rows: list[dict]) -> dict[
 
 def assemble_debt_facts(s: Session) -> dom.DebtFacts:
     """一次读取欠款各视图所需事实；仅在调用者的本次请求内复用。"""
-    from app.mod11_jc import service as M11
+    from app import payment_enrichment_registry as pay_reg
 
     rows = notice_debt_views(s)
     index = project_index(s)
     mech = mechanical_settlements(s, projects=index)
     openings = history.adjustments(repo.list_openings(s, project_id=None), rows, mech)
     return dom.DebtFacts(rows=rows, openings=openings, index=index,
-                         mech_by_month=mech, jc_rows=list(M11.build_list(s)["rows"]))
+                         mech_by_month=mech, jc_rows=list(pay_reg.build_jc_list(s)["rows"]))
 
 
 # ---------------------------------------------------------------- ③ 逐月台账

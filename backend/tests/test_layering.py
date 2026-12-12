@@ -195,8 +195,14 @@ _ALLOW_A: dict[tuple[str, str], str] = {}
 #:    ⛔ 别为了"加个导出调用"往里添条目 —— 业务包取导出器**只许**经注册表（表在 `app/export_bindings.py`）。
 _ALLOW_B: dict[str, str] = {}
 
-#: 注册表**必须是叶子**（业务包 import 它 ⇒ 它一旦 import 导出层，环就换个名字继续存在）
-_REGISTRY = APP / "export_registry.py"
+_LEAF_REGISTRIES: tuple[str, ...] = (
+    "export_registry.py",
+    "project_lifecycle_registry.py",
+    "oil_linkage_registry.py",
+    "domain_query_registry.py",
+    "payment_enrichment_registry.py",
+)
+_NON_LEAF_REGISTRIES: frozenset[str] = frozenset({"models_registry.py"})
 
 #: ── 规则 D（下半）── (相对 `backend/app` 的路径, 被禁模块) → 为什么现在还留着
 #: ⭐ **2026-09-30 批 2c 已清空**（`report_export/service.py` 那 2 处 `mod09_fee`/`mod06_proc` 的
@@ -330,19 +336,28 @@ def test_B_放行名单里不许留幽灵条目():
 
 
 def test_B2_注册表必须是叶子件():
-    """`app/export_registry.py` ⛔ 不得 `import` 任何 `app.*`。
+    """全部解环 `*_registry.py`（除 `models_registry.py`）⛔ 不得 `import` 任何 `app.*`。
 
-    ⭐ 为什么单立一条（它是规则 B 的**反绕过**那一半）：注册表一旦 import 了导出层，
-       「业务 → 注册表 → 导出层 → 业务」就是**换了个名字的同一个环**，而规则 B 照样绿 ⇒
-       那是"**绕开结构问题**"的假绿（比不立规则更坏）。⇒ 填表的事只许在 `app/export_bindings.py`。
+    ⭐ 为什么单立一条（它是规则 B/E 的**反绕过**那一半）：注册表一旦 import 了业务包或导出层，
+       「业务 → 注册表 → 业务」就是**换了个名字的同一个环** ⇒ 填表的事只许在装配层 `*_bindings.py`。
     """
-    assert _REGISTRY.exists(), f"`{_REGISTRY}` 不在 —— 规则 B 的落点没了（改路径要同批改本判据）"
-    hits = [(ln, m) for ln, cands in _import_targets(_REGISTRY) for m in cands
-            if m == "app" or m.startswith("app.")]
-    assert not hits, (
-        "`app/export_registry.py` 是**叶子件**（业务包 import 它）⇒ ⛔ 不许 import 任何 `app.*`：\n  "
-        + "\n  ".join(f"L{ln}: {m}" for ln, m in hits)
-        + "\n  ⇒ 要填表请改 `app/export_bindings.py`（装配层）—— 那里才是 import 导出层的地方。"
+    discovered = sorted(
+        p.name for p in APP.glob("*_registry.py") if p.name not in _NON_LEAF_REGISTRIES
+    )
+    assert set(_LEAF_REGISTRIES) <= set(discovered), (
+        f"预期叶子注册表缺失：{sorted(set(_LEAF_REGISTRIES) - set(discovered))}"
+    )
+    violations: list[str] = []
+    for name in discovered:
+        reg_path = APP / name
+        for ln, cands in _import_targets(reg_path):
+            for m in cands:
+                if m == "app" or m.startswith("app."):
+                    violations.append(f"{name}:L{ln}: {m}")
+    assert not violations, (
+        "解环注册表是**绝对叶子件**（业务包 import 它们）⇒ ⛔ 不许 import 任何 `app.*`：\n  "
+        + "\n  ".join(violations)
+        + "\n  ⇒ 要填表请改对应的 `*_bindings.py`（装配层）。"
     )
 
 
@@ -600,9 +615,26 @@ def test_D_放行名单里不许留幽灵条目():
 _CYCLES_BASELINE = Path(__file__).resolve().with_name("layering_cycles_baseline.json")
 _MOD_EDGE_RE = re.compile(r"^app\.(mod\d+_[a-z0-9_]+)(?:\.|$)")
 
+_LAYER_RANK: dict[str, int] = {
+    "mod01_projects": 0,
+    "mod02_i8": 0,
+    "mod04_plan": 0,
+    "mod15_user": 0,
+    "mod03_notice": 1,
+    "mod08_inv": 1,
+    "mod16_equipment": 1,
+    "mod05_flow": 2,
+    "mod09_fee": 2,
+    "mod11_jc": 2,
+    "mod07_setl": 3,
+    "mod14_config": 3,
+    "mod06_proc": 3,
+    "mod13_oilcard": 3,
+}
 
-def _scan_mod_scc_edges() -> set[str]:
-    """全 AST 扫描 `app/mod*/**/*.py`（含函数内延迟 import 与 `TYPE_CHECKING`），返回全部非平凡 SCC 内的跨包有向边。"""
+
+def _scan_mod_graph() -> dict[str, set[str]]:
+    """全 AST 扫描 `app/mod*/**/*.py`（含函数内延迟 import 与 `TYPE_CHECKING`），返回跨包有向图。"""
     mods = sorted(d.name for d in APP.iterdir() if d.is_dir() and d.name.startswith("mod"))
     assert len(mods) >= 12, f"`{APP}` 下只扫到 {len(mods)} 个 mod* 包 —— 路径变了，规则 E 已失效"
     graph: dict[str, set[str]] = {m: set() for m in mods}
@@ -616,6 +648,13 @@ def _scan_mod_scc_edges() -> set[str]:
                     if hit and hit.group(1) != m and hit.group(1) in graph:
                         graph[m].add(hit.group(1))
     assert scanned >= 100, f"规则 E 只扫到 {scanned} 个业务包 `.py` —— 判据可能失效"
+    return graph
+
+
+def _scan_mod_scc_edges() -> set[str]:
+    """返回全部非平凡 SCC 内的跨包有向边。"""
+    graph = _scan_mod_graph()
+    mods = sorted(graph)
 
     counter = 0
     stack: list[str] = []
@@ -660,32 +699,31 @@ def _scan_mod_scc_edges() -> set[str]:
     }
 
 
-def _load_cycles_baseline() -> set[str]:
-    import json
-
-    if not _CYCLES_BASELINE.exists():
-        return set()
-    data = json.loads(_CYCLES_BASELINE.read_text(encoding="utf-8"))
-    return set(data.get("in_scc_edges", ()))
-
-
-def test_E_跨包强连通环只减不增():
-    """`app/mod*/**` 不得新增任何跨包循环依赖边（Phase 1 解环完成后删去基线文件即转为 0 环硬门禁）。"""
-    actual = _scan_mod_scc_edges()
-    allowed = _load_cycles_baseline()
-    extra = sorted(actual - allowed)
-    assert not extra, (
-        "检测到**新增跨包循环依赖边**（落入强连通分量 SCC）：\n  "
-        + "\n  ".join(extra)
-        + "\n  ⇒ 严禁把新环加进 `layering_cycles_baseline.json`，请改走注册表反转或下沉纯契约。"
+def test_E_业务包依赖图必须零环():
+    """`app/mod*/**` 跨包依赖图必须为严格无环 DAG（SCC = 0），且禁止回退引入环基线文件。"""
+    assert not _CYCLES_BASELINE.exists(), (
+        f"`{_CYCLES_BASELINE.name}` 已在 Phase 1 退役清零，严禁重新引入跨包环基线。"
+    )
+    actual = sorted(_scan_mod_scc_edges())
+    assert not actual, (
+        "检测到**跨包循环依赖边**（落入强连通分量 SCC）：\n  "
+        + "\n  ".join(actual)
+        + "\n  ⇒ 请改走叶子注册表反转或下沉纯契约至 `app/core/`。"
     )
 
 
-def test_E_跨包环基线不许留幽灵条目():
-    actual = _scan_mod_scc_edges()
-    allowed = _load_cycles_baseline()
-    stale = sorted(allowed - actual)
-    assert not stale, (
-        "`layering_cycles_baseline.json` 里有**已经消环**的幽灵条目（请立即从基线中删除，确保棘轮只紧不松）：\n  "
-        + "\n  ".join(stale)
+def test_E2_业务包依赖方向遵守四层拓扑():
+    """所有 `mod*` 包必须登记在 4 层 `_LAYER_RANK` 中，且禁止低层反向依赖高层。"""
+    graph = _scan_mod_graph()
+    unranked = sorted(set(graph) - set(_LAYER_RANK))
+    assert not unranked, f"存在未登记分层的新业务包：{unranked}（请在 `_LAYER_RANK` 中明确其层级）"
+    violations = [
+        f"{u} (L{_LAYER_RANK[u]}) -> {v} (L{_LAYER_RANK[v]})"
+        for u in sorted(graph)
+        for v in sorted(graph[u])
+        if _LAYER_RANK[u] < _LAYER_RANK[v]
+    ]
+    assert not violations, (
+        "检测到低层业务包反向依赖高层业务包（违反 4 层拓扑）：\n  "
+        + "\n  ".join(violations)
     )

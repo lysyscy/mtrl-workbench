@@ -110,7 +110,8 @@ def test_写入集采实际供应商_列表必须读得回同一个值():
     而后端全部回 `ok:true`、所有既有判据照样绿。
     ⇒ 这里既验「写得进」，也验「读得回」；`_row_dict` 已改为**直取**（漏装会当场红，不再兜空）。
     """
-    from app.mod03_notice.notice_api_router import JcSupplierIn, api_jc_supplier, get_notice_list
+    from app.mod03_notice.notice_api_router import get_notice_list
+    from app.mod11_jc.api import JcSupplierIn, api_jc_supplier
 
     def _list(s):
         """走**真实列表端点**（前端那一格就是从它来的）—— 参数显式给全，⛔ 不吃 `Query(...)` 默认值。

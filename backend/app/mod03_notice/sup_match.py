@@ -87,7 +87,7 @@ def row_pool_rows(session) -> list[dict]:  # pragma: no cover - 薄查库层，�
 
     ⚠️ **一次查完**（⛔ 不逐行查项目名 = N+1）。
     """
-    from app.mod11_jc import service as contracts
+    from app import payment_enrichment_registry as contracts
     return [{"project_key": c["project_key"], "supplier": str(c["supplier"] or "")}
             for c in contracts.list_contracts(session)]
 

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Literal
 
 from app.core.money import ZERO, sum_money, to_money
-from app.mod11_jc.models import TAG_IN
+from app.core.payment_contracts import TAG_IN
 from .domain import HISTORY_CUTOFF, DebtFacts, NoticeDebtView, OpeningView, debt_by_category
 from .models import CATEGORY_JC, CATEGORY_MATERIAL, CATEGORY_MECH
 

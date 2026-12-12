@@ -24,7 +24,8 @@ from dataclasses import dataclass, field
 import httpx
 
 from app.core.config import I8_PATH_PAYMENT_NOTICE, get_settings, i8_base_of, i8_endpoint_of
-from app.core.errors import AppError, DataConflictError, ExternalServiceError, NotConfiguredError
+from app.core.errors import DataConflictError, ExternalServiceError, NotConfiguredError
+from app.core.i8_errors import StrictSessionStopped
 from app.mod02_i8.origin import _origin_of as _origin_of, _parse_url
 from app.mod02_i8.client import I8_TAKE_FAILED, I8Client
 from app.mod02_i8.notice_source import (
@@ -55,10 +56,6 @@ _STOP_SESSION_ENDED = "浏览器里的 i8 会话已经不认了，本次已停�
 _STOP_NO_BILL = "没给要查的单号，本次未发出任何 i8 请求。"
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-
-
-class StrictSessionStopped(AppError):
-    """浏览器通道要求整次动作停止；业务容错不得将其降级为空结果。"""
 
 
 class StrictSessionUnavailable(StrictSessionStopped):

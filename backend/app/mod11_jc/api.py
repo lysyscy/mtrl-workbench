@@ -10,11 +10,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.core.query import flatten_query
 from app.core.db import session_scope
@@ -480,3 +482,46 @@ def api_unsettled(run_id: Annotated[int | None, Query(ge=1, le=2147483647)] = No
             for it in items
         ]
     return {"items": out, "total": len(out)}
+
+
+class JcSupplierIn(BaseModel):
+    """「集采实际供应商」入参（§6.6.3 · `M5-5`）。"""
+
+    notice_id: int
+    supplier: str = ""
+
+
+def _get_session() -> Iterator[Session]:
+    with session_scope() as session:
+        yield session
+
+
+_DBSession = Depends(_get_session, scope="function")
+
+
+@router.post("/api/m03/actions/jc-supplier")
+def api_jc_supplier(req: JcSupplierIn, session: Session = _DBSession) -> dict:
+    """设置「集采实际供应商」（§6.6.3 · 归属 mod11_jc 路由，保留 `/api/m03/actions/jc-supplier` 路径）。"""
+    from app.mod03_notice.notice_actions import jc_supplier_problem
+    from app.mod03_notice.service import get_notice
+
+    row = get_notice(session, int(req.notice_id), with_for_update=True, populate_existing=True)
+    problem = jc_supplier_problem(row)
+    if problem:
+        return {"ok": False, "message": problem}
+    if row.excluded or row.i8_revoked:
+        return {"ok": False, "message": "撤单或剔除后不能维护供应商；已有关系仍可查看、解除"}
+    if SV.links_by_notice(session, [int(row.id)]).get(int(row.id)):
+        return {"ok": False, "message": "已关联时供应商由合同确定，请更换合同或先解除关联"}
+    row.jc_supplier = str(req.supplier or "").strip()[:128]
+    session.flush()
+    return {
+        "ok": True,
+        "notice_id": int(row.id),
+        "supplier": row.jc_supplier,
+        "message": (
+            f"已录入集采实际供应商：{row.jc_supplier}"
+            if row.jc_supplier
+            else "已清空集采实际供应商"
+        ),
+    }

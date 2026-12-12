@@ -24,13 +24,12 @@ from app.mod08_inv.adjustment_values import effective_value, LABELS
 
 # ============================================================ 材料类别（用户口述 2026-09-16）
 
-MATERIAL_PROPERTIES: tuple[str, ...] = ("主材", "辅材", "工具", "劳保", "周转材料", "临时设施")
-PROPERTY_TO_CATEGORY: dict[str, str] = {
-    "主材": "主辅材", "辅材": "主辅材", "工具": "工具",
-    "劳保": "劳保", "周转材料": "周转材料", "临时设施": "临时设施",
-    "周转物资": "周转材料",
-}
-CATEGORIES: tuple[str, ...] = ("主辅材", "工具", "劳保", "周转材料", "临时设施")   # §5.2.2 的 5 类
+from app.core.material_catalog import (
+    CATEGORIES as CATEGORIES,
+    MATERIAL_PROPERTIES as MATERIAL_PROPERTIES,
+    PROPERTY_TO_CATEGORY as PROPERTY_TO_CATEGORY,
+    to_category as to_category,
+)
 
 # 机械 6 列（⭐ 2026-09-26 用户裁定：**历史段以「过程资料导入」的值为准 · 正式段手录**；
 # §5.2.5 —— 改数据源只动 `column_source` / `MECH_SOURCE_BY_SECTION`，**不动页面**）
@@ -127,11 +126,6 @@ def column_meta(key: str) -> dict | None:
         if col["key"] == key:
             return col
     return None
-
-
-def to_category(material_property: str | None) -> str | None:
-    """物料性质 → 5 类别之一；**认不出的取值返回 `None`**（不臆造、不兜底）。"""
-    return PROPERTY_TO_CATEGORY.get(str(material_property or "").strip())
 
 
 def normalize_ym(text) -> str:

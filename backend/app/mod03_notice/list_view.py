@@ -23,7 +23,7 @@ from decimal import Decimal
 from app.core.money import to_money
 from app.core.period import in_period
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, EXCLUDE_NONE
-from app.mod05_flow.domain import (
+from app.core.payment_contracts import (
     CATEGORY_JC,
     CATEGORY_MATERIAL,
     CATEGORY_MECH,
@@ -92,7 +92,7 @@ class NoticeRow:
     @property
     def effective_flows(self) -> tuple:
         """**生效**流水（已撤销的不算）—— 撤销付款入口的条件（R18：`Σ payEff > 0`）。"""
-        from app.mod05_flow.models import FLOW_EFFECTIVE
+        from app.core.payment_contracts import FLOW_EFFECTIVE
 
         return tuple(f for f in (self.flows or ()) if str(f.get("status") or "") == FLOW_EFFECTIVE)
 
@@ -199,7 +199,7 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
     suppliers = {}
     included_jc_contracts: dict[str, tuple[str, ...]] = {}
     if links_of is None:
-        from app.mod11_jc import service as contracts
+        from app import payment_enrichment_registry as contracts
         suppliers = contracts.linked_suppliers(session, notice_ids)
         included_jc_contracts = contracts.included_contract_nos_by_bill_name(session)
         links_of = _links_by_notice(session, notice_ids)
@@ -311,7 +311,7 @@ def _flows_by_notice(session, notice_ids: list[int] | None = None):
     仍按「付款日期倒序、同日 id 倒序」分组（与全量 `list_flows` 同序）；
     `[]` ⇒ 全空且不查库。
     """
-    from app.mod05_flow import service as flow_service      # ⭐ 包间出口（§2.3 · `TAIL-195` 批 2a）
+    from app import payment_enrichment_registry as flow_service
 
     flows = flow_service.notice_flow_rows(session, notice_ids)
     grouped: dict[int, list[dict]] = {}
@@ -346,7 +346,7 @@ def _links_by_notice(session, notice_ids: list[int] | None = None):
     ⚠️ **一次查完**（⛔ 不逐行查 = N+1；列表页每行都要问一次）。
     `notice_ids` 非 None ⇒ 只取这几张通知书的关联（`TAIL-471`）；`[]` ⇒ 全空且不查库。
     """
-    from app.mod11_jc import service as contracts
+    from app import payment_enrichment_registry as contracts
     grouped = contracts.links_by_notice(session, notice_ids)
     return lambda notice_id: grouped.get(int(notice_id), [])
 

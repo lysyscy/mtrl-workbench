@@ -18,8 +18,13 @@ from decimal import Decimal
 
 from app.core.errors import MustReportError
 from app.core.money import MoneyError, require_non_negative, to_money
-from app.mod05_flow.domain import CATEGORY_JC, NoticeDebtView, OpeningView, debt_by_category
-from app.mod05_flow.models import PAY_METHODS
+from app.core.payment_contracts import (
+    CATEGORY_JC,
+    PAY_METHODS,
+    NoticeDebtView,
+    OpeningView,
+    debt_by_category,
+)
 
 _ZERO = to_money(0)
 

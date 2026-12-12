@@ -23,7 +23,6 @@ from app.mod01_projects.models import (
     PLACEHOLDER_PREFIX,
     STATUS_ACTIVE,
     STATUS_ARCHIVED,
-    TYPE_NORMAL,
     TYPE_SHELL,
     TYPE_SMALL,
     Project,
@@ -156,9 +155,8 @@ def create_project(
     with session.begin_nested():
         session.add(project)
         session.flush()
-        if project_type in (TYPE_NORMAL, TYPE_SMALL):
-            from app.mod13_oilcard import service as oilcard
-            oilcard.add_project_linkage(session, project.id)
+        from app import project_lifecycle_registry as LIFECYCLE
+        LIFECYCLE.run_after_create(session, project.id, project_type)
     return project
 
 
@@ -280,8 +278,8 @@ def promote_placeholder(
     real = (real_warehouse_name or "").strip()
     if not real:
         raise MustReportError("扶正目标仓库名为空 ⇒ 拒绝（不把真实名清成空）")
-    from app.mod07_setl import service as big
-    big.protect_promoted_warehouse_oil(session, project.id, real)
+    from app import project_lifecycle_registry as LIFECYCLE
+    LIFECYCLE.run_before_promote(session, project.id, real)
     if str(project.disp or "") == old:
         project.disp = real
     project.warehouse_name = real

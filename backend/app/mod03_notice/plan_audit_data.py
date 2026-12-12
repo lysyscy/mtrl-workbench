@@ -3,7 +3,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 from zoneinfo import ZoneInfo
-from app.mod11_jc import service as JC
+from app import payment_enrichment_registry as JC
 
 def database_fingerprint(engine):
     url = engine.url

@@ -44,8 +44,12 @@ _register_exporters()
 #    许多测试**直调** `core`（不经过 `app.main`）⇒ 这里也要接一次。
 #    ⚠️ 本件模块顶层**不 import 任何 app 件**（import 全在函数体里）⇒ 放这儿不会碰配置缓存（同上面那条注释）。
 from app import core_bindings as _core_bindings  # noqa: E402
+from app import domain_bindings as _domain_bindings  # noqa: E402
+from app import project_lifecycle_bindings as _project_lifecycle_bindings  # noqa: E402
 
 _core_bindings.register_all()
+_project_lifecycle_bindings.register_all()
+_domain_bindings.register_all()
 
 
 @pytest.fixture

@@ -202,7 +202,7 @@ def save_linked_adjustment(s: Session, *, row_id: int, values: dict, basis: dict
                            expected: str, remark: str, operator: str) -> InvAdjustment:
     """Keep imported facts immutable and reject an old editor before writing."""
     from app.core.errors import DataConflictError
-    from app.mod06_proc.domain import MATERIAL_PROPERTIES
+    from app.core.material_catalog import MATERIAL_PROPERTIES
     from app.mod08_inv.adjustment_values import (
         NUMERIC_FIELDS, adjustment_values, calculate_values, edit_token, original_values,
     )

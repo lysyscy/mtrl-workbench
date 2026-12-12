@@ -19,7 +19,7 @@ from app.mod07_setl import big_domain as B
 from app.mod07_setl import big_repository as R
 from app.mod07_setl import extract as X
 from app.mod07_setl import inventory_extract as I
-from app.mod06_proc import service as P6S
+from app import domain_query_registry as P6S
 from app.mod07_setl.repository import load_balances
 
 #: 主材累计取数口；显式None表示不可得，无纳入合同由owner返回0。

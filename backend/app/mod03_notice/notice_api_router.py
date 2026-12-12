@@ -37,7 +37,7 @@ from app.mod03_notice.notice_actions import (
     restore_excluded,
 )
 from app.mod03_notice.plan_audit_api import router as plan_audit_router
-from app.mod05_flow.models import PAY_METHODS
+from app.core.payment_contracts import PAY_METHODS
 
 api_router = APIRouter(tags=["mod03-json"])
 
@@ -349,7 +349,7 @@ def api_batch_pay(req: BatchPayIn, session: Session = DBSession) -> dict:
     except MustReportError as exc:
         return {"ok": False, "created": [], "message": exc.message}
 
-    from app.mod05_flow import service as flow_service
+    from app import payment_enrichment_registry as flow_service
     flows = [f for f in flow_service.flows_of_notices(session, created)
              if req.request_id and f.request_id == req.request_id.strip()]
     return {"ok": True, "created": created, "count": len(created), "message": message,
@@ -396,43 +396,6 @@ def api_sup_match(req: SupMatchIn, session: Session = DBSession) -> dict:
     return {"ok": True, "notice_id": int(row.id), "project_key": key, "pool": pool,
             "level": hit["level"], "level_name": hit["level_name"] or LVL_NAMES[0],
             "cands": hit["cands"]}
-
-
-class JcSupplierIn(BaseModel):
-    """「集采实际供应商」入参（§6.6.3 · `M5-5`）。"""
-
-    notice_id: int
-    supplier: str = ""
-
-
-@api_router.post("/api/m03/actions/jc-supplier")
-def api_jc_supplier(req: JcSupplierIn, session: Session = DBSession) -> dict:
-    """设置「**集采实际供应商**」（§6.6.3 · `DEV-P-04`）—— ⭐ `M5-5`。
-
-    ⚠️ 判定**搬到这里**（原先在壳里 `editSup` 那句话）：**只有「集采」分类的通知书**才允许填 ——
-       该字段是「按供应商统计欠款」与**集采台账付款引用的候选收窄**两件事的**关联锚点**，
-       别的分类填了没有意义。⛔ 前端不许再自行判定后"假装成功"。
-    ⚠️ 该字段 i8 **不提供** ⇒ 只能是人工值 ⇒ **不受再次导入覆盖**（`merge.PROTECTED`）。
-    """
-    from app.mod03_notice.notice_actions import jc_supplier_problem
-
-    from app.mod03_notice.service import get_notice
-    from app.mod11_jc.service import links_by_notice
-
-    row = get_notice(session, int(req.notice_id), with_for_update=True, populate_existing=True)
-    # ⚠️ 判定**只有一处**（`notice_actions.jc_supplier_problem`）—— 本层只负责"取数 → 判 → 落库 → 回 JSON"
-    problem = jc_supplier_problem(row)
-    if problem:
-        return {"ok": False, "message": problem}
-    if row.excluded or row.i8_revoked:
-        return {"ok": False, "message": "撤单或剔除后不能维护供应商；已有关系仍可查看、解除"}
-    if links_by_notice(session, [int(row.id)]).get(int(row.id)):
-        return {"ok": False, "message": "已关联时供应商由合同确定，请更换合同或先解除关联"}
-    row.jc_supplier = str(req.supplier or "").strip()[:128]
-    session.flush()
-    return {"ok": True, "notice_id": int(row.id), "supplier": row.jc_supplier,
-            "message": (f"已录入集采实际供应商：{row.jc_supplier}"
-                        if row.jc_supplier else "已清空集采实际供应商")}
 
 
 def _api_item(rec: dict, *, consume=False) -> dict:

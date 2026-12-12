@@ -2,7 +2,7 @@
 import pytest
 from app.core.db import session_scope
 from app.mod11_jc import service as S, repository as R
-from app.mod03_notice.notice_api_router import api_jc_supplier, JcSupplierIn
+from app.mod11_jc.api import JcSupplierIn, api_jc_supplier
 from app.mod03_notice.list_view import build_rows
 from tests.test_acc_jc_pay_link import _project, _contract, _notice
 

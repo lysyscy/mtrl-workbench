@@ -8,7 +8,7 @@ from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
 from app.core.references import PROJECT_CREATION_REVIEW, is_project_creation_review
 from app.mod01_projects import service as projects
-from app.mod13_oilcard import service as oilcards
+from app import oil_linkage_registry as oilcards
 from .models import FeeItem, FeeManualItem, FeeOilBinding, LegacyFeeManualItem
 
 OIL_KEY = 'oilcard:monthly'

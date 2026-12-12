@@ -1,20 +1,12 @@
-"""React styles and appearance cards read the shared theme roles."""
+"""React styles and appearance cards read the shared theme roles (re-export from `app.core.ui_theme`)."""
 
-from .page import REACT_GEOMETRY, REACT_THEME_SPEC, theme_variables
-from .page import theme_name as theme_name
+from app.core.ui_theme import (
+    REACT_GEOMETRY as REACT_GEOMETRY,
+    REACT_THEME_SPEC as REACT_THEME_SPEC,
+    render_react_theme as render_react_theme,
+    theme_choices as theme_choices,
+    theme_name as theme_name,
+    theme_variables as theme_variables,
+)
 
-
-def _variables(name: str | None) -> dict[str, str]:
-    return {**theme_variables(name), **REACT_GEOMETRY}
-
-
-def theme_choices() -> list[dict]:
-    return [
-        {"name": name, **spec, "style": spec["description"], "vars": _variables(name)}
-        for name, spec in REACT_THEME_SPEC.items()
-    ]
-
-
-def render_react_theme(name: str | None) -> str:
-    body = "\n".join(f"  {key}:{value};" for key, value in _variables(name).items())
-    return ":root{\n" + body + "\n  color-scheme:var(--ui-scheme);\n}\n"
+__all__ = ["render_react_theme", "theme_choices", "theme_name"]

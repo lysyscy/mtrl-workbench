@@ -64,6 +64,8 @@ from app.mod16_equipment.api import router as equipment_router
 #       —— 测试直调导出件那条路走 `backend/tests/conftest.py` 的同一个 `register_all()`。
 from app import export_bindings as _export_bindings
 from app import core_bindings as _core_bindings
+from app import domain_bindings as _domain_bindings
+from app import project_lifecycle_bindings as _project_lifecycle_bindings
 
 _export_bindings.register_all()
 
@@ -73,6 +75,8 @@ _export_bindings.register_all()
 #    （表在 `app/core_bindings.py`，**唯一一处**）。
 #    ⚠️ 同样放**模块顶层**：任何 `import app.main` 的路径都必须已接上（测试那条路见 `tests/conftest.py`）。
 _core_bindings.register_all()
+_project_lifecycle_bindings.register_all()
+_domain_bindings.register_all()
 
 def _client_ip(request: Request) -> str:
     client = request.client

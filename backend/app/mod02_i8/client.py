@@ -26,6 +26,7 @@ import httpx
 
 from app.core.config import get_settings, i8_base_of
 from app.core.errors import ExternalServiceError, MustReportError, NotConfiguredError
+from app.core.i8_errors import I8OnlineConflictError
 from app.core.identity import current_i8_credentials
 from app.core.logging import get_logger
 from app.mod02_i8 import cookie_store
@@ -60,11 +61,6 @@ def serialize_fetch(table: str):
         yield
     finally:
         lock.release()
-
-
-class I8OnlineConflictError(ExternalServiceError):
-    code = "i8_online_conflict"
-    http_status = 409
 
 
 @dataclass(frozen=True)

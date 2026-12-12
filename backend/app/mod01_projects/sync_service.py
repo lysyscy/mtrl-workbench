@@ -17,8 +17,7 @@ from app.core.errors import human_reason
 from app.mod01_projects import archive as A
 from app.mod01_projects.models import TYPE_SHELL
 from app.mod01_projects.repository import all_projects, create_project
-from app.mod02_i8.browser_session import StrictSessionStopped
-from app.mod02_i8.client import I8OnlineConflictError
+from app.core.i8_errors import I8OnlineConflictError, StrictSessionStopped
 
 Loader = Callable[[], list[dict]]
 

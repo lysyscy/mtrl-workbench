@@ -231,7 +231,7 @@ def _palette(name: str) -> dict:
        ⇒ 让每一套用它**自己的一小片配色**（底色 / 表面 / 边框 / 文字）画一张卡，
          明暗差异**一眼可见**（深色系那几套尤其明显）。
     """
-    from app.mod03_notice import page as P
+    from app.core import ui_theme as P
 
     css = P.render_theme(name)
     out = {"name": name}
@@ -254,17 +254,15 @@ def api_theme(surface: str = "") -> dict:
        ⛔ 不是原样回 `u.theme` —— 后者会在"未设置"时回一个空串，壳还得再判一次
        （那就又把那条口径复制到前端去了）。
     """
-    from app.mod03_notice import page as P
-
-    from app.mod03_notice import theme_react
+    from app.core import ui_theme as P
     react = surface == "react"
-    choices = theme_react.theme_choices() if react else []
+    choices = P.theme_choices() if react else []
     names = [item["name"] for item in choices] if react else list(P.theme_names())
     with session_scope() as s:
         me = _me(s)
         return {
             "ok": True,
-            "theme": theme_react.theme_name(D.effective_theme(me)) if react else D.effective_theme(me),
+            "theme": P.theme_name(D.effective_theme(me)) if react else D.effective_theme(me),
             "themes": names,
             "default": P.DEFAULT_THEME,
             # ⭐ 每套一张"配色标本"卡（见 `_palette` 的注释）—— 壳只负责画，取值全在这儿

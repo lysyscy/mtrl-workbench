@@ -121,7 +121,7 @@ def assert_not_self_delete(actor, target) -> None:
 
 def effective_theme(u) -> str:
     """解析当前账号的显示主题，保留已保存的偏好。"""
-    from app.mod03_notice import page as P
+    from app.core import ui_theme as P
 
     return P.theme_name((getattr(u, "theme", None) or "").strip())
 

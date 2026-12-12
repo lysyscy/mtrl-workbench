@@ -64,8 +64,8 @@ def latest_pending(session: Session) -> dict:
 
     ⚠️ 认不出 ⇒ `found=False` ＋ 空清单（**⛔ 不拿更早的记录凑**：那会让用户对着早已解决的事白干）。
     """
-    from app.mod02_i8 import service as records
-    recs = records.recent_records(session, run_type="sync", limit=LOOKBACK)
+    from app import project_lifecycle_registry as LIFECYCLE
+    recs = LIFECYCLE.get_recent_run_records(session, run_type="sync", limit=LOOKBACK)
     # ⚠️ 离线桩（`tests.m09_helpers.M09Session`）**不处理 `order_by`** ⇒ 再显式按 id 倒序一次
     #    （真库本来就有序 ⇒ 语义不变，只让断言与真机走同一条路）。
     for r in sorted(recs, key=lambda x: getattr(x, "id", 0) or 0, reverse=True):

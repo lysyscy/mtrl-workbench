@@ -10,11 +10,10 @@ worktree_state: null
 branch: null
 managed_runs: []
 remaining_acceptance:
-  - "Phase 1：分 Wave 1–3 拆解后端 12 包巨型 SCC 为 4 层无环 DAG 并固化 test_layering.py 零环门禁"
   - "Phase 2：前端 209 平铺文件归位 app/ + shared/ + features/*，拆头号热点 notices.tsx 并固化 Node 依赖图守卫"
   - "Phase 3：按半天原型实验卡（Pass/Fail 阈值）逐项验证并落地 OpenAPI 渐进契约、typst-py 打印池与 React Compiler annotation"
-next_step: "Phase 0 已全绿提交，由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 1（Wave 1→3 拆解后端 12 包巨型 SCC）。"
-updated_at: "2026-12-12T21:25:00+08:00"
+next_step: "Phase 1 已全绿提交（后端 14 业务包收口为 0 环 4 层 DAG 并固化 test_layering.py 门禁），由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 2（前端 Vertical Slice 归位与拆分 notices.tsx）。"
+updated_at: "2026-12-12T21:40:00+08:00"
 ---
 
 # `mtrl-workbench` 底层增量重构多阶段计划（2026-12-12）
@@ -77,19 +76,20 @@ flowchart LR
   2. `pnpm --dir apps/frontend lint`（含 `import/no-cycle` + 禁 `react.Activity`）、`typecheck`、`test:unit` 全绿；
   3. `pytest backend/tests/test_layering.py` 与 `uv run --directory backend --locked --managed-python --isolated ty check` 全绿。
 
-### Phase 1：瓦解后端 12 包巨型 SCC（严格 4 层无环 DAG）
-> 前置核验：Wave 1 动工前先跑全仓 `mod* -> mod*` 全部有向边（含单向 3 跳环）的 Tarjan 检查，再锁定 4 层 `LAYER_RANK`。
-- [ ] **Wave 1A（破 `mod01_projects` 反向依赖 9 个业务子包）**：新建绝对叶子件 `backend/app/project_lifecycle_registry.py`（禁任何 `app.*` 导入，仿 `export_registry.py` 未注册抛 `RuntimeError`）+ `backend/app/project_lifecycle_bindings.py`（在 `main.py` 与测试夹具装配），回调首参必传 `db: Session` 并按 `(order, module_name)` 执行，改写 `mod01_projects/deletion.py:10,12-19,52-53` 与 `repository.py:160,283`。
-- [ ] **Wave 1B（破 `mod01_projects ↔ mod02_i8`）**：将 `StrictSessionStopped`、`I8OnlineConflictError` 下沉至 `backend/app/core/i8_errors.py`（原处保留 re-export），在 `project_lifecycle_registry.py` 注册 `latest_pending` 只读提供者，解开 `sync_service.py:20-21`、`archive_pending.py:67`、`pending.py:76`。
-- [ ] **Wave 2（清零主题/材料/油卡/结算 5 对互引）**：
-  - `mod03_notice ↔ mod15_user`：主题与调色板纯配置下沉 `core/ui_theme.py`。
+### Phase 1：瓦解后端 12 包巨型 SCC（严格 4 层无环 DAG，已完成）
+> 前置核验：Wave 1 动工前先跑全仓 `mod* -> mod*` 全部有向边（含单向 3 跳/4 跳环）的 Tarjan 检查，锁定 4 层 `_LAYER_RANK`。
+- [x] **Wave 1A（破 `mod01_projects` 反向依赖 9 个业务子包）**：新建绝对叶子件 `backend/app/project_lifecycle_registry.py`（禁任何 `app.*` 导入，仿 `export_registry.py` 未注册抛 `RuntimeError`）+ `backend/app/project_lifecycle_bindings.py`（在 `main.py` 与测试夹具装配），回调首参必传 `db: Session` 并按 `(order, module_name)` 执行，改写 `mod01_projects/deletion.py` 与 `repository.py`。
+- [x] **Wave 1B（破 `mod01_projects ↔ mod02_i8`）**：将 `StrictSessionStopped`、`I8OnlineConflictError` 下沉至 `backend/app/core/i8_errors.py`（原处保留 re-export），在 `project_lifecycle_registry.py` 注册 `recent_run_records` 只读提供者，解开 `sync_service.py`、`archive_pending.py`、`pending.py`。
+- [x] **Wave 2（清零主题/材料/油卡/结算 5 对互引 + 4 跳间接环）**：
+  - `mod03_notice ↔ mod15_user`：主题与调色板纯配置下沉 `core/ui_theme.py`（原处 re-export，同步更新 `tests/test_theme.py` 真源路径）。
   - `mod06_proc ↔ mod08_inv`：`MATERIAL_PROPERTIES` 与 `to_category` 下沉 `core/material_catalog.py`。
   - `mod07_setl/mod09_fee ↔ mod13_oilcard`：建绝对叶子件 `oil_linkage_registry.py` + `domain_bindings.py` 反转联动回调。
-  - `mod06_proc ↔ mod07_setl`：经叶子件 `domain_query_registry.py` 注册 `mod06_proc` 只读聚合，解除 `mod07_setl/big_service.py:22` 反向导入。
-- [ ] **Wave 3（拆解付款三角 `mod03_notice ↔ mod05_flow ↔ mod11_jc`）**：
-  - 先用 AST 全量展开所有跨包边，纯常量/值对象下沉 `core/payment_contracts.py`（仅依赖标准库与 `core/money.py`）。
-  - `mod03_notice/notice_api_router.py:420 [api_jc_supplier]` 迁归 `mod11_jc/api.py`（URL 路径原封不动）。
+  - `mod06_proc ↔ mod07_setl` 与 `mod05_flow → mod06_proc`：经叶子件 `domain_query_registry.py` 注册 `mod06_proc` 只读 `load_mech`，解除 `mod07_setl/big_service.py` 与 `mod05_flow/service.py` 反向导入。
+- [x] **Wave 3（拆解付款三角 `mod03_notice ↔ mod05_flow ↔ mod11_jc`）**：
+  - 纯常量/值对象/纯计算下沉 `core/payment_contracts.py`（仅依赖标准库与 `core/money.py`，原处保留 re-export）。
+  - `mod03_notice/notice_api_router.py` 中的 `api_jc_supplier` 迁归 `mod11_jc/api.py`（URL 路径 `/api/m03/actions/jc-supplier` 原封不动）。
   - 运行时钩子经叶子件 `payment_enrichment_registry.py` 反转，收口为 `mod11_jc → mod05_flow → mod03_notice`。
+  - 删除 `backend/tests/layering_cycles_baseline.json`，将 `test_layering.py` 规则 B2 扩展至全部 5 个叶子注册表、规则 E/E2 升级为 0 环 + 4 层拓扑硬门禁。
 - **Stop Criteria**：全仓 `mod*` 依赖图 SCC 数量 = 0；全部 `*_registry.py` 对 `app.*` 出度 = 0；移除 `layering_cycles_baseline.json` 切换为 `test_layering.py` 4 层静态硬门禁；全量后端隔离 pytest + `ty check` 全绿。
 
 ### Phase 2：前端 209 平铺文件 Vertical Slice 归位与热点拆分
