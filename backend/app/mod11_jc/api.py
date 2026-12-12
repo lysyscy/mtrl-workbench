@@ -26,6 +26,7 @@ from app.mod11_jc import domain as D
 from app.mod11_jc import fetch_service as FS
 from app.mod11_jc import repository as R
 from app.mod11_jc import service as SV
+from app.mod11_jc.schemas import JcDetailResponse, JcListResponse
 
 router = APIRouter(tags=["mod11"])
 
@@ -51,7 +52,11 @@ def _tags(raw) -> list[str]:
     return [str(v).strip() for v in vals if str(v).strip() in D.TAGS]
 
 
-@router.get("/api/m11/list")
+@router.get(
+    "/api/m11/list",
+    response_model=None,
+    responses={200: {"model": JcListResponse}},
+)
 def api_list(request: Request) -> dict:
     """集采台账主表（可按 三态 / 存档 / 供应商 / 项目 筛选）—— 判据 `ACC-JC-UI-001/001-02`。
 
@@ -93,7 +98,11 @@ def api_link_recommendations(notice_id: int, supplier: str | None = None) -> dic
     return data
 
 
-@router.get("/api/m11/detail")
+@router.get(
+    "/api/m11/detail",
+    response_model=None,
+    responses={200: {"model": JcDetailResponse}},
+)
 def api_detail(id: int) -> dict:
     """单个合同的明细（两张发票子表 ＋ 付款子表 ＋ 派生金额）—— 子表弹窗的数据源。"""
     with session_scope() as s:

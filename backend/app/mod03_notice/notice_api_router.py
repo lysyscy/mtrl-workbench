@@ -24,9 +24,17 @@ from sqlalchemy.orm import Session
 
 from app.core.db import session_scope
 from app.core.report_response import report_response
+from app.core.schema_types import make_response_encoder
 from app.core.errors import MustReportError
 from app.core.period import default_period
 from app.mod03_notice import repository as repo
+from app.mod03_notice.schemas import (
+    NoticeAmountActionResponse,
+    NoticeBatchPayResponse,
+    NoticeCategoryActionResponse,
+    NoticeListResponse,
+    NoticePaymentPreviewResponse,
+)
 from app.mod03_notice.list_data import PERIOD_DEFAULT_KEY, build_page_data
 from app.mod03_notice.list_page import SORT_NONE
 from app.mod03_notice.list_view import CATEGORY_ALL, NoticeFilters, home_todo_counts
@@ -45,6 +53,8 @@ api_router.include_router(plan_audit_router)
 
 # ⚠️ **只在页面上成立**的列（值是按钮 / 表单 HTML）—— API 必须剔除，否则就"吐 HTML"了
 PAGE_ONLY_KEYS: tuple[str, ...] = ("actions", "_picked")
+
+_NOTICE_LIST_ENCODE = make_response_encoder(NoticeListResponse)
 
 
 # --------------------------------------------------------------- 会话 / 筛选（可注入 ⇒ 离线自检）
@@ -98,7 +108,11 @@ def _action_feedback(message: str, *warnings: str) -> dict[str, str]:
     return {"message": message, **({"warning": "；".join([message, *pending])} if pending else {})}
 
 
-@api_router.post("/api/m03/actions/category")
+@api_router.post(
+    "/api/m03/actions/category",
+    response_model=None,
+    responses={200: {"model": NoticeCategoryActionResponse}},
+)
 def api_category(req: CategoryIn, session: Session = DBSession) -> dict:
     """**批量改分类**（§4.2.4）—— 单行「就地改分类」= 只传一个 id，走同一条路。"""
     try:
@@ -156,7 +170,11 @@ class NoticeAmountIn(BaseModel):
     value: str
 
 
-@api_router.post("/api/m03/actions/amount")
+@api_router.post(
+    "/api/m03/actions/amount",
+    response_model=None,
+    responses={200: {"model": NoticeAmountActionResponse}},
+)
 def api_amount(req: NoticeAmountIn, session: Session = DBSession) -> dict:
     from app.core.identity import current_operator
     from app.mod03_notice.notice_amounts import save_amount
@@ -168,7 +186,11 @@ def api_amount(req: NoticeAmountIn, session: Session = DBSession) -> dict:
         return {"ok": False, "changed": False, "message": exc.message}
 
 
-@api_router.post("/api/m03/actions/stat")
+@api_router.post(
+    "/api/m03/actions/stat",
+    response_model=None,
+    responses={200: {"model": NoticeAmountActionResponse}},
+)
 def api_stat(req: NoticeAmountIn, session: Session = DBSession) -> dict:
     """**统计金额手改**（§4.5.3）—— 上限 = 审批金额；超额**拦截并保留原值**；**留痕**；欠款**实时重算**。
 
@@ -321,7 +343,11 @@ def api_payment_context(req: BatchPayIn, session: Session = DBSession) -> dict:
         return {"ok": False, "message": exc.message}
 
 
-@api_router.post("/api/m03/actions/batch-pay")
+@api_router.post(
+    "/api/m03/actions/batch-pay",
+    response_model=None,
+    responses={200: {"model": NoticeBatchPayResponse}},
+)
 def api_batch_pay(req: BatchPayIn, session: Session = DBSession) -> dict:
     """**批量付款**（§4.4.4）—— 整批重算，任一不过 ⇒ **整批不产生任何流水**（不落半批）；
     `request_id` 重复 ⇒ **拒绝重复提交**。
@@ -450,7 +476,12 @@ def get_home_todos(session: Session = DBSession) -> dict[str, int]:
     return home_todo_counts(session)
 
 
-@api_router.get("/api/m03/notice-list", name="get_notice_list", response_model=dict)
+@api_router.get(
+    "/api/m03/notice-list",
+    name="get_notice_list",
+    response_model=None,
+    responses={200: {"model": NoticeListResponse}},
+)
 def notice_list_response(
     request: Request,
     period: str | None = Query(None),
@@ -462,9 +493,15 @@ def notice_list_response(
     dir: int = Query(SORT_NONE),
     session: Session = DBSession,
 ) -> Response:
-    return report_response(request, session, lambda: get_notice_list(
-        period, project, category, approve_status, pay_status, sort, dir, session),
-        scope=(period, tuple(project), category, approve_status, pay_status, sort, dir))
+    return report_response(
+        request,
+        session,
+        lambda: get_notice_list(
+            period, project, category, approve_status, pay_status, sort, dir, session
+        ),
+        scope=(period, tuple(project), category, approve_status, pay_status, sort, dir),
+        encode=_NOTICE_LIST_ENCODE,
+    )
 
 
 def get_notice_list(period, project, category, approve_status, pay_status, sort, dir, session) -> dict:
@@ -493,7 +530,11 @@ def get_notice_list(period, project, category, approve_status, pay_status, sort,
     }
 
 
-@api_router.get("/api/m03/payment-preview")
+@api_router.get(
+    "/api/m03/payment-preview",
+    response_model=None,
+    responses={200: {"model": NoticePaymentPreviewResponse}},
+)
 def payment_preview(ids: list[int] = NoticeIdsQuery, session: Session = DBSession) -> dict:
     """核对所选通知书的当前付款状态；与列表复用金额和不可付原因。"""
     data = build_page_data(session, filters=notice_filters("", [], "", "", ""), notice_ids=ids)

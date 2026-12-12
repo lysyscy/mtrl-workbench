@@ -11,10 +11,16 @@ from pydantic import BaseModel
 
 from app.core.db import session_scope
 from app.core.report_response import report_response
+from app.core.schema_types import make_response_encoder
 from app.core.errors import MustReportError
 from app.core.identity import current_operator
 from app.mod06_proc import domain as D
 from app.mod06_proc import mech_ui, repository as repo
+from app.mod06_proc.schemas import (
+    MechScreenResponse,
+    ProcMaterialSaveResponse,
+    ProcMechCellSaveResponse,
+)
 # ⚠️ 2026-09-18（`§19` 批 2）：`app.mod06_proc.view`（`render_proc_page`/`render_export_preview`）
 #    的导入已随"过程资料页半边"删除 —— ⛔ 别再加回来（那两个渲染件已整体删除）。
 from app.core.query import flatten_query
@@ -26,6 +32,7 @@ router = APIRouter(tags=["mod06"])
 router.include_router(mechanical_router)
 
 MESSAGE_KINDS = ("ok", "wn", "err")
+_MECH_SCREEN_ENCODE = make_response_encoder(MechScreenResponse)
 
 
 # 导出入口沿用旧的假值折叠规则；筛选状态的 query_one 保留 0，两者不混用。
@@ -103,10 +110,20 @@ def api_proc_matrix(request: Request, warehouse: str | None = None):
         return {"ok": False, "message": human_reason("读取过程资料失败", exc)}
 
 
-@router.get("/api/m06/mech-screen", name="api_mech_screen", response_model=dict)
+@router.get(
+    "/api/m06/mech-screen",
+    name="api_mech_screen",
+    response_model=None,
+    responses={200: {"model": MechScreenResponse}},
+)
 def mech_screen_response(request: Request) -> Response:
     with session_scope() as session:
-        return report_response(request, session, lambda: _mech_screen(session))
+        return report_response(
+            request,
+            session,
+            lambda: _mech_screen(session),
+            encode=_MECH_SCREEN_ENCODE,
+        )
 
 
 def api_mech_screen() -> dict:
@@ -168,7 +185,11 @@ class MaterialSaveRequest(BaseModel):
     expected: Any
 
 
-@router.post('/api/m06/material')
+@router.post(
+    '/api/m06/material',
+    response_model=None,
+    responses={200: {"model": ProcMaterialSaveResponse}},
+)
 def api_material_save(req: MaterialSaveRequest) -> dict:
     from app.core.money import MoneyError, to_money
     warehouse = req.warehouse.strip()
@@ -187,7 +208,11 @@ def api_material_save(req: MaterialSaveRequest) -> dict:
     return {'ok': True, 'warehouse': warehouse, 'ym': ym, 'column': req.column}
 
 
-@router.post('/api/m06/mech-cell')
+@router.post(
+    '/api/m06/mech-cell',
+    response_model=None,
+    responses={200: {"model": ProcMechCellSaveResponse}},
+)
 def api_mech_cell_save(req: MechSaveRequest) -> dict:
     return _save_mech(req)
 

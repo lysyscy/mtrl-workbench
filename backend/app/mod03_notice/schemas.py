@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.schema_types import ApiResponseBase, MoneyStr
+
 
 class BatchRequest(BaseModel):
     """批量操作请求。
@@ -261,3 +263,109 @@ class PrinterSettingResponse(BaseModel):
     print_mode: str
     # Older open clients require this string to display both printer and template settings.
     printer_name: str = ""
+
+
+class NoticeListFiltersOut(ApiResponseBase):
+    period: str
+    project_ids: list[str]
+    category: str
+    approve_status: str
+    pay_status: str
+
+
+class NoticeListCountersOut(ApiResponseBase):
+    shown: int
+    effective: int
+    excluded: int
+    revoked: int
+    excluded_by: dict[str, int]
+    text: str
+
+
+class NoticeItemOut(ApiResponseBase):
+    notice_id: int
+    doc_date: str
+    bill_no: str
+    project_display: str
+    project_name: str
+    ownership_id: int | None = None
+    category: str
+    category_label: str
+    bill_name: str
+    biz_type: str
+    payee: str
+    jc_supplier: str
+    planned_pay_method: str
+    input_by: str
+    amount_approved_text: str
+    pay_amount_text: str
+    amount_paid_text: str
+    stat_settle_text: str
+    stat_paid_text: str
+    approve_status: str
+    pay_status: str
+    pay_block_reason: str
+    is_excluded: bool
+    exclude_source: str
+    exclude_rule_hint: str
+    jc_contract_warning: str
+    is_revoked: bool
+    is_manual: bool
+    edited_fields: list[str]
+    amount_approved: MoneyStr
+    amount_paid: MoneyStr
+    pay_amount: MoneyStr
+    stat_settle: MoneyStr
+    stat_paid: MoneyStr
+    has_effective_flow: bool
+    has_any_flow: bool
+    has_link: bool
+    is_overpaid: bool
+
+
+class NoticeListResponse(ApiResponseBase):
+    filters: NoticeListFiltersOut
+    counters: NoticeListCountersOut
+    payment_methods: list[str]
+    items: list[NoticeItemOut]
+
+
+class NoticePaymentPreviewResponse(ApiResponseBase):
+    payment_methods: list[str]
+    items: list[NoticeItemOut]
+
+
+class NoticeAmountActionResponse(ApiResponseBase):
+    ok: bool
+    changed: bool
+    message: str
+    notice_id: int | None = None
+    field: str | None = None
+    before: MoneyStr | None = None
+    after: MoneyStr | None = None
+    label: str | None = None
+
+
+class NoticeCategoryActionResponse(ApiResponseBase):
+    ok: bool
+    changed: list[int]
+    message: str
+    category: str | None = None
+    warning: str | None = None
+
+
+class NoticeBatchPayFlowOut(ApiResponseBase):
+    notice_id: int
+    flow_no: str
+    amount: MoneyStr
+    pay_date: str
+    pay_method: str
+    remark: str
+
+
+class NoticeBatchPayResponse(ApiResponseBase):
+    ok: bool
+    created: list[int]
+    message: str
+    count: int | None = None
+    flows: list[NoticeBatchPayFlowOut] | None = None

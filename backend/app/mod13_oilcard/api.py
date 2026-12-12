@@ -13,6 +13,7 @@ from starlette.background import BackgroundTask
 
 from app.core.db import session_scope
 from app.core.report_response import report_response
+from app.core.schema_types import make_response_encoder
 from app.core.errors import DataConflictError
 from app import export_registry
 from . import service
@@ -23,8 +24,10 @@ from . import invoice_adjustments
 from . import invoice_batches
 from . import reporting
 from .invoice_pdf import MAX_PDF_BYTES, recognize_pdf
+from .schemas import OilLedgerResponse, OilOpeningsResponse, OilReconciliationResponse
 
 router = APIRouter(prefix='/api/m13', tags=['oilcard'])
+_OIL_RECON_ENCODE = make_response_encoder(OilReconciliationResponse)
 
 
 class CardFields(BaseModel):
@@ -183,22 +186,27 @@ class EntryUpdate(EntryFields):
     version: UUID
 
 
-@router.get('/ledger')
+@router.get('/ledger', response_model=None, responses={200: {'model': OilLedgerResponse}})
 def read_ledger():
     with session_scope() as session:
         return ledger.entries(session)
 
 
-@router.get('/ledger/openings')
+@router.get('/ledger/openings', response_model=None, responses={200: {'model': OilOpeningsResponse}})
 def read_openings():
     with session_scope() as session:
         return ledger.confirmed_openings(session)
 
 
-@router.get('/reconciliation')
+@router.get('/reconciliation', response_model=None, responses={200: {'model': OilReconciliationResponse}})
 def read_reconciliation(request: Request):
     with session_scope() as session:
-        return report_response(request, session, lambda: ledger.reconciliation(session))
+        return report_response(
+            request,
+            session,
+            lambda: ledger.reconciliation(session),
+            encode=_OIL_RECON_ENCODE,
+        )
 
 
 @router.get('/linkage')

@@ -15,6 +15,7 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
+    "openapi:types": "node scripts/generate-openapi-types.mjs",
     "test:unit": "node tests/unit/run-unit-tests.mjs"
   },
   "dependencies": {
