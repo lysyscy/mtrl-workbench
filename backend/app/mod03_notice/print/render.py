@@ -15,6 +15,7 @@ import concurrent.futures
 import logging
 import os
 import shutil
+import struct
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -26,9 +27,131 @@ from app.mod03_notice.print.typst_template import TypstDocument, build_typst_doc
 DEFAULT_STATIC_CJK_FONTS: tuple[str, ...] = ("msyh.ttc", "msyhbd.ttc", "simsun.ttc")
 DEFAULT_MAX_TASKS_PER_CHILD = 500
 DEFAULT_RENDER_TIMEOUT_SECONDS = 30.0
+_CJK_PROBE_CODEPOINTS: tuple[int, ...] = tuple(ord(ch) for ch in "付款通知书中文")
 
 _WORKER_ROOT: Path | None = None
 _WORKER_FONT_DIR: Path | None = None
+
+
+def _cmap_format4_has_all(data: bytes, sub_offset: int, codepoints: tuple[int, ...]) -> bool:
+    if sub_offset + 14 > len(data):
+        return False
+    seg_count_x2 = struct.unpack_from(">H", data, sub_offset + 6)[0]
+    seg_count = seg_count_x2 // 2
+    end_off = sub_offset + 14
+    start_off = end_off + seg_count_x2 + 2
+    delta_off = start_off + seg_count_x2
+    range_off = delta_off + seg_count_x2
+    if range_off + seg_count_x2 > len(data):
+        return False
+    for cp in codepoints:
+        if cp > 0xFFFF:
+            return False
+        matched = False
+        for i in range(seg_count):
+            end_code = struct.unpack_from(">H", data, end_off + i * 2)[0]
+            if cp > end_code:
+                continue
+            start_code = struct.unpack_from(">H", data, start_off + i * 2)[0]
+            if cp < start_code:
+                break
+            id_delta = struct.unpack_from(">h", data, delta_off + i * 2)[0]
+            id_range_pos = range_off + i * 2
+            id_range_offset = struct.unpack_from(">H", data, id_range_pos)[0]
+            if id_range_offset == 0:
+                glyph_id = (cp + id_delta) & 0xFFFF
+            else:
+                glyph_pos = id_range_pos + id_range_offset + (cp - start_code) * 2
+                if glyph_pos + 2 > len(data):
+                    return False
+                raw_gid = struct.unpack_from(">H", data, glyph_pos)[0]
+                glyph_id = ((raw_gid + id_delta) & 0xFFFF) if raw_gid != 0 else 0
+            matched = glyph_id != 0
+            break
+        if not matched:
+            return False
+    return True
+
+
+def _cmap_format12_has_all(data: bytes, sub_offset: int, codepoints: tuple[int, ...]) -> bool:
+    if sub_offset + 16 > len(data):
+        return False
+    n_groups = struct.unpack_from(">I", data, sub_offset + 12)[0]
+    groups_off = sub_offset + 16
+    if groups_off + n_groups * 12 > len(data):
+        return False
+    for cp in codepoints:
+        lo, hi = 0, n_groups - 1
+        matched = False
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            start_c, end_c, start_gid = struct.unpack_from(">III", data, groups_off + mid * 12)
+            if cp < start_c:
+                hi = mid - 1
+            elif cp > end_c:
+                lo = mid + 1
+            else:
+                matched = (start_gid + (cp - start_c)) != 0
+                break
+        if not matched:
+            return False
+    return True
+
+
+def _sfnt_face_covers_cjk(data: bytes, face_offset: int) -> bool:
+    if face_offset + 12 > len(data):
+        return False
+    sfnt_tag = data[face_offset : face_offset + 4]
+    if sfnt_tag not in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1"):
+        return False
+    num_tables = struct.unpack_from(">H", data, face_offset + 4)[0]
+    records_off = face_offset + 12
+    if records_off + num_tables * 16 > len(data):
+        return False
+    cmap_offset: int | None = None
+    for i in range(num_tables):
+        rec = records_off + i * 16
+        if data[rec : rec + 4] == b"cmap":
+            cmap_offset = struct.unpack_from(">I", data, rec + 8)[0]
+            break
+    if cmap_offset is None or cmap_offset + 4 > len(data):
+        return False
+    num_subtables = struct.unpack_from(">H", data, cmap_offset + 2)[0]
+    if cmap_offset + 4 + num_subtables * 8 > len(data):
+        return False
+    for i in range(num_subtables):
+        enc_pos = cmap_offset + 4 + i * 8
+        platform_id, encoding_id, rel_offset = struct.unpack_from(">HHI", data, enc_pos)
+        if not (platform_id == 0 or (platform_id == 3 and encoding_id in (1, 10))):
+            continue
+        sub_offset = cmap_offset + rel_offset
+        if sub_offset + 2 > len(data):
+            continue
+        fmt = struct.unpack_from(">H", data, sub_offset)[0]
+        if fmt == 4 and _cmap_format4_has_all(data, sub_offset, _CJK_PROBE_CODEPOINTS):
+            return True
+        if fmt == 12 and _cmap_format12_has_all(data, sub_offset, _CJK_PROBE_CODEPOINTS):
+            return True
+    return False
+
+
+def _font_covers_cjk(path: Path) -> bool:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    if len(data) < 12:
+        return False
+    if data[:4] == b"ttcf":
+        num_fonts = struct.unpack_from(">I", data, 8)[0]
+        if 12 + num_fonts * 4 > len(data):
+            return False
+        for i in range(num_fonts):
+            face_offset = struct.unpack_from(">I", data, 12 + i * 4)[0]
+            if _sfnt_face_covers_cjk(data, face_offset):
+                return True
+        return False
+    return _sfnt_face_covers_cjk(data, 0)
 
 
 def resolve_static_cjk_fonts(
@@ -36,14 +159,18 @@ def resolve_static_cjk_fonts(
     *,
     windows_fonts_dir: Path | None = None,
 ) -> tuple[str, ...]:
-    """解析静态 CJK 字体文件路径（只收静态 TTF/TTC，不扫系统目录里的 VF 字体）。"""
+    """解析静态 CJK 字体文件路径（只收含中文字形的静态 TTF/TTC，不扫系统目录里的 VF 字体）。"""
     if font_paths is not None:
-        return tuple(str(Path(p)) for p in font_paths if Path(p).is_file())
+        return tuple(
+            str(Path(p))
+            for p in font_paths
+            if Path(p).is_file() and _font_covers_cjk(Path(p))
+        )
     base = windows_fonts_dir or Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
     found: list[str] = []
     for name in DEFAULT_STATIC_CJK_FONTS:
         candidate = base / name
-        if candidate.is_file():
+        if candidate.is_file() and _font_covers_cjk(candidate):
             found.append(str(candidate))
     return tuple(found)
 

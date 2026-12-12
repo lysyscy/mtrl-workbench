@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import struct
 import time
 import zlib
@@ -400,12 +401,54 @@ def test_typst_BMP签名自动转PNG可编译且坏图安全跳过():
     assert "签名图格式回归" in text
 
 
-def test_缺失静态CJK字体立即抛RuntimeError(tmp_path: Path):
+def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
+    garbage = b"X" * 2048
+    corrupt_samples = {
+        "假PNG": "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + garbage).decode("ascii"),
+        "假JPEG": "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + garbage).decode("ascii"),
+        "假GIF": "data:image/gif;base64," + base64.b64encode(b"GIF89a" + garbage).decode("ascii"),
+        "假WEBP": "data:image/webp;base64," + base64.b64encode(b"RIFF\x08\x08\x00\x00WEBP" + garbage).decode("ascii"),
+    }
+    tpl = template(
+        [
+            text_cell(0, 0, "坏图过滤回归"),
+            sign_cell(1, 0, "假PNG"),
+            sign_cell(2, 0, "假JPEG"),
+            sign_cell(3, 0, "假GIF"),
+            sign_cell(4, 0, "假WEBP"),
+        ],
+        cols=1,
+        rows=5,
+    )
+    doc = build_typst_document(tpl, values={}, detail_rows=[{}], signatures=corrupt_samples)
+    assert doc.images == {}
+    assert all(has_img is False for *_head, has_img in doc.signature_slots)
+
+    renderer = PdfRenderer()
+    try:
+        pdf = renderer.render_typst_to_pdf(doc)
+    finally:
+        renderer.close()
+    assert pdf.startswith(b"%PDF-")
+    text = (PdfReader(io.BytesIO(pdf)).pages[0].extract_text() or "").replace("\n", "")
+    assert "坏图过滤回归" in text
+
+
+def test_缺失静态CJK字体或无中文字形字体立即抛RuntimeError(tmp_path: Path):
     assert resolve_static_cjk_fonts(windows_fonts_dir=tmp_path) == ()
     with pytest.raises(RuntimeError, match="静态 CJK 字体"):
         PdfRenderer(font_paths=())
     with pytest.raises(RuntimeError, match="静态 CJK 字体"):
         PdfRenderer(font_paths=(str(tmp_path / "missing.ttc"),))
+    fake_font = tmp_path / "fake.ttf"
+    fake_font.write_bytes(b"not-a-valid-sfnt-font")
+    with pytest.raises(RuntimeError, match="静态 CJK 字体"):
+        PdfRenderer(font_paths=(str(fake_font),))
+    arial = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arial.ttf"
+    if arial.is_file():
+        assert resolve_static_cjk_fonts(font_paths=(str(arial),)) == ()
+        with pytest.raises(RuntimeError, match="静态 CJK 字体"):
+            PdfRenderer(font_paths=(str(arial),))
 
 
 def test_prepare_batch走render_typst主路径():

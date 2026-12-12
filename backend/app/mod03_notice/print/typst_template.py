@@ -234,15 +234,176 @@ def _bmp_to_png(data: bytes) -> bytes | None:
     return _encode_png(width, height, scanlines, rgba=True)
 
 
+def _is_valid_png(raw: bytes) -> bool:
+    if len(raw) < 33 or not raw.startswith(_PNG_SIGNATURE):
+        return False
+    pos = 8
+    saw_ihdr = False
+    saw_iend = False
+    idat_chunks: list[bytes] = []
+    while pos + 12 <= len(raw):
+        chunk_len = struct.unpack_from(">I", raw, pos)[0]
+        chunk_type = raw[pos + 4 : pos + 8]
+        data_start = pos + 8
+        data_end = data_start + chunk_len
+        if data_end + 4 > len(raw):
+            return False
+        expected_crc = struct.unpack_from(">I", raw, data_end)[0]
+        actual_crc = zlib.crc32(raw[pos + 4 : data_end]) & 0xFFFFFFFF
+        if actual_crc != expected_crc:
+            return False
+        if not saw_ihdr:
+            if chunk_type != b"IHDR" or chunk_len != 13:
+                return False
+            width, height = struct.unpack_from(">II", raw, data_start)
+            if width <= 0 or height <= 0:
+                return False
+            saw_ihdr = True
+        elif chunk_type == b"IDAT":
+            idat_chunks.append(raw[data_start:data_end])
+        elif chunk_type == b"IEND":
+            if chunk_len != 0:
+                return False
+            saw_iend = True
+            break
+        pos = data_end + 4
+    if not (saw_ihdr and saw_iend and idat_chunks):
+        return False
+    try:
+        zlib.decompress(b"".join(idat_chunks))
+    except zlib.error:
+        return False
+    return True
+
+
+def _is_valid_jpeg(raw: bytes) -> bool:
+    if len(raw) < 12 or not raw.startswith(b"\xff\xd8") or not raw.endswith(b"\xff\xd9"):
+        return False
+    pos = 2
+    saw_sof = False
+    saw_sos = False
+    end = len(raw) - 2
+    while pos < end:
+        if raw[pos] != 0xFF:
+            return False
+        while pos < end and raw[pos] == 0xFF:
+            pos += 1
+        if pos >= end:
+            break
+        marker = raw[pos]
+        pos += 1
+        if marker in (0x01, 0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7):
+            continue
+        if marker == 0xD9:
+            break
+        if pos + 2 > len(raw):
+            return False
+        seg_len = struct.unpack_from(">H", raw, pos)[0]
+        if seg_len < 2 or pos + seg_len > len(raw):
+            return False
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            if seg_len < 8:
+                return False
+            height, width = struct.unpack_from(">HH", raw, pos + 3)
+            if width <= 0 or height <= 0:
+                return False
+            saw_sof = True
+        if marker == 0xDA:
+            saw_sos = True
+            break
+        pos += seg_len
+    return saw_sof and saw_sos
+
+
+def _is_valid_gif(raw: bytes) -> bool:
+    if len(raw) < 14 or not raw.startswith((b"GIF87a", b"GIF89a")) or raw[-1] != 0x3B:
+        return False
+    width, height = struct.unpack_from("<HH", raw, 6)
+    if width <= 0 or height <= 0:
+        return False
+    packed = raw[10]
+    pos = 13
+    if packed & 0x80:
+        gct_size = 3 * (1 << ((packed & 0x07) + 1))
+        pos += gct_size
+    if pos >= len(raw):
+        return False
+    saw_image = False
+    while pos < len(raw):
+        block = raw[pos]
+        pos += 1
+        if block == 0x3B:
+            return saw_image
+        if block == 0x2C:
+            if pos + 9 > len(raw):
+                return False
+            img_w, img_h = struct.unpack_from("<HH", raw, pos + 4)
+            img_packed = raw[pos + 8]
+            if img_w <= 0 or img_h <= 0:
+                return False
+            pos += 9
+            if img_packed & 0x80:
+                pos += 3 * (1 << ((img_packed & 0x07) + 1))
+            if pos >= len(raw):
+                return False
+            lzw_min = raw[pos]
+            if lzw_min < 2 or lzw_min > 8:
+                return False
+            pos += 1
+            while pos < len(raw):
+                sub_len = raw[pos]
+                pos += 1
+                if sub_len == 0:
+                    break
+                pos += sub_len
+            if pos > len(raw):
+                return False
+            saw_image = True
+        elif block == 0x21:
+            if pos >= len(raw):
+                return False
+            pos += 1
+            while pos < len(raw):
+                sub_len = raw[pos]
+                pos += 1
+                if sub_len == 0:
+                    break
+                pos += sub_len
+            if pos > len(raw):
+                return False
+        else:
+            return False
+    return False
+
+
+def _is_valid_webp(raw: bytes) -> bool:
+    if len(raw) < 20 or not raw.startswith(b"RIFF") or raw[8:12] != b"WEBP":
+        return False
+    riff_size = struct.unpack_from("<I", raw, 4)[0]
+    if riff_size + 8 != len(raw):
+        return False
+    chunk_tag = raw[12:16]
+    chunk_size = struct.unpack_from("<I", raw, 16)[0]
+    if 20 + chunk_size > len(raw):
+        return False
+    if chunk_tag == b"VP8 ":
+        return chunk_size >= 10 and raw[23:26] == b"\x9d\x01\x2a"
+    if chunk_tag == b"VP8L":
+        return chunk_size >= 5 and raw[20] == 0x2F
+    if chunk_tag == b"VP8X":
+        return chunk_size >= 10
+    return False
+
+
 def _normalize_signature_image(raw: bytes) -> tuple[str, bytes] | None:
     if raw.startswith(_PNG_SIGNATURE):
-        return ".png", raw
+        return (".png", raw) if _is_valid_png(raw) else None
     if raw.startswith(b"\xff\xd8\xff"):
-        return ".jpg", raw
+        return (".jpg", raw) if _is_valid_jpeg(raw) else None
     if raw.startswith((b"GIF87a", b"GIF89a")):
-        return ".gif", raw
+        return (".gif", raw) if _is_valid_gif(raw) else None
     if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-        return ".webp", raw
+        return (".webp", raw) if _is_valid_webp(raw) else None
     if raw.startswith(b"BM"):
         converted = _bmp_to_png(raw)
         return (".png", converted) if converted else None
