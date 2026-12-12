@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import struct
+import time
 import zlib
 from pathlib import Path
 
@@ -66,6 +67,21 @@ def _make_png(w: int = 80, h: int = 30, color: tuple[int, int, int] = (20, 40, 1
         + chunk(b"IDAT", zlib.compress(bytes(raw), level=6))
         + chunk(b"IEND", b"")
     )
+
+
+def _make_bmp_24(w: int = 40, h: int = 20, bgr: tuple[int, int, int] = (120, 40, 20)) -> bytes:
+    row_raw = bytes(bgr) * w
+    pad = (4 - (len(row_raw) % 4)) % 4
+    pixel_data = (row_raw + b"\x00" * pad) * h
+    file_size = 14 + 40 + len(pixel_data)
+    header = b"BM" + struct.pack("<IHHI", file_size, 0, 0, 54)
+    dib = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(pixel_data), 2835, 2835, 0, 0)
+    return header + dib + pixel_data
+
+
+def _hang_worker(_doc_src: str, _slot_images: dict[str, bytes]) -> bytes:
+    time.sleep(30)
+    return b""
 
 
 def _sample_data(detail_count: int = 1) -> tuple[dict, list[dict]]:
@@ -255,25 +271,141 @@ def test_子进程池按max_tasks_per_child回收且超时后自愈(monkeypatch)
 
         class _TimeoutPool:
             def __init__(self) -> None:
+                self.killed = False
                 self.shut_down = False
 
             def submit(self, *args, **kwargs):
                 return _TimeoutFuture()
 
+            def kill_workers(self) -> None:
+                self.killed = True
+
             def shutdown(self, wait=False, cancel_futures=True):
                 self.shut_down = True
+
+        workdir_path = Path(renderer._workdir_tmp.name) if renderer._workdir_tmp else None
+        assert workdir_path is not None and workdir_path.exists()
 
         fake_pool = _TimeoutPool()
         renderer._pool = fake_pool  # type: ignore[assignment]
         with pytest.raises(ExternalServiceError, match="PDF 渲染失败"):
             renderer.render_typst_to_pdf(doc)
+        assert fake_pool.killed is True
         assert fake_pool.shut_down is True
         assert renderer._pool is None
+        assert renderer._workdir_tmp is None
+        assert not workdir_path.exists()
 
         recovered = renderer.render_typst_to_pdf(doc)
         assert recovered.startswith(b"%PDF-")
     finally:
         renderer.close()
+
+
+def test_typst_超时强杀真实子进程并清理父进程字体目录(monkeypatch):
+    import app.mod03_notice.print.render as render_mod
+
+    tpl = template([text_cell(0, 0, "超时强杀测试")], cols=1, rows=1)
+    doc = build_typst_document(tpl, values={}, detail_rows=[{}], signatures={})
+
+    renderer = PdfRenderer(timeout_seconds=0.5)
+    try:
+        warmup = renderer.render_typst_to_pdf(doc)
+        assert warmup.startswith(b"%PDF-")
+        assert renderer._pool is not None
+        assert renderer._workdir_tmp is not None
+        workdir_path = Path(renderer._workdir_tmp.name)
+        assert (workdir_path / "fonts").is_dir()
+        worker_procs = list((getattr(renderer._pool, "_processes", None) or {}).values())
+        assert worker_procs
+        assert all(proc.is_alive() for proc in worker_procs)
+
+        monkeypatch.setattr(render_mod, "_compile_typst_in_worker", _hang_worker)
+        with pytest.raises(ExternalServiceError, match="PDF 渲染失败"):
+            renderer.render_typst_to_pdf(doc)
+
+        assert renderer._pool is None
+        assert renderer._workdir_tmp is None
+        assert not workdir_path.exists()
+        for proc in worker_procs:
+            assert not proc.is_alive()
+            assert proc.exitcode is not None
+    finally:
+        renderer.close()
+
+
+def test_typst_字符串字面量转义阻断行首与换行后全部标记语法():
+    payloads = [
+        "- 100.00",
+        "+ 100.00",
+        "= test",
+        "/ term: def",
+        "#foo",
+        "$x$",
+        "@ref",
+        "*bold*",
+        "_italic_",
+        "<label>",
+        'a\\b "quoted"',
+    ]
+    cells = [text_cell(idx, 0, text) for idx, text in enumerate(payloads)]
+    cells.append(text_cell(len(payloads), 0, "prefix\n" + "\n".join(payloads)))
+    tpl = template(cells, cols=1, rows=len(cells))
+
+    renderer = PdfRenderer()
+    try:
+        pdf = renderer.render_template_to_pdf(tpl)
+    finally:
+        renderer.close()
+
+    assert pdf.startswith(b"%PDF-")
+    extracted = (PdfReader(io.BytesIO(pdf)).pages[0].extract_text() or "").replace("\u200b", "")
+    assert "\x00" not in extracted
+    assert "• 100.00" not in extracted
+    assert "1. 100.00" not in extracted
+    for item in payloads:
+        assert extracted.count(item) >= 2, f"missing verbatim {item!r} in {extracted!r}"
+
+
+def test_typst_BMP签名自动转PNG可编译且坏图安全跳过():
+    bmp = _make_bmp_24()
+    bmp_uri = "data:image/bmp;base64," + base64.b64encode(bmp).decode("ascii")
+    corrupt_uri = "data:image/bmp;base64," + base64.b64encode(b"BMcorrupt").decode("ascii")
+    tpl = template(
+        [
+            text_cell(0, 0, "签名图格式回归"),
+            sign_cell(1, 0, "项目经理"),
+            sign_cell(2, 0, "坏图节点"),
+        ],
+        cols=1,
+        rows=3,
+    )
+    doc = build_typst_document(
+        tpl,
+        values={},
+        detail_rows=[{}],
+        signatures={"项目经理": bmp_uri, "坏图节点": corrupt_uri},
+    )
+    assert list(doc.images.keys()) == ["sig_0.png"]
+    assert doc.images["sig_0.png"].startswith(b"\x89PNG\r\n\x1a\n")
+    assert doc.signature_slots == [(1, 0, "项目经理", True), (2, 0, "坏图节点", False)]
+
+    renderer = PdfRenderer()
+    try:
+        pdf = renderer.render_typst_to_pdf(doc)
+    finally:
+        renderer.close()
+    assert pdf.startswith(b"%PDF-")
+    text = (PdfReader(io.BytesIO(pdf)).pages[0].extract_text() or "").replace("\n", "")
+    assert "签名图格式回归" in text
+
+
+def test_缺失静态CJK字体立即抛RuntimeError(tmp_path: Path):
+    assert resolve_static_cjk_fonts(windows_fonts_dir=tmp_path) == ()
+    with pytest.raises(RuntimeError, match="静态 CJK 字体"):
+        PdfRenderer(font_paths=())
+    with pytest.raises(RuntimeError, match="静态 CJK 字体"):
+        PdfRenderer(font_paths=(str(tmp_path / "missing.ttc"),))
 
 
 def test_prepare_batch走render_typst主路径():

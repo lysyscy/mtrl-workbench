@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import sys
 import warnings
+from contextlib import nullcontext
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.core.schema_types import MONEY_PATTERN, ApiResponseBase, MoneyStr, make_response_encoder
@@ -175,8 +180,129 @@ def test_openapi_spec_exposes_all_whitelisted_module_contracts(tmp_path: Path) -
         comp = spec["components"]["schemas"][schema_cls.__name__]
         assert comp["additionalProperties"] is True
 
+    repo_root = Path(__file__).resolve().parents[2]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
     from tools.dev.export_openapi import export_openapi
 
     out1 = export_openapi(tmp_path / "openapi1.json")
     out2 = export_openapi(tmp_path / "openapi2.json")
     assert out1.read_bytes() == out2.read_bytes()
+
+    committed_snapshot = repo_root / "apps" / "frontend" / "openapi.json"
+    assert out1.read_bytes() == committed_snapshot.read_bytes(), (
+        "apps/frontend/openapi.json 与实时 FastAPI OpenAPI 导出漂移，请重跑 "
+        "tools/dev/export_openapi.py 与 pnpm --dir apps/frontend openapi:types"
+    )
+
+
+def test_mech_screen_effective_values_enforces_nullable_money_str() -> None:
+    parsed = MechScreenResponse.model_validate(
+        {
+            "mech": {"W1": {"2026-12": [None, 12.5]}},
+            "count": 1,
+            "columns": ["mech_0", "mech_1"],
+            "sections": {},
+            "sources": {},
+            "effective_signatures": {},
+            "detail_signatures": {},
+            "effective_values": {"W1": {"2026-12": {"mech_0": None, "mech_1": "12.50"}}},
+            "mech_0_source": {},
+            "manual_months": {},
+        }
+    )
+    assert parsed.effective_values["W1"]["2026-12"]["mech_0"] is None
+    assert parsed.effective_values["W1"]["2026-12"]["mech_1"] == "12.50"
+
+    with pytest.raises(ValidationError):
+        MechScreenResponse.model_validate(
+            {
+                "mech": {},
+                "count": 0,
+                "columns": [],
+                "sections": {},
+                "sources": {},
+                "effective_signatures": {},
+                "detail_signatures": {},
+                "effective_values": {"W1": {"2026-12": {"mech_1": 12.5}}},
+                "mech_0_source": {},
+                "manual_months": {},
+            }
+        )
+
+
+def test_dict_endpoints_preserve_decimal_precision_in_extra_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.mod03_notice import notice_api_router as m03_api
+    from app.mod11_jc import api as jc_api
+
+    dict_routes = {
+        ("POST", "/api/m03/actions/category"),
+        ("POST", "/api/m03/actions/amount"),
+        ("POST", "/api/m03/actions/stat"),
+        ("POST", "/api/m03/actions/batch-pay"),
+        ("GET", "/api/m03/payment-preview"),
+        ("POST", "/api/m06/material"),
+        ("POST", "/api/m06/mech-cell"),
+        ("GET", "/api/m11/list"),
+        ("GET", "/api/m11/detail"),
+        ("GET", "/api/m13/ledger"),
+        ("GET", "/api/m13/ledger/openings"),
+    }
+    def _walk_routes(routes):
+        for route in routes:
+            if isinstance(route, APIRoute):
+                yield route
+            nested = getattr(route, "routes", None)
+            if nested:
+                yield from _walk_routes(nested)
+            orig = getattr(route, "original_router", None)
+            if orig is not None:
+                yield from _walk_routes(orig.routes)
+
+    found: set[tuple[str, str]] = set()
+    for route in _walk_routes(app.routes):
+        for method in route.methods:
+            key = (method, route.path)
+            if key in dict_routes:
+                found.add(key)
+                assert route.response_model is dict, f"{key} 必须声明 response_model=dict 以保留 Decimal 精度"
+    assert found == dict_routes
+
+    big_dec = Decimal("9999999999999999.99")
+
+    monkeypatch.setattr(jc_api, "session_scope", lambda: nullcontext(object()))
+    monkeypatch.setattr(
+        jc_api.SV,
+        "build_list",
+        lambda *_a, **_kw: {
+            "rows": [],
+            "count": 0,
+            "totals": {},
+            "columns": [{"key": "extra", "extra_dec": big_dec}],
+            "sum_keys": [],
+            "projects": [],
+        },
+    )
+    monkeypatch.setattr(jc_api.FS, "default_since", lambda _s: "2026-01-01")
+
+    monkeypatch.setattr(m03_api, "build_page_data", lambda *_a, **_kw: {"rows": [{"extra": big_dec}]})
+    monkeypatch.setattr(m03_api, "_api_item", lambda rec: {"extra_dec": rec["extra"]})
+    app.dependency_overrides[m03_api.get_session] = lambda: object()
+    try:
+        client = TestClient(app)
+        jc_resp = client.get("/api/m11/list")
+        assert jc_resp.status_code == 200
+        assert '"extra_dec":"9999999999999999.99"' in jc_resp.text
+        assert "1e+16" not in jc_resp.text
+
+        preview_resp = client.get("/api/m03/payment-preview")
+        assert preview_resp.status_code == 200
+        assert '"extra_dec":"9999999999999999.99"' in preview_resp.text
+        assert "1e+16" not in preview_resp.text
+    finally:
+        app.dependency_overrides.pop(m03_api.get_session, None)
+
+    encode = make_response_encoder(NoticeListResponse)
+    raw = encode({"extra_dec": big_dec}).decode("utf-8")
+    assert '"extra_dec":"9999999999999999.99"' in raw
+    assert "1e+16" not in raw

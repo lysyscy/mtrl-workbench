@@ -86,7 +86,7 @@ export interface MechScreenResponse {
   count: number;
   detail_signatures: Record<string, Record<string, string>>;
   effective_signatures: Record<string, Record<string, string>>;
-  effective_values: Record<string, Record<string, Record<string, unknown>>>;
+  effective_values: Record<string, Record<string, Record<string, MoneyStr | null>>>;
   manual_months: Record<string, string[]>;
   mech: Record<string, Record<string, (number | null)[]>>;
   mech_0_source: Record<string, Record<string, unknown>>;

@@ -4059,7 +4059,18 @@
           "effective_values": {
             "additionalProperties": {
               "additionalProperties": {
-                "additionalProperties": true,
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "format": "decimal-money",
+                      "pattern": "^-?\\d+\\.\\d{2}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "type": "object"
               },
               "type": "object"
@@ -8926,7 +8937,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NoticeAmountActionResponse"
+                  "$ref": "#/components/schemas/NoticeAmountActionResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Amount Api M03 Actions Amount Post",
+                  "type": "object"
                 }
               }
             },
@@ -8968,7 +8982,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NoticeBatchPayResponse"
+                  "$ref": "#/components/schemas/NoticeBatchPayResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Batch Pay Api M03 Actions Batch Pay Post",
+                  "type": "object"
                 }
               }
             },
@@ -9010,7 +9027,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NoticeCategoryActionResponse"
+                  "$ref": "#/components/schemas/NoticeCategoryActionResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Category Api M03 Actions Category Post",
+                  "type": "object"
                 }
               }
             },
@@ -9317,7 +9337,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NoticeAmountActionResponse"
+                  "$ref": "#/components/schemas/NoticeAmountActionResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Stat Api M03 Actions Stat Post",
+                  "type": "object"
                 }
               }
             },
@@ -9987,7 +10010,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NoticePaymentPreviewResponse"
+                  "$ref": "#/components/schemas/NoticePaymentPreviewResponse",
+                  "additionalProperties": true,
+                  "title": "Response Payment Preview Api M03 Payment Preview Get",
+                  "type": "object"
                 }
               }
             },
@@ -11209,7 +11235,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProcMaterialSaveResponse"
+                  "$ref": "#/components/schemas/ProcMaterialSaveResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Material Save Api M06 Material Post",
+                  "type": "object"
                 }
               }
             },
@@ -11298,7 +11327,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProcMechCellSaveResponse"
+                  "$ref": "#/components/schemas/ProcMechCellSaveResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Mech Cell Save Api M06 Mech Cell Post",
+                  "type": "object"
                 }
               }
             },
@@ -12570,7 +12602,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JcDetailResponse"
+                  "$ref": "#/components/schemas/JcDetailResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api Detail Api M11 Detail Get",
+                  "type": "object"
                 }
               }
             },
@@ -12935,7 +12970,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JcListResponse"
+                  "$ref": "#/components/schemas/JcListResponse",
+                  "additionalProperties": true,
+                  "title": "Response Api List Api M11 List Get",
+                  "type": "object"
                 }
               }
             },
@@ -14649,7 +14687,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OilLedgerResponse"
+                  "$ref": "#/components/schemas/OilLedgerResponse",
+                  "additionalProperties": true,
+                  "title": "Response Read Ledger Api M13 Ledger Get",
+                  "type": "object"
                 }
               }
             },
@@ -14809,7 +14850,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OilOpeningsResponse"
+                  "$ref": "#/components/schemas/OilOpeningsResponse",
+                  "additionalProperties": true,
+                  "title": "Response Read Openings Api M13 Ledger Openings Get",
+                  "type": "object"
                 }
               }
             },

@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import atexit
 import concurrent.futures
 import logging
 import os
@@ -28,7 +27,6 @@ DEFAULT_STATIC_CJK_FONTS: tuple[str, ...] = ("msyh.ttc", "msyhbd.ttc", "simsun.t
 DEFAULT_MAX_TASKS_PER_CHILD = 500
 DEFAULT_RENDER_TIMEOUT_SECONDS = 30.0
 
-_WORKER_TMP: tempfile.TemporaryDirectory[str] | None = None
 _WORKER_ROOT: Path | None = None
 _WORKER_FONT_DIR: Path | None = None
 
@@ -50,38 +48,38 @@ def resolve_static_cjk_fonts(
     return tuple(found)
 
 
-def _cleanup_typst_worker() -> None:
-    global _WORKER_TMP, _WORKER_ROOT, _WORKER_FONT_DIR
-    tmp = _WORKER_TMP
-    _WORKER_TMP = None
-    _WORKER_ROOT = None
-    _WORKER_FONT_DIR = None
-    if tmp is not None:
-        try:
-            tmp.cleanup()
-        except OSError:
-            pass
-
-
-def _init_typst_worker(font_files: tuple[str, ...]) -> None:
-    global _WORKER_TMP, _WORKER_ROOT, _WORKER_FONT_DIR
-    _cleanup_typst_worker()
-    _WORKER_TMP = tempfile.TemporaryDirectory(prefix="mtrl_typst_")
-    base = Path(_WORKER_TMP.name)
-    _WORKER_ROOT = base / "doc"
-    _WORKER_ROOT.mkdir()
-    _WORKER_FONT_DIR = base / "fonts"
-    _WORKER_FONT_DIR.mkdir()
+def _prepare_typst_workdir(
+    font_files: tuple[str, ...],
+) -> tuple[tempfile.TemporaryDirectory[str], Path, Path]:
+    tmp = tempfile.TemporaryDirectory(prefix="mtrl_typst_", ignore_cleanup_errors=True)
+    base = Path(tmp.name)
+    doc_dir = base / "doc"
+    doc_dir.mkdir()
+    font_dir = base / "fonts"
+    font_dir.mkdir()
+    linked = 0
     for src_str in font_files:
         src = Path(src_str)
         if not src.is_file():
             continue
-        dst = _WORKER_FONT_DIR / src.name
+        dst = font_dir / src.name
         try:
             os.link(src, dst)
         except OSError:
             shutil.copy2(src, dst)
-    atexit.register(_cleanup_typst_worker)
+        linked += 1
+    if linked == 0:
+        tmp.cleanup()
+        raise RuntimeError(
+            "未找到可用的静态 CJK 字体文件（msyh.ttc / msyhbd.ttc / simsun.ttc），拒绝生成无字形 PDF。"
+        )
+    return tmp, doc_dir, font_dir
+
+
+def _init_typst_worker(doc_dir: str, font_dir: str) -> None:
+    global _WORKER_ROOT, _WORKER_FONT_DIR
+    _WORKER_ROOT = Path(doc_dir)
+    _WORKER_FONT_DIR = Path(font_dir)
 
 
 def _compile_typst_in_worker(doc_src: str, slot_images: dict[str, bytes]) -> bytes:
@@ -89,7 +87,7 @@ def _compile_typst_in_worker(doc_src: str, slot_images: dict[str, bytes]) -> byt
 
     if _WORKER_ROOT is None or _WORKER_FONT_DIR is None:
         raise RuntimeError("Typst worker 未初始化。")
-    for stale in _WORKER_ROOT.glob("sig_*.png"):
+    for stale in _WORKER_ROOT.glob("sig_*"):
         try:
             stale.unlink()
         except OSError:
@@ -124,30 +122,67 @@ class PdfRenderer:
     ) -> None:
         self._browsers_path = browsers_path or os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
         self._font_files = resolve_static_cjk_fonts(font_paths)
+        if not self._font_files:
+            raise RuntimeError(
+                "未找到可用的静态 CJK 字体文件（msyh.ttc / msyhbd.ttc / simsun.ttc），拒绝生成无字形 PDF。"
+            )
         self._max_tasks_per_child = max(1, int(max_tasks_per_child))
         self._timeout_seconds = float(timeout_seconds)
         self._pool: concurrent.futures.ProcessPoolExecutor | None = None
+        self._workdir_tmp: tempfile.TemporaryDirectory[str] | None = None
         self._browser: Any = None
         self._playwright: Any = None
 
     def _ensure_pool(self) -> concurrent.futures.ProcessPoolExecutor:
         if self._pool is None:
-            self._pool = concurrent.futures.ProcessPoolExecutor(
-                max_workers=1,
-                max_tasks_per_child=self._max_tasks_per_child,
-                initializer=_init_typst_worker,
-                initargs=(self._font_files,),
-            )
+            if self._workdir_tmp is not None:
+                self._workdir_tmp.cleanup()
+                self._workdir_tmp = None
+            tmp, doc_dir, font_dir = _prepare_typst_workdir(self._font_files)
+            try:
+                self._pool = concurrent.futures.ProcessPoolExecutor(
+                    max_workers=1,
+                    max_tasks_per_child=self._max_tasks_per_child,
+                    initializer=_init_typst_worker,
+                    initargs=(str(doc_dir), str(font_dir)),
+                )
+            except Exception:
+                tmp.cleanup()
+                raise
+            self._workdir_tmp = tmp
         return self._pool
 
-    def _reset_pool(self, *, wait: bool = False) -> None:
+    def _reset_pool(self, *, wait: bool = False, kill: bool = False) -> None:
         pool = self._pool
         self._pool = None
+        tmp = self._workdir_tmp
+        self._workdir_tmp = None
         if pool is not None:
+            procs = list((getattr(pool, "_processes", None) or {}).values()) if kill else []
+            if kill:
+                try:
+                    kill_workers = getattr(pool, "kill_workers", None)
+                    if callable(kill_workers):
+                        kill_workers()
+                    else:
+                        for proc in procs:
+                            proc.kill()
+                except Exception as exc:  # noqa: BLE001
+                    logging.getLogger(__name__).warning("Typst 渲染子进程强杀失败：%s", type(exc).__name__)
             try:
                 pool.shutdown(wait=wait, cancel_futures=True)
             except Exception as exc:  # noqa: BLE001
                 logging.getLogger(__name__).warning("Typst 渲染池关闭失败：%s", type(exc).__name__)
+            for proc in procs:
+                try:
+                    proc.join(timeout=2.0)
+                except Exception as exc:  # noqa: BLE001
+                    logging.getLogger(__name__).warning("Typst 渲染子进程回收等待失败：%s", type(exc).__name__)
+        if tmp is not None:
+            try:
+                tmp.cleanup()
+            except OSError:
+                pass
 
     def render_typst_to_pdf(self, doc: TypstDocument) -> bytes:
         """在隔离且可回收的子进程池内将 `TypstDocument` 编译为 PDF 字节。"""
@@ -156,7 +191,7 @@ class PdfRenderer:
             future = pool.submit(_compile_typst_in_worker, doc.source, doc.images)
             return future.result(timeout=self._timeout_seconds)
         except (TimeoutError, concurrent.futures.BrokenExecutor) as exc:
-            self._reset_pool(wait=False)
+            self._reset_pool(wait=True, kill=True)
             raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc
         except Exception as exc:  # noqa: BLE001
             raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc

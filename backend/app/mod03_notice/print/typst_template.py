@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import base64
 import re
+import struct
+import zlib
 from dataclasses import dataclass
 
 from app.mod03_notice.print.template import (
@@ -29,8 +31,10 @@ DEFAULT_LEADING_EM = 0.47
 DEFAULT_Y_INSET_EM = 0.24
 
 _FONT_SIZE_RE = re.compile(r"htFontSize_(\d+)")
-_TYPST_ESC_RE = re.compile(r"([\\#\$*_\[\]<>@`\"/~])")
 _COLOR_HEX_RE = re.compile(r"^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$")
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_MAX_BMP_DIMENSION = 16384
+_MAX_BMP_PIXELS = 64_000_000
 
 
 @dataclass(frozen=True)
@@ -52,23 +56,197 @@ def _safe_color(raw: object) -> str:
     return text if _COLOR_HEX_RE.match(text) else "#000000"
 
 
-def _typst_escape(text: str) -> str:
-    """转义 Typst 语法字符，并在连续 ASCII 字符间插零宽空格以对齐 CSS `word-break: break-all`。"""
-    if not text:
+def _insert_ascii_zwsp(line: str) -> str:
+    if not line:
         return ""
-    s = str(text).replace("\r\n", "\n").replace("\r", "\n")
     out: list[str] = []
-    n = len(s)
-    for i, ch in enumerate(s):
-        if ch == "\n":
-            out.append(" \\\n")
-            continue
-        out.append("\\" + ch if _TYPST_ESC_RE.match(ch) else ch)
+    n = len(line)
+    for i, ch in enumerate(line):
+        out.append(ch)
         if i + 1 < n:
-            nxt = s[i + 1]
+            nxt = line[i + 1]
             if ch.isascii() and not ch.isspace() and nxt.isascii() and not nxt.isspace():
                 out.append("\u200b")
     return "".join(out)
+
+
+def _typst_escape(text: str) -> str:
+    """将单元格文本转为 Typst 字符串字面量，彻底阻断标记解析并保留 ASCII 零宽折行。"""
+    if not text:
+        return ""
+    s = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    parts: list[str] = []
+    for line in s.split("\n"):
+        escaped = _insert_ascii_zwsp(line).replace("\\", "\\\\").replace('"', '\\"')
+        parts.append(f'#"{escaped}"')
+    return "#linebreak()".join(parts)
+
+
+def _encode_png(width: int, height: int, scanlines: list[bytes], *, rgba: bool) -> bytes:
+    raw = bytearray()
+    for row in scanlines:
+        raw.append(0)
+        raw.extend(row)
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    color_type = 6 if rgba else 2
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    return (
+        _PNG_SIGNATURE
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(bytes(raw), level=6))
+        + _chunk(b"IEND", b"")
+    )
+
+
+def _mask_shift_and_scale(mask: int) -> tuple[int, int]:
+    if mask == 0:
+        return 0, 0
+    shift = (mask & -mask).bit_length() - 1
+    max_val = mask >> shift
+    return shift, max_val
+
+
+def _extract_channel(pixel: int, mask: int, shift: int, max_val: int) -> int:
+    if mask == 0 or max_val == 0:
+        return 0
+    val = (pixel & mask) >> shift
+    return 255 if max_val == 255 and val == 255 else (val * 255 + max_val // 2) // max_val
+
+
+def _bmp_to_png(data: bytes) -> bytes | None:
+    if len(data) < 54 or data[:2] != b"BM":
+        return None
+    pixel_offset = struct.unpack_from("<I", data, 10)[0]
+    dib_size = struct.unpack_from("<I", data, 14)[0]
+    if dib_size < 40 or len(data) < 14 + dib_size:
+        return None
+    width, raw_height, planes, bpp, compression = struct.unpack_from("<iiHHI", data, 18)
+    clr_used = struct.unpack_from("<I", data, 46)[0]
+    height = abs(raw_height)
+    if (
+        width <= 0
+        or height <= 0
+        or width > _MAX_BMP_DIMENSION
+        or height > _MAX_BMP_DIMENSION
+        or width * height > _MAX_BMP_PIXELS
+        or planes != 1
+        or bpp not in (1, 4, 8, 24, 32)
+        or compression not in (0, 3)
+    ):
+        return None
+    if compression == 3 and bpp != 32:
+        return None
+
+    row_stride = ((bpp * width + 31) // 32) * 4
+    if pixel_offset + row_stride * height > len(data):
+        return None
+
+    top_down = raw_height < 0
+    row_indices = range(height) if top_down else range(height - 1, -1, -1)
+
+    if bpp in (1, 4, 8):
+        palette_offset = 14 + dib_size
+        palette_count = clr_used if clr_used > 0 else (1 << bpp)
+        if palette_offset + palette_count * 4 > len(data):
+            return None
+        palette = [
+            (data[palette_offset + i * 4 + 2], data[palette_offset + i * 4 + 1], data[palette_offset + i * 4])
+            for i in range(palette_count)
+        ]
+        scanlines: list[bytes] = []
+        for y in row_indices:
+            src_start = pixel_offset + y * row_stride
+            out = bytearray(width * 3)
+            for x in range(width):
+                if bpp == 8:
+                    idx = data[src_start + x]
+                elif bpp == 4:
+                    byte = data[src_start + (x // 2)]
+                    idx = (byte >> 4) if x % 2 == 0 else (byte & 0x0F)
+                else:
+                    byte = data[src_start + (x // 8)]
+                    idx = (byte >> (7 - (x % 8))) & 1
+                if idx >= len(palette):
+                    return None
+                r, g, b = palette[idx]
+                pos = x * 3
+                out[pos] = r
+                out[pos + 1] = g
+                out[pos + 2] = b
+            scanlines.append(bytes(out))
+        return _encode_png(width, height, scanlines, rgba=False)
+
+    if bpp == 24:
+        scanlines = []
+        for y in row_indices:
+            src_start = pixel_offset + y * row_stride
+            out = bytearray(width * 3)
+            for x in range(width):
+                p = src_start + x * 3
+                pos = x * 3
+                out[pos] = data[p + 2]
+                out[pos + 1] = data[p + 1]
+                out[pos + 2] = data[p]
+            scanlines.append(bytes(out))
+        return _encode_png(width, height, scanlines, rgba=False)
+
+    if compression == 3:
+        mask_offset = 14 + 40
+        if len(data) < mask_offset + 12:
+            return None
+        r_mask, g_mask, b_mask = struct.unpack_from("<III", data, mask_offset)
+        a_mask = struct.unpack_from("<I", data, mask_offset + 12)[0] if dib_size >= 56 else 0
+    else:
+        r_mask, g_mask, b_mask, a_mask = 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000
+
+    r_shift, r_max = _mask_shift_and_scale(r_mask)
+    g_shift, g_max = _mask_shift_and_scale(g_mask)
+    b_shift, b_max = _mask_shift_and_scale(b_mask)
+    a_shift, a_max = _mask_shift_and_scale(a_mask)
+
+    scanlines = []
+    has_alpha = False
+    for y in row_indices:
+        src_start = pixel_offset + y * row_stride
+        out = bytearray(width * 4)
+        for x in range(width):
+            pixel = struct.unpack_from("<I", data, src_start + x * 4)[0]
+            pos = x * 4
+            out[pos] = _extract_channel(pixel, r_mask, r_shift, r_max)
+            out[pos + 1] = _extract_channel(pixel, g_mask, g_shift, g_max)
+            out[pos + 2] = _extract_channel(pixel, b_mask, b_shift, b_max)
+            alpha = _extract_channel(pixel, a_mask, a_shift, a_max) if a_mask else 255
+            if alpha != 0:
+                has_alpha = True
+            out[pos + 3] = alpha
+        scanlines.append(bytes(out))
+    if not has_alpha:
+        opaque_lines: list[bytes] = []
+        for line in scanlines:
+            buf = bytearray(line)
+            buf[3::4] = b"\xff" * width
+            opaque_lines.append(bytes(buf))
+        scanlines = opaque_lines
+    return _encode_png(width, height, scanlines, rgba=True)
+
+
+def _normalize_signature_image(raw: bytes) -> tuple[str, bytes] | None:
+    if raw.startswith(_PNG_SIGNATURE):
+        return ".png", raw
+    if raw.startswith(b"\xff\xd8\xff"):
+        return ".jpg", raw
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif", raw
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return ".webp", raw
+    if raw.startswith(b"BM"):
+        converted = _bmp_to_png(raw)
+        return (".png", converted) if converted else None
+    return None
 
 
 def _data_uri_to_bytes(uri: str) -> bytes | None:
@@ -172,10 +350,12 @@ def build_typst_document(
             if is_image_cell(c):
                 node = node_of(c)
                 uri = str(signatures.get(node) or "") if node else ""
-                img_bytes = _data_uri_to_bytes(uri) if uri else None
-                sig_slots_log.append((c.get("row"), c.get("col"), node, bool(img_bytes)))
-                if img_bytes:
-                    slot_key = f"sig_{len(slot_images)}.png"
+                raw_bytes = _data_uri_to_bytes(uri) if uri else None
+                normalized = _normalize_signature_image(raw_bytes) if raw_bytes else None
+                sig_slots_log.append((c.get("row"), c.get("col"), node, bool(normalized)))
+                if normalized:
+                    ext, img_bytes = normalized
+                    slot_key = f"sig_{len(slot_images)}{ext}"
                     slot_images[slot_key] = img_bytes
                     styled = f'image("{slot_key}", height: {sig_h_pt:.2f}pt, fit: "contain")'
                 else:

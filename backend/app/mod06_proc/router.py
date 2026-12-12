@@ -187,7 +187,7 @@ class MaterialSaveRequest(BaseModel):
 
 @router.post(
     '/api/m06/material',
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": ProcMaterialSaveResponse}},
 )
 def api_material_save(req: MaterialSaveRequest) -> dict:
@@ -210,7 +210,7 @@ def api_material_save(req: MaterialSaveRequest) -> dict:
 
 @router.post(
     '/api/m06/mech-cell',
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": ProcMechCellSaveResponse}},
 )
 def api_mech_cell_save(req: MechSaveRequest) -> dict:

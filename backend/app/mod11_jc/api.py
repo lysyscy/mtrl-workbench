@@ -54,7 +54,7 @@ def _tags(raw) -> list[str]:
 
 @router.get(
     "/api/m11/list",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": JcListResponse}},
 )
 def api_list(request: Request) -> dict:
@@ -100,7 +100,7 @@ def api_link_recommendations(notice_id: int, supplier: str | None = None) -> dic
 
 @router.get(
     "/api/m11/detail",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": JcDetailResponse}},
 )
 def api_detail(id: int) -> dict:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.schema_types import ApiResponseBase
+from app.core.schema_types import ApiResponseBase, MoneyStr
 
 
 class MechScreenResponse(ApiResponseBase):
@@ -15,7 +15,7 @@ class MechScreenResponse(ApiResponseBase):
     sources: dict[str, dict[str, Any]]
     effective_signatures: dict[str, dict[str, str]]
     detail_signatures: dict[str, dict[str, str]]
-    effective_values: dict[str, dict[str, dict[str, Any]]]
+    effective_values: dict[str, dict[str, dict[str, MoneyStr | None]]]
     mech_0_source: dict[str, dict[str, Any]]
     manual_months: dict[str, list[str]]
 

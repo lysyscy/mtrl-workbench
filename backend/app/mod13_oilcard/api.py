@@ -186,13 +186,13 @@ class EntryUpdate(EntryFields):
     version: UUID
 
 
-@router.get('/ledger', response_model=None, responses={200: {'model': OilLedgerResponse}})
+@router.get('/ledger', response_model=dict, responses={200: {'model': OilLedgerResponse}})
 def read_ledger():
     with session_scope() as session:
         return ledger.entries(session)
 
 
-@router.get('/ledger/openings', response_model=None, responses={200: {'model': OilOpeningsResponse}})
+@router.get('/ledger/openings', response_model=dict, responses={200: {'model': OilOpeningsResponse}})
 def read_openings():
     with session_scope() as session:
         return ledger.confirmed_openings(session)

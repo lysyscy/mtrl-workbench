@@ -110,7 +110,7 @@ def _action_feedback(message: str, *warnings: str) -> dict[str, str]:
 
 @api_router.post(
     "/api/m03/actions/category",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": NoticeCategoryActionResponse}},
 )
 def api_category(req: CategoryIn, session: Session = DBSession) -> dict:
@@ -172,7 +172,7 @@ class NoticeAmountIn(BaseModel):
 
 @api_router.post(
     "/api/m03/actions/amount",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": NoticeAmountActionResponse}},
 )
 def api_amount(req: NoticeAmountIn, session: Session = DBSession) -> dict:
@@ -188,7 +188,7 @@ def api_amount(req: NoticeAmountIn, session: Session = DBSession) -> dict:
 
 @api_router.post(
     "/api/m03/actions/stat",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": NoticeAmountActionResponse}},
 )
 def api_stat(req: NoticeAmountIn, session: Session = DBSession) -> dict:
@@ -345,7 +345,7 @@ def api_payment_context(req: BatchPayIn, session: Session = DBSession) -> dict:
 
 @api_router.post(
     "/api/m03/actions/batch-pay",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": NoticeBatchPayResponse}},
 )
 def api_batch_pay(req: BatchPayIn, session: Session = DBSession) -> dict:
@@ -532,7 +532,7 @@ def get_notice_list(period, project, category, approve_status, pay_status, sort,
 
 @api_router.get(
     "/api/m03/payment-preview",
-    response_model=None,
+    response_model=dict,
     responses={200: {"model": NoticePaymentPreviewResponse}},
 )
 def payment_preview(ids: list[int] = NoticeIdsQuery, session: Session = DBSession) -> dict:

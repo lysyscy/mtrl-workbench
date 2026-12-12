@@ -203,12 +203,30 @@ test('valibot mod11_jc / mod06_proc / mod13_oilcard schemas: looseObject + stric
     sources: {},
     effective_signatures: {},
     detail_signatures: {},
-    effective_values: {},
+    effective_values: { W1: { '2026-12': { mech_0: null, mech_1: '12.50' } } },
     mech_0_source: {},
     manual_months: {},
     extra_mech: 'kept',
   });
   assert.equal(mech.extra_mech, 'kept');
+  assert.equal(mech.effective_values.W1['2026-12'].mech_0, null);
+  assert.equal(mech.effective_values.W1['2026-12'].mech_1, '12.50');
+
+  assert.equal(
+    v.safeParse(mechScreenResponseSchema, {
+      mech: {},
+      count: 0,
+      columns: [],
+      sections: {},
+      sources: {},
+      effective_signatures: {},
+      detail_signatures: {},
+      effective_values: { W1: { '2026-12': { mech_1: 12.5 } } },
+      mech_0_source: {},
+      manual_months: {},
+    }).success,
+    false,
+  );
 
   const oilLedger = v.parse(oilLedgerResponseSchema, {
     entries: [

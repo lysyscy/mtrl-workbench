@@ -216,7 +216,7 @@ export const mechScreenResponseSchema = v.looseObject({
   sources: v.record(v.string(), v.record(v.string(), v.unknown())),
   effective_signatures: v.record(v.string(), v.record(v.string(), v.string())),
   detail_signatures: v.record(v.string(), v.record(v.string(), v.string())),
-  effective_values: v.record(v.string(), v.record(v.string(), v.record(v.string(), v.unknown()))),
+  effective_values: v.record(v.string(), v.record(v.string(), v.record(v.string(), nullableMoneyStrSchema))),
   mech_0_source: v.record(v.string(), v.record(v.string(), v.unknown())),
   manual_months: v.record(v.string(), v.array(v.string())),
 });
