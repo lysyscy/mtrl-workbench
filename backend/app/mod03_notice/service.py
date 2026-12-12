@@ -30,6 +30,7 @@ from app.mod03_notice.print.dispatch import DispatchOutcome
 from app.mod03_notice.print.fields import build_detail_rows, build_values
 from app.mod03_notice.print.signatures import bind_signatures, check_signature_coverage
 from app.mod03_notice.print.template import render_html
+from app.mod03_notice.print.typst_template import TypstDocument, build_typst_document
 
 logger = get_logger()
 
@@ -147,6 +148,7 @@ def prepare_batch(
     on_start: Callable[[int, str], None],
     on_item: Callable[[ItemOutcome, PreparedPdf | None], None],
     on_connected: Callable[[], None] = lambda: None,
+    render_typst: Callable[[TypstDocument], bytes] | None = None,
 ) -> None:
     """Render the confirmed scope in order, without contacting a printer."""
     designs: dict[str, object] = {}
@@ -163,8 +165,12 @@ def prepare_batch(
             if not connected:
                 on_connected()
                 connected = True
-            html = render_notice_html(notice, design.tpl, detail_fetcher, signature_store)
-            pdf = render_pdf(html)
+            if render_typst is not None:
+                doc = render_notice_typst(notice, design.tpl, detail_fetcher, signature_store)
+                pdf = render_typst(doc)
+            else:
+                html = render_notice_html(notice, design.tpl, detail_fetcher, signature_store)
+                pdf = render_pdf(html)
             if not pdf.startswith(b"%PDF-"):
                 raise MustReportError("未生成有效的 PDF。")
             name = _unique_name(bill_no, used_names)
@@ -223,23 +229,12 @@ def complete_preparation(
 # --------------------------------------------------------------------- internals
 
 
-def render_notice_html(
+def _prepare_notice_render_inputs(
     notice,
     tpl,
     detail_fetcher: DetailLike,
     signature_store: SignatureStoreLike,
-) -> str:
-    """单张单据 → 打印 HTML（**模板驱动渲染**）—— ⚠️ **全工程唯一的渲染入口**。
-
-    批次准备与打印预览工具**都调这里**，
-    使"预览看到的"与"实际打印的"是同一条路径（不各写一份组装，避免副本漂移）。
-    `notice` 只需具备 `.ph_id` 与 `.fields`（鸭子类型，便于工具传轻量对象）。
-
-    - 数据来源：`getInfo`（主表）· `getDetInfo`（明细）· `getFlowHisForPrint`（流程 = 签名）；
-      ⚠️ 列表接口（`getList`）的字段**打底**、详情**覆盖** —— 两者是同一张单据的数据，详情更权威。
-    - `001-04/05/06`：签名一律走 `signatures`（按节点名绑定 · 未走到留空 · **零命中抛错**）。
-    - `001-10`：零值金额格留空 —— 由 `fields.money()` 保证（本层**不重复判一次**，避免两套口径）。
-    """
+) -> tuple[dict, list[dict], dict]:
     ph_id = str(getattr(notice, "ph_id", "") or "")
     info = {
         **dict(getattr(notice, "fields", None) or {}),
@@ -252,9 +247,30 @@ def render_notice_html(
     detail_rows = build_detail_rows(detail)
     bound = bind_signatures(signature_store, flow, tpl=tpl)
     check_signature_coverage(tpl, flow, bound)  # 001-06：零命中即抛错，不出无签名件
+    return values, detail_rows, bound
 
+
+def render_notice_html(
+    notice,
+    tpl,
+    detail_fetcher: DetailLike,
+    signature_store: SignatureStoreLike,
+) -> str:
+    """单张单据 → 打印 HTML（**模板驱动渲染**）—— 预览工具与历史 HTML 路径共用。"""
+    values, detail_rows, bound = _prepare_notice_render_inputs(notice, tpl, detail_fetcher, signature_store)
     html, _slots = render_html(tpl, values=values, detail_rows=detail_rows, signatures=bound)
     return html
+
+
+def render_notice_typst(
+    notice,
+    tpl,
+    detail_fetcher: DetailLike,
+    signature_store: SignatureStoreLike,
+) -> TypstDocument:
+    """单张单据 → `TypstDocument`（生产批量打印与导出 PDF 主路径）。"""
+    values, detail_rows, bound = _prepare_notice_render_inputs(notice, tpl, detail_fetcher, signature_store)
+    return build_typst_document(tpl, values=values, detail_rows=detail_rows, signatures=bound)
 
 
 def _get_design(cache: dict[str, object], fetcher: DesignLike, bill_type: str):
@@ -318,7 +334,8 @@ __all__ = ["project_references",
     "MODE_PRINT", "MODE_PDF",
     "DesignLike", "DetailLike", "SignatureStoreLike",
     "ItemOutcome", "BatchResult",
-    "render_notice_html",      # ★ 全工程唯一的渲染入口（生产与预览工具共用）
+    "render_notice_html",
+    "render_notice_typst",
     "list_stat_traces",        # ⭐ 包间出口（`TAIL-195` 批 2a）
     "restore_stat_paid_auto",
     "get_notice", "get_notices_by_ids", "all_notice_rows", "debt_notice_rows", "stat_paid_of_many",

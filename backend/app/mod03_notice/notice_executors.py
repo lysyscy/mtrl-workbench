@@ -104,23 +104,32 @@ def load_printable_notices(ids: tuple[int, ...]) -> tuple[list[PaymentNotice], l
 
 @contextmanager
 def batch_resources(owner: str):
-    """Keep the client, reads and Playwright renderer in the caller's thread and i8 scope."""
+    """Keep the client, reads and PDF renderer in the caller's thread and i8 scope."""
     with ExitStack() as stack:
         client = stack.enter_context(closing(open_i8_client(owner=owner)))
         renderer = None
 
-        def render(html: str) -> bytes:
+        def _get_renderer():
             nonlocal renderer
             if renderer is None:
                 renderer = stack.enter_context(closing(PdfRenderer()))
-            return renderer.render_html_to_pdf(html)
+            return renderer
 
-        yield {
+        def render(html: str) -> bytes:
+            return _get_renderer().render_html_to_pdf(html)
+
+        def render_typst(doc) -> bytes:
+            return _get_renderer().render_typst_to_pdf(doc)
+
+        resources: dict[str, object] = {
             "design_fetcher": DesignFetcher(client),
             "detail_fetcher": _PrintDetails(client),
             "signature_store": SignatureStore(client),
             "render_pdf": render,
         }
+        if hasattr(PdfRenderer, "render_typst_to_pdf"):
+            resources["render_typst"] = render_typst
+        yield resources
 
 
 def persist_batch_run(result: BatchResult, started: datetime) -> None:

@@ -1,0 +1,318 @@
+"""Typst 打印渲染链路单测与回归守卫（离线 · 不连库 · 不碰真实打印机）。"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import struct
+import zlib
+from pathlib import Path
+
+import pytest
+from pypdf import PdfReader
+
+from app.core.errors import ExternalServiceError
+from app.mod03_notice.print.fields import build_detail_rows, build_values
+from app.mod03_notice.print.render import (
+    DEFAULT_MAX_TASKS_PER_CHILD,
+    PdfRenderer,
+    resolve_static_cjk_fonts,
+)
+from app.mod03_notice.print.signatures import signature_slots
+from app.mod03_notice.print.template import (
+    GEOMETRY,
+    PrintTemplate,
+    is_image_cell,
+    node_of,
+    parse_design,
+)
+from app.mod03_notice.print.typst_template import (
+    PX_TO_PT,
+    build_typst_document,
+)
+from app.mod03_notice.service import prepare_batch
+from tests.m03_helpers import (
+    FakeDesignFetcher,
+    FakeDetailFetcher,
+    FakeSignatureStore,
+    field_cell,
+    make_notice,
+    sign_cell,
+    template,
+    text_cell,
+)
+
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+NOTICE_FIXTURE = FIXTURES_DIR / "i8_print_design_notice.json"
+OTHER_FIXTURE = FIXTURES_DIR / "i8_print_design_sample.json"
+
+
+def _make_png(w: int = 80, h: int = 30, color: tuple[int, int, int] = (20, 40, 120)) -> bytes:
+    raw = bytearray()
+    row = bytes(color) * w
+    for _ in range(h):
+        raw.append(0)
+        raw.extend(row)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(raw), level=6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _sample_data(detail_count: int = 1) -> tuple[dict, list[dict]]:
+    info = {
+        "PhidBusOrg_EXName": "中铁建工集团材料分公司",
+        "PhidPayOrg_EXName": "测试付款单位有限责任公司",
+        "PrintCount": 1,
+        "BillNo": "FKTZS2026120001",
+        "BillName": "2026年12月钢筋混凝土材料结算付款（含特殊符号 #1 $2 *3 _4 [5] <6> @7）",
+        "PhidPc_EXName": "XX高速铁路站房及配套基础设施工程一标段项目经理部",
+        "ApplyAmt": "123456.78",
+        "ApproveAmt": "120000.00",
+        "PhidFillPsn_EXName": "张三",
+        "PhidApp_EXName": "李四",
+        "Remark": "按合同进度付款。",
+        "user_rmbje": "0",
+    }
+    detail = [
+        {
+            "ResourceType": "材料结算",
+            "ResourceBillCode": f"JS202612{i:04d}",
+            "ApplyAmt": f"{10000 + i * 100:.2f}",
+            "ApplyAmtFc": f"{10000 + i * 100:.2f}",
+            "ConAmtFc": "500000.00",
+            "RecName": "北京某某建材供应有限公司",
+            "RecAccName": "北京某某建材供应有限公司",
+            "user_bank_EXName": "中国建设银行北京分行营业部",
+            "user_yhzh": "11001023456789012345",
+            "Remark": f"第{i + 1}笔明细",
+        }
+        for i in range(detail_count)
+    ]
+    return build_values(info, detail), build_detail_rows(detail)
+
+
+def test_typst_几何换算_零宽撑杆_无幽灵框线_禁image_decode():
+    cells = [
+        {
+            "cellType": "text",
+            "row": 0,
+            "col": 0,
+            "colspan": 2,
+            "className": "htCenter htMiddle htFontSize_26 htFontWeight_700",
+            "cellData": {"value": "标题 #1 $2 *3 _4 [5] <6>"},
+            "cellBorders": {"bottom": {"color": "#000000"}, "top": {"hide": True}},
+        },
+        {
+            "cellType": "field",
+            "row": 1,
+            "col": 0,
+            "className": "htLeft",
+            "cellData": {"dataSetId": "DET", "fieldId": "单据号"},
+            "cellBorders": {"left": {"color": "#000000"}, "right": {"hide": True}},
+        },
+        {
+            "cellType": "field",
+            "row": 1,
+            "col": 1,
+            "className": "htCenter",
+            "cellData": {
+                "dataSetId": "DS1",
+                "fieldId": "签名",
+                "otherShowType": "image",
+                "dataFilter": [{"fieldId": "task_des", "value": "核算部部长"}],
+            },
+            "cellBorders": {},
+        },
+    ]
+    tpl = PrintTemplate(
+        print_id="T1",
+        print_name="测试",
+        sheet_name="表1",
+        cols=2,
+        rows=2,
+        widths={0: 100.0, 1: 80.0},
+        heights={0: 40.0, 1: 30.0},
+        cells=cells,
+        margin={"top": 5, "left": 10, "right": 10, "down": 5},
+    )
+    png = _make_png()
+    sig_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    doc = build_typst_document(
+        tpl,
+        values={},
+        detail_rows=[{"单据号": "D1"}],
+        signatures={"核算部部长": sig_uri},
+        detail_ids=frozenset({"DET"}),
+    )
+
+    px2pt = GEOMETRY["scale"] * PX_TO_PT
+    assert f"{round(100.0 * px2pt, 3):.3f}pt" in doc.source
+    assert f"{round(80.0 * px2pt, 3):.3f}pt" in doc.source
+    assert "rows: auto," in doc.source
+    assert "stroke: none," in doc.source
+    assert "box(width: 0pt, height:" in doc.source
+    assert "cjk-latin-spacing: none" in doc.source
+    assert "image.decode" not in doc.source
+    assert list(doc.images.keys()) == ["sig_0.png"]
+    assert doc.images["sig_0.png"] == png
+    assert 'image("sig_0.png",' in doc.source
+    assert "table.hline(y: 0," not in doc.source
+    assert 'table.hline(y: 1, start: 0, end: 2, stroke: 0.75pt + rgb("#000000"))' in doc.source
+    assert 'table.vline(x: 0, start: 1, end: 2, stroke: 0.75pt + rgb("#000000"))' in doc.source
+    assert "table.vline(x: 1," not in doc.source
+
+
+@pytest.mark.parametrize("fixture_path", [NOTICE_FIXTURE, OTHER_FIXTURE])
+def test_真机双模板覆盖办理节点与task_des且零漏印(fixture_path: Path):
+    tpl = parse_design(json.loads(fixture_path.read_text(encoding="utf-8")))
+    vals, dets = _sample_data(2)
+    png = _make_png()
+    sig_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    slots = signature_slots(tpl)
+    sigs = {name: sig_uri for name in slots}
+
+    doc = build_typst_document(tpl, values=vals, detail_rows=dets, signatures=sigs)
+
+    expected_count = sum(
+        1 for c in tpl.field_cells() if is_image_cell(c) and node_of(c) in sigs
+    )
+    actual_filled = sum(1 for _, _, _, ok in doc.signature_slots if ok)
+    assert expected_count > 0
+    assert actual_filled == expected_count
+    assert len(doc.images) == expected_count
+    assert all(k == f"sig_{i}.png" for i, k in enumerate(doc.images))
+    assert "image.decode" not in doc.source
+
+
+def test_静态CJK字体隔离排除可变字体():
+    fonts = resolve_static_cjk_fonts()
+    assert fonts, "Windows 环境应解析到至少一个静态 CJK 字体（msyh/simsun）"
+    assert all("VF" not in Path(p).name.upper() for p in fonts)
+
+
+def test_typst_子进程池端到端出PDF_无豆腐块_多页一致():
+    tpl_notice = parse_design(json.loads(NOTICE_FIXTURE.read_text(encoding="utf-8")))
+    tpl_other = parse_design(json.loads(OTHER_FIXTURE.read_text(encoding="utf-8")))
+    png = _make_png()
+    sig_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+    renderer = PdfRenderer(max_tasks_per_child=DEFAULT_MAX_TASKS_PER_CHILD)
+    try:
+        vals1, dets1 = _sample_data(1)
+        pdf_notice = renderer.render_template_to_pdf(
+            tpl_notice,
+            values=vals1,
+            detail_rows=dets1,
+            signatures={s: sig_uri for s in signature_slots(tpl_notice)},
+        )
+        assert pdf_notice.startswith(b"%PDF-")
+        reader = PdfReader(io.BytesIO(pdf_notice))
+        assert len(reader.pages) == 1
+        text = reader.pages[0].extract_text() or ""
+        assert "\x00" not in text
+        assert "付款通知书" in text
+        assert "中铁建工集团材料分公司" in text
+
+        vals25, dets25 = _sample_data(25)
+        pdf_other_multi = renderer.render_template_to_pdf(
+            tpl_other,
+            values=vals25,
+            detail_rows=dets25,
+            signatures={s: sig_uri for s in signature_slots(tpl_other)},
+        )
+        assert pdf_other_multi.startswith(b"%PDF-")
+        reader2 = PdfReader(io.BytesIO(pdf_other_multi))
+        assert len(reader2.pages) == 2
+        assert "\x00" not in "".join(p.extract_text() or "" for p in reader2.pages)
+    finally:
+        renderer.close()
+
+
+def test_子进程池按max_tasks_per_child回收且超时后自愈(monkeypatch):
+    tpl = parse_design(json.loads(NOTICE_FIXTURE.read_text(encoding="utf-8")))
+    vals, dets = _sample_data(1)
+    doc = build_typst_document(tpl, values=vals, detail_rows=dets, signatures={})
+
+    renderer = PdfRenderer(max_tasks_per_child=2, timeout_seconds=15.0)
+    try:
+        for _ in range(5):
+            pdf = renderer.render_typst_to_pdf(doc)
+            assert pdf.startswith(b"%PDF-")
+
+        class _TimeoutFuture:
+            def result(self, timeout=None):
+                raise TimeoutError("simulated timeout")
+
+        class _TimeoutPool:
+            def __init__(self) -> None:
+                self.shut_down = False
+
+            def submit(self, *args, **kwargs):
+                return _TimeoutFuture()
+
+            def shutdown(self, wait=False, cancel_futures=True):
+                self.shut_down = True
+
+        fake_pool = _TimeoutPool()
+        renderer._pool = fake_pool  # type: ignore[assignment]
+        with pytest.raises(ExternalServiceError, match="PDF 渲染失败"):
+            renderer.render_typst_to_pdf(doc)
+        assert fake_pool.shut_down is True
+        assert renderer._pool is None
+
+        recovered = renderer.render_typst_to_pdf(doc)
+        assert recovered.startswith(b"%PDF-")
+    finally:
+        renderer.close()
+
+
+def test_prepare_batch走render_typst主路径():
+    tpl = template(
+        [
+            text_cell(0, 0, "付款通知书"),
+            field_cell(1, 0, "项目名称"),
+            sign_cell(2, 0, "核算部部长"),
+        ],
+        cols=1,
+        rows=3,
+    )
+    png = _make_png()
+    sig_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    outcomes = []
+    prepared = []
+
+    renderer = PdfRenderer()
+    try:
+        prepare_batch(
+            [make_notice(1, "FKTZS2026120001", "material")],
+            mode="export_pdf",
+            design_fetcher=FakeDesignFetcher({"material": tpl}),
+            detail_fetcher=FakeDetailFetcher(
+                info={"PhidPc_EXName": "测试工程项目"},
+                flow=[{"task_des": "核算部部长", "signature": "sig-path"}],
+            ),
+            signature_store=FakeSignatureStore({"sig-path": sig_uri}),
+            render_pdf=lambda _html: (_ for _ in ()).throw(AssertionError("不应回落到 HTML 路径")),
+            render_typst=renderer.render_typst_to_pdf,
+            on_start=lambda *_: None,
+            on_item=lambda o, p: (outcomes.append(o), prepared.append(p)),
+        )
+    finally:
+        renderer.close()
+
+    assert len(outcomes) == 1 and outcomes[0].ok is True
+    assert prepared[0] is not None and prepared[0].content.startswith(b"%PDF-")
+    reader = PdfReader(io.BytesIO(prepared[0].content))
+    text = reader.pages[0].extract_text() or ""
+    assert "测试工程项目" in text
+    assert "\x00" not in text

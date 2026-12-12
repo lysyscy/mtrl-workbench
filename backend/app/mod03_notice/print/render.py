@@ -1,38 +1,191 @@
-"""出 PDF：HTML → PDF 字节（Playwright 无头 Chromium）。
+"""出 PDF：Typst 沙箱子进程池渲染（主路径）与 Playwright 兜底（历史 HTML 入口）。
 
-⚠️ **本模块只做"HTML → PDF"这一件事**，不再掺任何版式逻辑：
-- 版式取回 → `print/design.py`；
-- 模板驱动渲染（字段注入 · 零值金额留空 · 签名绑定）→ `print/template.py` ＋ `print/fields.py` ＋ `print/signatures.py`；
-- 本模块**不碰版式、不注入字段**。
-  ℹ️ 历史上这里做过"在 i8 返回的 HTML 上替换 `{{占位符}}`"—— 该假设**已被真机证伪**
-  （i8 返回的是版式模板 JSON、里面没有 HTML），相关代码已于 2026-09-15 移除。
-
-依据：**M0-0B 渲染实测** —— 冷启动 ~7.5s / 热启动 ~0.15s ⇒ **批量必须复用同一实例**；
-     ⚠️ 服务 / SYSTEM 身份下必须显式设 `PLAYWRIGHT_BROWSERS_PATH`（否则找不到浏览器）。
+主路径（`render_typst_to_pdf` / `render_template_to_pdf`）：
+- 使用 `typst==0.15.2` 离线编译 `TypstDocument`，单页热态 ~40 ms；
+- 运行在 `ProcessPoolExecutor(max_workers=1, max_tasks_per_child=500)` 中，
+  隔离原生内存峰值与偶发异常，每 500 次自动回收子进程；
+- 静态 CJK 字体隔离（默认硬链 `msyh.ttc` / `msyhbd.ttc` / `simsun.ttc` 到子进程私有目录，
+  `ignore_system_fonts=True`，规避可变字体 `NotoSansSC-VF.ttf` 字重退化与豆腐块）；
+- 绝不持有数据库写事务。
 """
 
 from __future__ import annotations
 
+import atexit
+import concurrent.futures
 import logging
-
 import os
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
 
 from app.core.errors import ExternalServiceError, human_reason
+from app.mod03_notice.print.template import PrintTemplate
+from app.mod03_notice.print.typst_template import TypstDocument, build_typst_document
+
+DEFAULT_STATIC_CJK_FONTS: tuple[str, ...] = ("msyh.ttc", "msyhbd.ttc", "simsun.ttc")
+DEFAULT_MAX_TASKS_PER_CHILD = 500
+DEFAULT_RENDER_TIMEOUT_SECONDS = 30.0
+
+_WORKER_TMP: tempfile.TemporaryDirectory[str] | None = None
+_WORKER_ROOT: Path | None = None
+_WORKER_FONT_DIR: Path | None = None
+
+
+def resolve_static_cjk_fonts(
+    font_paths: tuple[str, ...] | None = None,
+    *,
+    windows_fonts_dir: Path | None = None,
+) -> tuple[str, ...]:
+    """解析静态 CJK 字体文件路径（只收静态 TTF/TTC，不扫系统目录里的 VF 字体）。"""
+    if font_paths is not None:
+        return tuple(str(Path(p)) for p in font_paths if Path(p).is_file())
+    base = windows_fonts_dir or Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    found: list[str] = []
+    for name in DEFAULT_STATIC_CJK_FONTS:
+        candidate = base / name
+        if candidate.is_file():
+            found.append(str(candidate))
+    return tuple(found)
+
+
+def _cleanup_typst_worker() -> None:
+    global _WORKER_TMP, _WORKER_ROOT, _WORKER_FONT_DIR
+    tmp = _WORKER_TMP
+    _WORKER_TMP = None
+    _WORKER_ROOT = None
+    _WORKER_FONT_DIR = None
+    if tmp is not None:
+        try:
+            tmp.cleanup()
+        except OSError:
+            pass
+
+
+def _init_typst_worker(font_files: tuple[str, ...]) -> None:
+    global _WORKER_TMP, _WORKER_ROOT, _WORKER_FONT_DIR
+    _cleanup_typst_worker()
+    _WORKER_TMP = tempfile.TemporaryDirectory(prefix="mtrl_typst_")
+    base = Path(_WORKER_TMP.name)
+    _WORKER_ROOT = base / "doc"
+    _WORKER_ROOT.mkdir()
+    _WORKER_FONT_DIR = base / "fonts"
+    _WORKER_FONT_DIR.mkdir()
+    for src_str in font_files:
+        src = Path(src_str)
+        if not src.is_file():
+            continue
+        dst = _WORKER_FONT_DIR / src.name
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+    atexit.register(_cleanup_typst_worker)
+
+
+def _compile_typst_in_worker(doc_src: str, slot_images: dict[str, bytes]) -> bytes:
+    import typst
+
+    if _WORKER_ROOT is None or _WORKER_FONT_DIR is None:
+        raise RuntimeError("Typst worker 未初始化。")
+    for stale in _WORKER_ROOT.glob("sig_*.png"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+    for name, data in slot_images.items():
+        if "/" in name or "\\" in name or ".." in name:
+            raise ValueError(f"非法槽位文件名：{name}")
+        (_WORKER_ROOT / name).write_bytes(data)
+    main_file = _WORKER_ROOT / "main.typ"
+    main_file.write_text(doc_src, encoding="utf-8")
+    pdf = typst.compile(
+        str(main_file),
+        root=str(_WORKER_ROOT),
+        font_paths=[str(_WORKER_FONT_DIR)],
+        ignore_system_fonts=True,
+    )
+    if pdf is None:
+        raise RuntimeError("Typst 编译未返回 PDF 字节。")
+    return bytes(pdf)
 
 
 class PdfRenderer:
-    """Playwright 无头渲染（复用同一浏览器实例，避免每单起一次）。"""
+    """PDF 渲染器：主路径走 Typst 可回收子进程池，保留历史 HTML 兜底接口。"""
 
-    def __init__(self, browsers_path: str | None = None) -> None:
+    def __init__(
+        self,
+        browsers_path: str | None = None,
+        *,
+        font_paths: tuple[str, ...] | None = None,
+        max_tasks_per_child: int = DEFAULT_MAX_TASKS_PER_CHILD,
+        timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
+    ) -> None:
         self._browsers_path = browsers_path or os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
-        self._browser = None
-        self._playwright = None
+        self._font_files = resolve_static_cjk_fonts(font_paths)
+        self._max_tasks_per_child = max(1, int(max_tasks_per_child))
+        self._timeout_seconds = float(timeout_seconds)
+        self._pool: concurrent.futures.ProcessPoolExecutor | None = None
+        self._browser: Any = None
+        self._playwright: Any = None
 
-    def _ensure_browser(self):
+    def _ensure_pool(self) -> concurrent.futures.ProcessPoolExecutor:
+        if self._pool is None:
+            self._pool = concurrent.futures.ProcessPoolExecutor(
+                max_workers=1,
+                max_tasks_per_child=self._max_tasks_per_child,
+                initializer=_init_typst_worker,
+                initargs=(self._font_files,),
+            )
+        return self._pool
+
+    def _reset_pool(self, *, wait: bool = False) -> None:
+        pool = self._pool
+        self._pool = None
+        if pool is not None:
+            try:
+                pool.shutdown(wait=wait, cancel_futures=True)
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).warning("Typst 渲染池关闭失败：%s", type(exc).__name__)
+
+    def render_typst_to_pdf(self, doc: TypstDocument) -> bytes:
+        """在隔离且可回收的子进程池内将 `TypstDocument` 编译为 PDF 字节。"""
+        try:
+            pool = self._ensure_pool()
+            future = pool.submit(_compile_typst_in_worker, doc.source, doc.images)
+            return future.result(timeout=self._timeout_seconds)
+        except (TimeoutError, concurrent.futures.BrokenExecutor) as exc:
+            self._reset_pool(wait=False)
+            raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc
+
+    def render_template_to_pdf(
+        self,
+        tpl: PrintTemplate,
+        *,
+        values: dict | None = None,
+        detail_rows: list[dict] | None = None,
+        signatures: dict | None = None,
+        geometry: dict | None = None,
+        detail_ids: frozenset[str] | None = None,
+    ) -> bytes:
+        """模板 + 数据 → Typst 渲染出 PDF 字节。"""
+        doc = build_typst_document(
+            tpl,
+            values=values,
+            detail_rows=detail_rows,
+            signatures=signatures,
+            geometry=geometry,
+            detail_ids=detail_ids,
+        )
+        return self.render_typst_to_pdf(doc)
+
+    def _ensure_browser(self) -> Any:
         if self._browser is not None:
             return self._browser
-        # 延迟 import：测试环境可不装 Playwright / 不启浏览器
-        from playwright.sync_api import sync_playwright  # type: ignore
+        from playwright.sync_api import sync_playwright
 
         if self._browsers_path:
             os.environ["PLAYWRIGHT_BROWSERS_PATH"] = self._browsers_path
@@ -42,7 +195,7 @@ class PdfRenderer:
         return self._browser
 
     def render_html_to_pdf(self, html: str) -> bytes:
-        """把 HTML 渲染成 PDF 字节。失败显式报错（不得静默）。"""
+        """历史 HTML → PDF 兜底入口（供仍传原始 HTML 的探针脚本使用）。"""
         try:
             browser = self._ensure_browser()
             page = browser.new_page()
@@ -56,14 +209,21 @@ class PdfRenderer:
         return pdf
 
     def close(self) -> None:
-        # ⚠️ 不调用 browser.close()（M0-0B：进程收尾会挂死）；直接快退由宿主负责
+        self._reset_pool(wait=True)
+        # 外部约束: M0-0B Playwright browser.close() 在 Windows 下会挂死，仅停止宿主句柄
         try:
             if self._playwright is not None:
                 self._playwright.stop()
-        except Exception as exc:
-            logging.getLogger(__name__).warning('PDF 渲染器停止失败：%s', type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning("PDF 渲染器停止失败：%s", type(exc).__name__)
         self._browser = None
         self._playwright = None
 
 
-__all__ = ["PdfRenderer"]
+__all__ = [
+    "DEFAULT_MAX_TASKS_PER_CHILD",
+    "DEFAULT_RENDER_TIMEOUT_SECONDS",
+    "DEFAULT_STATIC_CJK_FONTS",
+    "PdfRenderer",
+    "resolve_static_cjk_fonts",
+]
