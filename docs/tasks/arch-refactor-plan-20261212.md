@@ -1,7 +1,7 @@
 ---
 id: "arch-refactor-plan-20261212"
 kind: "plan"
-status: "ready-for-agent"
+status: "done"
 parent: null
 children: []
 blocked_by: []
@@ -9,10 +9,9 @@ worktree: null
 worktree_state: null
 branch: null
 managed_runs: []
-remaining_acceptance:
-  - "Phase 3：按半天原型实验卡（Pass/Fail 阈值）逐项验证并落地 OpenAPI 渐进契约、typst-py 打印池与 React Compiler annotation"
-next_step: "Phase 2 已全绿提交（前端 213 平铺文件归位 app/ + shared/ + 16 个 features/*、热点 notices.tsx 941→361 行、固化 Oxlint 边界与 AST 架构守卫、442 单测与 25 项隔离预览浏览器冒烟全绿），由 neon medium 新对话在 refactor/arch-evolution-20261212 分支接棒执行 Phase 3（原型实验卡 1–3：OpenAPI+Valibot、typst-py、React Compiler annotation）。"
-updated_at: "2026-12-12T22:02:00+08:00"
+remaining_acceptance: []
+next_step: "Phase 0–3 全部完成、双端验证与 Codex 跨家族独立复审 APPROVE，已合入 master 并推送核对远端 SHA。"
+updated_at: "2026-12-12T23:16:00+08:00"
 ---
 
 # `mtrl-workbench` 底层增量重构多阶段计划（2026-12-12）
@@ -99,14 +98,15 @@ flowchart LR
 - [x] **2.5 固化前端架构守卫与隔离预览冒烟**：在 `.oxlintrc.json` 配置 `no-restricted-imports` 边界表，新增 `apps/frontend/tests/unit/architecture-guard.test.mjs`（Vite AST 规范化真实路径，强制 0 根层业务文件 + 0 `export *` + 0 环 + 0 `shared → features/app` + 跨特征仅经 `public.ts` + `notices.tsx` ≤ 400 行）；`pnpm lint`/`typecheck`/`build`/`test:unit`（442/442）与隔离预览 25 项浏览器冒烟全绿，并同步补齐 `tools/dev/frontend_preview_copy.py` 的 Phase 1 绑定装配。
 - **Stop Criteria**：`apps/frontend/src/` 根层平铺业务文件 = 0；`notices.tsx` ≤ 400 行；`pnpm lint`、`typecheck`、`test:unit`、`build` 全绿；隔离预览关键业务路由冒烟无回归。
 
-### Phase 3：半天原型实验驱动的高阶演进（不达 Pass 阈值即止损回退）
-- [ ] **3.1 实验卡 2 → OpenAPI 渐进契约（`mod03_notice` 先行，达标后扩至 `mod11_jc`、`mod06_proc`、`mod13_oilcard`）**：
-  - 后端新建 `core/schema_types.py` 定义 `MoneyStr`（两位小数正则 + `WithJsonSchema` 锁 `format: "decimal-money"`，可空无 `'0.00'` 默认值）与 `ApiResponseBase(extra="allow")`；>1,000 行大列表采用 `response_model=None` + `responses={200: {"model": ...}}` + 模块级单例 `TypeAdapter.dump_json()`。
-  - 前端配 `@hey-api/openapi-ts` 白名单 `parser.filters.operations.include`（仅启 `@hey-api/typescript` + `valibot`，**禁用 `@hey-api/sdk`**），用 `$resolvers` 生成 `v.looseObject(...)` 与严格金额正则。
-  - **Pass 阈值**：仅生成白名单代码且重复生成 diff = 0；100% 拒数字金额、保留 `null` 不补零、保留未声明键；3,000 行大列表 `TypeAdapter.dump_json` ≤ 原生 dict 的 1.15 倍。**Fail 回退**：保留后端 Schema 与 `TypeAdapter` 提速，前端退回仅生成 TS 类型 + 薄手写 `v.looseObject`。
-- [ ] **3.2 实验卡 1 → `typst-py` 替换 Playwright（`mod03_notice/print/`）**：
-  - 先验证 Win64 标准 GIL Python 3.15 离线安装 `typst==0.15.2`（`cp39-abi3-win_amd64.whl`）与静态 Noto CJK 字体隔离；原型实现 `0.684 × 0.75` px→pt 换算、`H_edges/V_edges` 边矩阵 + `table.hline/vline`、`rows: auto` + 零宽撑杆、固定槽位键 `"sig_N.png"`（禁 `image.decode`），封装进 `ProcessPoolExecutor(max_workers=1, max_tasks_per_child=500)`。
-  - **Pass 阈值**：全样本页数 100% 一致、`办理节点`/`task_des` 0 漏印、无豆腐块/幽灵框线、外框偏差 ≤ 2.0 mm、单页 P95 ≤ 150 ms、1,000 次压测 0 Panic 且回收后 RSS 净增 < 15 MB。**Fail 回退**：删原型保留 Playwright，仅补超时回收子进程池隔离 M0-0B。
-- [ ] **3.3 实验卡 3 → React Compiler 1.0 `annotation` 受控试点**：
-  - 先用 Oxlint 1.97 内置 React Compiler 规则全仓体检；试点分支用 `@rolldown/plugin-babel` + `babel-plugin-react-compiler`（`compilationMode: 'annotation'`）仅对 2 个纯表单组件加 `"use memo"`，对全部 AG Grid 渲染器强制 `"use no memo"`。
-  - **Pass 阈值**：3 处 `pinnedBottomRowData` 页面汇总行联动 100% 正常；Vite 8 构建耗时增幅 ≤ 15%；单测全绿。**Fail 回退**：卸载 Babel 编译插件，永久保留 Oxlint 静态规则与 `<Activity>` 封禁。
+### Phase 3：半天原型实验驱动的高阶演进（已完成，按 Pass/Fail 阈值裁决）
+- [x] **3.1 实验卡 2 → OpenAPI 渐进契约（后端 PASS，前端 `@hey-api/openapi-ts` FAIL 并按计划回退落地）**：
+  - **后端（PASS）**：新建 `backend/app/core/schema_types.py`（`MoneyStr` + `WithJsonSchema` 锁 `format: "decimal-money"`、`ApiResponseBase(extra="allow")`、`make_response_encoder`），覆盖 `mod03_notice`（6 路由）、`mod11_jc`（2 路由）、`mod06_proc`（3 路由，含收紧 `effective_values` 金额精度）、`mod13_oilcard`（3 路由）共 14 项白名单操作；3 个大列表端点走 `response_model=None` + `TypeAdapter.dump_json()`，其余 11 个 dict 端点保持 `response_model=dict` + `responses={200: {"model": ...}}`（保留额外字段 `Decimal` 精确字符串序列化）。3,000 行 `NoticeListResponse`（`3,017,147 B`，`N=15` 轮）实测：`TypeAdapter.dump_json` 中位 `9.08 ms`（P95 `11.77 ms`），相对 `pydantic_core.to_json`（`8.68 ms`）比值 **`1.046x`**（≤ `1.15x`），相对原生 `json.dumps`（`15.21 ms`）比值 **`0.597x`**。
+  - **前端（FAIL → 已按计划回退）**：实测 `@hey-api/openapi-ts@0.99.0` 在仓内 `typescript@7.0.2` 下启动即抛 `TypeError: Cannot read properties of undefined (reading 'AnyKeyword')`（不兼容旧版 `ts.SyntaxKind` API）。已卸载该包，按计划保留后端 Schema + `TypeAdapter` 提速，前端采用零依赖白名单生成器 `apps/frontend/scripts/generate-openapi-types.mjs` 生成 `contracts.types.ts` 并配套薄手写 `v.looseObject` Valibot 校验 `contracts.valibot.ts`（0 SDK、0 `export *`、0 `any`、两次导出/生成字节 diff = `0 B`、`test_openapi_contracts.py` 锁定实时 OpenAPI 与 `apps/frontend/openapi.json` 快照一致）。
+- [x] **3.2 实验卡 1 → `typst-py` 替换 Playwright（全项 PASS，已正式集成）**：
+  - **安装与字体隔离（PASS）**：Win64 CPython 3.15.2 锁定安装 `typst==0.15.2`（`cp39-abi3-win_amd64.whl`）；静态硬链 `msyh.ttc` / `msyhbd.ttc` / `simsun.ttc` + `ignore_system_fonts=True` 并校验 SFNT 全表边界、`glyf`/`loca`/`CFF` 字形表与 `cmap` 中文覆盖，排除退化为 `Thin` 的 `NotoSansSC-VF.ttf` 及无中文字形/截断字体。
+  - **模板与进程池（PASS）**：新增 `mod03_notice/print/typst_template.py` 与升级 `render.py`（`ProcessPoolExecutor(max_workers=1, max_tasks_per_child=500)`、超时 `kill_workers()` 强杀与父进程托管字体目录清理、Typst 字符串字面量转义防语法注入、BMP→PNG 转换与 PNG/JPEG/GIF/WebP（含单层 `ANMF`）结构校验 + worker 级坏图单槽降级兜底）。
+  - **实测数据**：6/6 样本页数 100% 一致、`办理节点`/`task_des` 0 漏印、0 `\x00` 豆腐块与 0 幽灵框线、外框最大偏差 `1.59 mm`（≤ `2.0 mm`，`dw ≤ 0.24 mm`，`dx ≤ 0.07 mm`）、50 次热态单页 P50 `39.15 ms` / P95 **`48.15 ms`**（≤ `150 ms`；Playwright 基线 ~900 ms）、1,000 次压测 0 Panic（第 500 次平滑回收），回收后 RSS 净增 **`+0.86 MB`**（< `15 MB`）。
+- [x] **3.3 实验卡 3 → React Compiler 1.0 `annotation` 受控试点（Threshold B FAIL，已按计划回退并永久保留静态规则）**：
+  - **受控试点与实测**：在 `@rolldown/plugin-babel@0.3.2` + `babel-plugin-react-compiler@1.0.0`（`compilationMode: 'annotation'`）下验证 2 个纯表单组件真实产出 `compiler-runtime` 缓存槽，3 处 `pinnedBottomRowData` 调用方与 AG Grid 渲染器零编译、单测 446/446 全绿（Threshold A/C PASS）；但 Vite 8 生产构建（1 预热 + 5 轮）中位耗时由 `1311.1 ms` 升至 `1726.9 ms`（**`+31.71%` > `+15%`**，P95 `1423.9 → 1842.5 ms`，瓶颈为 `@babel/core` 冷加载固定开销 ~415 ms），触发 Threshold B **FAIL**。
+  - **已执行回退**：卸载 `@rolldown/plugin-babel` / `babel-plugin-react-compiler` / `@babel/core`，还原 `vite.config.ts` 与组件标注，**永久保留** `apps/frontend/.oxlintrc.json` 中 Oxlint 1.97 内置 11 条 React Compiler / React Hooks 静态规则（同步修复 3 处 `react/use-memo` 违规）与 `react.Activity` 封禁。
+- **审查与验收**：经 Codex（`codex/gpt-6.3-astra`）跨家族独立多轮审查，全部实质发现均已修复并获最终 **APPROVE**；双端验证（后端 `ty check` / `ruff check` / 13 组隔离测试库 pytest 回归全绿；前端 `oxlint` 0 警告 / `tsc --noEmit` / `446/446` 单测 / `vite build` 全绿）全部通过。
