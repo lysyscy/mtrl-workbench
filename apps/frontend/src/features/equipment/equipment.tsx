@@ -45,7 +45,7 @@ export function EquipmentPage({ me, blocked }: { me: Identity | null; blocked: b
             <PageActivity.Provider value={!blocked && key === tab}>
               <MotionAccess.Provider value={visible && !blocked && key === tab}>
                 <EquipmentAccess.Provider
-                  value={{ enabled: !blocked && key === tab, writable: !!me && !blocked && key === tab }}
+                  value={{ me, enabled: !blocked && key === tab, writable: !!me && !blocked && key === tab }}
                 >
                   {page}
                 </EquipmentAccess.Provider>

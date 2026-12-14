@@ -12,7 +12,7 @@
 
 ## 先确定当前实例和数据用途
 
-每个 Git 工作树同一时间可运行一个真实副本预览。同仓各工作树合计最多 3 个，使用回环地址的 `8065`、`8066`、`8067`，启动未指定端口时使用 `8065`。先用 `--list` 找可用端口。预览没有空闲超时，会一直运行到显式停止，或同工作树的正式发布核验成功后清理符合条件的可丢弃副本。自动 HTTP 测试默认连接当前工作树登记的实例。
+每个 Git 工作树同一时间可运行一个真实副本预览；工具支持回环地址 `8065`、`8066`、`8067`（最多 3 个），但按用户 2026-12-14 确认的日常口径，**默认只开一个预览并固定使用 `8065`**——启动或生成 `--print-command` 前先用 `--list` 核查，若 `8065` 已被旧预览占用，允许直接执行 `frontend_preview.py --stop --port 8065` 停掉后复用 `8065`，不再自动顺延到 `8066`/`8067`（除非当次明确要求并行多开）。预览没有空闲超时，会一直运行到显式停止，或同工作树的正式发布核验成功后清理符合条件的可丢弃副本。自动 HTTP 测试默认连接当前工作树登记的实例。
 
 统一入口为 `tools/dev/frontend_preview.py`。同仓共享 `var/state/react-writable-preview`，每个工作树使用 `slots/<slot>.lock` 和 `instances/<slot>.json`，登记指向 run 的 `reports/real_owner.json`。共享 `registry.lock` 短时串行更新登记。启动在创建或升级副本前占用工作树和端口，服务进程持有工作树锁直至退出。旧 `current.json` 中仍存活的实例也占一个名额和端口。异常退出由系统释放工作树锁，下次启动按实际 PID、创建时间和命令核实并移除已死的新式登记，保留原 owner 回执。
 
@@ -75,10 +75,10 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --sour
 
 Agent 自动核验可在本次运行内启动可丢弃预览，检查结束后正常停止。前端或界面改动交付用户验看时（无论宿主是否回收后台进程），默认用 `--print-command` 生成并附上单行启动命令供用户一键粘贴运行，无需等用户追问；用户可在自己的 PowerShell 终端中运行，预览随该终端运行。
 
-先登记本次预览 run，再用 `--prepare-build` 完成前端离线构建。用同一 run 和拟启动参数运行 `--print-command`。工具复用启动时对 run、来源和构建的校验，并检查当前端口占用。执行输出的原命令，确认 `/visual-version` 返回 HTTP 200 后再交付。
+先登记本次预览 run，再用 `--prepare-build` 完成前端离线构建。若 `8065` 已被旧预览占用，先执行 `--stop --port 8065` 释放端口，再用同一 run 和 `--port 8065` 运行 `--print-command`。工具复用启动时对 run、来源和构建的校验，并检查当前端口占用。执行输出的原命令，确认 `/visual-version` 返回 HTTP 200 后再交付。
 
 ```text
-backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --print-command --source-env <正式检出的.env> --run <run> --copy-source --disposable --port <空闲端口>
+backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --print-command --source-env <正式检出的.env> --run <run> --copy-source --disposable --port 8065
 ```
 
 从当前工作树现有解释器调用 `tools.dev.frontend_preview_runtime.registered_preview()`，核固定进程身份、HTTP `/visual-version`的实际schema/revision、产品输入、完整构建及实际HTML。再由入口导航检查登录、权限、受影响读取/正常保存读回或实际下载；不从健康200推完整业务正确。独立Cookie、精确search_path、导出目录及配置/i8缓存/导入状态都由原run隔离。

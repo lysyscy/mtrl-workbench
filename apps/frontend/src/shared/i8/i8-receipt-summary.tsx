@@ -28,8 +28,8 @@ function Counts({ counts, className }: { counts: ReceiptCount[]; className: stri
   )}</div>;
 }
 
-export function I8ReceiptSummary({ status, startedAt, scope, duration, groups }: {
-  status: string; startedAt: string; scope: string; duration: number | null; groups: ReceiptGroup[];
+export function I8ReceiptSummary({ status, statusLabel, startedAt, scope, duration, groups }: {
+  status: string; statusLabel?: string; startedAt: string; scope: string; duration: number | null; groups: ReceiptGroup[];
 }) {
   const visible = groups.map(({ counts = [], breakdown = [] }) => ({
     counts: counts.filter(item => item.value !== null),
@@ -37,7 +37,7 @@ export function I8ReceiptSummary({ status, startedAt, scope, duration, groups }:
   })).filter(group => group.counts.length || group.breakdown.length);
   return <div className="i8-receipt-summary" role="status">
     <div className="i8-receipt-meta">
-      <strong>{statusLabels[status] ?? '状态未记录'}</strong>
+      <strong>{statusLabel ?? statusLabels[status] ?? '状态未记录'}</strong>
       {startedAt && <time>{startedAt.replace('T', ' ')}</time>}
       <span>{scope || '范围未记录'}</span>
       {duration !== null && <span>耗时 {duration.toFixed(1)} 秒</span>}

@@ -36,6 +36,34 @@ interface KickConfirmation {
 }
 
 /** Shared execution lifecycle. Domains own scope, response meaning and subsequent adoption. */
+export function useI8Binding(me: Identity | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ['i8-fetch-config', me?.account], enabled: enabled && Boolean(me),
+    staleTime: 0, refetchOnMount: 'always', retry: false,
+    queryFn: async ({signal}) => {
+      const value = await requestJson('/api/m02/config', {signal});
+      if (!record(value) || typeof value.ready !== 'boolean' || typeof value.account !== 'string'
+        || typeof value.i8_user !== 'string' || typeof value.message !== 'string') throw new ApiError('i8 绑定读取不完整，请重读。');
+      return {ready: value.ready, account: value.account, i8_user: value.i8_user, message: value.message};
+    },
+  });
+}
+
+export function I8BindingStatus({ config, me, busy, mode, showBinding = true, showMode = true }: {
+  config: ReturnType<typeof useI8Binding>; me: Identity | null; busy: boolean; mode: SessionChoice['mode'];
+  showBinding?: boolean; showMode?: boolean;
+}) {
+  return <>
+    {showBinding && (config.isPending ? <p role="status">正在核对 i8 绑定…</p>
+      : config.isError ? <p className="notice" role="alert">{config.error.message}<Button disabled={busy} onClick={() => void config.refetch()}>重读绑定</Button></p>
+      : <p>当前账号：{me?.name || me?.account}，i8 绑定：{config.data.i8_user || '未绑定'}</p>)}
+    {config.data && (!config.data.ready || config.data.account !== me?.account) && <p className="notice" role="alert">{config.data.message || '账号已变化，请关闭后重新打开。'}</p>}
+    {showMode && <p className="i8-fetch-mode">{mode === SESSION_MODE_BROWSER
+      ? '使用浏览器已有会话。需要登录时，请在 i8 标签页完成。'
+      : '使用工作台直连。遇到在线冲突时，需要另行确认是否让现有会话下线。'}</p>}
+  </>;
+}
+
 export function useI8FetchAction({source, me, paused, refresh, enabled = true, scopeKey, pending: initialPending = false, onPending}: Options) {
   const session = useI8Session();
   const storageKey = source && !onPending ? `i8-fetch-pending:${source}:${me?.account ?? ''}` : '';
@@ -52,16 +80,7 @@ export function useI8FetchAction({source, me, paused, refresh, enabled = true, s
   const [revocationNotice, setRevocationNotice] = useState('');
   useHistoryGuard(`i8-fetch-${source ?? 'monthly'}`, () => busy || refreshing ? 'i8 抓取正在处理，请稍候。' : pending ? 'i8 抓取结果待核实，请先核对。' : '');
   useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
-  const config = useQuery({
-    queryKey: ['i8-fetch-config', me?.account], enabled: enabled && !paused && Boolean(me),
-    staleTime: 0, refetchOnMount: 'always', retry: false,
-    queryFn: async ({signal}) => {
-      const value = await requestJson('/api/m02/config', {signal});
-      if (!record(value) || typeof value.ready !== 'boolean' || typeof value.account !== 'string'
-        || typeof value.i8_user !== 'string' || typeof value.message !== 'string') throw new ApiError('i8 绑定读取不完整，请重读。');
-      return {ready: value.ready, account: value.account, i8_user: value.i8_user, message: value.message};
-    },
-  });
+  const config = useI8Binding(me, enabled && !paused);
   const browserBlocked = session.mode === SESSION_MODE_BROWSER && !session.connected;
   const confirmationKey = JSON.stringify([scopeKey, session.mode, me?.id, me?.account, config.data?.i8_user, config.data?.ready, paused, enabled]);
   const {waiting, cancelWaiting, runWhenReady} = useI8ActionWait(confirmationKey);
@@ -210,13 +229,8 @@ export function I8FetchStatus({action, me, showBinding = true, alwaysShowMode = 
 }) {
   const {config} = action;
   return <>
-    {showBinding && (config.isPending ? <p role="status">正在核对 i8 绑定…</p>
-      : config.isError ? <p className="notice" role="alert">{config.error.message}<Button disabled={action.busy} onClick={() => void config.refetch()}>重读绑定</Button></p>
-      : <p>当前账号：{me?.name || me?.account}，i8 绑定：{config.data.i8_user || '未绑定'}</p>)}
-    {config.data && (!config.data.ready || config.data.account !== me?.account) && <p className="notice" role="alert">{config.data.message || '账号已变化，请关闭后重新打开。'}</p>}
-    {(!action.sent || alwaysShowMode) && <p className="i8-fetch-mode">{action.mode === SESSION_MODE_BROWSER
-      ? '使用浏览器已有会话。需要登录时，请在 i8 标签页完成。'
-      : '使用工作台直连。遇到在线冲突时，需要另行确认是否让现有会话下线。'}</p>}
+    <I8BindingStatus config={config} me={me} busy={action.busy} mode={action.mode}
+      showBinding={showBinding} showMode={!action.sent || alwaysShowMode} />
     {action.waiting ? <I8ConnectionWaitStatus /> : action.browserBlocked &&
       <p role="status">{action.connectionNotice || '确认抓取后将自动连接 i8。'}</p>}
     {action.busy && <p role="status">{busyLabel}</p>}

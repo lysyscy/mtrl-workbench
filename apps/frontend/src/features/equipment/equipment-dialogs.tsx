@@ -1,3 +1,5 @@
+import { I8BindingStatus, useI8Binding } from '@/shared/i8/i8-fetch';
+import type { RetryScope, RetryReceipt } from './equipment-ui';
 import { useRef, useState } from 'react';
 import { ReadGrid } from '@/shared/grid/business-grid';
 import Button from 'antd/es/button';
@@ -24,7 +26,8 @@ import {
   LedgerModal,
   LoadState,
   options,
-  retrySyncFeedback,
+  RetrySummary,
+  retryTargets,
   scopeLabels,
   statusLabels,
   SyncTag,
@@ -39,6 +42,7 @@ export type DialogState =
   | { kind: 'transfer'; items: EquipmentItem[] }
   | { kind: 'edit' | 'scrap'; item: EquipmentItem }
   | { kind: 'delete-transfer'; transfer: TransferRow }
+  | { kind: 'retry-sync' }
   | { kind: 'locations' }
   | { kind: 'sync'; id: number };
 type Props = {
@@ -540,20 +544,83 @@ function ScrapImpact({ item }: { item: EquipmentItem }) {
   );
 }
 
+function useEquipmentRetry(key: string) {
+  const action = useLedgerAction();
+  const { readNotice, mode } = useI8Session();
+  const { waiting, cancelWaiting, runWhenReady } = useI8ActionWait(key);
+  const cancelled = useRef(false);
+  const [stopped, setStopped] = useState<{ cancelled: boolean; message: string } | null>(null);
+  const [receipt, setReceipt] = useState<RetryReceipt | null>(null);
+  const [sending, setSending] = useState(0);
+  function cancel() {
+    if (!waiting) return;
+    cancelled.current = true;
+    cancelWaiting();
+  }
+  function run(scope: RetryScope) {
+    void action.run(async () => {
+      cancelled.current = false;
+      setStopped(null);
+      setReceipt(null);
+      const { ids, total } = retryTargets(scope);
+      setSending(total);
+      const start = performance.now();
+      try {
+        const result = await runWhenReady(choice => api.retry(ids, choice));
+        if (result) setReceipt({ scope, result, duration: (performance.now() - start) / 1000 });
+        else setStopped({ cancelled: cancelled.current, message: cancelled.current ? '已取消本次 i8 补同步等待。'
+          : readNotice() || 'i8 连接未就绪，本次补同步未执行，请检查 i8 连接状态后重试。' });
+      } finally {
+        setSending(0);
+      }
+    });
+  }
+  const feedback = <>
+    {waiting ? <I8ConnectionWaitStatus /> : sending > 0 &&
+      <p role="status">正在向 i8 补同步 {sending} 项，请稍候…</p>}
+    {stopped && (stopped.cancelled ? <p role="status">{stopped.message}</p>
+      : <p className="notice" role="alert">{stopped.message}</p>)}
+    {action.error && <p className="notice" role="alert">{action.error}</p>}
+    {receipt && <RetrySummary {...receipt} />}
+  </>;
+  return { run, cancel, waiting, feedback, mode, complete: !!receipt, retrying: action.busy && !waiting };
+}
+
+function EquipmentRetrySyncDialog({ close }: { close: () => void }) {
+  const { writable, me, enabled } = useAccess();
+  const query = useLedgerQuery(['sync-issues'], api.issues);
+  const pending = query.data;
+  const target = pending && retryTargets(pending);
+  const config = useI8Binding(me, enabled);
+  const { run, waiting, cancel, retrying, complete, mode, feedback } = useEquipmentRetry('retry-sync');
+  const unavailable = config.isFetching || config.isError || !config.data?.ready || config.data.account !== me?.account;
+  return <LedgerModal title="一键补同步 i8" layout="scroll-body" compact busy={retrying}
+    close={close} beforeRequestClose={cancel} footer={<div className="dialog-actions">
+      {waiting ? <Button onClick={cancel}>取消等待</Button>
+        : complete ? <Button disabled={retrying} onClick={close}>关闭</Button> : <>
+          <Button disabled={retrying} onClick={close}>取消</Button>
+          <Button type="primary" loading={retrying}
+            disabled={!writable || retrying || !target?.total || unavailable || query.isError}
+            onClick={() => pending && run(pending)}>确认补同步</Button>
+        </>}
+    </div>}>
+    {!complete && <>
+      <LoadState query={query} />
+      {target && <p>{target.total ? '待补同步' + target.label : '当前没有需要补同步的设备或调拨记录。'}</p>}
+      <I8BindingStatus config={config} me={me} busy={retrying || waiting} mode={mode} />
+    </>}
+    {feedback}
+  </LedgerModal>;
+}
+
 function SyncDetails({ id, close }: { id: number; close: () => void }) {
   const query = useLedgerQuery(['detail', id], () => api.detail(id));
-  const action = useLedgerAction();
   const { writable } = useAccess();
-  const [receipt, setReceipt] = useState('');
-  const [receiptTone, setReceiptTone] = useState<'status' | 'alert'>('status');
-  const [retrying, setRetrying] = useState(false);
-  const cancelledWait = useRef(false);
-  const { readNotice } = useI8Session();
-  const { waiting, cancelWaiting, runWhenReady } = useI8ActionWait(String(id));
+  const { run, waiting, cancel, retrying, feedback } = useEquipmentRetry(String(id));
   const detail = query.data;
   const transfers = detail?.transfers.filter(row => issue(row.i8_sync_status)) ?? [];
   return (
-    <LedgerModal title="i8 同步与来源" layout="scroll-body" compact busy={action.busy} close={close}>
+    <LedgerModal title="i8 同步与来源" layout="scroll-body" compact busy={retrying} beforeRequestClose={cancel} close={close}>
       <div className="dialog-body">
         <LoadState query={query} />
         {detail && <>
@@ -570,35 +637,8 @@ function SyncDetails({ id, close }: { id: number; close: () => void }) {
                 <pre>{row.i8_conflict_json}</pre>
               </details>
             ))}
-            <Button loading={retrying} disabled={!writable || action.busy} onClick={() => {
-              void action.run(async () => {
-                setReceipt('');
-                setReceiptTone('status');
-                cancelledWait.current = false;
-                setRetrying(true);
-                try {
-                  const result = await runWhenReady(choice => api.retry({
-                    equipment_ids: transfers.length ? [] : [id],
-                    transfer_ids: transfers.map(row => row.id),
-                  }, choice));
-                  if (!result) {
-                    if (cancelledWait.current) {
-                      setReceiptTone('status');
-                      setReceipt('已取消本次 i8 补同步等待。');
-                    } else {
-                      setReceiptTone('alert');
-                      setReceipt(readNotice() || 'i8 连接未就绪，本次补同步未执行，请检查 i8 连接状态后重试。');
-                    }
-                    return;
-                  }
-                  const feedback = retrySyncFeedback([...result.equipment, ...result.transfers], 'i8 补同步结果：');
-                  setReceiptTone(feedback.alert ? 'alert' : 'status');
-                  setReceipt(feedback.text);
-                } finally {
-                  setRetrying(false);
-                }
-              });
-            }}>{retrying ? (waiting ? '正在连接 i8…' : '正在补同步 i8…') : '补同步 i8'}</Button>
+            <Button loading={retrying || waiting} disabled={!writable || retrying || waiting}
+              onClick={() => run({ equipment: [detail.equipment], transfers })}>补同步 i8</Button>
           </>}
           <details className="equipment-history-source">
             <summary>历史接续来源</summary>
@@ -609,12 +649,8 @@ function SyncDetails({ id, close }: { id: number; close: () => void }) {
             </dl>
           </details>
         </>}
-        {waiting && <EquipmentSyncWait cancel={() => { cancelledWait.current = true; cancelWaiting(); }} />}
-        {retrying && !waiting && <p className="equipment-receipt" role="status">正在向 i8 补同步，请稍候…</p>}
-        {receipt && !retrying && (
-          <p className={receiptTone === 'alert' ? 'equipment-receipt equipment-receipt-alert' : 'equipment-receipt'} role={receiptTone}>{receipt}</p>
-        )}
-        {action.error && <p className="equipment-receipt equipment-receipt-alert" role="alert">{action.error}</p>}
+        {feedback}
+        {waiting && <Button onClick={cancel}>取消等待</Button>}
       </div>
     </LedgerModal>
   );
@@ -641,6 +677,7 @@ function DeleteTransferDialog({ transfer, close, done }: { transfer: TransferRow
 
 export function EquipmentDialog(props: Props) {
   const state = props.state;
+  if (state.kind === 'retry-sync') return <EquipmentRetrySyncDialog close={props.close} />;
   if (state.kind === 'locations') return <LocationDialog close={props.close} />;
   if (state.kind === 'sync') return <SyncDetails id={state.id} close={props.close} />;
   if (state.kind === 'delete-transfer') return <DeleteTransferDialog {...props} transfer={state.transfer} />;

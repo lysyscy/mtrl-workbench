@@ -413,19 +413,6 @@
   background: var(--sf2);
   overflow-wrap: anywhere;
 }
-.equipment-receipt-alert {
-  background: var(--status-danger-bg);
-  color: var(--status-danger-fg);
-  border: 1px solid var(--status-danger-bd);
-}
-.equipment-sync-wait {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0.6em 1em;
-  background: var(--sf2);
-}
 .equipment-total {
   display: flex;
   align-items: baseline;

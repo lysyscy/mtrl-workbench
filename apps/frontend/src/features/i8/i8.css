@@ -258,3 +258,5 @@
 .jc-receipt-matches { margin-block: calc(3px * var(--fscale)); padding-inline-start: calc(16px * var(--fscale)); }
 .jc-receipt-matched-grid { margin-block: calc(8px * var(--fscale)); }
 .jc-receipt-added { color: var(--ok-d); }
+
+.i8-fetch-mode { color: var(--tx2); }

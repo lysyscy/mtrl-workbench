@@ -53,6 +53,21 @@ test('sync receipts count nonempty statuses in the fixed display order', () => {
   assert.equal(receipt(), '');
 });
 
+test('i8 retry counts linked equipment only through transfers and preserves issue labels', () => {
+  const scope = {
+    equipment: [{ id: 1 }, { id: 2, code: 'EQ2', name: '水泵' }],
+    transfers: [{ id: 2, equipment_id: 1, from_project: '甲', to_project: '乙' }],
+  };
+  assert.deepEqual(equipment.retryTargets(scope).ids, { equipment_ids: [2], transfer_ids: [2] });
+  const render = (equipmentRows, transfers = []) => renderToStaticMarkup(createElement(equipment.RetrySummary,
+    { scope, result: { equipment: equipmentRows, transfers }, duration: 1.25 }));
+  assert.match(render([]), /无可补同步项/);
+  assert.match(render([{ id: 2, status: 'synced' }]), /补同步完成/);
+  assert.match(render([{ id: 9, status: 'failed' }]), /补同步失败.*设备 #9/);
+  const mixed = render([{ id: 2, status: 'pending', message: '等待核对' }], [{ id: 2, status: 'conflict' }]);
+  assert.match(mixed, /部分未同步.*耗时 1.3 秒.*EQ2 水泵.*等待核对.*甲 → 乙.*同步冲突/);
+});
+
 test('retrySyncFeedback always produces non-empty feedback, surfaces failure reasons, and flags alerts', () => {
   assert.deepEqual(retrySyncFeedback([], 'i8 补同步结果：'), {
     text: 'i8 补同步结果：没有可补同步的记录（可能已同步或不适用 i8 同步）。',
