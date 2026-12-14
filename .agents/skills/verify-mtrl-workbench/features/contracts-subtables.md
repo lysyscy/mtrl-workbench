@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Single-cell on-demand edit procurement contracts (`ReadModeCell`), select rows with native checkboxes, open supplier-invoice / trade-invoice / payment subtable modals, add and delete supplier/trade invoices and manual payments (or reference payment notices via **从付款域引用**) with idempotent request recovery, scroll long invoice tables to the last row, and export standard/print workbooks.
+Single-cell on-demand edit procurement contracts (`ReadModeCell` for inline text/date/payment-term cells; `ContractPaymentMethod` for `payment_method`), select rows with native checkboxes, open supplier-invoice / trade-invoice / payment subtable modals, add and delete supplier/trade invoices and manual payments with `request_id` idempotent recovery (`/api/m11/subtable-operation?request_id=...`) or reference payment notices via **从付款域引用**, scroll long invoice tables to the last row, and export standard/print workbooks.
 
 ## How to get to it (user POV)
 
