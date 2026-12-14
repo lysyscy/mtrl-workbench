@@ -267,7 +267,7 @@ def get_settings():
         f'from types import SimpleNamespace\n_engine = SimpleNamespace(url={DEV!r})\n_session_factory = None\n',
         encoding='utf-8',
     )
-    for module in ('export_bindings.py', 'core_bindings.py'):
+    for module in ('export_bindings.py', 'core_bindings.py', 'domain_bindings.py', 'project_lifecycle_bindings.py'):
         (core.parent / module).write_text('def register_all():\n    pass\n', encoding='utf-8')
     (tmp_path / 'pytest.ini').write_text('[pytest]\npythonpath = .\n', encoding='utf-8')
     env = {key: value for key, value in os.environ.items()
