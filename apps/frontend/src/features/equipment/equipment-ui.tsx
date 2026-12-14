@@ -97,6 +97,25 @@ export function syncReceipt(results: { status: SyncStatus }[]) {
     .map((x) => x.label + ' ' + x.n + ' 项')
     .join('、');
 }
+export function retrySyncFeedback(
+  results: readonly { status: SyncStatus; message?: string | null }[],
+  prefix = '',
+): { text: string; alert: boolean } {
+  if (!results.length) {
+    return { text: `${prefix}没有可补同步的记录（可能已同步或不适用 i8 同步）。`, alert: false };
+  }
+  const summary = syncReceipt([...results]);
+  const reasons = [...new Set(
+    results
+      .filter((row) => row.status !== 'synced' && row.message?.trim())
+      .map((row) => row.message!.trim()),
+  )];
+  const detail = reasons.length
+    ? `（${reasons.slice(0, 2).join('；')}${reasons.length > 2 ? ` 等 ${reasons.length} 条说明` : ''}）`
+    : '';
+  const alert = results.some((row) => row.status === 'failed' || row.status === 'conflict');
+  return { text: `${prefix}${summary || '已完成核对'}${detail}`, alert };
+}
 export function useLedgerQuery<T>(key: readonly unknown[], load: () => Promise<T>, active = true) {
   const { enabled } = useAccess();
   return useQuery({ queryKey: ['equipment-ledger', ...key], queryFn: load, enabled: enabled && active });

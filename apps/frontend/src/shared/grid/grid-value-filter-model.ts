@@ -6,10 +6,16 @@ export interface ValueFilterModel { readonly values: readonly string[] }
 export interface ValueCandidate { key: string; label: string; count: number }
 export interface ValueFilterNode { key: string; label: string; count: number; values: string[]; search: string; children?: ValueFilterNode[] }
 
+const calendarDates = new Map<string, boolean>();
 function isCalendarDate(text: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const cached = calendarDates.get(text);
+  if (cached !== undefined) return cached;
   const parsed = new Date(text);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text;
+  const valid = !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text;
+  if (calendarDates.size >= 4096) calendarDates.clear();
+  calendarDates.set(text, valid);
+  return valid;
 }
 
 export function normalizeDateFilterValue(value: string): string {
@@ -31,6 +37,11 @@ export function valueFilterKey(value: FilterValue, kind: ValueFilterKind): strin
   if (value === null || value === undefined || value === '') return 'blank:';
   const text = String(value);
   if (kind === 'number') {
+    if (/^-?\d+(?:\.\d+)?$/.test(text)) {
+      const unsigned = text.replace(/^-?0*(?=\d)/, '');
+      const canonical = unsigned.includes('.') ? unsigned.replace(/0+$/, '').replace(/\.$/, '') : unsigned;
+      return text.startsWith('-') && canonical !== '0' ? `n:-${canonical}` : `n:${canonical}`;
+    }
     const number = finiteDecimal(text);
     if (number) return `n:${number.toFixed()}`;
   }
@@ -48,9 +59,9 @@ export function valueFilterPasses(model: ValueFilterModel | null | undefined, va
   }
   return selected.has(valueFilterKey(value, kind));
 }
-export function toggleValueFilter(model: ValueFilterModel | null, values: readonly string[], checked: boolean): ValueFilterModel | null {
+export function toggleValueFilter(model: ValueFilterModel | null, values: readonly string[], checked: boolean | 'invert'): ValueFilterModel | null {
   const selected = new Set(model?.values ?? []);
-  for (const value of values) { if (checked) selected.add(value); else selected.delete(value); }
+  for (const value of values) { if (checked === 'invert' ? !selected.has(value) : checked) selected.add(value); else selected.delete(value); }
   return selected.size ? { values: [...selected] } : null;
 }
 const naturalOrder = new Intl.Collator('zh', { numeric: true });
@@ -66,12 +77,17 @@ export function compareFilterValues(a: FilterValue, b: FilterValue, kind: ValueF
   }
   return compareText(left, right);
 }
-export function valueFilterCandidates(values: readonly FilterValue[], kind: ValueFilterKind, format?: (value: FilterValue) => string): ValueCandidate[] {
+export function valueFilterCandidates(values: readonly FilterValue[], kind: ValueFilterKind, format?: (value: FilterValue) => string, selected: readonly string[] = []): ValueCandidate[] {
   const candidates = new Map<string, ValueCandidate>();
   for (const value of values) {
     const key = valueFilterKey(value, kind), existing = candidates.get(key);
     if (existing) existing.count++;
     else candidates.set(key, { key, count: 1, label: key === 'blank:' ? '（空白）' : format ? format(value) : key.startsWith('n:') ? key.slice(2) : String(value) });
+  }
+  for (const key of selected) {
+    if (candidates.has(key)) continue;
+    const raw = key.slice(key.indexOf(':') + 1);
+    candidates.set(key, { key, count: 0, label: key === 'blank:' ? '（空白）' : format ? format(raw) : raw });
   }
   const ordered = [...candidates.values()].map(candidate => {
     const text = candidate.key.slice(candidate.key.indexOf(':') + 1);
@@ -104,6 +120,10 @@ export function searchValueFilterTree(nodes: readonly ValueFilterNode[], search:
     return children.length ? [{ ...node, children }] : [];
   });
 }
+export function visibleFilterValues(nodes: readonly ValueFilterNode[]): string[] {
+  return nodes.flatMap(node => node.children ? visibleFilterValues(node.children) : node.values);
+}
+
 export function checkedValueFilterNodes(nodes: readonly ValueFilterNode[], model: ValueFilterModel | null) {
   const selected = new Set(model?.values ?? []), checked: string[] = [], halfChecked: string[] = [];
   const visit = (node: ValueFilterNode) => {

@@ -24,4 +24,4 @@
 
 | 交付规则 | 校验入口 |
 |---|---|
-| 交给用户的预览命令须经前置校验并由工具生成 | `tools/dev/frontend_preview.py --print-command` 与 `backend/tests/test_frontend_preview_runtime.py` |
+| 前端/界面改动交付验看时，默认经前置校验由工具生成并附上单行启动预览命令（不待用户追问） | `tools/dev/frontend_preview.py --print-command` 与 `backend/tests/test_frontend_preview_runtime.py` |

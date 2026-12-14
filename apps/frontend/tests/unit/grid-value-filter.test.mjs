@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gridValueFilterNodes } from '../../src/shared/grid/grid-value-filter.tsx';
-import { checkedValueFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree } from '../../src/shared/grid/grid-value-filter-model.ts';
+import { checkedValueFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree, visibleFilterValues } from '../../src/shared/grid/grid-value-filter-model.ts';
 
 test('repeated and equivalent raw values produce the same candidates and counts as one value per row', () => {
   const values = [null, undefined, '', 0, '0.00', '-0', 2, '2.000', '9', '10', '原文'];
@@ -97,4 +97,33 @@ test('a blank adjustment candidate stays separate from an explicit zero amount',
   ]);
   assert.equal(valueFilterPasses({values:['blank:']},'','number'),true);
   assert.equal(valueFilterPasses({values:['blank:']},'0.00','number'),false);
+});
+
+test('cascading counts skip self and unrelated filters, retaining selected zero-count values', () => {
+  const model = { values: ['n:2', 'blank:'] };
+  const rows = [{ n: 1, group: 'A' }, { n: 2, group: 'B' }, { n: '1.00', group: 'B', draft: true }, { n: 3, group: 'A', hidden: true }];
+  const options = { kind: 'number', value: row => row.n, includeCandidate: row => !row.hidden, format: n => Number(n).toFixed(2) };
+  const group = { kind: 'text', value: row => row.group, keepVisible: row => row.draft };
+  const api = {
+    forEachLeafNode: visit => rows.forEach(data => visit({ data })),
+    getFilterModel: () => ({ n: model, group: { values: ['t:A'] }, unrelated: { values: ['other'] } }),
+    getColumn: id => ({ getColDef: () => ({ filterParams: { valueFilter: { n: options, group }[id] } }) }),
+  };
+  const nodes = gridValueFilterNodes(api, options, { getColId: () => 'n' }, model);
+  assert.deepEqual(nodes.map(node => [node.label, node.count]), [['1.00', 2], ['2.00', 0], ['（空白）', 0]]);
+});
+
+test('batch actions affect only matching date leaves, preserving hidden selections', () => {
+  const tree = valueFilterTree(valueFilterCandidates(['2026-01-01', '2026-01-02', '2026-01-03'], 'date'), 'date');
+  const visible = visibleFilterValues(searchValueFilterTree(tree, '2026-01-02'));
+  const model = { values: ['d:2026-01-01'] };
+  const all = toggleValueFilter(model, visible, true);
+  assert.deepEqual(all.values, ['d:2026-01-01', 'd:2026-01-02']);
+  assert.deepEqual(toggleValueFilter(all, visible, 'invert'), model);
+  assert.deepEqual(toggleValueFilter(model, visible, 'invert'), all);
+});
+
+test('decimal keys preserve exact canonical values and fallback syntax', () => {
+  assert.deepEqual(['-0', '-000.000', '-000.0200', '002.000', '9999999999999999.980', '2e-3', '原文'].map(value => valueFilterKey(value, 'number')),
+    ['n:0', 'n:0', 'n:-0.02', 'n:2', 'n:9999999999999999.98', 'n:0.002', 't:原文']);
 });

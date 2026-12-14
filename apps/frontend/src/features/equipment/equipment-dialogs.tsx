@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ReadGrid } from '@/shared/grid/business-grid';
 import Button from 'antd/es/button';
 import Form from 'antd/es/form';
@@ -13,7 +13,7 @@ import type { Project } from '@/shared/api/api';
 import { ProjectPicker } from '@/shared/ui/ledger-controls';
 import { equipmentApi as api } from './equipment-api';
 import type { Create, EquipmentItem, EquipmentLocation, EquipmentPatch, ItemCategory, LocationValues, SyncResults, TransferRow } from './equipment-api';
-import { I8ConnectionWaitStatus, useI8ActionWait } from '@/shared/i8/i8-session';
+import { I8ConnectionWaitStatus, useI8ActionWait, useI8Session } from '@/shared/i8/i8-session';
 import {
   DateField,
   decimalField,
@@ -24,6 +24,7 @@ import {
   LedgerModal,
   LoadState,
   options,
+  retrySyncFeedback,
   scopeLabels,
   statusLabels,
   SyncTag,
@@ -544,6 +545,10 @@ function SyncDetails({ id, close }: { id: number; close: () => void }) {
   const action = useLedgerAction();
   const { writable } = useAccess();
   const [receipt, setReceipt] = useState('');
+  const [receiptTone, setReceiptTone] = useState<'status' | 'alert'>('status');
+  const [retrying, setRetrying] = useState(false);
+  const cancelledWait = useRef(false);
+  const { readNotice } = useI8Session();
   const { waiting, cancelWaiting, runWhenReady } = useI8ActionWait(String(id));
   const detail = query.data;
   const transfers = detail?.transfers.filter(row => issue(row.i8_sync_status)) ?? [];
@@ -565,13 +570,35 @@ function SyncDetails({ id, close }: { id: number; close: () => void }) {
                 <pre>{row.i8_conflict_json}</pre>
               </details>
             ))}
-            <Button disabled={!writable || action.busy} onClick={() => void action.run(async () => {
-              const result = await runWhenReady(choice => api.retry({
-                equipment_ids: transfers.length ? [] : [id],
-                transfer_ids: transfers.map(row => row.id),
-              }, choice));
-              if (result) setReceipt(syncReceipt([...result.equipment, ...result.transfers]));
-            })}>补同步 i8</Button>
+            <Button loading={retrying} disabled={!writable || action.busy} onClick={() => {
+              void action.run(async () => {
+                setReceipt('');
+                setReceiptTone('status');
+                cancelledWait.current = false;
+                setRetrying(true);
+                try {
+                  const result = await runWhenReady(choice => api.retry({
+                    equipment_ids: transfers.length ? [] : [id],
+                    transfer_ids: transfers.map(row => row.id),
+                  }, choice));
+                  if (!result) {
+                    if (cancelledWait.current) {
+                      setReceiptTone('status');
+                      setReceipt('已取消本次 i8 补同步等待。');
+                    } else {
+                      setReceiptTone('alert');
+                      setReceipt(readNotice() || 'i8 连接未就绪，本次补同步未执行，请检查 i8 连接状态后重试。');
+                    }
+                    return;
+                  }
+                  const feedback = retrySyncFeedback([...result.equipment, ...result.transfers], 'i8 补同步结果：');
+                  setReceiptTone(feedback.alert ? 'alert' : 'status');
+                  setReceipt(feedback.text);
+                } finally {
+                  setRetrying(false);
+                }
+              });
+            }}>{retrying ? (waiting ? '正在连接 i8…' : '正在补同步 i8…') : '补同步 i8'}</Button>
           </>}
           <details className="equipment-history-source">
             <summary>历史接续来源</summary>
@@ -582,9 +609,12 @@ function SyncDetails({ id, close }: { id: number; close: () => void }) {
             </dl>
           </details>
         </>}
-        {waiting && <EquipmentSyncWait cancel={cancelWaiting} />}
-        {receipt && <p role="status">{receipt}</p>}
-        {action.error && <p role="alert">{action.error}</p>}
+        {waiting && <EquipmentSyncWait cancel={() => { cancelledWait.current = true; cancelWaiting(); }} />}
+        {retrying && !waiting && <p className="equipment-receipt" role="status">正在向 i8 补同步，请稍候…</p>}
+        {receipt && !retrying && (
+          <p className={receiptTone === 'alert' ? 'equipment-receipt equipment-receipt-alert' : 'equipment-receipt'} role={receiptTone}>{receipt}</p>
+        )}
+        {action.error && <p className="equipment-receipt equipment-receipt-alert" role="alert">{action.error}</p>}
       </div>
     </LedgerModal>
   );

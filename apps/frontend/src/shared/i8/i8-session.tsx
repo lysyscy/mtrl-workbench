@@ -25,6 +25,7 @@ export interface I8SessionValue {
   halted: boolean;
   busy: boolean;
   notice: string;
+  readNotice: () => string;
   connectionCode: string;
   actionKey: string;
   extensionReady: boolean;
@@ -38,7 +39,7 @@ export interface I8SessionValue {
 }
 
 const EMPTY: I8SessionValue = {
-  mode: SESSION_MODE_BROWSER, state: null, connected: false, maintaining: false, halted: false, busy: false, notice: '', connectionCode: '', actionKey: '', extensionReady: false,
+  mode: SESSION_MODE_BROWSER, state: null, connected: false, maintaining: false, halted: false, busy: false, notice: '', readNotice: () => '', connectionCode: '', actionKey: '', extensionReady: false,
   selectMode: () => {}, connect: async () => {}, disconnect: async () => {}, refresh: async () => {}, readIdentity: async () => {},
   requestPermission: async () => {}, waitForBrowser: async () => false,
 };
@@ -77,7 +78,13 @@ export function I8SessionProvider({blocked, owner, children}: {blocked: boolean;
   const [mode, setMode] = useState<SessionMode>(() => relayMode(owner));
   const [wanted, setWanted] = useState(() => relayMode(owner) === SESSION_MODE_BROWSER && relayConnectionWanted(owner));
   const [state, setState] = useState<BrowserRelayState | null>(null);
-  const [halted, setHalted] = useState(true), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const [halted, setHalted] = useState(true), [busy, setBusy] = useState(false), [notice, setNoticeState] = useState('');
+  const noticeRef = useRef('');
+  const setNotice = useCallback((next: string) => {
+    noticeRef.current = next;
+    setNoticeState(next);
+  }, []);
+  const readNotice = useCallback(() => noticeRef.current, []);
   const [attempt, setAttempt] = useState(0);
   const [connectionCode, setConnectionCode] = useState('');
   const alive = useRef(true), wantedRef = useRef(wanted), controller = useRef<AbortController | null>(null);
@@ -240,10 +247,10 @@ export function I8SessionProvider({blocked, owner, children}: {blocked: boolean;
 
   const connected = wanted && mode === SESSION_MODE_BROWSER && !blocked && !halted && state?.connected === true;
   const value = useMemo<I8SessionValue>(() => ({
-    mode, state, connected, maintaining: wanted && mode === SESSION_MODE_BROWSER, halted, busy, notice, connectionCode,
+    mode, state, connected, maintaining: wanted && mode === SESSION_MODE_BROWSER, halted, busy, notice, readNotice, connectionCode,
     actionKey: JSON.stringify([owner, mode, blocked]), extensionReady: relayAvailable(),
     selectMode, connect, disconnect, refresh, readIdentity, requestPermission, waitForBrowser,
-  }), [mode, state, connected, wanted, halted, busy, notice, connectionCode, owner, blocked, selectMode, connect, disconnect, refresh, readIdentity,
+  }), [mode, state, connected, wanted, halted, busy, notice, readNotice, connectionCode, owner, blocked, selectMode, connect, disconnect, refresh, readIdentity,
     requestPermission, waitForBrowser]);
   return <I8SessionContext.Provider value={value}>{children}</I8SessionContext.Provider>;
 }

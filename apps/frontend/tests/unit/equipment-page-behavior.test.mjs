@@ -15,7 +15,7 @@ const hook = registerHooks({
   },
 });
 const equipment = await import('../../src/features/equipment/equipment-ui.tsx').finally(() => hook.deregister());
-const { decimalField, decimalInput, formatMoney, formatNum, issue, moneyField, projectTitle, SyncTag, syncReceipt } = equipment;
+const { decimalField, decimalInput, formatMoney, formatNum, issue, moneyField, projectTitle, retrySyncFeedback, SyncTag, syncReceipt } = equipment;
 
 test('R02 and R18: money keeps exact cents across numeric(18,2) and rounds half up', () => {
   for (const value of [null, undefined, '']) assert.equal(formatMoney(value), '—');
@@ -51,6 +51,27 @@ test('sync receipts count nonempty statuses in the fixed display order', () => {
     '待同步 1 项、已同步 1 项、同步失败 2 项、同步冲突 1 项、无需同步 1 项');
   assert.equal(receipt('synced', 'pending', 'synced'), '待同步 1 项、已同步 2 项');
   assert.equal(receipt(), '');
+});
+
+test('retrySyncFeedback always produces non-empty feedback, surfaces failure reasons, and flags alerts', () => {
+  assert.deepEqual(retrySyncFeedback([], 'i8 补同步结果：'), {
+    text: 'i8 补同步结果：没有可补同步的记录（可能已同步或不适用 i8 同步）。',
+    alert: false,
+  });
+  assert.deepEqual(retrySyncFeedback([
+    { status: 'synced', message: '已同步并核对 i8 所在项目' },
+  ], 'i8 补同步结果：'), {
+    text: 'i8 补同步结果：已同步 1 项',
+    alert: false,
+  });
+  assert.deepEqual(retrySyncFeedback([
+    { status: 'pending', message: 'i8接口暂未接通，已保存本地待同步' },
+    { status: 'failed', message: '项目未映射到 i8' },
+    { status: 'failed', message: '项目未映射到 i8' },
+  ], 'i8 补同步结果：'), {
+    text: 'i8 补同步结果：待同步 1 项、同步失败 2 项（i8接口暂未接通，已保存本地待同步；项目未映射到 i8）',
+    alert: true,
+  });
 });
 
 test('project tooltip identifies distinct system ownership and preserves the display otherwise', () => {
