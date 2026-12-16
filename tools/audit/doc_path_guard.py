@@ -14,16 +14,6 @@ import re
 import subprocess
 import sys
 
-if __package__:
-    from .stdio_utf8 import configure_utf8_stdio
-else:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    try:
-        from stdio_utf8 import configure_utf8_stdio
-    finally:
-        sys.path.pop(0)
-
-
 SKIP_SOURCE_PREFIXES = ('docs/tasks/', '.impeccable/')
 SKIP_SEGMENTS = {'.venv', 'node_modules', '__pycache__'}
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
@@ -119,6 +109,13 @@ def scan(root: Path, *, staged: bool = False) -> list[MissingPath]:
             seen.add(key)
             found.append(MissingPath(name, number, reference))
     return found
+
+
+def configure_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is not None:
+            reconfigure(encoding='utf-8', errors='backslashreplace')
 
 
 def main(argv: list[str] | None = None) -> int:

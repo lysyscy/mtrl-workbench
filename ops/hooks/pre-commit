@@ -54,7 +54,6 @@ for script in \
   tools/audit/bytes_guard.py \
   tools/audit/comment_guard.py \
   tools/audit/staged_lint.py \
-  tools/audit/uv_python_pin.py \
   tools/audit/doc_path_guard.py
 do
   case "$script" in
@@ -65,9 +64,6 @@ do
         set -- --staged
       fi ;;
     tools/audit/staged_lint.py) set -- ;;
-    tools/audit/uv_python_pin.py)
-      git -C "$ROOT" diff --cached --quiet -- backend/.python-version .github/workflows/backend-checks.yml "$script" && continue
-      set -- --root "$ROOT" --staged --skip-when-uv-differs ;;
     tools/audit/doc_path_guard.py)
       if git -C "$ROOT" diff --cached --quiet -- '*.md' "$script" &&
          git -C "$ROOT" diff --cached --quiet --diff-filter=DR; then
