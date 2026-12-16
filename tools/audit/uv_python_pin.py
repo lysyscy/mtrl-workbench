@@ -16,6 +16,15 @@ import re
 import subprocess
 import sys
 
+if __package__:
+    from .stdio_utf8 import configure_utf8_stdio
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from stdio_utf8 import configure_utf8_stdio
+    finally:
+        sys.path.pop(0)
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'backend-checks.yml'
 PYTHON_VERSION_FILE = ROOT / 'backend' / '.python-version'
@@ -157,7 +166,7 @@ def check(uv: str, workflow: Path, python_file: Path, *, require_pin_match: bool
 
 
 def main(argv: list[str] | None = None) -> int:
-    _use_utf8_stdio()
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--uv', default='uv')
     parser.add_argument('--workflow', type=Path, default=WORKFLOW)
@@ -169,15 +178,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(message, file=sys.stderr if code else sys.stdout)
     return code
-
-
-def _use_utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        if stream is None:
-            continue
-        reconfigure = getattr(stream, 'reconfigure', None)
-        if reconfigure is not None:
-            reconfigure(encoding='utf-8', errors='backslashreplace')
 
 
 def _token(line: str) -> str:

@@ -100,6 +100,7 @@ def test_unknown_runner_fails_closed(tmp_path):
 
 def test_cp1252_console_can_print_the_report():
     env = os.environ.copy()
+    env.pop('PYTHONUTF8', None)
     env['PYTHONIOENCODING'] = 'cp1252'
     result = subprocess.run(
         [sys.executable, str(ROOT / 'tools/audit/uv_python_pin.py')],

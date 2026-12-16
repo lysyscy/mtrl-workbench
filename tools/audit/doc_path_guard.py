@@ -14,6 +14,15 @@ import re
 import subprocess
 import sys
 
+if __package__:
+    from .stdio_utf8 import configure_utf8_stdio
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from stdio_utf8 import configure_utf8_stdio
+    finally:
+        sys.path.pop(0)
+
 
 SKIP_SOURCE_PREFIXES = ('docs/tasks/', '.impeccable/')
 SKIP_SEGMENTS = {'.venv', 'node_modules', '__pycache__'}
@@ -106,6 +115,7 @@ def scan(root: Path) -> list[MissingPath]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='检查现行 Markdown 是否引用了仓库中不存在的文件路径。')
     parser.add_argument('--root', type=Path, default=Path.cwd())
     args = parser.parse_args(argv)

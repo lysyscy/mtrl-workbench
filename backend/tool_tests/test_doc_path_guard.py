@@ -1,6 +1,7 @@
 """现行文档的仓库路径守卫：旧的前端平铺路径必须失败，迁走后的路径必须通过。"""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -50,6 +51,20 @@ def test_flat_frontend_path_fails_and_the_moved_path_passes(tmp_path: Path):
     git(root, 'add', '--', 'apps/frontend/src/app/main.tsx', 'docs/guide.md')
     assert scan(root) == []
     assert main(['--root', str(root)]) == 0
+
+
+def test_cp1252_console_reports_stale_path(tmp_path: Path):
+    root = checkout(tmp_path)
+    env = os.environ.copy()
+    env.pop('PYTHONUTF8', None)
+    env['PYTHONIOENCODING'] = 'cp1252'
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'tools/audit/doc_path_guard.py'), '--root', str(root)],
+        cwd=root, env=env, capture_output=True, check=False,
+    )
+    assert b'UnicodeEncodeError' not in result.stderr
+    assert result.returncode == 1
+    assert '仓库路径不存在：apps/frontend/src/main.tsx' in result.stdout.decode('utf-8')
 
 
 def test_history_examples_and_environment_paths_stay_quiet(tmp_path: Path):
