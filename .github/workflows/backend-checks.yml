@@ -10,6 +10,7 @@ on:
       - 'backend/tests/test_wiring_guards.py'
       - 'backend/tests/test_openapi_contracts.py'
       - 'backend/tests/test_guard_selftest.py'
+      - 'backend/tool_tests/test_doc_path_guard.py'
       - 'backend/.python-version'
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
@@ -27,6 +28,7 @@ on:
       - 'backend/tests/test_wiring_guards.py'
       - 'backend/tests/test_openapi_contracts.py'
       - 'backend/tests/test_guard_selftest.py'
+      - 'backend/tool_tests/test_doc_path_guard.py'
       - 'backend/.python-version'
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
@@ -43,17 +45,18 @@ jobs:
   backend-ty:
     runs-on: windows-2025
     timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: '0.13.10'
           enable-cache: false
       - name: Check backend types
         run: uv run --directory backend --locked --managed-python --isolated ty check
       - name: Lint backend and audit tools
         run: uv run --directory backend --locked --managed-python --isolated ruff check --config pyproject.toml app ../tools/audit
-      - name: Run DB-free architecture, wiring, OpenAPI, and DB-guard tests
-        run: uv run --directory backend --locked --managed-python --isolated pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py
+      - name: Run DB-free backend and audit tests
+        run: uv run --directory backend --locked --managed-python --isolated pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py

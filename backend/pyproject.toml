@@ -42,6 +42,7 @@ default = true
 
 [tool.uv]
 package = false
+required-version = ">=0.13.15"
 
 [tool.ruff]
 target-version = "py315"

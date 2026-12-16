@@ -30,3 +30,4 @@
 | OpenAPI 契约快照与生成 TS 类型以 LF 保持零字节漂移 | `.gitattributes`、`backend/tests/test_openapi_contracts.py`、`apps/frontend/tests/unit/openapi-contracts.test.mjs`（`backend-checks.yml` 与 `frontend-checks.yml`） |
 | 后端四层 DAG 分层、接线、类型基线、Ruff 与测试库隔离自检 | `backend/tests/test_layering.py`、`test_wiring_guards.py`、`test_guard_selftest.py`、`ty check`、`ruff check`（`pre-commit` 与 `.github/workflows/backend-checks.yml`） |
 | 暂存区禁入 `.env`/凭据、目录清单、语法、字节与注释约束 | `ops/hooks/pre-commit`（`directory_audit.py`、`syntax_audit.py`、`bytes_guard.py`、`comment_guard.py`、`staged_lint.py`） |
+| 现行文档里的仓库文件路径必须指向已跟踪文件；`docs/tasks/` 与 `.impeccable/` 保持历史记录 | `tools/audit/doc_path_guard.py`（`pre-commit` 与 `.github/workflows/doc-paths.yml`，测试见 `backend/tool_tests/test_doc_path_guard.py`） |
