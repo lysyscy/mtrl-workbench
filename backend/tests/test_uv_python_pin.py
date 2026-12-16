@@ -4,6 +4,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -85,6 +86,17 @@ def test_unknown_runner_fails_closed(tmp_path):
     python_file.write_text('3.15.3\n', encoding='utf-8')
     with pytest.raises(pincheck.PinError, match='ubuntu-24.04'):
         pincheck.load_pin(workflow, python_file)
+
+
+def test_cp1252_console_can_print_the_report():
+    env = os.environ.copy()
+    env['PYTHONIOENCODING'] = 'cp1252'
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'tools/audit/uv_python_pin.py')],
+        env=env, capture_output=True, check=False,
+    )
+    assert b'UnicodeEncodeError' not in result.stderr
+    assert result.returncode in {0, 1, 2}
 
 
 def test_workflow_uv_can_download_pinned_python():
