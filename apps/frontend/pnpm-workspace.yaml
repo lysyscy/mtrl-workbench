@@ -12,5 +12,3 @@ overrides:
   '@rc-component/image': 1.10.1
   '@rc-component/cascader': 1.27.0
   '@rc-component/menu': 1.6.3
-  # Verified 2026-12-15 on @types/react 19.3.4 + motion 15.0.2: csstype 3.2.4 still fails TS2320 (MotionStyle pathLength).
-  '@types/react@19.3.4>csstype': 3.2.3
