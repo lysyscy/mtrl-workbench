@@ -87,8 +87,12 @@ def code_spans(text: str):
             yield number, match.group(2)
 
 
-def scan(root: Path) -> list[MissingPath]:
+def scan(root: Path, *, staged: bool = False) -> list[MissingPath]:
     tracked = tracked_paths(root)
+    changed = set()
+    if staged:
+        raw = subprocess.check_output(['git', 'diff', '--name-only', '-z', '--', '*.md'], cwd=root)
+        changed = {os.fsdecode(part) for part in raw.split(b'\0') if part}
     roots = {name.split('/', 1)[0] for name in tracked if '/' in name}
     sources = sorted(
         name for name in tracked
@@ -99,7 +103,10 @@ def scan(root: Path) -> list[MissingPath]:
     for name in sources:
         path = root / name
         try:
-            text = path.read_text(encoding='utf-8-sig')
+            if name in changed:
+                text = subprocess.check_output(['git', 'show', f':{name}'], cwd=root).decode('utf-8-sig')
+            else:
+                text = path.read_text(encoding='utf-8-sig')
         except OSError as exc:
             raise RuntimeError(f'无法读取 {name}：{exc}') from exc
         for number, span in code_spans(text):
@@ -118,10 +125,11 @@ def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='检查现行 Markdown 是否引用了仓库中不存在的文件路径。')
     parser.add_argument('--root', type=Path, default=Path.cwd())
+    parser.add_argument('--staged', action='store_true', help='检查暂存区的文档正文')
     args = parser.parse_args(argv)
     try:
-        found = scan(args.root)
-    except (OSError, RuntimeError) as exc:
+        found = scan(args.root, staged=args.staged)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f'文档路径检查未能完成：{exc}', file=sys.stderr)
         return 2
     for item in found:

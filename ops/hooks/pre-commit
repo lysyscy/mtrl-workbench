@@ -1,5 +1,4 @@
 #!/bin/sh
-# 文档、台账、变异登记不随每次提交重复扫描；全量/现场核验由用户按需执行。
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 1
 PY="$ROOT/backend/.venv/Scripts/python.exe"
 if [ ! -x "$PY" ]; then
@@ -55,7 +54,8 @@ for script in \
   tools/audit/bytes_guard.py \
   tools/audit/comment_guard.py \
   tools/audit/staged_lint.py \
-  tools/audit/uv_python_pin.py
+  tools/audit/uv_python_pin.py \
+  tools/audit/doc_path_guard.py
 do
   case "$script" in
     tools/audit/directory_audit.py)
@@ -68,6 +68,12 @@ do
     tools/audit/uv_python_pin.py)
       git diff --cached --quiet -- backend/.python-version .github/workflows/backend-checks.yml "$script" && continue
       set -- ;;
+    tools/audit/doc_path_guard.py)
+      if git diff --cached --quiet -- '*.md' "$script" &&
+         git diff --cached --quiet --diff-filter=DR; then
+        continue
+      fi
+      set -- --root "$ROOT" --staged ;;
     *) set -- --staged ;;
   esac
   out=$("$PY" -B -X utf8 "$ROOT/$script" "$@" 2>&1); rc=$?

@@ -53,6 +53,13 @@ def test_flat_frontend_path_fails_and_the_moved_path_passes(tmp_path: Path):
     assert main(['--root', str(root)]) == 0
 
 
+def test_unstaged_fix_cannot_hide_a_stale_staged_path(tmp_path: Path):
+    root = checkout(tmp_path)
+    put(root / 'docs/guide.md', '见 \u0060apps/web/kept.tsx\u0060。\n')
+    assert main(['--root', str(root)]) == 0
+    assert main(['--root', str(root), '--staged']) == 1
+
+
 def test_cp1252_console_reports_stale_path(tmp_path: Path):
     root = checkout(tmp_path)
     env = os.environ.copy()
