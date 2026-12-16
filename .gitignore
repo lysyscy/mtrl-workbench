@@ -50,3 +50,7 @@ desktop.ini
 
 # Isolated React build output
 /apps/frontend/dist/
+
+.workbuddy/
+.codebuddy/
+.cindy-worktrees/

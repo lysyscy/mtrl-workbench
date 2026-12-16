@@ -31,13 +31,16 @@ jobs:
           node-version: '26.x'
           check-latest: true
           package-manager-cache: false
-      - name: Install declared package manager
-        run: npm install --global corepack@0.36.0
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          working-directory: apps/frontend
+          install: false
+          cache: true
       - name: Install locked dependencies
-        run: corepack pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Lint
-        run: corepack pnpm lint
+        run: pnpm lint
       - name: Check types
-        run: corepack pnpm typecheck
+        run: pnpm typecheck
       - name: Run unit tests
-        run: corepack pnpm test:unit
+        run: pnpm test:unit

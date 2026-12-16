@@ -106,7 +106,7 @@ def test_remark_migration_preserves_other_text_and_is_repeatable(remark, term, m
 def test_preview_apply_is_atomic_and_rejects_stale_rows(contract):
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).resolve().parents[2] / "tools/oneoff/_jc_payment_terms.py"
+    path = Path(__file__).resolve().parents[2] / "tools/dev/_jc_payment_terms.py"
     spec = importlib.util.spec_from_file_location("terms_migration", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
@@ -166,7 +166,7 @@ def test_migration_target_binds_actual_table_schema():
     from uuid import uuid4
     from sqlalchemy import text
     from app.core.db import get_engine
-    path = Path(__file__).resolve().parents[2] / "tools/oneoff/_jc_payment_terms.py"
+    path = Path(__file__).resolve().parents[2] / "tools/dev/_jc_payment_terms.py"
     spec = importlib.util.spec_from_file_location("terms_target", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)

@@ -144,11 +144,11 @@ def test_后端的用户可见串里也不许出现工程代号():
        而后端**同样**会把串拼上屏（域自报文案 / `MustReportError` / 回执块标题）。
        `TAIL-210` 第 3 批改词那轮当场撞到 **3 例**（`（API-06）` · `链路 A` · `（M5 未开工）`）：
        前两例就在后端 —— **已顺手清掉，但当时没有任何判据兜住** ⇒ 这就是本条的来历。
-    ⚠️ **立判据当场又抓出 9 处**（量法 = `tools/oneoff/_text_ctx9.py --codes`）：`（决策 1 兜底）` ·
+    ⚠️ **立判据当场又抓出 9 处**（量法 = `历史文案扫描`）：`（决策 1 兜底）` ·
        `（决策 2：…）`×2 · `（DEV-P-04）` · `（链路 A）` · `（API-05）`×2 · `（R1）` ·
        以及 `report_export/resources.py` 那句给用户看的 `_RETRY` 里写着的 `docs/reference/template-export.md`
        ＋ 交付面 / 仓内两条路径；对应单次补丁已完成。
-    ⚠️ **能证伪**：往任一后端**字符串**里写 `（R99）` ⇒ 本件必红（自证见 `tools/oneoff/_tail209_mark_proof.py` 的 `T5`）。
+    ⚠️ **能证伪**：往任一后端**字符串**里写 `（R99）` ⇒ 本件必红（自证见 `历史反例验证` 的 `T5`）。
        ⛔ 写进**注释 / docstring**、或把代号**用反引号包住** ⇒ 不红（那两种都是工程侧记法）。
     """
     bad: list[str] = []
@@ -237,7 +237,7 @@ def test_用户可见串里不许拼异常原文():
          `error_message=` ＝ **执行记录**（排障面，有判据钉着"要有原因"）；
       ③ 出口件 `app/core/errors.py` 自己豁免（`log_exc` 的实现就在那儿，天经地义）。
     ⚠️ **能证伪**：在任一**非日志、非 `error_message`**的行写 `f"失败：{type(exc).__name__}: {exc}"` ⇒ 本件必红；
-       ⛔ 写进**注释 / docstring** ⇒ 不红（自证见 `tools/oneoff/_tail209_mark_proof.py` 的 `T6`）。
+       ⛔ 写进**注释 / docstring** ⇒ 不红（自证见 `历史反例验证` 的 `T6`）。
     """
     bad: list[str] = []
     for p in sorted(_APP_DIR.rglob("*.py")):

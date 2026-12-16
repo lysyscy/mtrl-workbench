@@ -15,9 +15,8 @@
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/backend_verify.py --source-env <明确来源.env> --test <backend内测试文件或节点> -- <pytest选项>
 backend/.venv/Scripts/python.exe -X utf8 tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --staged
-backend/.venv/Scripts/python.exe -X utf8 tools/audit/syntax_audit.py --staged
-backend/.venv/Scripts/python.exe -X utf8 tools/audit/bytes_guard.py --staged
-backend/.venv/Scripts/python.exe -X utf8 tools/oneoff/_list_tails.py
+uv run --directory backend --locked prek run
+backend/.venv/Scripts/python.exe -X utf8 tools/dev/_list_tails.py
 ```
 
 ## 后端类型检查

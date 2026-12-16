@@ -1,9 +1,16 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "react"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "react", "jsx-a11y", "promise"],
+  "options": { "typeAware": true },
   "categories": { "correctness": "error" },
   "jsPlugins": ["./scripts/anti-slop.mjs"],
   "rules": {
+    "jsx-a11y/label-has-associated-control": "off",
+    "jsx-a11y/no-autofocus": "off",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/restrict-template-expressions": "off",
     "eslint/no-empty": "error",
     "eslint/no-unused-vars": ["error", { "caughtErrors": "all", "ignoreRestSiblings": true }],
     "eslint/no-restricted-imports": [
@@ -43,6 +50,20 @@
     "anti-slop/no-lint-exemption": "error"
   },
   "overrides": [
+    { "files": ["src/shared/grid/grid-text.tsx"], "rules": {"jsx-a11y/click-events-have-key-events": "off"} },
+    { "files": ["src/features/mechanical/mechanical-months.tsx", "src/features/notices/notice-match-list.tsx"], "rules": {"jsx-a11y/control-has-associated-label": "off"} },
+    { "files": ["src/shared/ui/dialog-close.tsx"], "rules": {"jsx-a11y/heading-has-content": "off"} },
+    { "files": ["src/features/equipment/equipment-rental-queue.tsx", "src/features/process/process.tsx", "src/shared/ui/time-picker.tsx"], "rules": {"jsx-a11y/no-noninteractive-element-interactions": "off"} },
+    { "files": ["src/features/equipment/equipment-dialogs.tsx", "src/features/flow/flow.tsx", "src/features/oilcard/oilcard-original-preview.tsx"], "rules": {"jsx-a11y/no-noninteractive-tabindex": "off"} },
+    { "files": ["src/features/notices/notice-contract.tsx"], "rules": {"jsx-a11y/no-redundant-roles": "off"} },
+    { "files": ["src/features/contracts/contract-subtables.tsx", "src/shared/grid/grid-text.tsx", "src/shared/grid/read-mode-cell.tsx", "src/shared/ui/ledger-controls.tsx"], "rules": {"jsx-a11y/no-static-element-interactions": "off"} },
+    { "files": ["src/features/contracts/contracts.tsx"], "rules": {"jsx-a11y/role-has-required-aria-props": "off"} },
+    { "files": ["src/features/oilcard/oilcard-cell-editor.tsx", "src/shared/grid/read-mode-cell.tsx"], "rules": {"jsx-a11y/role-supports-aria-props": "off"} },
+    { "files": ["src/app/appearance-preferences.tsx"], "rules": {"promise/no-callback-in-promise": "off"} },
+    { "files": ["src/shared/grid/business-grid.tsx"], "rules": {"typescript/await-thenable": "off"} },
+    { "files": ["src/features/mechanical/mechanical-work.tsx", "src/features/notices/notice-print.tsx"], "rules": {"typescript/no-floating-promises": "off"} },
+    { "files": ["src/features/contracts/contract-export-api.ts", "tests/unit/notice-fetch-submit.test.mjs"], "rules": {"typescript/no-misused-spread": "off"} },
+    { "files": ["src/shared/i8/i8-session.tsx"], "rules": {"typescript/unbound-method": "off"} },
     {
       "files": ["src/shared/**/*.ts", "src/shared/**/*.tsx"],
       "rules": {

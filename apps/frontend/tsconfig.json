@@ -12,6 +12,7 @@
     "strict": true,
     "noEmit": true,
     "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
     "isolatedModules": true,
     "skipLibCheck": false,
     "noUnusedLocals": true,

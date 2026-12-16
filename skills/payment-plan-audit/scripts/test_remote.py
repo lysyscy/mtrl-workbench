@@ -147,7 +147,7 @@ def test_distributable_excludes_development_data_and_runs_unpacked(tmp_path, mon
 
     skill = Path(__file__).resolve().parents[1]
     repo = skill.parents[1]
-    spec = importlib.util.spec_from_file_location('plan_skill_builder', repo/'tools/oneoff/_build_plan_audit_runtime.py')
+    spec = importlib.util.spec_from_file_location('plan_skill_builder', repo/'tools/dev/_build_plan_audit_runtime.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
     source = tmp_path/'payment-plan-audit'

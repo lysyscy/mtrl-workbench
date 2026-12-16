@@ -4,6 +4,7 @@
     ".env.example",
     ".gitattributes",
     ".gitignore",
+    ".pre-commit-config.yaml",
     "AGENTS.md",
     "CODING_STANDARDS.md",
     "CONTRIBUTING.md",
@@ -26,6 +27,12 @@
     "key": "releases"
   },
   "directories": [
+    {
+      "path": ".cindy-worktrees",
+      "owner": "宿主工作树维护者", "class": "runtime", "git_policy": "ignored",
+      "manager": "none", "retention": "宿主工作树按任务周期退出", "exit_condition": "工作树移除后清理",
+      "apply_eligible": false
+    },
     {
       "path": ".agents",
       "owner": "项目验证维护者", "class": "source", "git_policy": "tracked",
@@ -113,13 +120,13 @@
     {
       "path": ".scratch/tails",
       "owner": "票负责人", "class": "task", "git_policy": "tracked",
-      "manager": "tools/oneoff/_list_tails.py --all", "retention": "旧票协议和登记", "exit_condition": "按票协议退出",
+      "manager": "tools/dev/_list_tails.py --all", "retention": "旧票协议和登记", "exit_condition": "按票协议退出",
       "apply_eligible": false, "check_children": true
     },
     {
       "path": ".scratch/tails/issues",
       "owner": "票负责人", "class": "task", "git_policy": "tracked",
-      "manager": "tools/oneoff/_list_tails.py --all", "retention": "旧票仍在用时保留", "exit_condition": "按票协议退出",
+      "manager": "tools/dev/_list_tails.py --all", "retention": "旧票仍在用时保留", "exit_condition": "按票协议退出",
       "apply_eligible": false
     },
     {
@@ -561,12 +568,6 @@
       "apply_eligible": false
     },
     {
-      "path": "tools/oneoff",
-      "owner": "开发工具维护者", "class": "source", "git_policy": "tracked",
-      "manager": "none", "retention": "随在用实现保留", "exit_condition": "退役且无消费者后由负责人移除",
-      "apply_eligible": false
-    },
-    {
       "path": "tools/probe",
       "owner": "开发工具维护者", "class": "source", "git_policy": "tracked",
       "manager": "none", "retention": "随在用实现保留", "exit_condition": "退役且无消费者后由负责人移除",
@@ -775,12 +776,6 @@
     },
     {
       "path": "docs/archive/machinery-fee-workflow-20261019",
-      "owner": "none", "class": "residue", "git_policy": "ignored",
-      "manager": "none", "retention": "无", "exit_condition": "仅当目录为空",
-      "apply_eligible": true
-    },
-    {
-      "path": "tools/oneoff/_归档-20261011",
       "owner": "none", "class": "residue", "git_policy": "ignored",
       "manager": "none", "retention": "无", "exit_condition": "仅当目录为空",
       "apply_eligible": true

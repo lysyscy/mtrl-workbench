@@ -53,10 +53,12 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          enable-cache: false
+          enable-cache: true
+          working-directory: backend
+      - run: uv sync --directory backend --locked --managed-python
       - name: Check backend types
-        run: uv run --directory backend --locked --managed-python --isolated ty check
+        run: uv run --directory backend --no-sync ty check
       - name: Lint backend and audit tools
-        run: uv run --directory backend --locked --managed-python --isolated ruff check --config pyproject.toml app ../tools/audit
+        run: uv run --directory backend --no-sync ruff check --config pyproject.toml app ../tools/audit
       - name: Run DB-free backend and audit tests
-        run: uv run --directory backend --locked --managed-python --isolated pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py
+        run: uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py

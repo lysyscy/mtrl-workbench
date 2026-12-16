@@ -15,10 +15,10 @@ TAIL_LAST_ISSUED: 510
 从仓根调用 `backend/.venv/Scripts/python.exe -X utf8`：
 
 ```text
-tools/oneoff/_tail_open.py --what "目标" --pre "None" --acceptance "可验证的完成条件"
-tools/oneoff/_tail_open.py --what "目标" --pre "TAIL-<前置号>" --acceptance "完成条件" --apply
-tools/oneoff/_tail_close.py --id <号> --status done --reason "真实证据与未验边界" --apply
-tools/oneoff/_list_tails.py
+tools/dev/_tail_open.py --what "目标" --pre "None" --acceptance "可验证的完成条件"
+tools/dev/_tail_open.py --what "目标" --pre "TAIL-<前置号>" --acceptance "完成条件" --apply
+tools/dev/_tail_close.py --id <号> --status done --reason "真实证据与未验边界" --apply
+tools/dev/_list_tails.py
 ```
 
 open/close 默认干跑。open 仅创建票并推进高水位；close 只更新原票状态与 Comments，done/wontfix 必须明确依据，不写历史索引、状态双表或关闭计数。验收项据实完成，工具不自动勾选。夹具可用 `--tracker`、`--tickets` 指向临时目录。

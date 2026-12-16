@@ -18,7 +18,7 @@ from app.mod11_jc.models import JcContract
 def isolated():
     url = get_settings().test_database_url
     assert make_url(url).database == "mtrl_workbench_test"
-    path = Path(__file__).resolve().parents[2] / "tools/oneoff/_tail313_contract_dates.py"
+    path = Path(__file__).resolve().parents[2] / "tools/dev/_tail313_contract_dates.py"
     spec = importlib.util.spec_from_file_location("date_transaction", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

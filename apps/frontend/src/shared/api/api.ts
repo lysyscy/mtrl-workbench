@@ -1,5 +1,13 @@
 export class ApiError extends Error {
-  constructor(message: string, public status = 0, public code = '', public detail?: unknown) { super(message); }
+  status: number;
+  code: string;
+  detail?: unknown;
+  constructor(message: string, status = 0, code = '', detail?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
 }
 
 let requestIdentity = '';

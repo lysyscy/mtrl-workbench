@@ -49,7 +49,12 @@ export class ContractSubtableWorkspace {
   private activations = new Map<number, Promise<void>>();
   private alive = true;
   private epoch = 0;
-  constructor(private accountId: number | undefined, private options: Options) {}
+  private accountId: number | undefined;
+  private options: Options;
+  constructor(accountId: number | undefined, options: Options) {
+    this.accountId = accountId;
+    this.options = options;
+  }
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   mount = () => { this.alive = true; };

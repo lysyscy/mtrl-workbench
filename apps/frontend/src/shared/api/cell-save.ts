@@ -27,7 +27,10 @@ export class CellSaveQueue<D extends { error: string }, R> {
   private generation = 0;
   private pendingAcknowledge: (() => void) | undefined;
   private pendingDraft: D | undefined;
-  constructor(private options: () => CellSaveOptions<D, R>) {}
+  private options: () => CellSaveOptions<D, R>;
+  constructor(options: () => CellSaveOptions<D, R>) {
+    this.options = options;
+  }
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish(patch: Partial<Snapshot<D>>) {
@@ -152,4 +155,3 @@ export class CellSaveQueue<D extends { error: string }, R> {
     }
   };
 }
-

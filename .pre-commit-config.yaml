@@ -1,0 +1,48 @@
+repos:
+  - repo: local
+    hooks:
+      - id: block-env
+        name: Check credential filenames
+        entry: 请移除暂存的凭据文件
+        language: fail
+        files: '(?i)(^|/)(\.env(\..*)?|.*\.env)$'
+        exclude: '(^|/)\.env\.example$'
+  - repo: builtin
+    hooks:
+      - id: check-merge-conflict
+      - id: check-json
+      - id: check-toml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: mixed-line-ending
+      - id: fix-byte-order-marker
+        exclude: '(?i)\.ps1$'
+  - repo: local
+    hooks:
+      - id: ruff
+        name: Ruff
+        language: system
+        entry: uv run --project backend --locked ruff check --config backend/pyproject.toml
+        files: '^(backend/app|tools/audit)/.*\.py$'
+      - id: oxlint
+        name: Oxlint
+        language: system
+        entry: pnpm --dir apps/frontend lint
+        files: '^apps/frontend/.*\.(m?[jt]sx?|json|yaml)$'
+        pass_filenames: false
+      - id: directory-audit
+        name: Staged directory policy
+        language: system
+        entry: uv run --project backend --locked python -B -X utf8 tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --staged
+        pass_filenames: false
+      - id: doc-paths
+        name: Markdown paths
+        language: system
+        entry: uv run --project backend --locked python -B -X utf8 tools/audit/doc_path_guard.py --root . --staged
+        pass_filenames: false
+        always_run: true
+  - repo: https://github.com/betterleaks/betterleaks
+    rev: a3c0cbf77ff855d0d11eae82ee5c695d154316e2
+    hooks:
+      - id: betterleaks

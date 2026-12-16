@@ -9,3 +9,4 @@
 # Preserve exact LF bytes for generated OpenAPI contract snapshots checked by byte-equality tests.
 /apps/frontend/openapi.json text eol=lf
 /apps/frontend/src/shared/api/generated/*.ts text eol=lf
+/ops/hooks/pre-commit text eol=lf

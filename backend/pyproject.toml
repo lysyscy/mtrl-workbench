@@ -25,6 +25,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "prek>=0.6.1",
     "pytest",
     "pip-audit",
     "requests",
@@ -48,11 +49,25 @@ required-version = ">=0.13.15"
 target-version = "py315"
 
 [tool.ruff.lint]
-select = ["E", "F", "B", "S110", "S112"]
+# Keep import sorting, timezone migration and FAST002 out of the existing API rollout.
+select = [
+    "E", "F", "B", "ASYNC", "FAST001", "FAST003", "PT",
+    "S102", "S108", "S110", "S112", "S2", "S5", "S602", "S605", "S606", "S7",
+    "UP006", "UP007", "UP015", "UP032", "UP045", "DTZ001", "DTZ003", "DTZ004",
+    "SIM101", "SIM110", "SIM111", "SIM112", "SIM113", "SIM116",
+    "RUF006", "RUF008", "RUF009", "RUF012", "RUF013", "RUF019",
+]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["PT009"]
 
 [tool.ty]
 baseline = "ty-baseline.json"
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
 
 [tool.ty.environment]
 python-platform = "win32"

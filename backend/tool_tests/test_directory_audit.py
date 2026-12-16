@@ -52,26 +52,31 @@ def record(root, name, data):
 
 
 @pytest.mark.parametrize(('name', 'blocked'), [
-    ('.ENV', True), ('.Env.local', True), ('sub/.ENV.prod', True),
+    ('.ENV', True), ('.Env.local', True), ('sub/.ENV.prod', True), ('prod.env', True),
     ('.env.prod.example', True), ('.ENV.EXAMPLE', True),
     ('backend/含空格 的文件夹/.Env.local', True),
     ('.env.example', False), ('backend/.env.example', False),
 ])
-def test_pre_commit_env_names_in_isolated_index(tmp_path, name, blocked):
+def test_pre_commit_env_names_in_isolated_repo(tmp_path, name, blocked):
     root = Path(__file__).resolve().parents[2]
-    env = {**os.environ, 'GIT_INDEX_FILE': str(tmp_path / 'index')}
-
-    def indexed_git(*args, check=True):
-        return subprocess.run(['git', *args], cwd=root, env=env, check=check,
-                              capture_output=True, text=True, encoding='utf-8')
-
-    indexed_git('read-tree', 'HEAD')
-    blob = indexed_git('rev-parse', 'HEAD:README.md').stdout.strip()
-    indexed_git('update-index', '--add', '--cacheinfo', f'100644,{blob},{name}')
-    hook = indexed_git('-c', 'core.quotePath=true', '-c', 'core.hooksPath=ops/hooks', 'hook', 'run', 'pre-commit', check=False)
+    git(tmp_path, 'init', '-q')
+    for path in ('.pre-commit-config.yaml', 'ops/hooks/pre-commit', 'backend/pyproject.toml',
+                 'backend/.python-version', 'backend/uv.lock'):
+        file(tmp_path, path, (root / path).read_bytes())
+    (tmp_path / 'ops/hooks/pre-commit').chmod(0o755)
+    file(tmp_path, name, b'fixture only\n')
+    git(tmp_path, 'add', '--', name, '.pre-commit-config.yaml')
+    venv_env = root / 'backend' / '.venv'
+    env_dir = venv_env if venv_env.is_dir() else (tmp_path / '.venv')
+    hook = subprocess.run(
+        ['git', '-c', 'core.quotePath=true', '-c', 'core.hooksPath=ops/hooks',
+         'hook', 'run', 'pre-commit', '--', 'block-env'],
+        cwd=tmp_path, capture_output=True, text=True, encoding='utf-8',
+        env={**os.environ, 'UV_PROJECT_ENVIRONMENT': str(env_dir)},
+    )
     output = hook.stdout + hook.stderr
     assert hook.returncode == int(blocked), output
-    assert ('暂存区含口令文件' in output) == blocked, output
+    assert ('请移除暂存的凭据文件' in output) == blocked, output
 
 
 def test_staged_checks_only_added_paths_against_index_manifest(tmp_path, capsys):

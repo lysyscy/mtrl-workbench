@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/oneoff'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/dev'))
 import tail_common as C
 import _tail_open as O
 import _tail_close as X

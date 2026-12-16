@@ -27,7 +27,7 @@ Git提交推送另依当次授权。维护本技能不授权运行真实业务�
 
 ## 本技能补充
 
-规则或枚举改变时先在材料工作台运行tools/oneoff/_build_plan_audit_runtime.py，更新resources/audit-runtime.zip及dist/payment-plan-audit.skill并运行技能测试。--repo仅为开发规则入口，不恢复本机数据库取数。
+规则或枚举改变时先在材料工作台运行tools/dev/_build_plan_audit_runtime.py，更新resources/audit-runtime.zip及dist/payment-plan-audit.skill并运行技能测试。--repo仅为开发规则入口，不恢复本机数据库取数。
 
 
 ### 豆包实体副本恢复
