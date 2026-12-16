@@ -54,7 +54,8 @@ for script in \
   tools/audit/syntax_audit.py \
   tools/audit/bytes_guard.py \
   tools/audit/comment_guard.py \
-  tools/audit/staged_lint.py
+  tools/audit/staged_lint.py \
+  tools/audit/uv_python_pin.py
 do
   case "$script" in
     tools/audit/directory_audit.py)
@@ -64,6 +65,9 @@ do
         set -- --staged
       fi ;;
     tools/audit/staged_lint.py) set -- ;;
+    tools/audit/uv_python_pin.py)
+      git diff --cached --quiet -- backend/.python-version .github/workflows/backend-checks.yml "$script" && continue
+      set -- ;;
     *) set -- --staged ;;
   esac
   out=$("$PY" -B -X utf8 "$ROOT/$script" "$@" 2>&1); rc=$?

@@ -66,6 +66,16 @@ def test_workflow_parser_reads_setup_uv_and_runner():
     assert pincheck.parse_workflow(BROKEN) == ('0.13.10', 'windows-2025')
 
 
+@pytest.mark.parametrize('workflow', [
+    BROKEN.replace('    steps:', '  other-job:\n    steps:'),
+    BROKEN.replace('        with:', '      - uses: actions/checkout@v5\n        with:'),
+    BROKEN.replace('        with:', '        with:\n          enable-cache: false\n        env:'),
+], ids=['another-job', 'another-step', 'outside-with'])
+def test_setup_uv_cannot_borrow_a_version(workflow):
+    with pytest.raises(pincheck.PinError):
+        pincheck.parse_workflow(workflow)
+
+
 def test_repository_pins_name_a_supported_runner():
     pin = pincheck.load_pin(pincheck.WORKFLOW, pincheck.PYTHON_VERSION_FILE)
     assert pin.runs_on == 'windows-2025'

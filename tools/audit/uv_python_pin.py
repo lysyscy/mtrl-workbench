@@ -44,31 +44,29 @@ class Pin:
 def parse_workflow(text: str) -> tuple[str, str]:
     uv_version = None
     runs_on = None
-    in_setup = False
-    in_with = False
-    in_job = False
+    in_jobs = in_job = in_steps = in_setup = in_with = False
     for line in text.splitlines():
         stripped = line.strip()
-        if line.startswith('  backend-ty:'):
-            in_job = True
+        if not stripped or stripped.startswith('#'):
             continue
-        if in_job and runs_on is None and line.startswith('    runs-on:'):
-            runs_on = _token(line)
-            in_job = False
+        indent = len(line) - len(line.lstrip())
+        if indent == 0:
+            in_jobs = stripped == 'jobs:'
+        if indent <= 2:
+            in_job = in_jobs and line.startswith('  backend-ty:')
+        if not in_job:
             continue
-        if stripped.startswith('- uses:') and 'astral-sh/setup-uv@' in stripped:
-            in_setup = True
+        if indent <= 4:
+            in_steps = stripped == 'steps:'
+            if stripped.startswith('runs-on:'):
+                runs_on = _token(line)
+        if indent <= 6 or stripped.startswith('- '):
+            in_setup = in_steps and indent == 6 and stripped.startswith('- uses: astral-sh/setup-uv@')
             in_with = False
-            continue
-        if in_setup and stripped == 'with:':
-            in_with = True
-            continue
-        if in_setup and in_with and stripped.startswith('version:'):
+        elif indent == 8:
+            in_with = in_setup and stripped == 'with:'
+        elif in_with and indent == 10 and stripped.startswith('version:'):
             uv_version = _token(line)
-            in_setup = False
-            continue
-        if in_setup and line and not line[0].isspace():
-            in_setup = False
     if uv_version is None or runs_on is None:
         raise PinError('backend-checks.yml 缺少 setup-uv 的 version 或 backend-ty 的 runs-on')
     if not EXACT.match(uv_version):
