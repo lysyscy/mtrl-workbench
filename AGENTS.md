@@ -22,12 +22,16 @@
 
 凭据和真实业务原件保持受保护；真实服务、外部写入与业务数据操作按当次授权。独立 React 工作树的改动及索引由其任务持有，公共票号由指定整合者串行分配。
 
-| 规则 | 校验入口 |
+下表仅列本项目的标准验证入口，不作新方案模板。处理配置或质量问题时，先用 T0 删除冗余，再用 T1 配置已安装工具的原生声明式规则。未经本次任务明确授权，不新增 `tools/audit/` 脚本、手工清单或自定义 `pre-commit` 守卫。
+
+| 范围 | 标准验证入口 |
 |---|---|
-| 前端/界面改动交付验看时，默认固定使用 8065（若被旧预览占用允许先 `--stop --port 8065` 停掉再复用），经前置校验由工具生成并附上单行启动预览命令（不待用户追问） | `tools/dev/frontend_preview.py --print-command` 与 `backend/tests/test_frontend_preview_runtime.py` |
-| 前端路由与 `verify-mtrl-workbench` feature map、子文档及浏览器测试文件保持 1:1 同步 | `apps/frontend/tests/unit/verify-map-guard.test.mjs`（本地 `pnpm test:unit` 与 `.github/workflows/frontend-checks.yml`） |
-| 前端垂直切片边界、零循环依赖、页面/弹窗布局与交互红线及反 slop 规则 | `architecture-guard.test.mjs`、`page-layout-guard.test.mjs`、`modal-layout-guard.test.mjs`、`redline-guard.test.mjs`、`apps/frontend/scripts/anti-slop.mjs`（`pre-commit` 与 `frontend-checks.yml`） |
-| OpenAPI 契约快照与生成 TS 类型以 LF 保持零字节漂移 | `.gitattributes`、`backend/tests/test_openapi_contracts.py`、`apps/frontend/tests/unit/openapi-contracts.test.mjs`（`backend-checks.yml` 与 `frontend-checks.yml`） |
-| 后端四层 DAG 分层、接线、类型基线、Ruff 与测试库隔离自检 | `backend/tests/test_layering.py`、`test_wiring_guards.py`、`test_guard_selftest.py`、`ty check`、`ruff check`（`pre-commit` 与 `.github/workflows/backend-checks.yml`） |
-| 暂存区禁入 `.env`/凭据、目录清单、语法、字节与注释约束 | `ops/hooks/pre-commit`（`directory_audit.py`、`syntax_audit.py`、`bytes_guard.py`、`comment_guard.py`、`staged_lint.py`） |
-| 现行文档里的仓库文件路径必须指向已跟踪文件；`docs/tasks/` 与 `.impeccable/` 保持历史记录 | `tools/audit/doc_path_guard.py`（`pre-commit` 与 `.github/workflows/doc-paths.yml`，测试见 `backend/tool_tests/test_doc_path_guard.py`） |
+| 后端 | `uv run --directory backend --locked --managed-python --isolated ty check`、`ruff check`。需数据库时用 `tools/dev/backend_verify.py` 隔离运行，无数据库依赖时直接用 `pytest`。 |
+| 前端 | 在 `apps/frontend` 运行 `corepack pnpm typecheck`、`corepack pnpm test:unit`。界面交付验看固定用 8065，旧预览占用时可先 `--stop --port 8065`。通过前置校验后用 `tools/dev/frontend_preview.py --print-command` 生成并附上单行启动命令。 |
+| 仓库、钩子与文档 | `ops/hooks/pre-commit`、`tools/audit/doc_path_guard.py --root .`、`tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --dry-run` |
+
+## 技能冲突裁决（约束 poteto-mode 与 /correct）
+
+1. 根因优先于守卫。执行 `Encode Lessons in Structure` 或 `/correct` 前，先按 `Fix Root Causes` 与 T0 检查。若重复钉死版本、多余配置等非法冗余状态引发报错，直接删掉根源，不为它写守卫。
+2. 确需防复发时，按成本从低到高依次检查类型系统/Schema → T1 现有工具声明式配置 → 行为测试（TestClient/Playwright/Vitest）→ T2 上游标准工具（需请示）→ T3 自研脚本（需明确授权）。不得跳过前四级直接写审计脚本。
+3. 一次性脚本与常驻治理分开。`Build the Lever` 产出的迁移或验证脚本默认用完即删。转为常驻仓库守卫必须走 T3 审批。

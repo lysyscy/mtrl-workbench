@@ -3,8 +3,8 @@ from pathlib import Path
 import json
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/audit'))
-import workspace_paths as W
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.audit import workspace_paths as W
 
 
 def test_run_outputs_close_and_release_work(tmp_path, monkeypatch):
@@ -48,23 +48,3 @@ def test_runtime_paths_are_absolute_and_separate(monkeypatch, tmp_path):
     assert cookie_store.CACHE_DIR == root / 'var/state/i8_cookie'
     assert source_cache.DIR == root / 'var/data/i8_source'
     assert wh_cache.CACHE_DIR == root / 'var/cache/i8_warehouse'
-
-
-
-
-def test_stale_runs_and_expired_archives_remain_visible(tmp_path, monkeypatch):
-    import audit_work
-    import os
-    import time
-    monkeypatch.setattr(audit_work, 'REPO_ROOT', tmp_path)
-    report = tmp_path/'.artifacts/active/fixture/old/reports/result.json'
-    report.parent.mkdir(parents=True)
-    report.write_text('{}')
-    old = time.time() - 15 * 86400
-    os.utime(report, (old, old))
-    archive = tmp_path/'.artifacts/archive/fixture'
-    archive.mkdir(parents=True)
-    (archive/'retention.json').write_text('{"reason":"fixture", "expires_on":"2000-01-01"}')
-    hits = audit_work.check_scratch_ttl()
-    assert any(h['rel'].endswith('result.json') for h in hits)
-    assert any(h['rel'] == '.artifacts/archive/fixture' for h in hits)

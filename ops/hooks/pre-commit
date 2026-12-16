@@ -52,7 +52,6 @@ for script in \
   tools/audit/directory_audit.py \
   tools/audit/syntax_audit.py \
   tools/audit/bytes_guard.py \
-  tools/audit/comment_guard.py \
   tools/audit/staged_lint.py \
   tools/audit/doc_path_guard.py
 do
@@ -86,5 +85,5 @@ do
   fi
 done
 if [ -n "$bad" ]; then echo "pre-commit：相关检查未完成或失败，先核原因再提交"; exit 1; fi
-echo "pre-commit：暂存目录、语法、字节、凭据文件、注释及 lint 检查通过"
+echo "pre-commit：暂存目录、语法、字节、凭据文件及 lint 检查通过"
 exit 0

@@ -143,13 +143,13 @@
     {
       "path": ".artifacts/active",
       "owner": "旧运行负责人", "class": "artifact", "git_policy": "ignored",
-      "manager": "tools/audit/audit_work.py（只读）", "retention": "按固定运行用途", "exit_condition": "核实消费者和退出条件后专项退出",
+      "manager": "人工核验", "retention": "按固定运行用途", "exit_condition": "核实消费者和退出条件后专项退出",
       "apply_eligible": false, "retention_groups": true
     },
     {
       "path": ".artifacts/archive",
       "owner": "旧运行负责人", "class": "artifact", "git_policy": "ignored",
-      "manager": "tools/audit/audit_work.py（只读）", "retention": "按各组 retention.json", "exit_condition": "到期、无保护且已授权的组才能退出",
+      "manager": "人工核验", "retention": "按各组 retention.json", "exit_condition": "到期、无保护且已授权的组才能退出",
       "apply_eligible": false, "retention_groups": true
     },
     {

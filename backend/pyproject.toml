@@ -56,6 +56,7 @@ baseline = "ty-baseline.json"
 
 [tool.ty.environment]
 python-platform = "win32"
+extra-paths = [".."]
 
 [tool.ty.src]
 include = ["app"]
