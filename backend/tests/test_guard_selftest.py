@@ -205,13 +205,11 @@ def test_isolated_backend_preserves_original_target_for_child_guard(settings_typ
     recipe_path = Path(__file__).resolve().parents[2] / 'tools/mut/_isolated.py'
     work = tmp_path / 'work'
     work.mkdir()
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.setitem(sys.modules, 'workspace_paths', SimpleNamespace(
-        output=lambda *args: work, output_dir=lambda kind: work,
-    ))
     spec = importlib.util.spec_from_file_location('_guard_test_isolated_recipe', recipe_path)
     recipe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(recipe)
+    import tools.audit.workspace_paths as workspace_paths
+    monkeypatch.setattr(workspace_paths, 'output_dir', lambda kind: work)
     source = tmp_path / 'source'
     for name in ('app', 'tests'):
         (source / 'backend' / name).mkdir(parents=True)
