@@ -122,3 +122,49 @@ def test_workflow_uv_can_download_pinned_python():
         uv, pincheck.WORKFLOW, pincheck.PYTHON_VERSION_FILE, require_pin_match=True,
     )
     assert code == 0, message
+
+
+def test_staged_mode_reads_index_not_working_tree(tmp_path):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    subprocess.run(['git', 'init', '--initial-branch=trunk'], cwd=repo, check=True, capture_output=True)
+    workflow = repo / '.github' / 'workflows' / 'backend-checks.yml'
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(BROKEN.replace('0.13.10', '0.13.15'), encoding='utf-8')
+    python_file = repo / 'backend' / '.python-version'
+    python_file.parent.mkdir(parents=True)
+    python_file.write_text('3.15\n', encoding='utf-8')
+    subprocess.run(
+        ['git', 'add', '--', '.github/workflows/backend-checks.yml', 'backend/.python-version'],
+        cwd=repo, check=True, capture_output=True,
+    )
+    python_file.write_text('3.15.3\n', encoding='utf-8')
+    code, message = pincheck.check(
+        'missing-uv-binary', workflow, python_file,
+        require_pin_match=True, staged=True, root=repo, skip_when_uv_differs=True,
+    )
+    assert code == 2
+    assert '3.15' in message
+
+    subprocess.run(['git', 'add', '--', 'backend/.python-version'], cwd=repo, check=True, capture_output=True)
+    python_file.write_text('broken\n', encoding='utf-8')
+    code, message = pincheck.check(
+        'missing-uv-binary', workflow, python_file,
+        require_pin_match=True, staged=True, root=repo, skip_when_uv_differs=True,
+    )
+    assert code == 0
+    assert '跳过离线清单核对' in message
+
+
+def test_skip_when_uv_differs_allows_different_local_uv_version(monkeypatch, tmp_path):
+    workflow = tmp_path / 'backend-checks.yml'
+    workflow.write_text(BROKEN.replace('0.13.10', '0.13.15'), encoding='utf-8')
+    python_file = tmp_path / '.python-version'
+    python_file.write_text('3.15.3\n', encoding='utf-8')
+    monkeypatch.setattr(pincheck, 'uv_release', lambda uv: '0.14.0')
+    code, message = pincheck.check(
+        'uv', workflow, python_file,
+        require_pin_match=True, skip_when_uv_differs=True,
+    )
+    assert code == 0
+    assert '0.14.0' in message

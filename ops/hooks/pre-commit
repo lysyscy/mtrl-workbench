@@ -66,11 +66,11 @@ do
       fi ;;
     tools/audit/staged_lint.py) set -- ;;
     tools/audit/uv_python_pin.py)
-      git diff --cached --quiet -- backend/.python-version .github/workflows/backend-checks.yml "$script" && continue
-      set -- ;;
+      git -C "$ROOT" diff --cached --quiet -- backend/.python-version .github/workflows/backend-checks.yml "$script" && continue
+      set -- --root "$ROOT" --staged --skip-when-uv-differs ;;
     tools/audit/doc_path_guard.py)
-      if git diff --cached --quiet -- '*.md' "$script" &&
-         git diff --cached --quiet --diff-filter=DR; then
+      if git -C "$ROOT" diff --cached --quiet -- '*.md' "$script" &&
+         git -C "$ROOT" diff --cached --quiet --diff-filter=DR; then
         continue
       fi
       set -- --root "$ROOT" --staged ;;

@@ -90,13 +90,23 @@ def python_version(text: str) -> str:
     return version
 
 
-def load_pin(workflow: Path, python_file: Path) -> Pin:
-    uv_version, runs_on = parse_workflow(_read(workflow))
+def load_pin_from_texts(workflow_text: str, python_text: str) -> Pin:
+    uv_version, runs_on = parse_workflow(workflow_text)
     try:
         os_name, arch = RUNNER_TARGETS[runs_on]
     except KeyError:
         raise PinError(f'backend-ty 的 runs-on={runs_on} 没有对应的解释器平台') from None
-    return Pin(uv_version, python_version(_read(python_file)), runs_on, os_name, arch)
+    return Pin(uv_version, python_version(python_text), runs_on, os_name, arch)
+
+
+def load_pin(workflow: Path, python_file: Path) -> Pin:
+    return load_pin_from_texts(_read(workflow), _read(python_file))
+
+
+def load_staged_pin(root: Path) -> Pin:
+    workflow_text = _read_staged(root, '.github/workflows/backend-checks.yml')
+    python_text = _read_staged(root, 'backend/.python-version')
+    return load_pin_from_texts(workflow_text, python_text)
 
 
 def uv_release(uv: str) -> str:
@@ -152,10 +162,29 @@ def mismatch(pin: Pin, release: str, entries: list, *, require_pin_match: bool) 
     return None
 
 
-def check(uv: str, workflow: Path, python_file: Path, *, require_pin_match: bool) -> tuple[int, str]:
+def check(
+    uv: str,
+    workflow: Path,
+    python_file: Path,
+    *,
+    require_pin_match: bool,
+    staged: bool = False,
+    root: Path = ROOT,
+    skip_when_uv_differs: bool = False,
+) -> tuple[int, str]:
     try:
-        pin = load_pin(workflow, python_file)
+        pin = load_staged_pin(root) if staged else load_pin(workflow, python_file)
+    except PinError as exc:
+        return 2, str(exc)
+    try:
         release = uv_release(uv)
+    except PinError as exc:
+        if skip_when_uv_differs:
+            return 0, f'已校验版本钉（uv {pin.uv} / Python {pin.python}）；本机未找到可用 uv，跳过离线清单核对'
+        return 2, str(exc)
+    if skip_when_uv_differs and release != pin.uv:
+        return 0, f'已校验版本钉（uv {pin.uv} / Python {pin.python}）；本机 uv 为 {release}，跳过离线清单核对'
+    try:
         entries = query_catalog(uv, pin.python)
     except PinError as exc:
         return 2, str(exc)
@@ -169,12 +198,21 @@ def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--uv', default='uv')
+    parser.add_argument('--root', type=Path, default=ROOT)
+    parser.add_argument('--staged', action='store_true')
+    parser.add_argument('--skip-when-uv-differs', action='store_true')
     parser.add_argument('--workflow', type=Path, default=WORKFLOW)
     parser.add_argument('--python-version-file', type=Path, default=PYTHON_VERSION_FILE)
     parser.add_argument('--require-pin-match', action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args(argv)
     code, message = check(
-        args.uv, args.workflow, args.python_version_file, require_pin_match=args.require_pin_match,
+        args.uv,
+        args.workflow,
+        args.python_version_file,
+        require_pin_match=args.require_pin_match,
+        staged=args.staged,
+        root=args.root,
+        skip_when_uv_differs=args.skip_when_uv_differs,
     )
     print(message, file=sys.stderr if code else sys.stdout)
     return code
@@ -191,6 +229,23 @@ def _read(path: Path) -> str:
         return path.read_text(encoding='utf-8')
     except OSError as exc:
         raise PinError(f'无法读取 {path}: {exc}') from exc
+
+
+def _read_staged(root: Path, relpath: str) -> str:
+    try:
+        completed = subprocess.run(
+            ['git', 'show', f':{relpath}'],
+            cwd=root, check=False, capture_output=True, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PinError(f'无法从暂存区读取 {relpath}: {exc}') from exc
+    if completed.returncode != 0:
+        detail = completed.stderr.decode('utf-8', 'replace').strip()
+        raise PinError(detail or f'暂存区缺少 {relpath}')
+    try:
+        return completed.stdout.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise PinError(f'暂存区 {relpath} 不是有效 UTF-8: {exc}') from exc
 
 
 def _run(uv: str, args: list[str]) -> subprocess.CompletedProcess[str]:
