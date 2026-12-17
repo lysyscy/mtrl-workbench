@@ -43,7 +43,7 @@ export function valueFilterKey(value: FilterValue, kind: ValueFilterKind): strin
       return text.startsWith('-') && canonical !== '0' ? `n:-${canonical}` : `n:${canonical}`;
     }
     const number = finiteDecimal(text);
-    if (number) return `n:${number.toFixed()}`;
+    if (number) return `n:${number.isZero() ? '0' : number.toFixed()}`;
   }
   if (kind === 'date' && isCalendarDate(text)) return `d:${text}`;
   return `t:${text}`;
@@ -58,11 +58,6 @@ export function valueFilterPasses(model: ValueFilterModel | null | undefined, va
     selectedValues.set(model.values, selected);
   }
   return selected.has(valueFilterKey(value, kind));
-}
-export function toggleValueFilter(model: ValueFilterModel | null, values: readonly string[], checked: boolean | 'invert'): ValueFilterModel | null {
-  const selected = new Set(model?.values ?? []);
-  for (const value of values) { if (checked === 'invert' ? !selected.has(value) : checked) selected.add(value); else selected.delete(value); }
-  return selected.size ? { values: [...selected] } : null;
 }
 const naturalOrder = new Intl.Collator('zh', { numeric: true });
 function compareText(left: string, right: string): number {
@@ -109,29 +104,108 @@ export function valueFilterTree(candidates: readonly ValueCandidate[], kind: Val
     for (const node of [yearNode, monthNode]) { node.values.push(item.key); node.count += item.count; }
     monthNode.children!.push({ ...leaf, label: `${Number(date.slice(8))}日`, search: `${date} ${item.label}`.toLocaleLowerCase() });
   }
+  if (kind === 'date') {
+    const other = roots.filter(node => !node.children);
+    return [...years.values()].reverse().concat(other);
+  }
   return roots;
 }
-export function searchValueFilterTree(nodes: readonly ValueFilterNode[], search: string): ValueFilterNode[] {
-  const term = search.trim().toLocaleLowerCase();
-  if (!term) return [...nodes];
-  return nodes.flatMap(node => {
-    if (node.search.includes(term) || node.label.toLocaleLowerCase().includes(term)) return [node];
-    const children = node.children ? searchValueFilterTree(node.children, term) : [];
-    return children.length ? [{ ...node, children }] : [];
-  });
-}
-export function visibleFilterValues(nodes: readonly ValueFilterNode[]): string[] {
-  return nodes.flatMap(node => node.children ? visibleFilterValues(node.children) : node.values);
+
+export type CandidateSort = { by: 'name' | 'count'; direction: 'asc' | 'desc' };
+export function sortFilterNodes(nodes: readonly ValueFilterNode[], sort: CandidateSort) {
+  const blank = nodes.find(node => node.key === 'blank:');
+  const items = nodes.filter(node => node !== blank);
+  // Name order is already canonical (Decimal order, or newest year first).
+  if (sort.by === 'count') {
+    const sign = sort.direction === 'asc' ? 1 : -1;
+    items.sort((a, b) => sign * (a.count - b.count));
+  } else if (sort.direction === 'desc') items.reverse();
+  if (blank) items.unshift(blank);
+  return items;
 }
 
-export function checkedValueFilterNodes(nodes: readonly ValueFilterNode[], model: ValueFilterModel | null) {
-  const selected = new Set(model?.values ?? []), checked: string[] = [], halfChecked: string[] = [];
-  const visit = (node: ValueFilterNode) => {
-    const count = node.values.filter(key => selected.has(key)).length;
-    if (count === node.values.length && count > 0) checked.push(node.key);
-    else if (count > 0) halfChecked.push(node.key);
-    node.children?.forEach(visit);
-  };
+export function searchValueFilterTree(nodes: readonly ValueFilterNode[], search: string): ValueFilterNode[] {
+  const terms = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return [...nodes];
+  function match(node: ValueFilterNode): ValueFilterNode[] {
+    if (terms.some(term => node.search.includes(term) || node.label.toLocaleLowerCase().includes(term))) return [node];
+    const children = node.children?.flatMap(match);
+    return children?.length ? [{ ...node, children, values: visibleFilterValues(children) }] : [];
+  }
+  return nodes.flatMap(match);
+}
+
+export function visibleFilterValues(nodes: readonly ValueFilterNode[]): string[] {
+  return nodes.flatMap(node => node.values);
+}
+
+export function visibleFilterCount(nodes: readonly ValueFilterNode[]): number {
+  let total = 0;
+  function visit(node: ValueFilterNode) {
+    if (node.children) node.children.forEach(visit);
+    else total += node.count;
+  }
   nodes.forEach(visit);
-  return { checked, halfChecked };
+  return total;
+}
+
+export function scopeDraft(selected: ReadonlySet<string>, available: readonly string[]): Set<string> {
+  const next = new Set<string>();
+  for (const key of available) if (selected.has(key)) next.add(key);
+  return next;
+}
+
+export function openDraft(model: ValueFilterModel | null, available: readonly string[]) {
+  if (!model?.values.length) return new Set(available);
+  return scopeDraft(new Set(model.values), available);
+}
+
+export function commitDraft(selected: ReadonlySet<string>, available: readonly string[]): ValueFilterModel | null {
+  const valid = available.filter(key => selected.has(key));
+  return valid.length === available.length ? null : { values: valid };
+}
+
+export function changeDraft(selected: ReadonlySet<string>, keys: readonly string[], action: boolean | 'invert') {
+  const next = new Set(selected);
+  for (const key of keys) {
+    if (action === 'invert' ? !selected.has(key) : action) next.add(key);
+    else next.delete(key);
+  }
+  return next;
+}
+
+export function selectByFrequency(nodes: readonly ValueFilterNode[], frequency: 'unique' | 'duplicate'): Set<string> {
+  const keys = new Set<string>();
+  function visit(node: ValueFilterNode) {
+    if (node.children) node.children.forEach(visit);
+    else if (frequency === 'unique' ? node.count === 1 : node.count > 1) keys.add(node.key);
+  }
+  nodes.forEach(visit);
+  return keys;
+}
+
+export function checkState(keys: readonly string[], selected: ReadonlySet<string>) {
+  if (!keys.some(key => selected.has(key))) return 'unchecked';
+  return keys.every(key => selected.has(key)) ? 'checked' : 'indeterminate';
+}
+
+export interface FilterRow {
+  key: string;
+  node: ValueFilterNode;
+  depth: number;
+  hasChildren: boolean;
+  expanded: boolean;
+  checkState: ReturnType<typeof checkState>;
+}
+
+export function flattenFilterTree(nodes: readonly ValueFilterNode[], selected: ReadonlySet<string>, expandedKeys: ReadonlySet<string>, searching = false) {
+  const rows: FilterRow[] = [];
+  function visit(node: ValueFilterNode, depth: number) {
+    const hasChildren = Boolean(node.children?.length);
+    const expanded = hasChildren && (searching !== expandedKeys.has(node.key));
+    rows.push({ key: node.key, node, depth, hasChildren, expanded, checkState: checkState(node.values, selected) });
+    if (expanded) node.children?.forEach(child => visit(child, depth + 1));
+  }
+  nodes.forEach(node => visit(node, 0));
+  return rows;
 }

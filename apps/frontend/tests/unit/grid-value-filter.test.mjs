@@ -1,7 +1,8 @@
+import fc from 'fast-check';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gridValueFilterNodes } from '../../src/shared/grid/grid-value-filter.tsx';
-import { checkedValueFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree, visibleFilterValues } from '../../src/shared/grid/grid-value-filter-model.ts';
+import { changeDraft, checkState, commitDraft, flattenFilterTree, openDraft, scopeDraft, selectByFrequency, sortFilterNodes, compareFilterValues, normalizeDateFilterValue, searchValueFilterTree, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree, visibleFilterCount, visibleFilterValues } from '../../src/shared/grid/grid-value-filter-model.ts';
 
 test('repeated and equivalent raw values produce the same candidates and counts as one value per row', () => {
   const values = [null, undefined, '', 0, '0.00', '-0', 2, '2.000', '9', '10', '原文'];
@@ -14,23 +15,6 @@ test('repeated and equivalent raw values produce the same candidates and counts 
   }), valueFilterTree(valueFilterCandidates(visible, 'number', format), 'number'));
 });
 
-test('inactive and last-unchecked selections show all; changing one column preserves the others',()=>{
-  const first=valueFilterKey('甲','text'), second=valueFilterKey('乙','text');
-  assert.equal(valueFilterPasses(null,'甲','text'),true);
-  const columnB={values:[valueFilterKey('调整','text')]};
-  const state={a:null,b:columnB};
-  state.a=toggleValueFilter(state.a,[first],true);
-  assert.equal(valueFilterPasses(state.a,'甲','text'),true);
-  assert.equal(valueFilterPasses(state.a,'乙','text'),false);
-  state.a=toggleValueFilter(state.a,[second],true);
-  state.a=toggleValueFilter(state.a,[first],false);
-  assert.deepEqual(state.a,{values:[second]});
-  state.a=toggleValueFilter(state.a,[second],false);
-  assert.equal(state.a,null);
-  assert.equal(valueFilterPasses(state.a,'甲','text'),true);
-  assert.equal(state.b,columnB);
-});
-
 test('date year/month/day selections keep independent source text and blank candidates',()=>{
   const values=['2025-12-31','2026-10-30','2026-10-31','2026-10-31','2026-11-01','原始数据','',null,'2026-02-30'];
   const candidates=valueFilterCandidates(values,'date');
@@ -40,26 +24,20 @@ test('date year/month/day selections keep independent source text and blank cand
   const tree=valueFilterTree(candidates,'date');
   const year=tree.find(n=>n.key==='year:2026');
   const october=year.children.find(n=>n.key==='month:2026-10');
-  let model=toggleValueFilter(null,year.values,true);
-  assert.equal(valueFilterPasses(model,'2026-11-01','date'),true);
-  assert.equal(valueFilterPasses(model,'原始数据','date'),false);
-  model=toggleValueFilter(model,october.values,false);
-  assert.equal(valueFilterPasses(model,'2026-10-31','date'),false);
-  assert.equal(valueFilterPasses(model,'2026-11-01','date'),true);
-  assert.ok(checkedValueFilterNodes(tree,model).halfChecked.includes('year:2026'));
-  model=toggleValueFilter(model,['t:原始数据','blank:'],true);
-  assert.equal(valueFilterPasses(model,'原始数据','date'),true);
-  assert.equal(valueFilterPasses(model,null,'date'),true);
-  assert.deepEqual(checkedValueFilterNodes(tree,null),{checked:[],halfChecked:[]});
+  const selected = changeDraft(new Set(year.values), october.values, false);
+  assert.equal(checkState(year.values, selected), 'indeterminate');
+  assert.equal(checkState(october.values, selected), 'unchecked');
+  assert.deepEqual([...selected], ['d:2026-11-01']);
 });
 
-test('search only narrows displayed candidates and keeps selection/counts and full date membership',()=>{
+test('search limits date parent selection to matched days and keeps total counts',()=>{
   const tree=valueFilterTree(valueFilterCandidates(['2026-10-30','2026-10-31','2026-10-31','原始数据'],'date'),'date');
   const model={values:['t:原始数据']};
   const searched=searchValueFilterTree(tree,'2026-10-31');
   assert.equal(searched.length,1);
   assert.equal(searched[0].children[0].children[0].count,2);
-  assert.deepEqual(searched[0].values,['d:2026-10-30','d:2026-10-31']);
+  assert.deepEqual(searched[0].values,['d:2026-10-31']);
+  assert.equal(searched[0].count,3);
   assert.equal(valueFilterPasses(model,'原始数据','date'),true);
   assert.deepEqual(model,{values:['t:原始数据']});
 });
@@ -73,7 +51,7 @@ test('inventory date filtering groups native Excel and ISO timestamps by their s
   const month = year.children.find(node => node.label === '8月');
   const day = month.children.find(node => node.label === '5日');
   assert.equal(day.count, 3);
-  const model = toggleValueFilter(null, day.values, true);
+  const model = {values: day.values};
   assert.deepEqual(values.filter(value => valueFilterPasses(model, normalizeDateFilterValue(value), 'date')), values.slice(0, 3));
   for (const value of invalid) assert.equal(tree.find(node => node.key === `t:${value}`)?.label, value);
 });
@@ -113,17 +91,99 @@ test('cascading counts skip self and unrelated filters, retaining selected zero-
   assert.deepEqual(nodes.map(node => [node.label, node.count]), [['1.00', 2], ['2.00', 0], ['（空白）', 0]]);
 });
 
-test('batch actions affect only matching date leaves, preserving hidden selections', () => {
-  const tree = valueFilterTree(valueFilterCandidates(['2026-01-01', '2026-01-02', '2026-01-03'], 'date'), 'date');
-  const visible = visibleFilterValues(searchValueFilterTree(tree, '2026-01-02'));
-  const model = { values: ['d:2026-01-01'] };
-  const all = toggleValueFilter(model, visible, true);
-  assert.deepEqual(all.values, ['d:2026-01-01', 'd:2026-01-02']);
-  assert.deepEqual(toggleValueFilter(all, visible, 'invert'), model);
-  assert.deepEqual(toggleValueFilter(model, visible, 'invert'), all);
+test('decimal keys preserve exact canonical values and fallback syntax', () => {
+  assert.deepEqual(['-0', '-000.000', '-0e5', '-000.0200', '002.000', '9999999999999999.980', '2e-3', '原文'].map(value => valueFilterKey(value, 'number')),
+    ['n:0', 'n:0', 'n:0', 'n:-0.02', 'n:2', 'n:9999999999999999.98', 'n:0.002', 't:原文']);
 });
 
-test('decimal keys preserve exact canonical values and fallback syntax', () => {
-  assert.deepEqual(['-0', '-000.000', '-000.0200', '002.000', '9999999999999999.980', '2e-3', '原文'].map(value => valueFilterKey(value, 'number')),
-    ['n:0', 'n:0', 'n:-0.02', 'n:2', 'n:9999999999999999.98', 'n:0.002', 't:原文']);
+test('draft changes never mutate the applied model and commits pass exactly selected rows', () => {
+  fc.assert(fc.property(fc.uniqueArray(fc.integer(), {minLength: 2}), fc.array(fc.nat()), (values, actions) => {
+    const keys = values.map(value => valueFilterKey(value, 'number'));
+    const model = { values: keys.slice(1) };
+    let draft = openDraft(model, keys);
+    for (const index of actions) draft = changeDraft(draft, [keys[index % keys.length]], 'invert');
+    assert.deepEqual([...openDraft(model, keys)], keys.slice(1));
+    assert.equal(commitDraft(openDraft(null, keys), keys), null);
+    if (!draft.size) return;
+    const result = commitDraft(draft, keys);
+    assert.equal(result === null, draft.size === keys.length);
+    for (const [index, value] of values.entries()) assert.equal(valueFilterPasses(result, value, 'number'), draft.has(keys[index]));
+  }));
+});
+
+test('space-separated search selects the union by default and leaves the normal draft intact', () => {
+  fc.assert(fc.property(fc.array(fc.integer({min: 0, max: 99})), values => {
+    const tree = valueFilterTree(valueFilterCandidates([...values, 10, 22, 30], 'number'), 'number');
+    const keys = visibleFilterValues(tree);
+    const normal = openDraft({values: ['n:30']}, keys);
+    const matched = visibleFilterValues(searchValueFilterTree(tree, ' 1   2 '));
+    const search = openDraft(null, matched);
+    assert.deepEqual(commitDraft(search, keys).values, keys.filter(key => key.includes('1') || key.includes('2')));
+    assert.deepEqual([...normal], ['n:30']);
+    assert.deepEqual(changeDraft(changeDraft(search, matched, 'invert'), matched, 'invert'), search);
+  }));
+});
+
+test('candidate orders pin blank first and preserve exact numeric order', () => {
+  const tree = valueFilterTree(valueFilterCandidates([10, 10, 2, 1, 1, 1, null], 'number'), 'number');
+  for (const [by, direction, expected] of [
+    ['name', 'asc', [1, 2, 10]], ['name', 'desc', [10, 2, 1]],
+    ['count', 'desc', [1, 10, 2]], ['count', 'asc', [2, 10, 1]],
+  ]) {
+    assert.deepEqual(sortFilterNodes(tree, {by, direction}).map(node => node.key), ['blank:', ...expected.map(n => 'n:' + n)]);
+  }
+});
+
+test('date rows start collapsed, count repeated days, and propagate partial checks', () => {
+  const tree = valueFilterTree(valueFilterCandidates(['2024-11-01', '2025-02-02', '2025-02-01', '2025-02-01', null], 'date'), 'date');
+  const nodes = sortFilterNodes(tree, {by: 'name', direction: 'asc'});
+  const selected = selectByFrequency(nodes, 'duplicate');
+  assert.deepEqual([...selected], ['d:2025-02-01']);
+  assert.deepEqual([...selectByFrequency(nodes, 'unique')], ['blank:', 'd:2025-02-02', 'd:2024-11-01']);
+  assert.deepEqual(flattenFilterTree(nodes, selected, new Set()).map(row => row.key), ['blank:', 'year:2025', 'year:2024']);
+  const rows = flattenFilterTree(nodes, selected, new Set(['year:2025', 'month:2025-02']));
+  assert.deepEqual(rows.slice(1, 5).map(row => [row.depth, row.checkState, row.node.count]), [
+    [0, 'indeterminate', 3], [1, 'indeterminate', 3], [2, 'checked', 2], [2, 'unchecked', 1],
+  ]);
+  assert.equal(checkState(visibleFilterValues(nodes), selected), 'indeterminate');
+});
+
+test('cascading Decimal filters keep exact cents and count only the other column’s matches', () => {
+  fc.assert(fc.property(fc.array(fc.boolean(), {minLength: 1}), flags => {
+    const amounts = ['9999999999999999.98', '9999999999999999.99'];
+    const rows = flags.map((flag, index) => ({ amount: amounts[Number(flag)], group: String(index % 3) }));
+    const money = {kind: 'number', value: row => row.amount};
+    const group = {kind: 'text', value: row => row.group};
+    const api = {
+      forEachLeafNode: visit => rows.forEach(data => visit({data})),
+      getFilterModel: () => ({amount: {values: ['n:' + amounts[1]]}, group: {values: ['t:0']}}),
+      getColumn: id => ({getColDef: () => ({filterParams: {valueFilter: {amount: money, group}[id]}})}),
+    };
+    const result = gridValueFilterNodes(api, group, {getColId: () => 'group'});
+    const expected = rows.filter(row => row.amount === amounts[1]).map(row => row.group);
+    assert.deepEqual(result, valueFilterTree(valueFilterCandidates(expected, 'text'), 'text'));
+  }));
+});
+
+test('empty model values, pruned ghost keys, zero search matches, and search-mode collapse behave consistently', () => {
+  const available = ['t:A', 't:B'];
+  assert.deepEqual([...openDraft({ values: [] }, available)], available);
+  const ghostDraft = new Set(['t:A', 't:B', 't:GONE']);
+  assert.deepEqual([...scopeDraft(ghostDraft, available)], available);
+  assert.equal(commitDraft(ghostDraft, available), null);
+  assert.deepEqual([...scopeDraft(new Set(['t:GONE']), available)], []);
+
+  const dateTree = valueFilterTree(valueFilterCandidates(['2025-03-01', '2025-03-01', '2025-03-02', '2024-05-01'], 'date'), 'date');
+  assert.deepEqual(searchValueFilterTree(dateTree, '不存在'), []);
+  assert.equal(visibleFilterCount(searchValueFilterTree(dateTree, '不存在')), 0);
+  assert.deepEqual([...openDraft(null, visibleFilterValues(searchValueFilterTree(dateTree, '不存在')))], []);
+
+  const matchedDay = searchValueFilterTree(dateTree, '2025-03-01');
+  assert.equal(visibleFilterCount(matchedDay), 2);
+  assert.deepEqual([...selectByFrequency(matchedDay, 'duplicate')], ['d:2025-03-01']);
+
+  const expandedInSearch = flattenFilterTree(matchedDay, new Set(['d:2025-03-01']), new Set(), true);
+  assert.deepEqual(expandedInSearch.map(row => row.key), ['year:2025', 'month:2025-03', 'd:2025-03-01']);
+  const collapsedInSearch = flattenFilterTree(matchedDay, new Set(['d:2025-03-01']), new Set(['year:2025']), true);
+  assert.deepEqual(collapsedInSearch.map(row => row.key), ['year:2025']);
 });

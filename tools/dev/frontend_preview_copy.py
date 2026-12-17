@@ -9,6 +9,22 @@ from sqlalchemy.orm import Session
 
 OMITTED = {'app_setting', 'app_setting_log', 'operation_history', 'run_record'}
 LOCAL = {'localhost', '127.0.0.1', '::1'}
+_PG_ARRAY_TEXT_CAST = re.compile(
+    r"ARRAY\[((?:'(?:''|[^'])*'::character varying(?:::text)?(?:\s*,\s*)?)+)\](?:::text\[\])?"
+)
+
+
+def normalize_check_sqltext(sqltext: str | None) -> str | None:
+    if not isinstance(sqltext, str):
+        return sqltext
+    return _PG_ARRAY_TEXT_CAST.sub(
+        lambda m: 'ARRAY[' + re.sub(r'::character varying::text\b', '::character varying', m.group(1)) + ']::text[]',
+        sqltext,
+    )
+
+
+def normalize_check_constraints(constraints: list[dict]) -> list[dict]:
+    return [{**item, 'sqltext': normalize_check_sqltext(item.get('sqltext'))} for item in constraints]
 
 
 def identifier(value):
@@ -65,9 +81,10 @@ def copy_snapshot(source, target, source_schema, target_schema):
     for name in tables:
         if si.get_pk_constraint(name, schema=source_schema)['constrained_columns'] != ti.get_pk_constraint(name, schema=target_schema)['constrained_columns']:
             raise RuntimeError('Primary keys differ')
-        for method in ['get_unique_constraints', 'get_check_constraints']:
-            if getattr(si, method)(name, schema=source_schema) != getattr(ti, method)(name, schema=target_schema):
-                raise RuntimeError('Unique or check constraints differ')
+        if si.get_unique_constraints(name, schema=source_schema) != ti.get_unique_constraints(name, schema=target_schema):
+            raise RuntimeError('Unique or check constraints differ')
+        if normalize_check_constraints(si.get_check_constraints(name, schema=source_schema)) != normalize_check_constraints(ti.get_check_constraints(name, schema=target_schema)):
+            raise RuntimeError('Unique or check constraints differ')
         def foreign_keys(inspector, schema, table):
             return [{**fk, 'referred_schema': 'self' if fk['referred_schema'] in {None, schema} else fk['referred_schema']} for fk in inspector.get_foreign_keys(table, schema=schema)]
         if foreign_keys(si, source_schema, name) != foreign_keys(ti, target_schema, name):

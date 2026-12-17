@@ -1,15 +1,126 @@
-.grid-value-filter { width: min(calc(350px * var(--fscale, 1)), calc(100vw - 24px)); padding: 12px; color: var(--tx); background: var(--sf); font-family: var(--fs); }
-.grid-value-filter-sort, .grid-value-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.grid-value-filter-sort { margin-bottom: 8px; }
-.grid-value-filter-selected { color: var(--tx2); padding-block: 8px; min-height: 1.5em; }
-.grid-value-filter-tree { background: var(--sf); color: var(--tx); }
-.grid-value-filter-tree .ant-tree-node-content-wrapper { flex: 1; min-width: 0; }
-.grid-value-filter-tree .ant-tree-title { display: block; }
-.grid-value-filter-candidate { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 1.5; }
-.grid-value-filter-label { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-.grid-value-filter-count { color: var(--tx2); font-variant-numeric: tabular-nums; }
-.grid-value-filter-only { visibility: hidden; flex: none; }
-.ant-tree-treenode:hover .grid-value-filter-only, .ant-tree-treenode:focus-within .grid-value-filter-only { visibility: visible; }
-.grid-value-filter-actions { border-top: .5px solid var(--bd); margin-top: 8px; padding-top: 8px; }
-.grid-value-filter-actions > :last-child { margin-inline-start: auto; }
-.grid-value-filter-sort > button { flex: 1; }
+.ag-menu.ag-popup-child:has(.grid-value-filter),
+.ag-menu :is(.ag-filter, .ag-filter-wrapper, .ag-react-container):has(.grid-value-filter) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.grid-value-filter {
+  display: flex;
+  flex-direction: column;
+  width: min(calc(390px * var(--fscale, 1)), calc(100vw - 36px));
+  max-height: min(calc(540px * var(--fscale, 1)), calc(100vh - 96px));
+  min-height: 0;
+  overflow: hidden;
+  background: var(--sf2);
+  color: var(--tx);
+  font: calc(13px * var(--fscale, 1))/1.4 var(--fs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.grid-value-filter :is(.gvf-sort, .gvf-mode, .gvf-search, .gvf-batch, .gvf-footer, .gvf-row, label, .gvf-quick) {
+  display: flex;
+  align-items: center;
+  gap: .4em;
+  flex: none;
+}
+
+.grid-value-filter button {
+  font: inherit;
+  min-height: 0;
+  padding: .22em .55em;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+}
+.grid-value-filter button:disabled { opacity: .48; cursor: not-allowed; }
+.grid-value-filter button:is([aria-pressed=true], :hover:not(:disabled)) { color: var(--pri-d); background: var(--pri-l); }
+.grid-value-filter .gvf-sort { background: var(--bg); padding: .35em .8em; border-bottom: 1px solid var(--bd); }
+.gvf-sort button { min-width: 5em; position: relative; }
+.gvf-sort button + button::before,
+.gvf-batch button::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -.22em;
+  top: 50%;
+  width: 1px;
+  height: .9em;
+  transform: translateY(-50%);
+  background: var(--bd);
+  pointer-events: none;
+}
+.gvf-batch button { position: relative; }
+.grid-value-filter .gvf-mode { justify-content: space-between; padding: .55em .9em; }
+.gvf-mode strong { color: var(--pri-d); border-bottom: 2px solid var(--pri); padding-block: .2em; }
+.gvf-card {
+  margin-inline: .7em;
+  background: var(--sf);
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.gvf-search { padding: .4em .55em; border-bottom: 1px solid var(--bd); }
+.grid-value-filter .gvf-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2em;
+  border: 0;
+  font: inherit;
+  background: transparent;
+  padding: .25em;
+}
+.grid-value-filter .gvf-batch { padding: .35em .75em .15em; gap: .35em; flex-wrap: wrap; }
+.gvf-list { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.gvf-virtual { flex: 1 1 calc(360px * var(--fscale, 1)); height: calc(360px * var(--fscale, 1)); max-height: 100%; overflow: hidden; }
+.gvf-scroller { overscroll-behavior: contain; scrollbar-width: thin; }
+.gvf-empty { color: var(--tx2); padding: 1em; text-align: center; }
+.grid-value-filter .gvf-row { position: relative; height: 2em; padding-inline: .75em .45em; gap: .25em; }
+.gvf-row:is(:hover, :has(:focus-visible)) { background: var(--sf2); }
+.grid-value-filter label { cursor: pointer; min-width: 0; }
+.grid-value-filter .gvf-row label { flex: 1; height: 100%; }
+.gvf-label { overflow: hidden; text-overflow: ellipsis; }
+.gvf-count { color: var(--tx2); flex: none; }
+.grid-value-filter .gvf-arrow { width: 1.25em; padding: 0; flex: none; color: var(--tx2); }
+.grid-value-filter input[type=checkbox] {
+  appearance: none;
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--bd3);
+  border-radius: 3px;
+  background: var(--sf);
+  cursor: pointer;
+  display: grid;
+  place-content: center;
+}
+.grid-value-filter input[type=checkbox]:is(:checked, :indeterminate) { background: var(--pri); border-color: var(--pri); }
+.grid-value-filter input[type=checkbox]:checked::after {
+  content: "";
+  width: .32em;
+  height: .59em;
+  border: solid var(--on);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-.06em) rotate(45deg);
+}
+.grid-value-filter input[type=checkbox]:indeterminate::after { content: ""; width: .6em; height: 2px; background: var(--on); }
+.grid-value-filter .gvf-quick {
+  position: absolute;
+  inset-inline-end: .45em;
+  padding-inline-start: .9em;
+  background: linear-gradient(90deg, transparent, var(--sf2) .85em);
+}
+.grid-value-filter .gvf-row:not(:hover, :has(:focus-visible)) :is(.gvf-quick, .gvf-count span) { display: none; }
+.grid-value-filter .gvf-footer { padding: .7em; justify-content: flex-end; gap: .65em; }
+.grid-value-filter .gvf-footer button { min-width: 4.5em; background: var(--sf); border-color: var(--bd3); }
+.grid-value-filter .gvf-quick button { padding: .05em .35em; font-size: .93em; }
+.grid-value-filter :is(.gvf-quick button, button.primary) { background: var(--pri); color: var(--on); border-color: var(--pri); }
+.grid-value-filter :is(.gvf-quick button, button.primary):hover:not(:disabled) { background: var(--pri-d); color: var(--on); }

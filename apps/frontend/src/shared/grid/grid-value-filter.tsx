@@ -1,12 +1,10 @@
-import Button from 'antd/es/button';
-import Input from 'antd/es/input';
-import Tree from 'antd/es/tree';
+import { Virtuoso } from 'react-virtuoso';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGridFilterDisplay } from 'ag-grid-react';
 import type { CustomFilterDisplayProps } from 'ag-grid-react';
 import type { ColDef, DoesFilterPassParams } from 'ag-grid-community';
-import { checkedValueFilterNodes, compareFilterValues, searchValueFilterTree, toggleValueFilter, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree, visibleFilterValues } from './grid-value-filter-model';
-import type { FilterValue, ValueFilterKind, ValueFilterModel, ValueFilterNode } from './grid-value-filter-model';
+import { changeDraft, checkState, commitDraft, flattenFilterTree, openDraft, scopeDraft, selectByFrequency, sortFilterNodes, compareFilterValues, searchValueFilterTree, valueFilterCandidates, valueFilterKey, valueFilterPasses, valueFilterTree, visibleFilterCount, visibleFilterValues } from './grid-value-filter-model';
+import type { CandidateSort, FilterRow, FilterValue, ValueFilterKind, ValueFilterModel, ValueFilterNode } from './grid-value-filter-model';
 
 export interface ValueFilterOptions<T> {
   kind: ValueFilterKind;
@@ -52,18 +50,30 @@ export function gridValueFilterNodes<T>(api: FilterProps<T>['api'], options: Val
   return valueFilterTree(candidates, options.kind);
 }
 
+function Check({ state, toggle }: { state: FilterRow['checkState']; toggle: () => void }) {
+  return <input type="checkbox" checked={state === 'checked'} onChange={toggle}
+    ref={input => { if (input) input.indeterminate = state === 'indeterminate'; }} />;
+}
+
 function ValueFilter<T>({ model, onModelChange, api, column, valueFilter: options }: FilterProps<T>) {
-  const [search, setSearch] = useState(''), [revision, setRevision] = useState(0);
-  const [expanded, setExpanded] = useState<string[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [session, setSession] = useState(0);
+  const attached = useRef(false);
   const close = useRef<(() => void) | undefined>(undefined);
   const invalidate = useCallback(() => setRevision(n => n + 1), []);
-  const [direction, setDirection] = useState(column.getSort?.());
+  const [direction, setDirection] = useState(column.getSort());
   useGridFilterDisplay({
-    afterGuiAttached: params => { close.current = params?.hidePopup; setSearch(''); setDirection(column.getSort?.()); invalidate(); },
+    afterGuiAttached: params => {
+      close.current = params?.hidePopup;
+      setDirection(column.getSort());
+      if (attached.current) setSession(n => n + 1);
+      else attached.current = true;
+      invalidate();
+    },
     onNewRowsLoaded: invalidate, onAnyFilterChanged: invalidate,
   });
   useEffect(() => {
-    const syncSort = () => setDirection(column.getSort?.());
+    const syncSort = () => setDirection(column.getSort());
     api.addEventListener('sortChanged', syncSort);
     api.addEventListener('cellValueChanged', invalidate);
     return () => {
@@ -72,45 +82,117 @@ function ValueFilter<T>({ model, onModelChange, api, column, valueFilter: option
     };
   }, [api, column, invalidate]);
   const nodes = useMemo(() => gridValueFilterNodes(api, options, column, model), [api, options, column, model, revision]);
-  const term = search.trim().toLocaleLowerCase();
-  const selected = useMemo(() => new Set(model?.values), [model]);
-  const visible = useMemo(() => {
-    if (term) return searchValueFilterTree(nodes, term);
-    if (options.kind === 'date' || !selected.size) return nodes;
-    return [...nodes.filter(node => selected.has(node.key)), ...nodes.filter(node => !selected.has(node.key))];
-  }, [nodes, term, options.kind, selected]);
-  const values = useMemo(() => visibleFilterValues(visible), [visible]);
-  const total = nodes.reduce((sum, node) => sum + node.values.length, 0);
-  const checked = useMemo(() => checkedValueFilterNodes(nodes, model), [nodes, model]);
-  const expandedKeys = useMemo(() => {
-    if (!term && expanded !== null) return expanded;
-    const keys: string[] = [];
-    const visit = (node: ValueFilterNode) => { if (node.children?.length) { keys.push(node.key); node.children.forEach(visit); } };
-    visible.forEach(visit);
-    return keys;
-  }, [visible, term, expanded]);
   function sort(next: 'asc' | 'desc') {
     api.applyColumnState({ state: [{ colId: column.getColId(), sort: direction === next ? null : next }], defaultState: { sort: null } });
   }
+  function apply(next: ValueFilterModel | null) {
+    onModelChange(next);
+    close.current?.();
+  }
   return <div className="grid-value-filter ag-custom-component-popup" role="group" aria-label={`${column.getColDef().headerName ?? column.getColId()}筛选`}>
-    <div className="grid-value-filter-sort">
-      {(['asc', 'desc'] as const).map(order => <Button key={order} aria-pressed={direction === order}
-        type={direction === order ? 'primary' : 'default'} onClick={() => sort(order)}>
-        {options.kind === 'number' ? '数值' : ''}{order === 'asc' ? '升序' : '降序'}
-      </Button>)}
+    <div className="gvf-sort">
+      {(['asc', 'desc'] as const).map(order => <button type="button" key={order} aria-pressed={direction === order}
+        onClick={() => sort(order)}>{order === 'asc' ? '升序' : '降序'}</button>)}
     </div>
-    <Input aria-label="搜索筛选候选" placeholder="搜索候选" value={search} allowClear onChange={e => setSearch(e.target.value)} />
-    <div className="grid-value-filter-selected">{selected.size ? `已选 ${selected.size} / 共 ${total} 项` : `未筛选（共 ${total} 项）`}</div>
-    {visible.length ? <Tree<ValueFilterNode> className="grid-value-filter-tree" checkable checkStrictly selectable={false} blockNode
-      checkedKeys={checked} treeData={visible} height={280} expandedKeys={expandedKeys} onExpand={keys => setExpanded(keys.map(String))} onCheck={(_keys, event) => onModelChange(toggleValueFilter(model, event.node.values, event.checked))}
-      titleRender={node => <span className="grid-value-filter-candidate"><span className="grid-value-filter-label">{node.label}</span><span className="grid-value-filter-count">{node.count}</span>
-        <Button type="text" size="small" className="grid-value-filter-only" aria-label={`仅筛选此项：${node.label}`} onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onModelChange({ values: [...node.values] }); close.current?.(); }}>仅此项</Button></span>} /> : <p className="state">没有符合搜索的候选。</p>}
-    <div className="grid-value-filter-actions">
-      <Button size="small" disabled={values.every(key => selected.has(key))} onClick={() => onModelChange(toggleValueFilter(model, values, true))}>全选当前</Button>
-      <Button size="small" disabled={!values.length} onClick={() => onModelChange(toggleValueFilter(model, values, 'invert'))}>反选</Button>
-      <Button size="small" disabled={!selected.size} onClick={() => { onModelChange(null); close.current?.(); }}>清除筛选</Button>
+    <div className="gvf-mode"><strong>按内容</strong>
+      <button type="button" disabled={!model?.values.length} onClick={() => apply(null)}>清除筛选</button>
     </div>
+    <DraftPanel key={session} nodes={nodes} model={model} date={options.kind === 'date'} apply={apply} cancel={() => close.current?.()} />
   </div>;
+}
+
+interface DraftProps {
+  nodes: ValueFilterNode[];
+  model: ValueFilterModel | null;
+  date: boolean;
+  apply: (next: ValueFilterModel | null) => void;
+  cancel: () => void;
+}
+
+function DraftPanel({ nodes, model, date, apply, cancel }: DraftProps) {
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<CandidateSort>({ by: 'name', direction: 'asc' });
+  const [draft, setDraft] = useState<Set<string> | null>(null);
+  const [matches, setMatches] = useState<Set<string> | null>(null);
+  const [expansionOverrides, setExpansionOverrides] = useState(new Set<string>());
+  const term = search.trim();
+  const available = useMemo(() => visibleFilterValues(nodes), [nodes]);
+  const visible = useMemo(() => sortFilterNodes(searchValueFilterTree(nodes, term), sort), [nodes, term, sort]);
+  const keys = useMemo(() => visibleFilterValues(visible), [visible]);
+  const selected = useMemo(() => term
+    ? matches ? scopeDraft(matches, keys) : openDraft(null, keys)
+    : draft ? scopeDraft(draft, available) : openDraft(model, available),
+  [term, matches, keys, draft, available, model]);
+  const update = term ? setMatches : setDraft;
+  const rows = flattenFilterTree(visible, selected, expansionOverrides, Boolean(term));
+  const virtual = available.length > 120;
+  const total = useMemo(() => visibleFilterCount(nodes), [nodes]);
+  const allCount = useMemo(() => term ? visibleFilterCount(visible) : total, [term, visible, total]);
+  const all = checkState(keys, selected);
+  function confirm() {
+    if (selected.size) apply(commitDraft(selected, available));
+  }
+  function renderRow(_: number, row: FilterRow) {
+    const { node, depth, hasChildren, expanded } = row;
+    const blank = node.key === 'blank:';
+    return <div className="gvf-row" key={node.key} style={{ paddingInlineStart: date ? `calc(${depth * 16 + 8}px * var(--fscale, 1))` : undefined }}>
+      {date && (hasChildren ? <button type="button" className="gvf-arrow" aria-label={node.label} aria-expanded={expanded}
+        onClick={() => setExpansionOverrides(changeDraft(expansionOverrides, [node.key], 'invert'))}>{expanded ? '▾' : '▸'}</button> : <span className="gvf-arrow" />)}
+      <label>
+        <Check state={row.checkState} toggle={() => update(changeDraft(selected, node.values, row.checkState !== 'checked'))} />
+        <span className="gvf-label" title={node.label}>{node.label}</span>
+        <span className="gvf-count">({node.count}<span>，{total ? Number((100 * node.count / total).toFixed(1)) : 0}%</span>)</span>
+      </label>
+      <div className="gvf-quick">
+        {blank && <button type="button" disabled={available.length === 1}
+          onClick={() => apply({ values: available.filter(key => key !== 'blank:') })}>筛选非空白</button>}
+        <button type="button" aria-label={`仅筛选此项：${node.label}`}
+          onClick={() => apply({ values: node.values })}>{blank ? '筛选空白' : '仅筛选此项'}</button>
+      </div>
+    </div>;
+  }
+  return <>
+    <div className="gvf-card">
+      <div className="gvf-search">
+        <input type="search" aria-label="搜索筛选候选" placeholder={date ? '搜索所有' : '搜包含任一关键字，空格分隔'}
+          value={search} onChange={event => {
+            const next = event.target.value;
+            setSearch(next);
+            if (next.trim() !== term) {
+              setMatches(null);
+              setExpansionOverrides(new Set());
+            }
+          }} onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              confirm();
+            }
+          }} />
+        {(['name', 'count'] as const).map(by => {
+          const active = sort.by === by;
+          const direction = active ? sort.direction : by === 'name' ? 'asc' : 'desc';
+          return <button type="button" key={by} aria-pressed={active}
+            onClick={() => setSort({ by, direction: active ? direction === 'asc' ? 'desc' : 'asc' : direction })}>
+            {by === 'name' ? '名称' : '计数'}{direction === 'asc' ? '↑' : '↓'}
+          </button>;
+        })}
+      </div>
+      <div className="gvf-batch">
+        <label><Check state={all} toggle={() => update(changeDraft(selected, keys, all !== 'checked'))} />全选 <span className="gvf-count">({allCount})</span></label>
+        <button type="button" onClick={() => update(changeDraft(selected, keys, 'invert'))}>反选</button>
+        <button type="button" onClick={() => update(selectByFrequency(visible, 'duplicate'))}>重复项</button>
+        <button type="button" onClick={() => update(selectByFrequency(visible, 'unique'))}>唯一项</button>
+      </div>
+      <div className={virtual ? "gvf-list gvf-virtual" : "gvf-list"} key={term}>
+        {virtual ? <Virtuoso className="gvf-scroller" style={{ height: '100%' }} data={rows} computeItemKey={(_, row) => row.key} itemContent={renderRow} />
+          : rows.length ? rows.map((row, index) => renderRow(index, row)) : <div className="gvf-empty">没有符合条件的候选</div>}
+      </div>
+    </div>
+    <div className="gvf-footer">
+      <button type="button" className="primary" disabled={!selected.size} onClick={confirm}>确定</button>
+      <button type="button" onClick={cancel}>取消</button>
+    </div>
+  </>;
 }
 
 export function valueFilterColumn<T>(column: ColDef<T>, options: ValueFilterOptions<T>): ColDef<T> {
