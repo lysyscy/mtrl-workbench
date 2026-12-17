@@ -79,7 +79,14 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   function setPicked(update: (picked: PickedNotices) => PickedNotices) {
     setSelection(old => {
       const next = update(old.picked);
-      return next === old.picked ? old : { ...old, picked: next };
+      if (next === old.picked) return old;
+      let order = old.pasteOrder;
+      for (const id of old.pasteOrder) {
+        if (next.has(id)) continue;
+        if (order === old.pasteOrder) order = new Set(old.pasteOrder);
+        order.delete(id);
+      }
+      return { picked: next, pasteOrder: order };
     });
   }
   function editPay(row: NoticeRow, value: string | null) {

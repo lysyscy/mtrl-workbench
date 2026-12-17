@@ -32,7 +32,7 @@ registerHooks({
       'export function useRef(current) {const s = cell(); return s.ref ??= {current};}' +
       'export function useEffect(fn, deps) {const s = cell(); if (s.deps && deps.every((v, i) => Object.is(v, s.deps[i]))) return; s.deps = deps; h.effects.push(() => {s.cleanup?.(); s.cleanup = fn();});}' +
       'export function useMemo(fn, deps) {const s = cell(); if (!s.deps || !deps.every((v, i) => Object.is(v, s.deps[i]))) {s.deps = deps; s.value = fn();} return s.value;}' +
-      'export const createContext = () => ({Provider: "provider"}); export const useContext = () => null;' +
+      'export const createContext = () => ({Provider: "provider"}); export const useContext = () => h.context ?? null;' +
       'export const useLayoutEffect = useEffect;',
     );
     if (local === './i8-session') return data(
@@ -237,6 +237,29 @@ function mountNotices(t, handle, selection = rows) {
   };
 }
 
+test('unchecking a pasted row releases its sort priority even after manual recheck', t => {
+  const page = mountNotices(t, () => null);
+  page.paste([3, 2]);
+  assert.deepEqual(page.visibleOrder(), [3, 2, 1]);
+  page.check(3, false);
+  assert.deepEqual(page.visibleOrder(), [2, 1, 3]);
+  page.check(3, true);
+  assert.deepEqual(page.visibleOrder(), [2, 1, 3]);
+});
+
+test('unchecking all pasted rows from the header restores normal sorting', t => {
+  const page = mountNotices(t, () => null);
+  page.paste([3, 2, 1]);
+  assert.deepEqual(page.visibleOrder(), [3, 2, 1]);
+  const column = page.grid().presentation.columns.find(column => column.colId === 'pick');
+  hooks.context = page.page().props.value;
+  const header = column.headerComponent();
+  delete hooks.context;
+  assert.equal(header.props['aria-checked'], true);
+  header.props.onClick();
+  assert.deepEqual(page.visibleOrder(), [1, 2, 3]);
+});
+
 test('published approval changes refresh the paid badge in both directions with the same paid amount', t => {
   const ui = mountNotices(t, () => null);
   const initial = {...ui.query.data[0], amount_paid: '100.00', amount_approved: '100.00', is_overpaid: false};
@@ -361,7 +384,7 @@ for (const [status, label] of [['failed', '明确失败'], ['unknown', '结果�
     await until(() => text(page.dialog()).includes('PN-2：' + label));
     assert.equal(page.count(), '已勾选 1 行');
     assert.equal(page.checkbox(2).checked, true);
-    assert.deepEqual(page.visibleOrder(), [2, 1, 3]);
+    assert.deepEqual(page.visibleOrder(), status === 'accepted' ? [1, 2, 3] : [2, 1, 3]);
   });
 }
 
