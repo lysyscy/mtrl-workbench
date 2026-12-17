@@ -33,8 +33,9 @@ ALIASES = {
     'remark': ('备注',), 'pay_date': ('付款时间',),
 }
 FIELD_OF = {norm(label): key for key, labels in ALIASES.items() for label in labels}
-METHODS = {'现汇': '现汇', '承兑': '承兑', '供应链': '供应链', '其他': '其他',
-           '银行承兑': '承兑', '银承': '承兑', '电汇': '现汇', '现金': '现汇'}
+METHODS = {'现汇': '现汇', '现金': '现汇', '电汇': '现汇',
+           '银行承兑': '银行承兑', '银承': '银行承兑', '承兑': '银行承兑',
+           '商业承兑': '商业承兑', '商承': '商业承兑', '供应链': '供应链', '其他': '其他'}
 
 
 def text(value):
@@ -369,7 +370,9 @@ def method_candidates(history, project_id):
             for (scope, method), paid_on in sorted(latest.items(), key=lambda item: item[1], reverse=True)]
 
 
-def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, method_history=None):
+def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *,
+            method_history=None, include_zero_planned_rows=()):
+    from app.core.payment_contracts import is_compatible_pay_method
     from app.mod04_plan.domain import NoticeAmounts, ProjectBrief, audit_rows, match_project
     from app.core.money import to_money
     validate(snapshot)
@@ -385,7 +388,11 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
     inputs = [dict(r, year_month=plan['month']) for r in plan['rows']]
     results = audit_rows(inputs, views)
     confirmed = set(confirmed_method_rows)
-    if not confirmed <= {r['row'] for r in plan['rows']}:
+    zero_rows = set(include_zero_planned_rows)
+    detail_rows = {r['row'] for r in plan['rows']}
+    if not zero_rows <= detail_rows:
+        raise ValueError('零金额回写的行号不在本次明细中，请核对原表行号')
+    if not confirmed <= detail_rows:
         raise ValueError('确认例外的行号不在本次明细中，请核对原表行号')
     history_status, flows = method_history or ('未查询', [])
     notice_suppliers = {n['id']: text(n.get('jc_supplier')) for n in snapshot['notices'] if n.get('jc_supplier')}
@@ -408,7 +415,7 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
         row['acceptance_history'] = None
         if row.get('pay_method') == '现汇' and history:
             acc_payee, acc_flows = resolve_payee_history(row['payee'], row.get('remark', ''), history, jc_supplier=jc_sup)
-            acc_dates = [paid_on for _, m, paid_on in acc_flows if m == '承兑']
+            acc_dates = [paid_on for _, m, paid_on in acc_flows if m in ('银行承兑', '商业承兑', '承兑')]
             if acc_dates:
                 row['acceptance_history'] = {
                     'payee': acc_payee if acc_payee != text(row['payee']) else '',
@@ -448,7 +455,7 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
             method = contract.get('payment_method') or ''
             cno = contract.get('contract_no') or ''
             suffix = f'（{cno}）' if cno else ''
-            if not method or method != row['pay_method']:
+            if not is_compatible_pay_method(method, row['pay_method']):
                 problem = (f'工作台集采合同付款方式未填写{suffix}，待核实' if not method else
                            f"工作台集采合同付款方式为{method}{suffix}，计划为{row['pay_method']}，请核对")
                 if row['row'] in confirmed:
@@ -460,7 +467,7 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
             if len(unique_methods) == 1:
                 only_method = next(iter(unique_methods))
                 contract_method = (contract or {}).get('payment_method') or ''
-                if not contract_method or contract_method == only_method:
+                if not contract_method or is_compatible_pay_method(contract_method, only_method):
                     row['method_prefill'] = only_method
         row['final_status'] = ('核对通过' if row['audit_result'] == '完全匹配' and not row['input_issues']
                                else '待人工核对')
@@ -483,8 +490,10 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
         elif method_problem:
             row['input_issues'].append(method_problem)
             row['final_status'] = '待人工核对'
+        planned = Decimal(row['planned_amount'] or 0)
+        allow_zero = planned == 0 and row['row'] in zero_rows
         eligible = (n and row['audit_result'] == '完全匹配' and not row['input_issues']
-                    and not row['plan_already_paid'] and Decimal(row['planned_amount'] or 0) > 0)
+                    and not row['plan_already_paid'] and (planned > 0 or allow_zero))
         row['method_action'] = '待人工处理'
         if eligible:
             old = n.get('planned_pay_method') or ''
@@ -493,6 +502,7 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *, metho
                 changes.append({'id': n['id'], 'bill_no': n['bill_no'],
                                 'ownership_id': n.get('ownership_id'), 'old': old,
                                 'new': row['pay_method'], 'source_row': row['row'],
+                                **({'allow_zero_planned': True} if allow_zero else {}),
                                 'source_method': row['pay_method_raw'],
                                 'jc_contract': contract, 'method_exception_confirmed': row['method_exception_confirmed'],
                                 'approved': n['approved'], 'paid': n['paid'],
@@ -521,6 +531,8 @@ def main():
     ap.add_argument('--sheet')
     ap.add_argument('--snapshot')
     ap.add_argument('--prepare', action='store_true', help='只生成项目匹配上下文，原表不标注')
+    ap.add_argument('--include-zero-planned-row', action='append', type=int, default=[],
+                    help='允许指定原Excel行在本月计划金额为零时预览回写付款方式，可重复传入')
     ap.add_argument('--confirm-method-row', action='append', type=int, default=[], help='仅对用户明确确认的特殊付款方式行使用，可重复传入原Excel行号')
     ap.add_argument('--project-map', help='Agent根据当前项目清单给出的匹配决策JSON')
     ap.add_argument('--output-dir', required=True)
@@ -550,7 +562,8 @@ def main():
     mapping = json.loads(Path(args.project_map).read_text(encoding='utf-8')) if args.project_map else None
     history = load_method_history(plan, offline=bool(args.snapshot), server=args.server,
                                   session_file=args.session_file)
-    preview = compare(plan, snapshot, mapping, args.confirm_method_row, method_history=history)
+    preview = compare(plan, snapshot, mapping, args.confirm_method_row, method_history=history,
+                      include_zero_planned_rows=args.include_zero_planned_row)
     plan['input_source_sha256'] = plan['source_sha256']
     backups = (Path(args.repo)/'var/backups/payment-plan-audit' if args.repo
                else Path.home()/'.mtrl-workbench/backups/payment-plan-audit')

@@ -43,7 +43,8 @@ def test_存在不可付行时确认付款处于禁用态():
     assert chk.blocked_ids == [2]
     # 已批但本次应付为 0（已付清）同样进不可付集合
     chk2 = check_batch([_ok(1), PayRow(2, "已批", to_money("0"))])
-    assert chk2.enabled is False and chk2.blocked_ids == [2]
+    assert chk2.enabled is False
+    assert chk2.blocked_ids == [2]
     # 全部可付 ⇒ 恢复可点
     assert check_batch([_ok(1), _ok(2)]).enabled is True
     assert check_batch([_ok(1)]).blocked_ids == []
@@ -51,23 +52,26 @@ def test_存在不可付行时确认付款处于禁用态():
 
 def test_禁用时必须给出原因与解除方式():
     chk = check_batch([PayRow(2, "未批", to_money("100")), PayRow(3, "已批", to_money("0"))])
-    assert chk.reason and chk.how_to_fix                  # 原因 + 解除方式，两者都不得为空
+    assert chk.reason
+    assert chk.how_to_fix
     assert "未批" in chk.reason or "审批" in chk.reason
     assert "应付" in chk.reason
     assert str(len(chk.blocked)) in chk.reason             # 报数：几条不可付
     assert ("移出" in chk.how_to_fix) or ("删除" in chk.how_to_fix)
     # 可付时不得给"已禁用"的解释
     ok = check_batch([_ok(1)])
-    assert ok.enabled is True and ok.reason == "" and ok.how_to_fix == ""
+    assert ok.enabled is True
+    assert ok.reason == ""
+    assert ok.how_to_fix == ""
 
 
 def test_不可付行可逐行移出移出后恢复可点():
     rows = [_ok(1), PayRow(2, "未批", to_money("100"))]
-    drafts = {1: PayDraft(pay_method="承兑", amount=to_money("80.00"))}
+    drafts = {1: PayDraft(pay_method="银行承兑", amount=to_money("80.00"))}
     left, left_drafts = remove_from_batch(rows, drafts, 2)
     assert [r.notice_id for r in left] == [1]
     assert check_batch(left).enabled is True               # 移出后不再有不可付行 ⇒ 恢复可点
-    assert left_drafts[1].pay_method == "承兑"             # 移出**不改**其它行已填的值
+    assert left_drafts[1].pay_method == "银行承兑"             # 移出**不改**其它行已填的值
     # 移出会同步取消该行勾选（本次批次里不再有它）
     assert 2 not in {r.notice_id for r in left}
     # 移出不存在 / 不可付之外的行也不出错（幂等）
@@ -78,27 +82,33 @@ def test_不可付行可逐行移出移出后恢复可点():
 def test_移出重绘不丢失其它行已填的值():
     rows = [_ok(1, "100.00"), _ok(2, "200.00"), PayRow(3, "未批", to_money("300.00"))]
     drafts = {
-        1: PayDraft(pay_method="承兑", amount=to_money("80.00")),
+        1: PayDraft(pay_method="银行承兑", amount=to_money("80.00")),
         2: PayDraft(pay_method="供应链", amount=to_money("150.00")),
     }
     r1, d1 = remove_from_batch(rows, drafts, 3)
     r2, d2 = remove_from_batch(r1, d1, 2)
-    assert d2[1].pay_method == "承兑" and d2[1].amount == to_money("80.00")   # 逐步移出后仍保留
-    assert 2 not in d2 and 3 not in d2                                        # 移出者的草稿一并清掉
+    assert d2[1].pay_method == "银行承兑"
+    assert d2[1].amount == to_money("80.00")
+    assert 2 not in d2
+    assert 3 not in d2
 
     # 兜底校验（§4.4.4）：提交时仍**整批重算**，任一不过 ⇒ **整批不产生任何流水**（不落半批）
     res = confirm_batch(r2, d2, pay_date="2026-09-15")
-    assert res.ok and len(res.flows) == 1
-    assert res.flows[0]["notice_id"] == 1 and res.flows[0]["amount"] == to_money("80.00")
-    assert res.flows[0]["pay_method"] == "承兑"
+    assert res.ok
+    assert len(res.flows) == 1
+    assert res.flows[0]["notice_id"] == 1
+    assert res.flows[0]["amount"] == to_money("80.00")
+    assert res.flows[0]["pay_method"] == "银行承兑"
 
     bad = confirm_batch(
         [_ok(1), PayRow(2, "未批", to_money("100"))],
         {1: PayDraft(amount=to_money("10.00"))},
         pay_date="2026-09-15",
     )
-    assert bad.ok is False and bad.flows == []              # 整批不产生任何流水
-    assert bad.errors and "未批" in bad.errors[0]
+    assert bad.ok is False
+    assert bad.flows == []
+    assert bad.errors
+    assert "未批" in bad.errors[0]
 
 
 # ============================================================== 001-06 · ⑤ 集采未关联不可付
@@ -121,7 +131,8 @@ def test_集采未关联合同不可付():
 
     # 前置禁用（§4.4.4）：原因要报出来，且**出路是"去关联"，不是"删掉"**
     chk = check_batch([_ok(1), PayRow(2, "已批", to_money("100"), CATEGORY_JC, False)])
-    assert chk.enabled is False and chk.blocked_ids == [2]
+    assert chk.enabled is False
+    assert chk.blocked_ids == [2]
     assert "集采未关联合同" in chk.reason
     assert "关联" in chk.how_to_fix                          # 给了正确的出路
     assert ("删除" in chk.how_to_fix) or ("移出" in chk.how_to_fix)      # 原有的出路仍在
@@ -132,5 +143,6 @@ def test_集采未关联合同不可付():
         {2: PayDraft(amount=to_money("100"))},
         pay_date="2026-09-24",
     )
-    assert res.ok is False and res.flows == []
+    assert res.ok is False
+    assert res.flows == []
     assert any("集采未关联合同" in e for e in res.errors)

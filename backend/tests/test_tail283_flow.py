@@ -100,14 +100,16 @@ def test_装配补五项且失联流水照常出行():
     a = rows[71]
     assert (a["doc_date"], a["bill_name"], a["payee"], a["amount_approved"], a["category_label"]) \
         == ("2026-09-01", "钢材付款", "甲公司", "1000.00", "集采"), "五项通知书信息没装配出来"
-    assert a["flow_no"] == "FL-X9" and a["amount"] == "300.00"
+    assert a["flow_no"] == "FL-X9"
+    assert a["amount"] == "300.00"
     # ⭐ 「失联」与「真是 0」是两件事 —— 一个留空（None），一个写 0.00
     for fid in (72, 73):
         r = rows[fid]
         assert r["amount_approved"] is None, f"{fid}：失联时审批金额被伪成了 0"
         assert (r["doc_date"], r["bill_name"], r["payee"], r["category_label"]) \
             == ("", "", "", ""), f"{fid}：失联时新列没有如实留空"
-        assert r["amount"] and r["flow_no"], f"{fid}：流水本身必须照常出行"
+        assert r["amount"]
+        assert r["flow_no"], f"{fid}：流水本身必须照常出行"
     assert rows[74]["amount_approved"] == "0.00", "审批金额真是 0 时必须写 0.00（不许留空）"
 
 
@@ -152,7 +154,7 @@ def test_导出全量装配并逐格对上页面列():
         _flow(71, flow_no="FL-A", notice_id=101, amount="300.00", pay_date="2026-08-05",
               created_by="甲"),
         _flow(72, flow_no="FL-B", notice_id=102, amount="200.00", pay_date="2026-08-06",
-              pay_method="承兑", created_by="乙"),
+              pay_method="银行承兑", created_by="乙"),
         _flow(73, flow_no="FL-C", notice_id=None, amount="100.00", pay_date="2026-08-07",
               status=FLOW_REVOKED, revoke_reason="冲正"),
     ]
@@ -161,7 +163,8 @@ def test_导出全量装配并逐格对上页面列():
     r = client.post("/api/m05/flows/export", json={"ids": [73, 71, 72]})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["ok"] is True and body["rows"] == 3
+    assert body["ok"] is True
+    assert body["rows"] == 3
     assert seen.get("year_month") == "", "导出没显式要全量 ⇒ 历史月份的流水会导不出来"
     assert seen["flow_ids"] == [73, 71, 72], "导出应只读取所选流水"
 
@@ -189,7 +192,8 @@ def test_导出全量装配并逐格对上页面列():
     assert row_c[idx["amount_approved"]] in ("", None), "失联流水的审批金额写成了数（应留空）"
     # ⚠️ 空串经 openpyxl 往返读回来可能是 `None`（空串与空单元格在 xlsx 里是同一件事）
     #   ⇒ 判"留空"一律 `in ("", None)`；要判"**不许是 0**"得单独钉（下面那条 amount_approved）。
-    assert row_c[idx["bill_name"]] in ("", None) and row_c[idx["payee"]] in ("", None)
+    assert row_c[idx["bill_name"]] in ("", None)
+    assert row_c[idx["payee"]] in ("", None)
     assert row_c[idx["amount"]] == 100.0
     assert row_c[idx["status_text"]] == "已撤销（冲正）", "撤销原因没并进状态格"
     # 合计：只加**生效**（300 ＋ 200），已撤销那 100 不进；审批金额那一格**留空**
@@ -219,5 +223,6 @@ def test_导出没挑到行时不留幽灵合计():
     """反面：传入的 id 一个都挑不到（页面上已经删掉的行）⇒ `rows=0`，⛔ 不写合计行。"""
     flows = [_flow(71, flow_no="FL-A", notice_id=None, amount="300.00", pay_date="2026-08-05")]
     body = _client(flows).post("/api/m05/flows/export", json={"ids": [999]}).json()
-    assert body["ok"] is True and body["rows"] == 0
+    assert body["ok"] is True
+    assert body["rows"] == 0
     assert len(_cells(body)) == 1, "一行数据都没有却写了合计行（凭空一排 0 = 假值）"

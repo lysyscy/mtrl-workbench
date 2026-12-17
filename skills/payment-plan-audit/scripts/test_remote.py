@@ -30,6 +30,7 @@ def server():
                 form = parse_qs(raw.decode())
                 ok = form.get('account') == ['测试'] and form.get('password') == ['test-only']
                 self.send_response(303 if ok else 200)
+                self.send_header('Content-Length', '0')
                 if ok:
                     self.send_header('Set-Cookie', 'mw_session=test-cookie; HttpOnly; Path=/')
                     self.send_header('Location', '/app')
@@ -68,7 +69,8 @@ def test_login_reuses_cookie_without_password_and_rejects_redirect_or_wrong_serv
     with server() as (url, seen):
         login(url, '测试', 'test-only', profile)
         stored = profile.read_text()
-        assert 'test-only' not in stored and 'cookie' in stored
+        assert 'test-only' not in stored
+        assert 'cookie' in stored
         assert call('/snapshot', session_file=profile)['ok']
         assert call('/methods', session_file=profile, data={'preview_json': '中文'})['ok']
         assert json.loads(seen[-1][1]) == {'preview_json': '中文'}
@@ -87,7 +89,7 @@ def test_login_reuses_cookie_without_password_and_rejects_redirect_or_wrong_serv
 
 @pytest.mark.parametrize('url', ['ftp://host', 'http://user:pass@host', 'http://host/app', 'http://host/?password=secret'])
 def test_server_address_rejects_credentials_and_wrong_paths(url):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="系统地址须为"):
         origin(url)
 
 
@@ -105,6 +107,12 @@ sys.path.insert(0, sys.argv[1])
 from snapshot import configure
 configure()
 from app.core.money import to_money
+from app.core.payment_contracts import is_compatible_pay_method
+from app.mod05_flow.models import PAY_METHODS
+assert PAY_METHODS == ('现汇', '银行承兑', '商业承兑', '供应链', '其他')
+assert is_compatible_pay_method('现汇', '供应链')
+assert not is_compatible_pay_method('供应链', '现汇')
+assert not is_compatible_pay_method('', '')
 from app.mod04_plan.domain import audit_rows, NoticeAmounts
 from decimal import Decimal
 assert to_money('1.235') == Decimal('1.24')
@@ -121,7 +129,7 @@ def test_method_client_preserves_windows_preview_bytes_and_bound_receipt(tmp_pat
     source = tmp_path/'plan.xlsx'
     source.write_bytes(b'unchanged-source')
     preview = dict(schema=1, source=str(source), source_sha256=sha256(source.read_bytes()).hexdigest(),
-                   changes=[dict(id=1, bill_no='A', ownership_id=1, source_row=4, old='', new='承兑',
+                   changes=[dict(id=1, bill_no='A', ownership_id=1, source_row=4, old='', new='银行承兑',
                                  approved='100', paid='0', flow_amount='100', planned_amount='10')])
     file = tmp_path/'preview.json'
     file.write_bytes(json.dumps(preview, ensure_ascii=False, indent=2).replace('\n', '\r\n').encode())
@@ -179,6 +187,12 @@ from merge import merge
 from snapshot import configure
 configure()
 from app.core.money import to_money
+from app.core.payment_contracts import is_compatible_pay_method
+from app.mod05_flow.models import PAY_METHODS
+assert PAY_METHODS == ('现汇', '银行承兑', '商业承兑', '供应链', '其他')
+assert is_compatible_pay_method('现汇', '供应链')
+assert not is_compatible_pay_method('供应链', '现汇')
+assert not is_compatible_pay_method('', '')
 from decimal import Decimal
 assert to_money('1.235') == Decimal('1.24')
 assert 'sqlalchemy' not in sys.modules and 'app.core.config' not in sys.modules

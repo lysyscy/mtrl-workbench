@@ -25,7 +25,7 @@ def _flows():
     return [
         {"flow_no": "F1", "project_id": 1, "amount": "100.00", "pay_method": "现汇",
          "pay_date": "2026-08-05", "status": FLOW_EFFECTIVE},
-        {"flow_no": "F2", "project_id": 1, "amount": "50.00", "pay_method": "承兑",
+        {"flow_no": "F2", "project_id": 1, "amount": "50.00", "pay_method": "银行承兑",
          "pay_date": "2026-08-06", "status": FLOW_EFFECTIVE},
         {"flow_no": "F3", "project_id": 2, "amount": "30.00", "pay_method": "现汇",
          "pay_date": "2026-08-07", "status": FLOW_REVOKED},
@@ -40,7 +40,7 @@ def test_流水默认月为当月且不分页():
 def test_筛选即时生效四维():
     rows = _flows()
     assert [f["flow_no"] for f in filter_flows(rows, status=FLOW_EFFECTIVE)] == ["F1", "F2"]
-    assert [f["flow_no"] for f in filter_flows(rows, pay_method="承兑")] == ["F2"]
+    assert [f["flow_no"] for f in filter_flows(rows, pay_method="银行承兑")] == ["F2"]
     assert [f["flow_no"] for f in filter_flows(rows, project_id=2)] == ["F3"]
     assert [f["flow_no"] for f in filter_flows(rows, keyword="F3")] == ["F3"]
 
@@ -59,7 +59,8 @@ def test_撤销必填原因空原因被拦截():
     with pytest.raises(MustReportError):
         revoke_flow("   ")
     r = revoke_flow("重复登记，误操作")
-    assert r["status"] == FLOW_REVOKED and r["revoke_reason"] == "重复登记，误操作"
+    assert r["status"] == FLOW_REVOKED
+    assert r["revoke_reason"] == "重复登记，误操作"
 
 
 def test_撤销后已付回退且状态回到未付清():

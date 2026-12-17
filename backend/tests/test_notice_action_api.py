@@ -38,7 +38,8 @@ def test_API把操作列剔除掉():
                          request_id="")]
     client, _ = _client([_notice(1)], flows=flows)
     items = client.get("/api/m03/notice-list", params={"period": ""}).json()["items"]
-    assert items and not any("<" in str(v) for it in items for v in it.values())
+    assert items
+    assert not any("<" in str(v) for it in items for v in it.values())
     assert "actions" not in items[0]
 
 
@@ -58,7 +59,9 @@ def test_API_批量改分类落库并回报():
     r = client.post("/api/m03/actions/category", json={"category": "mechanical", "ids": [1]})
     assert r.status_code == 200, "JSON 动作 API 一律恒 200（成败看 ok）"
     body = r.json()
-    assert body["ok"] is True and body["changed"] == [1] and body["category"] == "mechanical"
+    assert body["ok"] is True
+    assert body["changed"] == [1]
+    assert body["category"] == "mechanical"
     assert body["message"] == "已将 1 条改为「机械」"
     assert "warning" not in body
     assert fake.by_model[PaymentNotice][0].category == "mechanical"      # 真落库
@@ -69,7 +72,8 @@ def test_API_未勾选改分类被拒且不改库():
     client, fake = _client([_notice(1)])
     body = client.post("/api/m03/actions/category",
                        json={"category": "mechanical", "ids": []}).json()
-    assert body["ok"] is False and "勾选" in body["message"]
+    assert body["ok"] is False
+    assert "勾选" in body["message"]
     assert fake.by_model[PaymentNotice][0].category == "material"        # 原分类不变
 
 
@@ -77,7 +81,8 @@ def test_API_未勾选恢复剔除被拦():
     """「恢复剔除」同样**必须先勾选**（§4.2.2：不做整表一键放回）—— 空勾选 ⇒ 拒绝并给原因。"""
     client, _ = _client([_notice(1)])
     body = client.post("/api/m03/actions/restore", json={"ids": []}).json()
-    assert body["ok"] is False and "勾选" in body["message"]
+    assert body["ok"] is False
+    assert "勾选" in body["message"]
 
 
 def test_API_恢复剔除真的落库且两类都放回():
@@ -96,7 +101,8 @@ def test_API_恢复剔除真的落库且两类都放回():
     ]
     client, fake = _client(rows)
     body = client.post("/api/m03/actions/restore", json={"ids": [1, 2, 3]}).json()
-    assert body["ok"] is True and sorted(body["restored"]) == [1, 2], \
+    assert body["ok"] is True
+    assert sorted(body["restored"]) == [1, 2], \
         f"规则命中的没被恢复（这正是用户报障那条）：{body}"
     assert body["message"] == "已恢复 2 条"
     assert "warning" not in body
@@ -108,7 +114,7 @@ def test_API_恢复剔除真的落库且两类都放回():
     assert got[3].excluded is False                        # 本就未剔除的行不受影响
 
 
-@pytest.mark.parametrize("action, result_key, message", [
+@pytest.mark.parametrize(("action", "result_key", "message"), [
     ("category", "changed", "已将 1 条改为「机械」"),
     ("exclude", "marked", "已剔除 1 条"),
     ("restore", "restored", "已恢复 1 条"),
@@ -119,7 +125,8 @@ def test_API_动作仅对待处理结果返回警告(action, result_key, message
                                   exclude_source="manual" if action == "restore" else "")])
     payload = {"ids": [1, 99] if missing else [1], "category": "mechanical"}
     body = client.post(f"/api/m03/actions/{action}", json=payload).json()
-    assert body["ok"] is True and body[result_key] == [1]
+    assert body["ok"] is True
+    assert body[result_key] == [1]
     assert body["message"] == message
     if missing:
         assert body["warning"] == message + "；1 条记录未找到，请重新读取后核对"
@@ -130,7 +137,8 @@ def test_API_动作仅对待处理结果返回警告(action, result_key, message
 def test_API_恢复后归属未匹配持久提示处理方式():
     client, fake = _client([_notice(1, excluded=True, exclude_source="rule", ownership_id=None)])
     body = client.post("/api/m03/actions/restore", json={"ids": [1, 99]}).json()
-    assert body["ok"] is True and body["restored"] == [1]
+    assert body["ok"] is True
+    assert body["restored"] == [1]
     assert body["message"] == "已恢复 1 条"
     assert body["warning"] == (
         "已恢复 1 条；1 条记录未找到，请重新读取后核对；"
@@ -173,13 +181,16 @@ def test_API_统计手改落库并留痕(manual, action):
                     json={"notice_id": 1, "field": "stat_settle", "value": "8000"})
     assert r.status_code == 200, "JSON 动作 API 一律恒 200（成败看 `ok`）"
     body = r.json()
-    assert body["ok"] is True and body["changed"] is True
-    assert body["before"] == "10000.00" and body["after"] == "8000.00"
+    assert body["ok"] is True
+    assert body["changed"] is True
+    assert body["before"] == "10000.00"
+    assert body["after"] == "8000.00"
     assert fake.by_model[PaymentNotice][0].stat_settle == Decimal("8000.00")     # 落库
     logs = [x for x in fake.added if isinstance(x, NoticeStatLog)]
     assert len(logs) == 1, "没留痕（壳里的「黄底」就判不出来了）"
     # 回执里的中文说明**原样给用户**（含留痕与欠款重算）—— 前端不自己拼
-    assert "已留痕" in body["message"] and "欠款已实时重算" in body["message"]
+    assert "已留痕" in body["message"]
+    assert "欠款已实时重算" in body["message"]
 
 
 @pytest.mark.parametrize('action', ['stat', 'amount'])
@@ -193,7 +204,8 @@ def test_API_统计手改超上限被拦且保留原值(action):
                     json={"notice_id": 1, "field": "stat_paid", "value": "20000"})
     assert r.status_code == 200
     body = r.json()
-    assert body["ok"] is False and body["changed"] is False
+    assert body["ok"] is False
+    assert body["changed"] is False
     assert "上限" in body["message"] or "审批金额" in body["message"], f"没说清为什么拦：{body['message']}"
     assert fake.by_model[PaymentNotice][0].stat_paid == Decimal("10000.00")      # 原值不变
     assert [x for x in fake.added if isinstance(x, NoticeStatLog)] == []         # 不留痕
@@ -209,7 +221,8 @@ def test_API_统计手改值没变时说清什么都没做(action):
     r = client.post(f"/api/m03/actions/{action}",
                     json={"notice_id": 1, "field": "stat_settle", "value": "10000.00"})
     body = r.json()
-    assert body["ok"] is True and body["changed"] is False
+    assert body["ok"] is True
+    assert body["changed"] is False
     assert "什么都没做" in body["message"]
     assert [x for x in fake.added if isinstance(x, NoticeStatLog)] == []
 
@@ -248,13 +261,15 @@ def test_API_新增手动行落库(settle):
     })
     assert r.status_code == 200
     body = r.json()
-    assert body["ok"] is True and body["is_new"] is True
+    assert body["ok"] is True
+    assert body["is_new"] is True
     added = [x for x in fake.added if isinstance(x, PaymentNotice)]
     assert len(added) == 1, "接口说成功但一行都没落库"
     assert added[0].is_manual is True
     assert added[0].stat_settle == Decimal(settle or '0')
     assert added[0].stat_paid == Decimal("20000.00")
-    assert "已新增" in body["message"] and "按单据日期计入台账" in body["message"]
+    assert "已新增" in body["message"]
+    assert "按单据日期计入台账" in body["message"]
 
 
 def test_API_保存校验失败不落库():
@@ -266,7 +281,8 @@ def test_API_保存校验失败不落库():
     })
     assert r.status_code == 200
     body = r.json()
-    assert body["ok"] is False and body["message"], "校验失败必须给一句能给人看的中文"
+    assert body["ok"] is False
+    assert body["message"], "校验失败必须给一句能给人看的中文"
     assert [x for x in fake.added if isinstance(x, PaymentNotice)] == []
     assert len(fake.by_model[PaymentNotice]) == before
 
@@ -280,8 +296,10 @@ def test_API_编辑手动行按改动字段回报():
         "amount_approved": "50000", "stat_settle": "20000", "category": "material",
     })
     body = r.json()
-    assert body["ok"] is True and body["is_new"] is False
-    assert "改动" in body["message"] and "个字段" in body["message"]
+    assert body["ok"] is True
+    assert body["is_new"] is False
+    assert "改动" in body["message"]
+    assert "个字段" in body["message"]
     row = fake.by_model[PaymentNotice][0]
     assert row.stat_paid == Decimal("30000.00")
     assert row.stat_settle == Decimal("20000.00")
@@ -304,14 +322,15 @@ def test_approval_cell_preserves_non_target_facts():
     assert (row.stat_settle, row.stat_paid) == (Decimal("100.00"), Decimal("50.00"))
 
 
-@pytest.mark.parametrize('settle,paid', [('200', '50'), ('50', '200')])
+@pytest.mark.parametrize(("settle", "paid"), [('200', '50'), ('50', '200')])
 def test_approval_cell_rejects_below_each_existing_stat(settle, paid):
     row = _notice(1, is_manual=True, stat_settle=Decimal(settle), stat_paid=Decimal(paid))
     client, _ = _client([row])
     result = client.post('/api/m03/actions/amount', json={
         'notice_id': 1, 'field': 'amount_approved', 'value': '100',
     }).json()
-    assert result['ok'] is False and '审批金额' in result['message']
+    assert result['ok'] is False
+    assert '审批金额' in result['message']
     assert (row.amount_approved, row.stat_settle, row.stat_paid) == (Decimal('10000'), Decimal(settle), Decimal(paid))
 
 
@@ -320,11 +339,13 @@ def test_approval_cell_rejects_i8_source_and_unchanged_has_identified_receipt():
     client, fake = _client([row])
     payload = {'notice_id': 1, 'field': 'amount_approved', 'value': '12000'}
     result = client.post('/api/m03/actions/amount', json=payload).json()
-    assert result['ok'] is False and '手动' in result['message']
+    assert result['ok'] is False
+    assert '手动' in result['message']
     assert row.amount_approved == Decimal('10000')
     row.is_manual = True
     result = client.post('/api/m03/actions/amount', json={**payload, 'value': '10000'}).json()
-    assert result['ok'] is True and result['changed'] is False
+    assert result['ok'] is True
+    assert result['changed'] is False
     assert (result['notice_id'], result['field']) == (1, 'amount_approved')
     assert not fake.added
 
@@ -351,7 +372,8 @@ def test_API_删除手动行成功():
     r = client.post("/api/m03/actions/manual-delete", json={"notice_id": 1})
     assert r.status_code == 200
     body = r.json()
-    assert body["ok"] is True and "已删除手动行" in body["message"]
+    assert body["ok"] is True
+    assert "已删除手动行" in body["message"]
     assert [x for x in fake.deleted if isinstance(x, PaymentNotice)], "接口说成功但没删"
     assert fake.by_model[PaymentNotice] == []
 
@@ -361,7 +383,8 @@ def test_API_删除i8行被拒且连影响范围都不给():
     client, fake = _client([_notice(1, is_manual=False)])
     r = client.post("/api/m03/actions/manual-delete", json={"notice_id": 1})
     body = r.json()
-    assert body["ok"] is False and body["message"]
+    assert body["ok"] is False
+    assert body["message"]
     assert [x for x in fake.deleted if isinstance(x, PaymentNotice)] == []
     assert fake.by_model[PaymentNotice] != []
     # 影响范围同样拒（否则等于给了一个"看着能删"的入口）
@@ -377,10 +400,14 @@ def test_API_删除影响范围由后端给():
                                 stat_paid=Decimal("30000.00"))])
     body = client.post("/api/m03/actions/manual-delete-impact", json={"notice_id": 1}).json()
     assert body["ok"] is True
-    assert body["label"] and body["stat_paid"] == "30000.00" and body["amount_paid"]
+    assert body["label"]
+    assert body["stat_paid"] == "30000.00"
+    assert body["amount_paid"]
     joined = body["message"] + "".join(body["effects"])
-    assert "欠款" in joined and "回增" in joined, "没讲清「欠款会回增」"
-    assert "已付金额" in joined and "不受影响" in joined, "没讲清「已付金额不受影响」"
+    assert "欠款" in joined
+    assert "回增" in joined, "没讲清「欠款会回增」"
+    assert "已付金额" in joined
+    assert "不受影响" in joined, "没讲清「已付金额不受影响」"
     assert "不做软删" in joined, "没讲清「不做软删」"
 
 
@@ -406,16 +433,19 @@ def test_API_批量付款落流水且一条付款一条流水():
 
     client, fake = _client([_notice(1, bill_no="D1")])
     r = client.post("/api/m03/actions/batch-pay", json={
-        "ids": [1], "drafts": {"1": {"pay_method": "承兑", "amount": "300"}},
+        "ids": [1], "drafts": {"1": {"pay_method": "银行承兑", "amount": "300"}},
         "pay_date": "2026-09-10", "request_id": "R-1",
     })
     assert r.status_code == 200
     body = r.json()
-    assert body["ok"] is True and body["count"] == 1
+    assert body["ok"] is True
+    assert body["count"] == 1
     flows = [f for f in fake.added if isinstance(f, PaymentFlow)]
     assert len(flows) == 1, "接口说成功但没落流水"
-    assert flows[0].amount == Decimal("300.00") and flows[0].notice_id == 1
-    assert flows[0].pay_method == "承兑" and flows[0].request_id == "R-1"
+    assert flows[0].amount == Decimal("300.00")
+    assert flows[0].notice_id == 1
+    assert flows[0].pay_method == "银行承兑"
+    assert flows[0].request_id == "R-1"
     assert "已登记 1 条付款流水" in body["message"]
 
 
@@ -428,7 +458,8 @@ def test_API_重复提交被拒():
                "pay_date": "2026-09-10", "request_id": "R-5"}
     assert client.post("/api/m03/actions/batch-pay", json=payload).json()["ok"] is True
     second = client.post("/api/m03/actions/batch-pay", json=payload).json()
-    assert second["ok"] is False and "重复提交" in second["message"]
+    assert second["ok"] is False
+    assert "重复提交" in second["message"]
     assert len([f for f in fake.added if isinstance(f, PaymentFlow)]) == 1
 
 
@@ -441,7 +472,8 @@ def test_API_提交时库中已变不可付则整批不落():
         "ids": [1], "drafts": {"1": {"amount": "100"}},
         "pay_date": "2026-09-10", "request_id": "R-2",
     }).json()
-    assert body["ok"] is False and body["message"]
+    assert body["ok"] is False
+    assert body["message"]
     assert [f for f in fake.added if isinstance(f, PaymentFlow)] == []
 
 
@@ -457,7 +489,8 @@ def test_API_付款方式缺省时兜底现汇():
     }).json()
     assert body["ok"] is True
     flows = [f for f in fake.added if isinstance(f, PaymentFlow)]
-    assert flows and flows[0].pay_method == "现汇", "取不到计划值时应兜底「现汇」"
+    assert flows
+    assert flows[0].pay_method == "现汇", "取不到计划值时应兜底「现汇」"
 
 
 def test_批量付款的API只许走唯一出口():
@@ -484,7 +517,8 @@ def test_批量付款备注保存到每条流水(remark):
         'ids': [1, 2], 'drafts': {'1': {'amount': '10'}, '2': {'amount': '20'}},
         'pay_date': '2026-10-13', 'remark': remark, 'request_id': 'R-remark',
     }).json()
-    assert result['ok'] is True and result['count'] == 2
+    assert result['ok'] is True
+    assert result['count'] == 2
     flows = [f for f in fake.added if isinstance(f, PaymentFlow)]
     assert len(flows) == 2
     assert [f.remark for f in flows] == [remark, remark]

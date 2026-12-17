@@ -45,7 +45,7 @@ class PlanRow(Base):
     planned_amount: Mapped[float] = mapped_column(MONEY, default=0)   # 本月预付款金额
 
     pay_date: Mapped[str] = mapped_column(String(32), default="")     # 可手改
-    pay_method: Mapped[str] = mapped_column(String(32), default="")   # 可手改（现汇/承兑/供应链/其他）
+    pay_method: Mapped[str] = mapped_column(String(32), default="")   # 可手改（现汇/银行承兑/商业承兑/供应链/其他）
     remark: Mapped[str] = mapped_column(String(512), default="")      # 可手改
 
     forced_through: Mapped[bool] = mapped_column(Boolean, default=False)  # 强制通过

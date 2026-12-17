@@ -70,20 +70,23 @@ def test_selected_beyond_display_cap_uses_actual_money(sample, monkeypatch):
         original = getattr(module, name)
         def spy(session, ids=None, *, notice_ids=None, for_update=False, original=original, name=name):
             chosen = ids if notice_ids is None else notice_ids
-            assert session is s and chosen == [a.id]
+            assert session is s
+            assert chosen == [a.id]
             seen.append(name)
             if name == 'get_notices_by_ids':
                 assert for_update
                 return original(session, chosen, for_update=True)
             return original(session, chosen)
         monkeypatch.setattr(module, name, spy)
-    a.planned_pay_method = '承兑'
+    a.planned_pay_method = '银行承兑'
     s.flush()
     created, message = pay(s, [a.id])
-    assert created == [a.id] and '700.00' in message
+    assert created == [a.id]
+    assert '700.00' in message
     assert len(seen) == 3
     row = paid(s, [a.id])[-1]
-    assert row.amount == Decimal('700.00') and row.pay_method == '承兑'
+    assert row.amount == Decimal('700.00')
+    assert row.pay_method == '银行承兑'
     assert a.stat_paid == Decimal('50.00')
 
 
@@ -92,7 +95,8 @@ def test_order_duplicates_missing_and_archived_rows(sample, monkeypatch):
     original = notices.get_notices_by_ids
     selected = []
     def spy(session, ids, *, for_update=False):
-        assert session is s and for_update
+        assert session is s
+        assert for_update
         selected.append(ids)
         return original(session, ids, for_update=for_update)
     monkeypatch.setattr(notices, 'get_notices_by_ids', spy)
@@ -137,7 +141,7 @@ def test_selected_links_and_default_full_query(sample, monkeypatch):
     assert flows.flows_of_notices(s, []) == []
 
 
-@pytest.mark.parametrize('change,draft', [
+@pytest.mark.parametrize(('change', 'draft'), [
     ('未批', {}), ('', {'amount': Decimal('1000.01')}),
     ('', {'amount': Decimal('0')}), ('', {'pay_method': '非法'}),
     ('', {'pay_method': '其他'}),
@@ -166,7 +170,8 @@ def test_request_id_and_caller_rollback(sample, monkeypatch):
     with pytest.raises(RuntimeError, match='模拟写入失败'):
         with s.begin_nested():
             pay(s, [a.id, b.id])
-    assert calls == [a.id, b.id] and not paid(s, [a.id, b.id])
+    assert calls == [a.id, b.id]
+    assert not paid(s, [a.id, b.id])
     assert a.stat_paid == 0
     monkeypatch.setattr(flows, 'create_flow', original)
     rid = f'310-{uuid4().hex}'

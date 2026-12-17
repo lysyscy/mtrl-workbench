@@ -225,7 +225,7 @@ def test_remark_terms_are_idempotent_and_preserve_other_text(
     expected.extend([second_method] if keep_method else [])
     assert proposed == {
         "payment_term": existing_term or ("" if conflicting_term else f"{days}±{margin}天"),
-        "payment_method": existing_method or ("" if conflicting_method else "承兑"),
+        "payment_method": existing_method or ("" if conflicting_method else "银行承兑"),
         "remark": punctuation.join(expected),
     }
     assert remark_payment_proposal(**proposed) == proposed

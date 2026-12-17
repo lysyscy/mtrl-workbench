@@ -80,7 +80,7 @@ function ContractEditableHeader({ displayName }: IHeaderParams<ContractRow>) {
     <path d="m3 10 7.5-7.5 3 3L6 13H3zM9 4l3 3" />
   </svg></>;
 }
-const methodTones: Record<string, string> = { 现汇: 'cyan', 承兑: 'ochre', 供应链: 'blue', 其他: 'cyan' };
+const methodTones: Record<string, string> = { 现汇: 'cyan', 银行承兑: 'ochre', 商业承兑: 'ochre', 供应链: 'blue', 其他: 'cyan' };
 const contractLabel = (row: ContractRow) => row.contract_no || row.material;
 
 function contractCell(

@@ -31,9 +31,13 @@ def load_approved(path, approved_sha256):
             raise ValueError('回写清单含无效付款方式')
         if not c.get('ownership_id') or type(c.get('source_row')) is not int:
             raise ValueError('回写清单缺少归属或来源行')
+        allow_zero = c.get('allow_zero_planned', False)
+        if type(allow_zero) is not bool:
+            raise ValueError('零金额回写须明确确认')
         approved, paid, flow, planned = (to_money(c.get(k)) for k in
                                         ('approved', 'paid', 'flow_amount', 'planned_amount'))
-        if flow != approved or planned <= 0 or planned > approved-paid:
+        if (approved < 0 or paid < 0 or flow != approved or planned < 0
+                or (planned == 0 and not allow_zero) or planned > approved - paid):
             raise ValueError('回写清单不满足金额核对条件')
     return preview
 

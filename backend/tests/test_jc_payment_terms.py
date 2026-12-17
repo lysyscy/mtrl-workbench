@@ -4,7 +4,6 @@ from decimal import Decimal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import select
 
 from app.core.db import session_scope
 from app.mod01_projects.models import Project
@@ -29,12 +28,13 @@ def client():
     return TestClient(app)
 
 
-def test_contract_fields_persist_and_refetch_preserves_human_values(contract, client):
+@pytest.mark.parametrize("method", ["银行承兑", "商业承兑"])
+def test_contract_fields_persist_and_refetch_preserves_human_values(contract, client, method):
     result = client.post("/api/m11/fields", json={"id": contract, "fields": {
-        "payment_term": "60天", "payment_method": "承兑", "remark": "5%质保金一年"}}).json()
+        "payment_term": "60天", "payment_method": method, "remark": "5%质保金一年"}}).json()
     assert result["ok"]
     data = client.get("/api/m11/detail", params={"id": contract}).json()["data"]
-    assert (data["payment_term"], data["payment_method"], data["remark"]) == ("60±0天", "承兑", "5%质保金一年")
+    assert (data["payment_term"], data["payment_method"], data["remark"]) == ("60±0天", method, "5%质保金一年")
     with session_scope() as s:
         row = s.get(JcContract, contract)
         row.contract_no = "TERMS-ISOLATED"
@@ -44,14 +44,14 @@ def test_contract_fields_persist_and_refetch_preserves_human_values(contract, cl
             "payment_term": "999天", "payment_method": "现汇"}])
     rows = client.get("/api/m11/list").json()["rows"]
     row = next(r for r in rows if r["id"] == contract)
-    assert (row["payment_term"], row["payment_method"], row["remark"]) == ("60±0天", "承兑", "5%质保金一年")
+    assert (row["payment_term"], row["payment_method"], row["remark"]) == ("60±0天", method, "5%质保金一年")
     assert Decimal(row["contract_amt"]) == Decimal("123.45")
 
 
 @pytest.mark.parametrize("fields", [
     {"payment_term": "-60天"}, {"payment_term": "90±-10天"},
     {"payment_term": "三个月"}, {"payment_term": "60.5天"},
-    {"payment_method": "银行承兑"}, {"payment_term": [60]},
+    {"payment_method": "承兑"}, {"payment_term": [60]},
 ])
 def test_invalid_input_keeps_entire_update(contract, client, fields):
     result = client.post("/api/m11/fields", json={"id": contract, "fields": {"remark": "不应写入", **fields}}).json()
@@ -69,25 +69,29 @@ def test_add_and_clear_fields(contract, client):
     assert data["payment_term"] == data["payment_method"] == ""
 
 
-@pytest.mark.parametrize("remark,term,method,left", [
-    ("90±7，银承，5%质保金一年", "90±7天", "承兑", "5%质保金一年"),
-    ("20±7天内、银行承兑", "20±7天", "承兑", ""),
-    ("60天，承兑", "60±0天", "承兑", ""),
-    ("发货前95%，5%质保金，银承", "", "承兑", "发货前95%，5%质保金"),
-    ("验收后60天，银行承兑", "", "承兑", "验收后60天"),
+@pytest.mark.parametrize(("remark", "term", "method", "left"), [
+    ("90±7，银承，5%质保金一年", "90±7天", "银行承兑", "5%质保金一年"),
+    ("20±7天内、银行承兑", "20±7天", "银行承兑", ""),
+    ("60天，承兑", "60±0天", "银行承兑", ""),
+    ("发货前95%，5%质保金，银承", "", "银行承兑", "发货前95%，5%质保金"),
+    ("验收后60天，银行承兑", "", "银行承兑", "验收后60天"),
     ("90±10，60天，现汇", "", "现汇", "90±10，60天"),
     ("60天，现汇或承兑", "60±0天", "", "现汇或承兑"),
-    ("三个月，承兑", "", "承兑", "三个月"),
-    ("60±7银行承兑", "60±7天", "承兑", ""),
-    ("30±7银承", "30±7天", "承兑", ""),
-    ("90天银行承兑", "90±0天", "承兑", ""),
-    ("30天承兑", "30±0天", "承兑", ""),
+    ("三个月，承兑", "", "银行承兑", "三个月"),
+    ("60±7银行承兑", "60±7天", "银行承兑", ""),
+    ("30±7银承", "30±7天", "银行承兑", ""),
+    ("90天银行承兑", "90±0天", "银行承兑", ""),
+    ("30天商承", "30±0天", "商业承兑", ""),
+    ("30天商业承兑", "30±0天", "商业承兑", ""),
+    ("30天现金", "30±0天", "现汇", ""),
+    ("30天电汇", "30±0天", "现汇", ""),
+    ("30天承兑", "30±0天", "银行承兑", ""),
     ("60天现汇", "60±0天", "现汇", ""),
-    ("60±7银承5%质保金", "60±7天", "承兑", "5%质保金"),
-    ("增补45±7承兑5%质保金", "45±7天", "承兑", "增补5%质保金"),
-    ("45天银承5%质保金", "45±0天", "承兑", "5%质保金"),
-    ("承兑5%质保金", "", "承兑", "5%质保金"),
-    (" 60±7 银承 5%质保金一年 ", "60±7天", "承兑", "5%质保金一年"),
+    ("60±7银承5%质保金", "60±7天", "银行承兑", "5%质保金"),
+    ("增补45±7承兑5%质保金", "45±7天", "银行承兑", "增补5%质保金"),
+    ("45天银承5%质保金", "45±0天", "银行承兑", "5%质保金"),
+    ("承兑5%质保金", "", "银行承兑", "5%质保金"),
+    (" 60±7 银承 5%质保金一年 ", "60±7天", "银行承兑", "5%质保金一年"),
     ("60天现汇，30天承兑", "", "", "60天现汇，30天承兑"),
     ("非承兑", "", "", "非承兑"),
     ("每个月20日对账、开具发票，次月底前以银行承兑方式支付货款，直至项目结束", "", "", "每个月20日对账、开具发票，次月底前以银行承兑方式支付货款，直至项目结束"),
@@ -118,7 +122,7 @@ def test_preview_apply_is_atomic_and_rejects_stale_rows(contract):
         assert migration.apply_preview(s.connection(), preview) == 1
         current = migration.snapshot(s.connection())
         assert current[0]["payment_term"] == "90±7天"
-        assert current[0]["payment_method"] == "承兑"
+        assert current[0]["payment_method"] == "银行承兑"
         assert current[0]["remark"] == "5%质保金一年"
         assert migration.proposal(current) == []
         with pytest.raises(ValueError, match="已变化"):

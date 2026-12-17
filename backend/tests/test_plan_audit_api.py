@@ -60,26 +60,42 @@ def test_snapshot_keeps_complete_scope_and_no_cache(client, monkeypatch):
     monkeypatch.setattr(API.DATA, 'capture', lambda: payload)
     client.cookies.set(SESS.COOKIE_NAME, SESS.make('active'))
     response = client.get('/api/m03/plan-audit/snapshot')
-    assert response.status_code == 200 and response.json() == payload
+    assert response.status_code == 200
+    assert response.json() == payload
     assert response.headers['Cache-Control'] == 'no-store'
 
 
 def preview():
     return dict(schema=1, source_sha256='a'*64, snapshot={'database_fingerprint': 'b'*64}, changes=[
-        dict(id=1, bill_no='D1', ownership_id=1, source_row=4, old='', new='承兑',
+        dict(id=1, bill_no='D1', ownership_id=1, source_row=4, old='', new='银行承兑',
              approved='100', paid='20', flow_amount='100', planned_amount='80')])
 
 
-@pytest.mark.parametrize('mutation', ['shape', 'source', 'fingerprint', 'duplicates', 'amount', 'method', 'row'])
+@pytest.mark.parametrize('mutation', ['shape', 'source', 'fingerprint', 'duplicates', 'amount', 'method', 'row', 'zero', 'false', 'nonbool', 'negative'])
 def test_write_metadata_rejected_before_any_transaction(client, monkeypatch, mutation):
     p = preview()
-    if mutation == 'shape': p = []
-    elif mutation == 'source': p.pop('source_sha256')
-    elif mutation == 'fingerprint': p['snapshot'] = {}
-    elif mutation == 'duplicates': p['changes'] *= 2
-    elif mutation == 'amount': p['changes'][0]['planned_amount'] = '81'
-    elif mutation == 'method': p['changes'][0]['new'] = '现金'
-    elif mutation == 'row': p['changes'][0]['source_row'] = 0
+    if mutation == 'shape':
+        p = []
+    elif mutation == 'source':
+        p.pop('source_sha256')
+    elif mutation == 'fingerprint':
+        p['snapshot'] = {}
+    elif mutation == 'duplicates':
+        p['changes'] *= 2
+    elif mutation == 'amount':
+        p['changes'][0]['planned_amount'] = '81'
+    elif mutation == 'zero':
+        p['changes'][0]['planned_amount'] = '0'
+    elif mutation == 'false':
+        p['changes'][0].update(planned_amount='0', allow_zero_planned=False)
+    elif mutation == 'nonbool':
+        p['changes'][0].update(planned_amount='0', allow_zero_planned=1)
+    elif mutation == 'negative':
+        p['changes'][0].update(planned_amount='-1', allow_zero_planned=True)
+    elif mutation == 'method':
+        p['changes'][0]['new'] = '现金'
+    elif mutation == 'row':
+        p['changes'][0]['source_row'] = 0
     monkeypatch.setattr(API, 'get_engine', lambda: pytest.fail('invalid preview reached database'))
     client.cookies.set(SESS.COOKIE_NAME, SESS.make('active'))
     raw = json.dumps(p)
@@ -99,7 +115,8 @@ def test_method_endpoint_binds_approved_bytes_and_current_system(client, monkeyp
     monkeypatch.setattr(API.DATA, 'database_fingerprint', lambda _: 'c'*64)
     response = client.post('/api/m03/plan-audit/methods', json={
         'preview_json': raw, 'approved_sha256': sha256(raw.encode()).hexdigest()})
-    assert response.status_code == 409 and '快照不符' in response.json()['detail']
+    assert response.status_code == 409
+    assert '快照不符' in response.json()['detail']
 
 
 def test_successful_method_endpoint_uses_atomic_update_and_returns_bound_receipt(client, monkeypatch):
@@ -132,5 +149,7 @@ def test_successful_method_endpoint_uses_atomic_update_and_returns_bound_receipt
     assert response.json() == dict(status='committed', count=1, preview_sha256=digest, source_sha256='a'*64)
     assert response.headers['Cache-Control'] == 'no-store'
     assert response.headers['X-Operation-History'] == 'unsupported'
-    assert len(calls) == 5 and calls[0] == ('lock','active')
-    assert calls[-2] == preview()['changes'] and calls[-1] == ('barrier','active')
+    assert len(calls) == 5
+    assert calls[0] == ('lock','active')
+    assert calls[-2] == preview()['changes']
+    assert calls[-1] == ('barrier','active')

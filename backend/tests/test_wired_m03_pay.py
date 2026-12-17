@@ -59,7 +59,7 @@ def test_付款方式默认通知书拟方式未填时现汇():
     from app.mod03_notice.notice_pay_actions import default_pay_method
 
     assert default_pay_method("供应链") == "供应链"
-    assert default_pay_method("承兑") == "承兑"
+    assert default_pay_method("银行承兑") == "银行承兑"
     assert default_pay_method("") == "现汇"
 
 

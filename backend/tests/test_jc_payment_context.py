@@ -15,7 +15,7 @@ from tests.test_audit_payment_contract import http_case as http_case
 def context_case(http_case):
     client, ids, pid, key = http_case
     with db.session_scope() as s:
-        c = JcContract(project_id=pid, contract_no='TERMS-CONTEXT', payment_term='90±10天', payment_method='承兑')
+        c = JcContract(project_id=pid, contract_no='TERMS-CONTEXT', payment_term='90±10天', payment_method='银行承兑')
         s.add(c)
         s.flush()
         s.add_all([JcInvoice(contract_id=c.id, kind='supplier', invoice_date='2026-01-01', amount=200),
@@ -38,8 +38,10 @@ def _context(client, ids, day='2026-04-11'):
 def test_boundary_and_defaults(context_case):
     client, ids, cid = context_case
     r = _context(client, ids)
-    assert len(r) == 2 and r[0]['contract_id'] == cid
-    assert r[0]['default_pay_method'] == '承兑' and r[0]['default_pay_method_source'] == 'contract'
+    assert len(r) == 2
+    assert r[0]['contract_id'] == cid
+    assert r[0]['default_pay_method'] == '银行承兑'
+    assert r[0]['default_pay_method_source'] == 'contract'
     w = r[0]['term_warning']
     assert w['max_days'] == 100
     assert [v['invoice_date'] for v in w['invoices']] == ['2026-01-01']
@@ -118,10 +120,10 @@ def test_reminder_does_not_block_payment_and_history_keeps_actual_method(context
     assert _context(client, ids)[0]['term_warning'] is None
     with db.session_scope() as s:
         actual = s.scalars(select(PaymentFlow).where(PaymentFlow.notice_id==ids[0])).one()
-        assert actual.pay_method == '承兑'
+        assert actual.pay_method == '银行承兑'
         s.get(JcContract, cid).payment_method = '现汇'
     with db.session_scope() as s:
-        assert s.scalars(select(PaymentFlow).where(PaymentFlow.notice_id==ids[0])).one().pay_method == '承兑'
+        assert s.scalars(select(PaymentFlow).where(PaymentFlow.notice_id==ids[0])).one().pay_method == '银行承兑'
     assert _context(client, ids)[1]['default_pay_method'] == '现汇'
 
 

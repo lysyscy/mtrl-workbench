@@ -23,7 +23,7 @@ def test_通知书拟付款方式完整读回且重抓不覆盖():
     assert "planned_pay_method" not in plan.values
 
 
-@pytest.mark.parametrize("draft,expected", [("", "供应链"), ("承兑", "承兑")])
+@pytest.mark.parametrize(("draft", "expected"), [("", "供应链"), ("银行承兑", "银行承兑")])
 def test_付款默认通知书拟方式且本次手改优先(draft, expected):
     client, fake = _client([_notice(1, planned_pay_method="供应链")])
     result = client.post("/api/m03/actions/batch-pay", json={
@@ -32,7 +32,8 @@ def test_付款默认通知书拟方式且本次手改优先(draft, expected):
     }).json()
     assert result["ok"] is True
     flows = [f for f in fake.added if isinstance(f, PaymentFlow)]
-    assert len(flows) == 1 and flows[0].pay_method == expected
+    assert len(flows) == 1
+    assert flows[0].pay_method == expected
 
 
 def test_拟方式其他仍须实际付款备注且整批拒绝():
@@ -41,7 +42,8 @@ def test_拟方式其他仍须实际付款备注且整批拒绝():
     payload = {"ids": [1, 2], "drafts": {"1": {"amount": "10"}, "2": {"amount": "20"}},
                "pay_date": "2026-10-15", "request_id": "planned-other-test"}
     result = client.post("/api/m03/actions/batch-pay", json=payload).json()
-    assert result["ok"] is False and "必须填备注" in result["message"]
+    assert result["ok"] is False
+    assert "必须填备注" in result["message"]
     assert not [f for f in fake.added if isinstance(f, PaymentFlow)]
     result = client.post("/api/m03/actions/batch-pay", json={**payload, "remark": "其他方式已核对"}).json()
     assert result["ok"] is True
@@ -63,7 +65,8 @@ def test_存量迁移默认空且保留既有金额():
         conn.exec_driver_sql("INSERT INTO payment_notice (id) VALUES (2)")
         assert conn.exec_driver_sql("SELECT planned_pay_method FROM payment_notice WHERE id=2").scalar_one() == ""
         column = next(c for c in sa.inspect(conn).get_columns("payment_notice") if c["name"] == "planned_pay_method")
-        assert column["nullable"] is False and column["type"].length == 32
+        assert column["nullable"] is False
+        assert column["type"].length == 32
         migration.downgrade()
         assert conn.exec_driver_sql("SELECT amount_approved FROM payment_notice WHERE id=1").scalar_one() == 123.45
     engine.dispose()

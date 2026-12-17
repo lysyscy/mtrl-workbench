@@ -68,8 +68,10 @@ def flags(ids):
 def test_batch_18_is_one_undo_and_redo_and_restore_has_own_history(data):
     ids = data['ids'][:18]
     result, recorded = perform('/api/m03/actions/exclude', lambda s: api_exclude(IdsIn(ids=ids), s))
-    assert result['ok'] and recorded == 'recorded'
-    assert status()['undo']['count'] == 18 and status()['redo'] is None
+    assert result['ok']
+    assert recorded == 'recorded'
+    assert status()['undo']['count'] == 18
+    assert status()['redo'] is None
     assert flags(data['ids']) == [True] * 18 + [False]
     operation_id = status()['undo']['id']
     assert replay('undo')['count'] == 18
@@ -133,7 +135,8 @@ def test_same_row_multiple_steps_redo_branch_and_stale_double_click(data):
     assert amount() == Decimal('3.45')
     replay('undo')
     perform('/api/m09/fee/item/amount', set_amount('9.87'))
-    assert status()['redo'] is None and amount() == Decimal('9.87')
+    assert status()['redo'] is None
+    assert amount() == Decimal('9.87')
 
 
 def test_other_account_is_isolated_and_other_writer_conflicts(data):
@@ -153,18 +156,22 @@ def test_unsupported_and_failed_or_unchanged_transactions(data):
     perform('/api/m03/actions/exclude', lambda s: api_exclude(IdsIn(ids=ids), s))
     before = status()
     _, result = perform('/api/m03/actions/exclude', lambda s: api_exclude(IdsIn(ids=ids), s))
-    assert not result and status() == before
-    with pytest.raises(RuntimeError):
-        def abort(s):
-            s.get(PaymentNotice, ids[0]).excluded = False
-            s.flush()
-            raise RuntimeError('rollback')
+    assert not result
+    assert status() == before
+    def abort(s):
+        s.get(PaymentNotice, ids[0]).excluded = False
+        s.flush()
+        raise RuntimeError('rollback')
+
+    with pytest.raises(RuntimeError, match='rollback'):
         perform('/api/m03/actions/restore', abort)
-    assert flags(ids) == [True] and status() == before
+    assert flags(ids) == [True]
+    assert status() == before
     def unsupported(s):
         s.get(PaymentNotice, ids[0]).stat_paid = 11
     _, result = perform('/api/m03/actions/stat', unsupported)
-    assert result == 'unsupported' and status()['undo'] is status()['redo'] is None
+    assert result == 'unsupported'
+    assert status()['undo'] is status()['redo'] is None
     assert '不支持' in status()['notice']
     perform('/api/m03/actions/restore', lambda s: api_restore(IdsIn(ids=ids), s))
     replay('undo')
@@ -183,14 +190,16 @@ def test_leaf_create_delete_roundtrip(data):
             s, project_key='__undo__', item_id=item_id, action='amount', ym=ym, value=value))
 
     result, recorded = save('10.01')
-    assert result['kind'] == 'ok' and recorded == 'recorded'
+    assert result['kind'] == 'ok'
+    assert recorded == 'recorded'
     row_id = result['row_id']
     replay('undo')
     with session_scope() as s:
         assert s.get(FeeManualItem, row_id) is None
     replay('redo')
     result, recorded = save('')
-    assert result['kind'] == 'ok' and recorded == 'recorded'
+    assert result['kind'] == 'ok'
+    assert recorded == 'recorded'
     replay('undo')
     with session_scope() as s:
         assert s.get(FeeManualItem, row_id).amount == Decimal('10.01')
@@ -202,7 +211,8 @@ def test_disallowed_field_in_supported_route_is_entirely_unsupported(data):
         row.category = 'mechanical'
         row.stat_settle = 999
     _, result = perform('/api/m03/actions/category', wrong_field)
-    assert result == 'unsupported' and status()['undo'] is None
+    assert result == 'unsupported'
+    assert status()['undo'] is None
 
 
 def test_unbounded_unicode_account_does_not_add_business_write_limit(data):
@@ -225,12 +235,14 @@ def test_http_transaction_receipt_auth_and_account_isolation(data, monkeypatch):
         assert client.get('/api/history/status').status_code == 401
         client.cookies.set(SESS.COOKIE_NAME, SESS.make('__undo_a__'))
         result = client.post('/api/m03/actions/exclude', json={'ids': data['ids'][:2]})
-        assert result.status_code == 200 and result.json()['ok']
+        assert result.status_code == 200
+        assert result.json()['ok']
         assert result.headers.get('X-Operation-History') == 'recorded'
         summary = client.get('/api/history/status')
         assert summary.headers['Cache-Control'] == 'no-store'
         operation = summary.json()['undo']
-        assert set(operation) == {'id', 'label', 'count'} and operation['count'] == 2
+        assert set(operation) == {'id', 'label', 'count'}
+        assert operation['count'] == 2
         params = {'operation_id': operation['id']}
         details = client.get('/api/history/undo/details', params=params)
         assert details.headers['Cache-Control'] == 'no-store'
@@ -383,8 +395,8 @@ def test_declared_safe_actions_use_real_http_handlers_and_restore_values(data, m
                                JcContract, contract.id, 'remark', '原备注', '新备注'),
             'contract_term': ('POST', '/api/m11/fields', {'id': contract.id, 'fields': {'payment_term': '60天'}},
                               JcContract, contract.id, 'payment_term', '', '60±0天'),
-            'contract_method': ('POST', '/api/m11/fields', {'id': contract.id, 'fields': {'payment_method': '承兑'}},
-                                JcContract, contract.id, 'payment_method', '', '承兑'),
+            'contract_method': ('POST', '/api/m11/fields', {'id': contract.id, 'fields': {'payment_method': '银行承兑'}},
+                                JcContract, contract.id, 'payment_method', '', '银行承兑'),
         }
         method, path, body, model, row_id, field, before, after = cases[case]
     def value():
@@ -403,12 +415,14 @@ def test_declared_safe_actions_use_real_http_handlers_and_restore_values(data, m
         assert value() == after
         entry = client.get('/api/history/status').json()['undo']
         result = client.post('/api/history/undo', json={'operation_id': entry['id']})
-        assert result.status_code == 200 and value() == before, result.text
+        assert result.status_code == 200
+        assert value() == before, result.text
         if case == 'opening':
             with session_scope() as s:
                 assert s.get(OpeningBalance, row_id).cutoff_ym == '2025-11'
         result = client.post('/api/history/redo', json={'operation_id': entry['id']})
-        assert result.status_code == 200 and value() == after, result.text
+        assert result.status_code == 200
+        assert value() == after, result.text
 
 
 @pytest.mark.parametrize('action', ['selection', 'cell', 'export'])
@@ -533,25 +547,29 @@ def test_big_post_export_renders_outside_sessions_and_rechecks_intervening_selec
     monkeypatch.setattr(api, 'session_scope', observed_scope)
     render = exports.export_big_data
     def observed_render(report, *, isolated=False):
-        assert len(sessions) == 1 and not sessions[0].in_transaction()
+        assert len(sessions) == 1
+        assert not sessions[0].in_transaction()
         assert isolated is True
         path = render(report, isolated=isolated)
         if changed:
             result, recorded = perform('/api/m07/big/selection',
                 lambda s: BS.save_selection(s, ['__render_other__'], month=month), actor='__other_export_writer__')
-            assert result['ok'] and recorded == 'recorded'
+            assert result['ok']
+            assert recorded == 'recorded'
         return path
     monkeypatch.setattr(exports, 'export_big_data', observed_render)
     with TestClient(create_app()) as client:
         client.cookies.set(SESS.COOKIE_NAME, SESS.make('__undo_a__'))
         response = client.post(f'/api/m07/big/export?period={month}')
         assert response.status_code == 200
-        assert len(sessions) == 2 and all(not s.in_transaction() for s in sessions)
+        assert len(sessions) == 2
+        assert all(not s.in_transaction() for s in sessions)
         with session_scope() as s:
             current = BS.selection_data(s, month)
         assert current['selection'] == {'fixed': True, 'source': month}
         if changed:
-            assert response.json()['ok'] is False and '重新导出' in response.json()['message']
+            assert response.json()['ok'] is False
+            assert '重新导出' in response.json()['message']
             assert current['selected'] == ['__render_other__']
             assert response.headers.get('X-Operation-History') != 'recorded'
         else:
@@ -643,12 +661,14 @@ def test_interleaved_commits_and_parent_guards_roundtrip(committed_data):
     rename('最终名')
     for _ in range(8):
         replay('undo',actor)
-    assert amounts()==[1,10,100] and status(actor)['undo'] is None
+    assert amounts()==[1,10,100]
+    assert status(actor)['undo'] is None
     with d['factory']() as s:
         assert s.get(Project,d['project']).disp=='原名'
     for _ in range(8):
         replay('redo',actor)
-    assert amounts()==[4,12,101] and status(actor)['redo'] is None
+    assert amounts()==[4,12,101]
+    assert status(actor)['redo'] is None
     with d['factory']() as s:
         assert s.get(Project,d['project']).disp=='最终名'
 
@@ -733,7 +753,7 @@ def test_plan_methods_and_barrier_commit_atomically(committed_data,monkeypatch,c
         if fail_barrier:
             event.remove(d['engine'],'before_cursor_execute',reject)
     with d['factory']() as s:
-        assert [s.get(PaymentNotice,i).planned_pay_method for i in d['notices']]==(['',''] if failed else ['承兑','承兑'])
+        assert [s.get(PaymentNotice,i).planned_pay_method for i in d['notices']]==(['',''] if failed else ['银行承兑','银行承兑'])
         rows=list(s.scalars(select(history.OperationHistory).where(
             history.OperationHistory.actor==history.actor_key(actor))))
         assert [r.state for r in rows]==(['undone'] if failed else ['barrier'])

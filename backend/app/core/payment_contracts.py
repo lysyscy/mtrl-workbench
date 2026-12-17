@@ -23,7 +23,14 @@ FLOW_SOURCE_IMPORTED = "imported"
 PAY_STATUS_PAID = "paid"
 PAY_STATUS_UNPAID = "unpaid"
 
-PAY_METHODS = ("现汇", "承兑", "供应链", "其他")
+PAY_METHODS = ("现汇", "银行承兑", "商业承兑", "供应链", "其他")
+
+
+def is_compatible_pay_method(contract_method: str, planned_method: str) -> bool:
+    return bool(contract_method) and (
+        contract_method == planned_method or (contract_method == "现汇" and planned_method == "供应链")
+    )
+
 
 BIZ_TYPE_LEASE = "付设备租赁款"
 PAYEE_JC = "资产处集中采购"
@@ -139,6 +146,7 @@ __all__ = [
     "OpeningView",
     "PAYEE_JC",
     "PAY_METHODS",
+    "is_compatible_pay_method",
     "PAY_STATUS_PAID",
     "PAY_STATUS_UNPAID",
     "TAGS",

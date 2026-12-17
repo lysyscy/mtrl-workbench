@@ -589,7 +589,7 @@ def normalize_payment_fields(fields: dict) -> dict:
     if "payment_method" in result:
         method = result["payment_method"]
         if not isinstance(method, str) or method.strip() not in ("", *PAY_METHODS):
-            raise ValueError("合同付款方式请选择现汇、承兑、供应链或其他；未约定可留空")
+            raise ValueError("合同付款方式请选择现汇、银行承兑、商业承兑、供应链或其他；未约定可留空")
         result["payment_method"] = method.strip()
     return result
 
@@ -597,10 +597,11 @@ def normalize_payment_fields(fields: dict) -> dict:
 def remark_payment_proposal(*, remark, payment_term="", payment_method="") -> dict:
     """迁移明确的独立或连写片段；保留增补、质保及有歧义的条款。"""
     parts = re.split(r"([，,；;、\n]+)", remark or "")
-    methods = {"银行承兑": "承兑", "银承": "承兑", **{m: m for m in PAY_METHODS}}
+    methods = {**{m: m for m in PAY_METHODS}, "承兑": "银行承兑", "银承": "银行承兑",
+               "商承": "商业承兑", "现金": "现汇", "电汇": "现汇"}
     candidates = {"payment_term": [], "payment_method": []}
     pattern = (r"(?:增补)?\s*(?P<term>[0-9]+\s*(?:±\s*[0-9]+\s*(?:天(?:内)?)?|天(?:内)?))?"
-               r"\s*(?P<method>银行承兑|银承|现汇|承兑|供应链|其他)?"
+               r"\s*(?P<method>银行承兑|商业承兑|银承|商承|现汇|现金|电汇|承兑|供应链|其他)?"
                r"\s*(?:[0-9]+(?:\.[0-9]+)?[%％]质保金.*)?")
     for index in range(0, len(parts), 2):
         token = parts[index].strip()

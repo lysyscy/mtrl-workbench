@@ -44,6 +44,10 @@ React付款窗口已按上述契约接入。默认只初始化未手改方式，
 
 现有`GET /api/m03/plan-audit/snapshot`的每条notice增加`jc_contract`，未关联为null；已关联为`{id,contract_no,payment_method}`。payment_method为空表示合同未约定，包括正式字段尚未迁移的兼容读取；不冒充i8原值或已确认计划。
 
+合同付款方式可选现汇、银行承兑、商业承兑、供应链、其他。合同约定现汇时，计划填供应链也视为相符，按供应链回写，无需确认例外。
+
+默认只预览本月计划金额大于零的行。用户明确指定零金额行时，核对命令加 `--include-zero-planned-row <原Excel行号>`，多行重复传入。仅指定的零金额行携带 `allow_zero_planned: true`，仍须通过其他核对并确认预览。
+
 技能compare比较原Excel方式与此约定，冲突或未填时标原方式格及M列，并跳过本行候选，普通未关联合同行保持原行为。明确确认例外用核对命令`--confirm-method-row`原Excel行号重建预览；金额、归属及既有预览确认仍有效。
 
 现有method-preview每条change附带`jc_contract`及布尔`method_exception_confirmed`。原methods端点在同一事务锁定现有通知书/流水及合同/关联表，再核当前关联、合同方式、原拟方式、金额和状态；合同上下文变更整批拒绝。方式不一致或未约定须有明确例外确认，否则拒绝。旧预览未带上下文时，仅未关联合同的行可按原规则处理；当前有关联的须重新核对。客户端原文件SHA、预览SHA、备份和回执机制保持。
