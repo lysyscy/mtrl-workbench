@@ -252,11 +252,16 @@ export function I8FetchRecovery({action, source, scope = '', onAcknowledged}: {
   const records = useQuery({queryKey: ['i8-fetch-records', source], enabled: false,
     queryFn: async ({signal}) => readRecords(await requestJson('/api/m02/fetch/records?limit=50', {signal}))});
   const [verified, setVerified] = useState(false);
+  async function verifyRecords() {
+    setVerified(false);
+    const read = await records.refetch();
+    setVerified(!read.isError);
+  }
   const relevant = records.data?.filter(row => recordSource(row) === source) ?? [];
   if (!action.pending || action.busy) return null;
   return <div className="notice">
     <p>{scope ? `${scope} 的` : ''}抓取结果待核实。请核对执行记录，确认没有在途任务后再安排下一次。</p>
-    <Button disabled={records.isFetching} onClick={async () => {setVerified(false); const read = await records.refetch(); setVerified(!read.isError);}}>读取执行记录</Button>
+    <Button disabled={records.isFetching} onClick={() => void verifyRecords()}>读取执行记录</Button>
     {records.isError && <p role="alert">{records.error.message}</p>}
     {records.data && <>{!relevant.length && <p>最近记录中未找到此类抓取，请先核实原任务是否仍在处理。</p>}<ul>{relevant.map(row => <li key={row.id}>{row.started_at}，{row.target}，{row.status}，{row.error_message}</li>)}</ul>
       <Button disabled={!verified || records.isFetching || records.isError || relevant.some(row => row.status === 'running')}

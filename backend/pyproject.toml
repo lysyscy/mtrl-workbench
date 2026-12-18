@@ -51,8 +51,8 @@ target-version = "py315"
 [tool.ruff.lint]
 # Keep import sorting, timezone migration and FAST002 out of the existing API rollout.
 select = [
-    "E", "F", "B", "ASYNC", "FAST001", "FAST003", "PT",
-    "S102", "S108", "S110", "S112", "S2", "S5", "S602", "S605", "S606", "S7",
+    "E", "F", "B", "ASYNC", "FAST001", "FAST003", "PT", "PIE",
+    "S102", "S108", "S110", "S112", "S113", "S2", "S5", "S602", "S605", "S606", "S7",
     "UP006", "UP007", "UP015", "UP032", "UP045", "DTZ001", "DTZ003", "DTZ004",
     "SIM101", "SIM110", "SIM111", "SIM112", "SIM113", "SIM116",
     "RUF006", "RUF008", "RUF009", "RUF012", "RUF013", "RUF019",
@@ -66,6 +66,10 @@ ignore = ["E501"]
 baseline = "ty-baseline.json"
 
 [tool.ty.rules]
+non-exhaustive-match = "error"
+pydantic-discarded-extra-argument = "error"
+unused-coroutine = "error"
+blanket-ignore-comment = "error"
 unused-ignore-comment = "error"
 unused-type-ignore-comment = "error"
 

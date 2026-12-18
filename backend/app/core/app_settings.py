@@ -149,7 +149,7 @@ def validate(key: str, value: str) -> str | None:
     spec = SPEC_BY_KEY.get(key)
     if spec is None:
         return f"未知设置项：{key}"
-    if spec.kind == "url" and not (v.startswith("http://") or v.startswith("https://") or v.startswith("ipp://")):
+    if spec.kind == "url" and not v.startswith(("http://", "https://", "ipp://")):
         return f"「{spec.label}」须以 http:// 或 https:// 或 ipp:// 开头"
     if spec.kind == "url":
         try:

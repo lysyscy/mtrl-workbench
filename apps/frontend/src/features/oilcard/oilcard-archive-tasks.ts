@@ -31,7 +31,11 @@ export function taskTitle(task: ArchiveTask) {
     case 'correct': return task.row.card_no ? cardLabels.correct : '补全卡号';
     case 'reparent': return task.row.parent_card_id === null ? '挂接主卡' : cardLabels.reparent;
     case 'card-remark': return cardLabels[task.kind];
-    default: return accountLabels[task.kind];
+    case 'assign':
+    case 'rename':
+    case 'account-remark':
+    case 'archive-account':
+    case 'enable-account': return accountLabels[task.kind];
   }
 }
 

@@ -30,7 +30,7 @@ const feeGridTheme = gridTheme.withParams({
   pinnedRowBorder: { width: 1, color: 'var(--bd2)' },
   oddRowBackgroundColor: 'var(--sf2)',
 });
-interface Cells { saves: FeeSaves; disabled: boolean; structuralDisabled: boolean; remove: (row: FeeYearRow) => void }
+interface Cells { saves: FeeSaves; disabled: boolean; structuralDisabled: boolean; remove: (row: FeeYearRow) => Promise<void> }
 const FeeCells=createContext<Cells | null>(null);
 function FeeCell({ itemId, label, field, ym = '', original }: Pick<Draft, 'itemId' | 'field'> & { label: string; ym?: string; original: string }) {
   const cells = useContext(FeeCells)!;
@@ -59,8 +59,15 @@ function FeeCell({ itemId, label, field, ym = '', original }: Pick<Draft, 'itemI
 function NameCell({data,node}:ICellRendererParams<FeeYearRow>) {
   const cells=useContext(FeeCells)!;if(!data)return null;
   if(node.rowPinned || !data.manual || !data.item_id)return data.item;
+  // Ant Design 等待 onConfirm 返回的 Promise 后再关闭确认框。
+  const deleteConfirmation = {
+    title: `删除「${data.item}」及全部月份金额？`,
+    description: '往年及其他年份的记录也会一并移除。',
+    disabled: cells.structuralDisabled,
+    onConfirm: () => cells.remove(data),
+  };
   return <div className="fee-record-names"><FeeCell itemId={data.item_id} label={`${data.item}费用项名称`} field="name" original={data.item} />
-    <Popconfirm title={`删除「${data.item}」及全部月份金额？`} description="往年及其他年份的记录也会一并移除。" okText="删除" cancelText="取消" disabled={cells.structuralDisabled} onConfirm={()=>cells.remove(data)}>
+    <Popconfirm {...deleteConfirmation} okText="删除" cancelText="取消">
       <Button size="small" danger disabled={cells.structuralDisabled} aria-label={`删除费用项 ${data.item}`}>删除</Button>
     </Popconfirm></div>;
 }

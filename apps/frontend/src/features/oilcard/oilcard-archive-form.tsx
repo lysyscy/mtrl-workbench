@@ -48,6 +48,11 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
   const parentCard = (id: number | null) => cardText(id, '未挂主卡');
   const projectText = (id: number | null) => id === null ? '请选择项目' :
     directory.projectName(id) + (directory.projects.get(id)?.status === 'archived' ? '（项目已归档）' : '');
+  async function reloadArchives() {
+    setReloading(true);
+    try { await reload(); } finally { setReloading(false); }
+  }
+
   function relatedPicker(primary = false) {
     const choices = primary ? directory.primaryChoices : directory.secondaryChoices;
     const name = primary ? '所属主卡' : '关联副卡';
@@ -165,10 +170,7 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
   const contents = <div className="oilcard-task-fields">
     {(stale || plan.kind === 'blocked' || error) && <div className="oilcard-task-warning" role="alert">
       <p>{stale ? '档案已变化，请重新载入并核对最新档案。' : plan.kind === 'blocked' ? plan.message : error}</p>
-      {stale ? <Button size="small" loading={reloading} disabled={closing.busy} onClick={async () => {
-        setReloading(true);
-        try { await reload(); } finally { setReloading(false); }
-      }}>重新载入最新档案</Button> : plan.kind === 'blocked' && blockers.length > 0 &&
+      {stale ? <Button size="small" loading={reloading} disabled={closing.busy} onClick={() => void reloadArchives()}>重新载入最新档案</Button> : plan.kind === 'blocked' && blockers.length > 0 &&
         <div className="oilcard-blocker-links">{blockers.map(row => {
           if (!row) return null;
           const ref = archiveRef(row);
