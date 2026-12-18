@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ApiError } from '../../src/shared/api/api.ts'
@@ -50,9 +50,9 @@ function fixedPoint(value, places) {
 
 const money = value => fixedPoint(value, 2)
 
-test('A01 payment accepts positive amounts through the exact cent cap and rejects fractions of a cent', () => {
+test('A01 payment accepts positive amounts through the exact cent cap and rejects fractions of a cent', async () => {
   const remaining = fc.oneof(fc.bigInt({ min: 0n, max: limit }), fc.constantFrom(0n, 1n, safe - 1n, safe, safe + 1n, limit))
-  fc.assert(fc.property(remaining, cents, (due, arbitrary) => {
+  await fc.assert(fc.asyncProperty(remaining, cents, async (due, arbitrary) => {
     for (const proposed of [arbitrary, -1n, 0n, 1n, due - 1n, due, due + 1n]) {
       const raw = proposed < 0n ? money(proposed) : currency(proposed)
       const result = validatePaymentAmount(raw, money(due))
@@ -69,12 +69,12 @@ test('A01 payment accepts positive amounts through the exact cent cap and reject
   }), { ...options, examples: [[0n, 1n], [1n, 0n], [safe - 1n, 1n], [safe, 0n], [safe + 1n, 0n], [limit, 1n]] })
 })
 
-test('A01 changing mechanical rate or measure rounds the product once, half away from zero', () => {
+test('A01 changing mechanical rate or measure rounds the product once, half away from zero', async () => {
   const rates = fc.bigInt({ min: -10_000_000_000_000_000n, max: 10_000_000_000_000_000n })
   const measures = fc.bigInt({ min: 0n, max: 1_000_000n })
   const examples = [4n, 5n, 6n, -4n, -5n, -6n, 15n].map(rate => [rate, 1000n])
   examples.push([1005n, 500n], [1005n, 1005n])
-  fc.assert(fc.property(rates, measures, (rate, measure) => {
+  await fc.assert(fc.asyncProperty(rates, measures, async (rate, measure) => {
     const product = rate * measure
     const remainder = product % 10000n
     const carry = remainder >= 5000n ? 1n : remainder <= -5000n ? -1n : 0n
@@ -104,9 +104,9 @@ const oilInvoice = (total, amounts, order) => ({
 const splits = fc.array(fc.bigInt({ min: 2n, max: limit / 5n }), { minLength: 2, maxLength: 5 })
   .chain(amounts => fc.tuple(fc.constant(amounts), shuffle(amounts.map((_, index) => index))))
 
-test('A18 split remainder is exact in the dialog regardless of allocation order', () => {
-  fc.assert(fc.property(splits, fc.constantFrom(-1n, 0n, 1n), fc.constantFrom(-1n, 1n),
-    ([unsigned, order], gap, sign) => {
+test('A18 split remainder is exact in the dialog regardless of allocation order', async () => {
+  await fc.assert(fc.asyncProperty(splits, fc.constantFrom(-1n, 0n, 1n), fc.constantFrom(-1n, 1n),
+    async ([unsigned, order], gap, sign) => {
       const parts = unsigned.map(amount => amount * sign)
       const total = parts.reduce((sum, part) => sum + part, 0n) + gap * sign
       const expected = gap === 0n ? '分配一致' : gap > 0n ? '待分配 0.01' : '超分 0.01'
@@ -185,8 +185,8 @@ test('A20 required statistics, debt, and flow fields survive intact or fail the 
   }), { ...options, numRuns: 32 })
 })
 
-test('A20 inventory requires original facts and keeps absent adjustments distinct from zero', () => {
-  fc.assert(fc.property(cents, fc.boolean(), (value, asNumber) => {
+test('A20 inventory requires original facts and keeps absent adjustments distinct from zero', async () => {
+  await fc.assert(fc.asyncProperty(cents, fc.boolean(), async (value, asNumber) => {
     const amount = money(value)
     const originals = { qty: '1', price_excl: amount, price_incl: amount, amount, tax_total: amount, material_property: '辅材' }
     const row = { ...originals, id: 1, ym: '2026-10', direction: '入库', project_full_name: '项目',
@@ -220,7 +220,7 @@ test('A20 inventory requires original facts and keeps absent adjustments distinc
   }), options)
 })
 
-test('A25 archive numbers increment the largest valid number within each project', () => {
+test('A25 archive numbers increment the largest valid number within each project', async () => {
   const number = fc.bigInt({ min: 0n, max: limit })
   const numeric = fc.tuple(number, fc.integer({ min: 0, max: 4 })).map(([value, zeros]) => ({
     arch_no: ` ${'0'.repeat(zeros)}${value} `, value,
@@ -229,7 +229,7 @@ test('A25 archive numbers increment the largest valid number within each project
     .map(arch_no => ({ arch_no, value: 0n }))
   const rows = fc.array(fc.tuple(fc.constantFrom('north', 'south'), fc.oneof(numeric, invalid)), { maxLength: 16 })
     .chain(entries => fc.tuple(fc.constant(entries), shuffle(entries)))
-  fc.assert(fc.property(rows, ([entries, permuted]) => {
+  await fc.assert(fc.asyncProperty(rows, async ([entries, permuted]) => {
     const source = [['no-number', { arch_no: '还未编号', value: 0n }], ...entries]
     const lookup = items => nextArchiveNumbers(items.map(([project_key, { arch_no }]) => ({ project_key, arch_no })))
     const suggestions = lookup(source)
@@ -247,14 +247,14 @@ test('A25 archive numbers increment the largest valid number within each project
   }), options)
 })
 
-test('A29 project candidates keep caller order for multi-select and stable ties for single-select', () => {
+test('A29 project candidates keep caller order for multi-select and stable ties for single-select', async () => {
   const project = fc.record({
     status: fc.constantFrom('active', 'archived'),
     project_type: fc.constantFrom('normal', 'shell', 'small'),
     ord: fc.integer({ min: 0, max: 4 }),
     disp: fc.constantFrom('同名项目', '另一个项目'),
   })
-  fc.assert(fc.property(fc.array(project, { maxLength: 20 }), rows => {
+  await fc.assert(fc.asyncProperty(fc.array(project, { maxLength: 20 }), async rows => {
     const projects = rows.map((row, index) => ({ ...row, id: index + 1 }))
     const ids = entries => entries.map(row => row.id)
     const configuredOrder = [0, 1, 2, 3, 4]

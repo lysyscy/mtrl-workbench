@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { readLinkConfirmation, readMatchPreview } from '../../src/features/notices/notice-link-matches.ts'
 import { matchNoticeCodes, noticePrintRows } from '../../src/features/notices/notices-api.ts'
 
@@ -51,8 +51,8 @@ test('a counted link accepts a numberless manual contract and rejects a skipped 
   assert.throws(() => readLinkConfirmation({ ok: true, linked: 1, rows: [contradictory] }, [selections[0]]), invalidReceipt)
 })
 
-test('A04 link receipts agree row by row with the submitted batch regardless of response order', () => {
-  fc.assert(fc.property(linkBatch, ({ selections, accepted, skipped, otherSkip, receipt }) => {
+test('A04 link receipts agree row by row with the submitted batch regardless of response order', async () => {
+  await fc.assert(fc.asyncProperty(linkBatch, async ({ selections, accepted, skipped, otherSkip, receipt }) => {
     assert.deepEqual(readLinkConfirmation(receipt, selections), receipt)
     const allSkipped = { ...receipt, linked: 0, rows: receipt.rows.map(row => ({
       ...row, contract_id: null, contract_no: '', reason: skipReason,
@@ -88,8 +88,8 @@ test('A04 link receipts agree row by row with the submitted batch regardless of 
   }), options)
 })
 
-test('A04 a skipped preview must still account for each requested notice exactly once', () => {
-  fc.assert(fc.property(linkBatch, ({ selections, receipt }) => {
+test('A04 a skipped preview must still account for each requested notice exactly once', async () => {
+  await fc.assert(fc.asyncProperty(linkBatch, async ({ selections, receipt }) => {
     const requested = selections.map(row => row.notice_id)
     const rows = receipt.rows.map(({ notice_id, code }) => ({
       notice_id, code, title: '', project_name: '', expected_jc_supplier: '', expected_warehouse_key: '',
@@ -117,8 +117,8 @@ const pastedBatch = fc.uniqueArray(fc.integer({ min: 1, max: 9000 }), { minLengt
     lowerCase: fc.boolean(),
   }))
 
-test('A21 paste selects eligible unique notices by first appearance and preserves print priority', () => {
-  fc.assert(fc.property(pastedBatch, ({ noticeIds, month, pasted, repeats, records, visible, quote, separator, lowerCase }) => {
+test('A21 paste selects eligible unique notices by first appearance and preserves print priority', async () => {
+  await fc.assert(fc.asyncProperty(pastedBatch, async ({ noticeIds, month, pasted, repeats, records, visible, quote, separator, lowerCase }) => {
     const [excluded, withdrawn, ambiguous, missing, paid] = noticeIds
     const invalid = code(9999, 13)
     const rows = records.filter(id => id !== missing).map(id => ({

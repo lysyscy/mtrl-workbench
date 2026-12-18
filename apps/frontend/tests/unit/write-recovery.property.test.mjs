@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import test from 'node:test'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { ApiError, beginIdentityVerification, requestJson, setRequestIdentity, uncertainWrite } from '../../src/shared/api/api.ts'
 import { CellSaveQueue } from '../../src/shared/api/cell-save.ts'
 import { readSubtableSnapshot, writeSubtableSnapshot } from '../../src/features/contracts/contract-subtable-recovery.ts'
@@ -119,9 +119,9 @@ test('A19 inline saves replace only the waiting edit for that cell and settle ea
   }), options)
 })
 
-test('A19 rule readback counts new matches and ignores existing IDs and single-field mismatches', () => {
+test('A19 rule readback counts new matches and ignores existing IDs and single-field mismatches', async () => {
   const rows = fc.array(fc.constantFrom('old', 'match', 'kind', 'values', 'meaning'), { maxLength: 14 })
-  fc.assert(fc.property(positive, positive, rows, (firstId, suffix, outcomes) => {
+  await fc.assert(fc.asyncProperty(positive, positive, rows, async (firstId, suffix, outcomes) => {
     const draft = { kind: '供应商', values: `简称${suffix}|全称${suffix}`, meaning: `公司${suffix}` }
     const matching = { kind: ' 供应商 ', values: `简称${suffix}，全称${suffix}｜简称${suffix}`, meaning: ` 公司${suffix} ` }
     const variants = { old: matching, match: matching, kind: { ...matching, kind: '项目' },

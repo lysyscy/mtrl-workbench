@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gridValueFilterNodes } from '../../src/shared/grid/grid-value-filter.tsx';
@@ -96,8 +96,8 @@ test('decimal keys preserve exact canonical values and fallback syntax', () => {
     ['n:0', 'n:0', 'n:0', 'n:-0.02', 'n:2', 'n:9999999999999999.98', 'n:0.002', 't:原文']);
 });
 
-test('draft changes never mutate the applied model and commits pass exactly selected rows', () => {
-  fc.assert(fc.property(fc.uniqueArray(fc.integer(), {minLength: 2}), fc.array(fc.nat()), (values, actions) => {
+test('draft changes never mutate the applied model and commits pass exactly selected rows', async () => {
+  await fc.assert(fc.asyncProperty(fc.uniqueArray(fc.integer(), {minLength: 2}), fc.array(fc.nat()), async (values, actions) => {
     const keys = values.map(value => valueFilterKey(value, 'number'));
     const model = { values: keys.slice(1) };
     let draft = openDraft(model, keys);
@@ -111,8 +111,8 @@ test('draft changes never mutate the applied model and commits pass exactly sele
   }));
 });
 
-test('space-separated search selects the union by default and leaves the normal draft intact', () => {
-  fc.assert(fc.property(fc.array(fc.integer({min: 0, max: 99})), values => {
+test('space-separated search selects the union by default and leaves the normal draft intact', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.integer({min: 0, max: 99})), async values => {
     const tree = valueFilterTree(valueFilterCandidates([...values, 10, 22, 30], 'number'), 'number');
     const keys = visibleFilterValues(tree);
     const normal = openDraft({values: ['n:30']}, keys);
@@ -148,8 +148,8 @@ test('date rows start collapsed, count repeated days, and propagate partial chec
   assert.equal(checkState(visibleFilterValues(nodes), selected), 'indeterminate');
 });
 
-test('cascading Decimal filters keep exact cents and count only the other column’s matches', () => {
-  fc.assert(fc.property(fc.array(fc.boolean(), {minLength: 1}), flags => {
+test('cascading Decimal filters keep exact cents and count only the other column’s matches', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.boolean(), {minLength: 1}), async flags => {
     const amounts = ['9999999999999999.98', '9999999999999999.99'];
     const rows = flags.map((flag, index) => ({ amount: amounts[Number(flag)], group: String(index % 3) }));
     const money = {kind: 'number', value: row => row.amount};
