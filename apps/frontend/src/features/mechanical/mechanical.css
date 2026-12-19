@@ -257,6 +257,22 @@
   background: var(--sf2);
 }
 .recon-notice-card > .recon-empty, .recon-notice-matched > .recon-empty { margin: .6rem .7rem; }
+.recon-notice-suggestions {
+  background: var(--wn-l);
+  border: 1px solid var(--wn-bd);
+  border-radius: var(--radius-input);
+}
+.recon-notice-suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .75rem;
+  padding: .55rem .7rem;
+}
+.recon-notice-suggestion-row + .recon-notice-suggestion-row { border-block-start: 1px solid var(--wn-bd); }
+.recon-notice-suggestion-row > div { flex: 1 1 18rem; overflow-wrap: anywhere; }
+.recon-notice-suggestion-row small { display: block; color: var(--wn-d); }
+.recon-notice-entry-suggested { background: var(--wn-l); box-shadow: inset 3px 0 var(--wn-bd); }
 .recon-notice-entry {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

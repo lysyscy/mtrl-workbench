@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/features/mechanical/mechanical-api.ts';
 import { normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/features/mechanical/mechanical-api.ts';
 import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/features/mechanical/mechanical-work-model.ts';
+import { filterNoticeComparison } from '../../src/features/mechanical/mechanical-months.tsx';
 import { ProjectDesk } from '../../src/features/mechanical/mechanical-project-desk.tsx';
 
 test('new difference items reduce the gap by the signed amount while an inquiry leaves it unchanged', () => {
@@ -221,6 +222,45 @@ test('notice queue reads cumulative supervision signals without monthly differen
   assert.throws(() => readReconciliationState({ ...waiting, monthly: { [warehouse]: {
     ...breakdown, notice: { ...breakdown.notice, matched_groups: [{ ...group, can_undo: false }] },
   } } }));
+  const withMatches = comparison => readReconciliationState({ ...waiting, monthly: {
+    [warehouse]: { ...breakdown, notice: { ...breakdown.notice, ...comparison } },
+  } });
+  const automatic = { ...group, can_undo: false, note: null };
+  const partial = { ...automatic, match_type: 'auto_partial', evidence_label: '标题月份部分冲抵', partial: true };
+  const suggestion = { suggestion_id: 'typo:supplier:2026-10:安徽茗泽:2', reason: '同月金额相等，供应商名称疑似笔误',
+    month: report.month, amount: '25.00', report_keys: ['supplier:2026-10:安徽茗泽'], notice_ids: [2],
+    report_supplier: '安徽茗泽', notice_payee: '安徽泽茗' };
+  assert.throws(() => withMatches({ matched_groups: [{ ...partial, partial: false }] }));
+  assert.throws(() => withMatches({ suggested_matches: [{ ...suggestion, notice_ids: ['2'] }] }));
+  for (const match_type of ['same_month_total', 'title_month_total', 'next_month_total', 'multi_month_total', 'supplier_detail']) {
+    const exact = { ...automatic, match_type, evidence_label: '同月整月相等' };
+    assert.throws(() => withMatches({ matched_groups: [{ ...exact, partial: true }] }));
+    assert.doesNotThrow(() => withMatches({ matched_groups: [{ ...exact, partial: undefined }] }));
+  }
+  const suggested = withMatches({
+    suggested_matches: [suggestion],
+    unmatched_reports: [{ ...report, item_key: suggestion.report_keys[0], kind: 'supplier_detail',
+      supplier: suggestion.report_supplier, label: suggestion.report_supplier, amount: '25.00', remaining_amount: '25.00' }],
+    unmatched_notices: [{ ...settlement, id: 2, title: '10月', payee: suggestion.notice_payee,
+      stat_settle: '25.00', remaining_amount: '25.00' }],
+    matched_groups: [partial,
+      { ...automatic, group_id: '3', match_type: 'next_month_total', evidence_label: '次月开票整月相等' },
+      { ...automatic, group_id: '4', match_type: 'multi_month_total', evidence_label: '多月合并相等' }],
+  });
+  const comparison = suggested.monthly[warehouse].notice;
+  for (const query of [suggestion.month, '25.00', '茗泽', '泽茗', '笔误', '']) {
+    assert.deepEqual(filterNoticeComparison(comparison, query).suggestions, [suggestion]);
+  }
+  assert.deepEqual(filterNoticeComparison(comparison, '无关').suggestions, []);
+  const htmlWithSuggestions = renderToStaticMarkup(createElement(ProjectDesk, {
+    data: suggested, project, mode: 'notice', disabled: false, write: () => {}, initialize: () => {},
+    confirmDraftChange: change => change(), onDraftDirty: () => {}, drafts: new Map(), updateDraft: () => {},
+  }));
+  assert.match(htmlWithSuggestions, /recon-notice-suggestions.*安徽茗泽.*安徽泽茗.*同月金额相等，供应商名称疑似笔误.*确认对平/);
+  assert.equal(htmlWithSuggestions.match(/recon-notice-entry-suggested/g)?.length, 2);
+  assert.equal(htmlWithSuggestions.match(/>疑似笔误</g)?.length, 2);
+  assert.match(htmlWithSuggestions, /标题月份部分冲抵.*抵消 .*次月开票整月相等.*多月合并相等/);
+  assert.doesNotMatch(htmlWithSuggestions, /撤销抵消|撤销对平/);
   assert.throws(() => snapshot({ ...notice, notice_tier: undefined }));
   assert.equal(noticeAction({ ...notice, notice_tier: 4, unexplained: '0.00' },
     { ...breakdown.notice, unmatched_reports: [] }).title, '明细已处理完毕');

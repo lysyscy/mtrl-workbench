@@ -2,7 +2,9 @@
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
+from difflib import SequenceMatcher
 from hashlib import sha256
+from itertools import combinations
 import json
 import re
 
@@ -14,6 +16,9 @@ EVIDENCE = {
     'manual': '人工确认已对平',
     'same_month_total': '同月整月相等',
     'title_month_total': '标题月份整月相等',
+    'next_month_total': '次月开票整月相等',
+    'multi_month_total': '多月合并相等',
+    'auto_partial': '标题月份部分冲抵',
     'supplier_detail': '同供应商明细相等',
 }
 AMBIGUOUS_OFFSET = '部分抵消时，合计金额较大的一边只能选一项，以明确剩余金额归属'
@@ -26,22 +31,72 @@ YEAR_MONTH = re.compile(r'[0-9]{4}-(?:0[1-9]|1[0-2])')
 PARENTHESES = str.maketrans('（）', '()')
 
 
-def title_month(title: str, report_months: set[str], through: str) -> str | None:
+def title_month(title: str, report_months: set[str], through: str, doc_date: str = '') -> str | None:
     mentions = list(TITLE_MONTH.finditer(title))
     if len(mentions) != 1 or TITLE_RANGE.search(title) or not report_months:
         return None
     year, month = mentions[0].group('year', 'month')
+    return _resolve_month(year, month, report_months, through, doc_date)
+
+
+def _resolve_month(year, month, report_months, through, doc_date):
     if not 1 <= int(month) <= 12:
         return None
     suffix = f'-{int(month):02d}'
     if year:
         resolved = (f'20{year}' if len(year) == 2 else year) + suffix
         return resolved if resolved in report_months else None
+    candidates = [m for m in report_months if m.endswith(suffix)]
+    if len(candidates) > 1 and YEAR_MONTH.fullmatch(doc_date[:7]):
+        doc_month = doc_date[:7]
+        target_year = int(doc_month[:4]) - (suffix > doc_month[4:])
+        target = f'{target_year:04d}{suffix}'
+        return target if target in report_months else None
     start = min(report_months)
     first_year = int(start[:4]) + (suffix < start[4:])
     last_year = int(through[:4]) - (suffix > through[4:])
     resolved = f'{first_year:04d}{suffix}'
     return resolved if first_year == last_year and resolved in report_months else None
+
+
+RANGE_SEPARATORS = frozenset('-－–—~～至到')
+MONTH_GAP = re.compile(r'[\s份\-－–—~～至到、/／和及,，&]*')
+DATE_SUFFIX = re.compile(r'\s*(?:[0-9]{1,2}\s*)?[日号]')
+MONTH_TOKEN = re.compile(
+    r'(?<![0-9])(?:(?P<year>[0-9]{4}|[0-9]{2})\s*年\s*)?(?P<month>[0-9]{1,2})\s*'
+    r'(?:月份?|(?=(?:[-－–—~～、/／至到和及,，&]\s*[0-9]{1,2}\s*)+月))'
+)
+
+
+def title_month_set(title: str, report_months: set[str], through: str, doc_date: str = '') -> frozenset[str]:
+    tokens = list(MONTH_TOKEN.finditer(title))
+    if len(tokens) < 2 or not report_months:
+        return frozenset()
+    resolved = set()
+    year = None
+    previous = None
+    previous_month = ''
+    for token in tokens:
+        if DATE_SUFFIX.match(title, token.end()):
+            return frozenset()
+        gap = title[previous.end():token.start()] if previous else ''
+        if not MONTH_GAP.fullmatch(gap):
+            return frozenset()
+        if previous and not token['year'] and int(token['month']) < int(previous['month']):
+            return frozenset()
+        year = token['year'] or year
+        month = _resolve_month(year, token['month'], report_months, through, doc_date)
+        if not month:
+            return frozenset()
+        if previous and gap.strip() in RANGE_SEPARATORS:
+            start = int(previous['month'])
+            end = int(token['month'])
+            if start >= end or previous_month[:4] != month[:4]:
+                return frozenset()
+            resolved.update(f'{month[:4]}-{m:02d}' for m in range(start, end))
+        resolved.add(month)
+        previous, previous_month = token, month
+    return frozenset(resolved) if len(resolved) >= 2 and resolved <= report_months else frozenset()
 
 
 def supplier_key(name: str) -> str:
@@ -87,7 +142,7 @@ def group_view(kind, reports, notices, amount, manual: MechanicalNoticeMatch | N
                           ensure_ascii=False, separators=(',', ':'))
     group_id = str(manual.id) if manual else f'{kind}:{sha256(identity.encode()).hexdigest()[:24]}'
     partial = bool(manual and isinstance(manual.selection, dict) and manual.selection['partial'])
-    return {'group_id': group_id, 'match_type': kind, 'partial': partial,
+    return {'group_id': group_id, 'match_type': kind, 'partial': partial or kind == 'auto_partial',
             'evidence_label': '人工部分抵消' if partial else EVIDENCE[kind],
             'amount': format(amount, '.2f'), 'report_items': reports, 'notices': notices,
             'note': manual.note if manual else None, 'can_undo': manual is not None}
@@ -95,13 +150,24 @@ def group_view(kind, reports, notices, amount, manual: MechanicalNoticeMatch | N
 
 class NoticePartition:
     def __init__(self, months, notices):
+        self.slices = {}
+        for row in months:
+            slices = report_slices(row)
+            if Decimal(row['total']) != ZERO or slices:
+                self.slices[row['ym']] = slices
         self.whole = {row['ym']: report_item(row, 'month_total', f"month:{row['ym']}", '整月外租报表', Decimal(row['total']))
-                      for row in months}
-        self.slices = {row['ym']: report_slices(row) for row in months}
+                      for row in months if row['ym'] in self.slices}
         for row in (*self.whole.values(), *(item for slices in self.slices.values() for item in slices.values())):
             row['remaining_amount'] = row['amount']
         self.notices = {row['id']: {**row, 'remaining_amount': row['stat_settle']} for row in notices}
         self.groups = []
+
+    def untouched(self):
+        return [n for n in self.notices.values() if n['remaining_amount'] == n['stat_settle']]
+
+    def remaining_reports(self, months):
+        return [item for m in months for item in
+                ([self.whole[m]] if m in self.whole else self.slices.get(m, {}).values())]
 
     def consume_report(self, item, amount):
         month, key = item['month'], item['item_key']
@@ -137,9 +203,11 @@ class NoticePartition:
     def fold(self, kind, reports, notices, manual=None):
         if not reports or not notices:
             return False
-        if manual is None and (any(row['amount'] != row['remaining_amount'] for row in reports)
-                               or any(row['stat_settle'] != row['remaining_amount'] for row in notices)):
-            return False
+        if manual is None:
+            if any(row['stat_settle'] != row['remaining_amount'] for row in notices):
+                return False
+            if kind != 'title_month_total' and any(row['amount'] != row['remaining_amount'] for row in reports):
+                return False
         amount = sum_amounts(reports, 'remaining_amount')
         if (manual is None and amount <= ZERO) or amount != sum_amounts(notices, 'remaining_amount'):
             return False
@@ -198,12 +266,86 @@ class NoticePartition:
         return applied, True
 
 
+def _unique_subset(rows, target):
+    if len(rows) > 12:
+        return []
+    amounts = [Decimal(row['remaining_amount']) for row in rows]
+    found = []
+    for size in range(1, len(rows) + 1):
+        for subset in combinations(range(len(rows)), size):
+            if sum((amounts[i] for i in subset), ZERO) == target:
+                if found:
+                    return []
+                found = [rows[i] for i in subset]
+    return found
+
+
+def _month_groups(month_sets):
+    groups = []
+    for months in month_sets:
+        if not months:
+            continue
+        merged = set(months)
+        for group in groups.copy():
+            if group & merged:
+                merged.update(group)
+                groups.remove(group)
+        groups.append(merged)
+    return groups
+
+
+SUPPLIER_SUFFIX = re.compile(
+    r'(?:(?:工程机械|机械设备|机械)?租赁|吊装工程|工程)?(?:有限责任公司|有限公司|公司)$'
+    r'|(?:工程机械|机械设备|机械)?租赁部$|(?:吊装)?服务部$'
+)
+
+
+def _looks_like_supplier_typo(a, b):
+    left, right = SUPPLIER_SUFFIX.sub('', a), SUPPLIER_SUFFIX.sub('', b)
+    return min(len(left), len(right)) >= 2 and (
+        sorted(left) == sorted(right) or SequenceMatcher(None, left, right).ratio() >= 0.6)
+
+
+def _suggestions(reports, notices, effective):
+    by_report = defaultdict(list)
+    by_notice = defaultdict(list)
+    for row in reports:
+        amount = Decimal(row['remaining_amount'])
+        if row['kind'] == 'supplier_detail' and amount > ZERO:
+            by_report[row['month'], amount].append(row)
+    for notice in notices:
+        amount = Decimal(notice['remaining_amount'])
+        if amount > ZERO:
+            by_notice[effective[notice['id']], amount].append(notice)
+    suggestions = []
+    for (month, amount), rows in by_report.items():
+        matches = by_notice.get((month, amount), [])
+        if len(rows) != 1 or len(matches) != 1:
+            continue
+        report, notice = rows[0], matches[0]
+        a, b = supplier_key(report['supplier'] or ''), supplier_key(notice['payee'] or '')
+        if a and b and a != b and _looks_like_supplier_typo(a, b):
+            suggestions.append({
+                'suggestion_id': f"typo:{report['item_key']}:{notice['id']}",
+                'reason': '同月金额相等，供应商名称疑似笔误', 'month': month, 'amount': format(amount, '.2f'),
+                'report_keys': [report['item_key']], 'notice_ids': [notice['id']],
+                'report_supplier': report['supplier'], 'notice_payee': notice['payee'],
+            })
+    return suggestions
+
+
 def match_notices(months, notices, manual_matches=(), permanent_items=()):
     partition = NoticePartition(months, notices)
-    report_months = set(partition.whole)
+    report_months = {row['ym'] for row in months}
     dated_months = (n['doc_date'][:7] for n in notices)
     through = max((*report_months, *(m for m in dated_months if YEAR_MONTH.fullmatch(m))), default='')
-    title_months = {n['id']: title_month(n['title'], report_months, through) for n in notices}
+    title_months, multi, effective = {}, {}, {}
+    for n in notices:
+        key = n['id']
+        args = (n['title'], report_months, through, n['doc_date'])
+        title_months[key] = title_month(*args)
+        multi[key] = frozenset() if title_months[key] else title_month_set(*args)
+        effective[key] = None if multi[key] else title_months[key] or n['doc_date'][:7]
     stale = []
     for match in manual_matches:
         if not partition.fold_manual(match):
@@ -231,11 +373,27 @@ def match_notices(months, notices, manual_matches=(), permanent_items=()):
         for month, report in list(partition.whole.items()):
             partition.fold(kind, [report], by_month.get(month, []))
 
+    for month in sorted(partition.whole):
+        report = partition.whole[month]
+        target = Decimal(report['remaining_amount'])
+        if target <= ZERO or report['remaining_amount'] != report['amount']:
+            continue
+        year, number = map(int, month.split('-'))
+        following = f'{year + (number == 12):04d}-{number % 12 + 1:02d}'
+        available = partition.untouched()
+        anchors = [n for n in available if title_months[n['id']] == month]
+        undated = [n for n in available if not title_months[n['id']] and effective[n['id']] in (month, following)]
+        if not undated:
+            continue
+        if not partition.fold('next_month_total', [report], anchors + undated):
+            subset = _unique_subset(undated, target - sum_amounts(anchors, 'remaining_amount'))
+            if subset:
+                partition.fold('next_month_total', [report], anchors + subset)
+
     for month, slices in partition.slices.items():
         by_supplier = defaultdict(list)
-        for notice in partition.notices.values():
-            if (notice['remaining_amount'] == notice['stat_settle']
-                    and month in (notice['doc_date'][:7], title_months[notice['id']])):
+        for notice in partition.untouched():
+            if effective[notice['id']] == month:
                 by_supplier[supplier_key(notice['payee'])].append(notice)
         for key, report in list(slices.items()):
             if report['kind'] == 'supplier_detail':
@@ -253,11 +411,34 @@ def match_notices(months, notices, manual_matches=(), permanent_items=()):
     for name, reports in reports_by_supplier.items():
         partition.fold('supplier_detail', reports, notices_by_supplier.get(name, []))
 
-    return {'matched_groups': partition.groups, 'unmatched_reports': [
-        item for month, slices in partition.slices.items()
-        for item in ([partition.whole[month]] if month in partition.whole else slices.values())
-    ], 'unmatched_notices': list(partition.notices.values()), 'stale_manual_matches': stale,
-        'applied_permanent': applied, 'due_adjustment': due_adjustment}
+    for group in _month_groups(multi[n['id']] for n in partition.untouched()):
+        reports = partition.remaining_reports(sorted(group))
+        matching = [n for n in partition.untouched() if title_months[n['id']] in group
+                    or (multi[n['id']] and multi[n['id']] <= group)]
+        partition.fold('multi_month_total', reports, matching)
+
+    for month, report in list(partition.whole.items()):
+        if Decimal(report['remaining_amount']) <= ZERO:
+            continue
+        available = partition.untouched()
+        if any(month in multi[n['id']] for n in available):
+            continue
+        matching = [n for n in available if title_months[n['id']] == month]
+        if any(Decimal(n['remaining_amount']) <= ZERO for n in matching):
+            continue
+        amount = sum_amounts(matching, 'remaining_amount')
+        if ZERO < amount < Decimal(report['remaining_amount']):
+            partition.record_group('auto_partial', [(report, amount)],
+                                   [(n, Decimal(n['remaining_amount'])) for n in matching])
+
+    reports = partition.remaining_reports(partition.slices)
+    remaining = list(partition.notices.values())
+    return {
+        'matched_groups': partition.groups, 'unmatched_reports': reports,
+        'unmatched_notices': remaining, 'stale_manual_matches': stale,
+        'suggested_matches': _suggestions(reports, remaining, effective),
+        'applied_permanent': applied, 'due_adjustment': due_adjustment,
+    }
 
 
 def manual_selection(data, report_keys, notice_ids, note):

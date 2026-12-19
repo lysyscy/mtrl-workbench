@@ -175,14 +175,23 @@ const matchFields = {
   group_id: id, amount: moneySchema, report_items: v.pipe(v.array(noticeReport), v.minLength(1)),
   notices: v.pipe(v.array(settlementNotice), v.minLength(1)),
 };
+const noticeSuggestionSchema = v.object({
+  suggestion_id: id, reason: id, month: noticeMonthSchema, amount: moneySchema,
+  report_keys: v.tuple([id]), notice_ids: v.tuple([natural]), report_supplier: id, notice_payee: id,
+});
 const noticeComparison = v.object({
+  suggested_matches: v.optional(v.array(noticeSuggestionSchema)),
   matched_groups: v.array(v.variant('match_type', [
     v.object({ ...matchFields, match_type: v.literal('manual'),
       evidence_label: v.picklist(['人工确认已对平', '人工部分抵消']),
       can_undo: v.literal(true), note: v.string(), partial: v.boolean() }),
-    v.object({ ...matchFields, match_type: v.picklist(['same_month_total', 'title_month_total', 'supplier_detail']),
-      evidence_label: v.picklist(['同月整月相等', '标题月份整月相等', '同供应商明细相等']),
-      can_undo: v.literal(false), note: v.null() }),
+    v.object({ ...matchFields, match_type: v.literal('auto_partial'), evidence_label: v.literal('标题月份部分冲抵'),
+      can_undo: v.literal(false), note: v.null(), partial: v.literal(true) }),
+    v.object({ ...matchFields, match_type: v.picklist([
+      'same_month_total', 'title_month_total', 'next_month_total', 'multi_month_total', 'supplier_detail',
+    ]),
+      evidence_label: v.picklist(['同月整月相等', '标题月份整月相等', '次月开票整月相等', '多月合并相等', '同供应商明细相等']),
+      can_undo: v.literal(false), note: v.null(), partial: v.optional(v.literal(false)) }),
   ])),
   unmatched_reports: v.array(v.object({ ...noticeReport.entries, remaining_amount: moneySchema })),
   unmatched_notices: v.array(v.object({ ...settlementNotice.entries, remaining_amount: moneySchema })),
@@ -273,7 +282,7 @@ const reconciliationSchema = v.object({
     base_month: v.string(), category_totals: v.record(v.string(), maybeMoney), i6: maybeMoney, note: v.string() })),
   monthly: v.record(id, breakdown), i8_diffs: v.record(id, adoption), cycle_map: mapSchema,
 });
-export type ReconciliationState = v.InferOutput<typeof reconciliationSchema>;
+export type ReconciliationState = v.InferInput<typeof reconciliationSchema>;
 export type ReconcilingItem = v.InferOutput<typeof itemSchema>;
 
 type PreviewUnexplained =
@@ -322,9 +331,9 @@ export function previewUnexplained(
 
 export type ReconciliationMode = ReconcilingItem['relation'];
 export type MonthComparison = v.InferOutput<typeof monthRow>;
-export type NoticeComparison = v.InferOutput<typeof noticeComparison>;
+export type NoticeComparison = v.InferInput<typeof noticeComparison>;
 export type NoticeRelation = v.InferOutput<typeof noticeRelation>;
-export type MonthlyBreakdown = v.InferOutput<typeof breakdown>;
+export type MonthlyBreakdown = v.InferInput<typeof breakdown>;
 export function readReconciliationState(value: unknown): ReconciliationState {
   if (!v.is(reconciliationSchema, value)) throw invalid();
   const projects = new Set(value.warehouses);

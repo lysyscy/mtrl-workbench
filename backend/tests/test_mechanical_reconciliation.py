@@ -13,7 +13,7 @@ from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc import mech_reconciliation as R, workbench as W
 from app.mod06_proc.models import ProcMechManual
-from app.mod06_proc.notice_matching import title_month
+from app.mod06_proc.notice_matching import manual_selection, match_notices, title_month, title_month_set
 from app.mod06_proc.workbench_i8 import normalize
 from app.report_export import mechanical_export as export
 from app.report_export.save import workbook_bytes
@@ -312,6 +312,159 @@ def assert_notice_partition(state, warehouse='甲'):
 def test_title_month_requires_one_unambiguous_report_month(title, expected):
     report_months = {'2025-12', '2026-03', '2026-09', '2026-10', '2026-12'}
     assert title_month(title, report_months, '2026-12') == expected
+
+
+def test_title_year_uses_latest_report_not_after_document():
+    months = {'2025-12', '2026-12'}
+    for date, expected in [('2027-12-10', None), ('2026-01-06', '2025-12'), ('2026-12-12', '2026-12'),
+                           ('2025-11-30', None), ('invalid', None)]:
+        assert title_month('12月', months, '2026-12', date) == expected
+
+
+@pytest.mark.parametrize('title', ['9月10月', '9、10月', '9和10月', '2026年9月10月', '9-10月份'])
+def test_enumerated_titles(title):
+    months = {'2026-09', '2026-10'}
+    assert title_month_set(title, months, '2026-10') == months
+    assert title_month(title, months, '2026-10') is None
+
+
+@pytest.mark.parametrize('title', ['7-9月', '7至9月', '7~9月', '7月到9月', '7、8、9月'])
+def test_complete_title_ranges_only(title):
+    months = {'2026-07', '2026-08', '2026-09'}
+    assert title_month_set(title, months, '2026-09') == months
+    assert not title_month_set(title, months - {'2026-08'}, '2026-09')
+
+
+def _report(month, total, *details):
+    return {'ym': f'2026-{month:02d}', 'total': str(total), 'in_grace': False,
+            'details': [{'supplier': name, 'amount': str(amount)} for name, amount in details]}
+
+
+def _notice(key, amount, title='', payee='乙', date='2026-10-05'):
+    return {'id': key, 'stat_settle': f'{amount:.2f}', 'title': title, 'payee': payee, 'doc_date': date}
+
+
+def test_empty_month_and_prior_title_do_not_pollute_supplier_bucket():
+    result = match_notices([_report(9, 0), _report(10, 100, ('甲', 60))],
+                           [_notice(1, 30, '9月', '甲'), _notice(2, 60, '', '甲')])
+    group, = result['matched_groups']
+    assert (group['match_type'], group['notices'][0]['id']) == ('supplier_detail', 2)
+    assert [r['item_key'] for r in result['unmatched_reports']] == ['remainder:2026-10']
+
+
+@pytest.mark.parametrize(('amounts', 'ids'), [
+    ([40, 30], [1, 2, 3]), ([40, 30, 5], [1, 2, 3]), ([70, 40, 30], []),
+])
+def test_next_month_requires_unique_subset(amounts, ids):
+    notices = [_notice(1, 30, '9月')] + [_notice(i, amount) for i, amount in enumerate(amounts, 2)]
+    result = match_notices([_report(9, 100)], notices)
+    assert [n['id'] for g in result['matched_groups'] if g['match_type'] == 'next_month_total'
+            for n in g['notices']] == ids
+    assert [n['id'] for n in result['unmatched_notices']] == [n['id'] for n in notices[1:] if n['id'] not in ids]
+
+
+def test_overlapping_titles_cover_split_remainder_and_whole_months():
+    result = match_notices([_report(8, 50, ('甲', 20)), _report(9, 60), _report(10, 80)],
+                           [_notice(1, 20, '8月', '甲'), _notice(2, 100, '8月9月'), _notice(3, 70, '9-10月')])
+    first, second = result['matched_groups']
+    assert (first['match_type'], second['match_type'], second['amount']) == ('supplier_detail', 'multi_month_total', '170.00')
+    assert [r['item_key'] for r in second['report_items']] == ['remainder:2026-08', 'month:2026-09', 'month:2026-10']
+    assert not result['unmatched_reports']
+    assert not result['unmatched_notices']
+
+
+@pytest.mark.parametrize('title', ['2026年10月15日补开8月机械费', '2026年8月26日至9月25日机械费',
+                                   '2026年12月、1月', '8月补开9月', '8月9月25号'])
+def test_dates_prose_and_implicit_year_rollover_are_not_month_sets(title):
+    months = {'2026-01', '2026-08', '2026-09', '2026-10', '2026-12'}
+    assert not title_month_set(title, months, '2026-12')
+
+
+def test_next_month_prefers_earlier_report_in_both_orders():
+    reports = [_report(9, 100), _report(10, 100)]
+    notices = [_notice(1, 100), _notice(2, 5)]
+    result = match_notices(reports, notices)
+    assert result == match_notices(reports[::-1], notices)
+    group, = result['matched_groups']
+    assert group['match_type'] == 'next_month_total'
+    assert group['report_items'][0]['month'] == '2026-09'
+
+
+@pytest.mark.parametrize('manual', [True, False])
+def test_settling_auto_partial_remainder_preserves_original_notice(manual):
+    reports = [_report(9, 100)]
+    notices = [_notice(1, 60, '9月')]
+    if manual:
+        notices.append(_notice(2, 40, date='2026-11-01'))
+    initial = match_notices(reports, notices)
+    row, = initial['unmatched_reports']
+    assert row['remaining_amount'] == '40.00'
+    if manual:
+        match = manual_selection(initial, [row['item_key']], [2], '')
+        result = match_notices(reports, notices, [match])
+    else:
+        permanent = {'id': 1, 'original_amount': '-40.00',
+                     'notice_target': {'kind': 'report', 'item_key': row['item_key']}}
+        result = match_notices(reports, notices, permanent_items=[permanent])
+    group = result['matched_groups'][-1]
+    assert group['match_type'] == 'title_month_total'
+    assert group['amount'] == '60.00'
+    assert [n['id'] for n in group['notices']] == [1]
+    assert result['unmatched_reports'] == result['unmatched_notices'] == []
+
+
+@pytest.mark.parametrize('credit', [-30, 0])
+def test_auto_partial_skips_nonpositive_title_notices(credit):
+    result = match_notices([_report(9, 100)], [_notice(1, 80, '9月'), _notice(2, credit, '9月')])
+    assert not result['matched_groups']
+    assert len(result['unmatched_notices']) == 2
+
+
+def test_permanent_deduction_allows_partial_but_excludes_merged_match():
+    reports = [_report(9, 100), _report(10, 50)]
+    permanent = [{'id': 1, 'original_amount': '-10.00',
+                  'notice_target': {'kind': 'report', 'item_key': 'month:2026-09'}}]
+    merged = match_notices(reports, [_notice(1, 140, '9月10月')], permanent_items=permanent)
+    assert not merged['matched_groups']
+    assert merged['unmatched_reports'][0]['remaining_amount'] == '90.00'
+    result = match_notices(reports, [_notice(1, 30, '9月')], permanent_items=permanent)
+    assert result['matched_groups'][0]['match_type'] == 'auto_partial'
+    assert result['unmatched_reports'][0]['remaining_amount'] == '60.00'
+    assert result['due_adjustment'] == Decimal('-10.00')
+
+
+def test_auto_partial_preserves_exact_balance_and_skips_conflicts():
+    reports = [_report(9, '100.12'), _report(10, 0)]
+    notices = [_notice(1, 20, '9月'), _notice(2, 40, '9月')]
+    result = match_notices(reports, notices)
+    group, = result['matched_groups']
+    assert (group['match_type'], group['partial'], group['can_undo'], group['note'], group['evidence_label']) == (
+        'auto_partial', True, False, None, '标题月份部分冲抵')
+    row, = result['unmatched_reports']
+    assert (row['item_key'], row['amount'], row['remaining_amount']) == ('month:2026-09', '100.12', '40.12')
+    assert not result['unmatched_notices']
+    for extra in [_notice(3, 50, '9月'), _notice(3, 5, '9月10月')]:
+        assert not match_notices(reports, [*notices, extra])['matched_groups']
+
+
+def test_typo_suggestion_requires_unique_amount_and_similar_core_without_consumption():
+    supplier = '安徽茗泽机械租赁有限公司'
+    payee = '安徽泽茗机械租赁有限公司'
+    reports = [_report(10, 110, ('甲', 30), (supplier, 25))]
+    notices = [_notice(1, 30, '', '甲'), _notice(2, 25, '', payee)]
+    result = match_notices(reports, notices)
+    key = f'supplier:2026-10:{supplier}'
+    assert result['suggested_matches'] == [{
+        'suggestion_id': f'typo:{key}:2', 'reason': '同月金额相等，供应商名称疑似笔误',
+        'month': '2026-10', 'amount': '25.00', 'report_keys': [key], 'notice_ids': [2],
+        'report_supplier': supplier, 'notice_payee': payee,
+    }]
+    assert result['unmatched_reports'][0]['item_key'] == key
+    assert [n['id'] for n in result['unmatched_notices']] == [2]
+    assert not match_notices(reports, [*notices, _notice(3, 25)])['suggested_matches']
+    assert not match_notices(reports, [notices[0], _notice(2, 25, '', '江苏华信机械租赁有限公司')])['suggested_matches']
+    duplicate = _report(10, 110, ('甲', 30), (supplier, 25), ('丙', 25))
+    assert not match_notices([duplicate], notices)['suggested_matches']
 
 
 def test_notice_matching_folds_whole_months_and_supplier_slices_without_guessing(session):

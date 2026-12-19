@@ -374,7 +374,7 @@ def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts
     assert (notice['due_cutoff'], notice['notice_tier'], notice['clue_count']) == ('2025-11', 4, 0)
     assert state['monthly']['甲']['notice'] == {
         'matched_groups': [], 'unmatched_reports': [], 'unmatched_notices': [],
-        'stale_manual_matches': [], 'excluded_notices': [],
+        'stale_manual_matches': [], 'excluded_notices': [], 'suggested_matches': [],
     }
     assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400
     assert api.client.post(url + 'i8-period-map', json={'revision': 0, 'periodKey': 'x', 'ym': '2026-11'}).json()['revision'] == 1
