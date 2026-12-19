@@ -54,6 +54,31 @@ class RefillReport:
                 if self.unresolved else "")
 
 
+class MechanicalCleanupRequired(Exception):
+    def __init__(self, summary, counts):
+        self.summary = summary
+        self.response = {
+            'ok': False, 'code': 'confirm_mechanical_cleanup', 'detail': counts,
+            'message': f'继续将同步撤销{summary}。关联的报表和仍在核对范围内的通知书将重新参与匹配，未对平的余额会回到未匹配区。是否继续？',
+        }
+
+
+def detach_mechanical_notices(session, rows, confirmed: bool) -> str:
+    from app import payment_enrichment_registry as payments
+
+    owners = {row.id: row.ownership_id for row in rows
+              if row.category == 'mechanical' and row.ownership_id and not row.excluded}
+    if not owners:
+        return ''
+    counts = payments.mechanical_notice_cleanup(session, owners, confirmed)
+    if not any(counts.values()):
+        return ''
+    summary = f"机械费人工对平或抵消 {counts['matches']} 组、通知书侧「不再补平」{counts['permanent']} 项"
+    if not confirmed:
+        raise MechanicalCleanupRequired(summary, counts)
+    return f'，已同步撤销{summary}'
+
+
 def refill_ownership(session, ids) -> RefillReport:
     """**非阻断回填空归属**：恢复剔除、导入剔除单与历史回填共用。
 

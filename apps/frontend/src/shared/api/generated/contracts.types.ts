@@ -129,6 +129,8 @@ export interface NoticeBatchPayResponse {
 export interface NoticeCategoryActionResponse {
   category?: string | null | undefined;
   changed: number[];
+  code?: string | null | undefined;
+  detail?: Record<string, number> | null | undefined;
   message: string;
   ok: boolean;
   warning?: string | null | undefined;

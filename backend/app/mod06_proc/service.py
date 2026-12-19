@@ -21,6 +21,18 @@ from app.mod06_proc.repository import load_batches
 # ⚠️⚠️ **必须写成函数、且每次经 `repository` 模块取** —— ⛔ 别写成模块级别名（`load_inv_rows = R.load_inv_rows`）：
 #    那会在导入时把函数对象**绑死**，测试里 `monkeypatch.setattr(mod06_proc.repository, "load_inv_rows", …)`
 #    就**再也打不着**（2026-09-30 实测：12 条判据当场红，症状是 `session=None` 一路传到真的查询里）。
+def inspect_notice_links(session: Session, owners: dict[int, int]):
+    from app.mod06_proc import workbench
+
+    return workbench.inspect_notice_links(session, owners)
+
+
+def cleanup_notice_links(session: Session, links):
+    from app.mod06_proc import workbench
+
+    workbench.cleanup_notice_links(session, links)
+
+
 def load_inv_rows(session, **kw):
     """⭐ 包间出口：库存单据行（`ACC-RPT-EXP-001` 表体的来源）。"""
     from app.mod06_proc import repository as R
@@ -211,7 +223,7 @@ def _export_data(state: dict, *, projects: list[str], warehouse: str,
     }
 
 
-__all__ = ["project_references", "parse_state", "build_page_data", "build_matrices", "projects_of", "displays_by_key"]
+__all__ = ["inspect_notice_links", "cleanup_notice_links", "project_references", "parse_state", "build_page_data", "build_matrices", "projects_of", "displays_by_key"]
 
 
 def project_references(session, project_id, warehouse, *, lock=False):

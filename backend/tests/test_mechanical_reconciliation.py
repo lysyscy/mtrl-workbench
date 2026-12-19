@@ -18,7 +18,10 @@ from app.mod06_proc.workbench_i8 import normalize
 from app.report_export import mechanical_export as export
 from app.report_export.save import workbook_bytes
 from tests.test_mechanical_export import sample
-from tests.test_mechanical_workbench import adopt_i8, save, session as workbench_session
+from tests import test_mechanical_workbench
+from tests.test_mechanical_workbench import adopt_i8, save
+
+workbench_session = test_mechanical_workbench.session
 
 
 @pytest.fixture
@@ -171,7 +174,6 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
     excluded, = comparison['excluded_notices']
     assert (excluded['doc_no'], excluded['amount_approved'], excluded['stat_settle'], excluded['exclude_reason']) == (
         'excluded', '999.00', '80.00', '人工批量剔除')
-    assert comparison['supplier_hints'] == []
     assert_notice_partition(state)
     assert [r for r in state['relations'] if r['relation'] != 'notice'] == [
         r for r in before['relations'] if r['relation'] != 'notice']
@@ -182,6 +184,7 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
 def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(session):
     s = session
     save(s, ym='2026-01')
+    assert notice_relation(W.reconciliation_state(s, '2026-02'))['notice_tier'] == 3
     add_notice(s, 'jan', '2026-01-30', '3.00')
     initial = W.reconciliation_state(s)
     with pytest.raises(MustReportError, match='待补平已停用'):
@@ -191,7 +194,7 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     permanent = item(s, 'permanent', '-25.00', relation='notice', origin_month='', note='个人报销')
     with pytest.raises(MustReportError, match='核对关系'):
         change(s, 'save', permanent, relation='internal')
-    assert notice_relation(W.reconciliation_state(s, '2026-02'))['notice_tier'] == 3
+    assert notice_relation(W.reconciliation_state(s, '2026-02'))['notice_tier'] == 2
     assert notice_relation(W.reconciliation_state(s, '2026-03'))['notice_tier'] == 1
     clue = item(s, 'clue', None, relation='notice', origin_month='2026-03')
     state = W.reconciliation_state(s, '2026-02')
@@ -210,7 +213,7 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     assert (row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('10.00', '-10.00', 1)
     add_notice(s, 'remainder', '2026-02-02', '10.00')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
-    assert (row['raw'], row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('-25.00', '0.00', '0.00', 4)
+    assert (row['raw'], row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('-25.00', '0.00', '0.00', 2)
     add_notice(s, 'duplicate', '2026-02-03', '10.01')
     row = notice_relation(W.reconciliation_state(s, '2026-03'))
     assert (row['unexplained'], row['over_invoiced'], row['notice_tier']) == ('10.01', True, 2)
@@ -218,7 +221,16 @@ def test_notice_grace_and_exceptions_follow_notice_arrival_without_timing_entry(
     assert notice_relation(W.reconciliation_state(s))['unexplained'] == '-14.99'
 
 
-def test_notice_supplier_hints_require_matching_report_details(session):
+def test_zero_unmatched_notice_keeps_settled_project_in_tier_four(session):
+    session.add(ProcMechManual(warehouse_name='甲', ym='2026-09', mech_2=100))
+    add_notice(session, 'settled', '2026-09-10', '100.00')
+    add_notice(session, 'zero', '2026-10-01', '0.00')
+    state = W.reconciliation_state(session, '2026-12')
+    assert [row['remaining_amount'] for row in state['monthly']['甲']['notice']['unmatched_notices']] == ['0.00']
+    assert notice_relation(state)['notice_tier'] == 4
+
+
+def test_settled_months_ignore_raw_supplier_differences(session):
     s = session
     for ym in ('2026-09', '2026-10', '2026-11'):
         s.add(ProcMechManual(warehouse_name='甲', ym=ym, mech_2=8000))
@@ -232,17 +244,39 @@ def test_notice_supplier_hints_require_matching_report_details(session):
             ],
         }, 0)
     state = W.reconciliation_state(s, '2026-12')
-    assert (notice_relation(state)['unexplained'], notice_relation(state)['notice_tier']) == ('0.00', 2)
+    assert (notice_relation(state)['unexplained'], notice_relation(state)['notice_tier']) == ('0.00', 4)
     comparison = state['monthly']['甲']['notice']
     assert comparison['unmatched_reports'] == []
     november, october, september = (g['report_items'][0] for g in comparison['matched_groups'])
-    assert november['is_grace_period'] and len(november['details']) == 2
-    assert october['details'] and not september['details']
-    assert comparison['supplier_hints'] == [
-        {'ym': '2026-11', 'supplier': '另一家机械', 'report_amount': '4500.00', 'notice_amount': '3500.00', 'diff': '-1000.00'},
-        {'ym': '2026-11', 'supplier': '建春机械', 'report_amount': '3500.00', 'notice_amount': '4500.00', 'diff': '1000.00'},
-    ]
+    assert november['is_grace_period']
+    assert len(november['details']) == 2
+    assert october['details']
+    assert not september['details']
+    assert comparison['unmatched_notices'] == []
 
+
+def test_cross_month_settled_and_mixed_grace_residuals(session):
+    s = session
+    s.add(ProcMechManual(warehouse_name='甲', ym='2026-09', mech_2=100))
+    add_notice(s, 'later', '2026-11-03', '100.00', payee='甲机械')
+    W.write(s, W.key('details', '甲', '2026-09', 'zero'), {
+        'warehouse': '甲', 'ym': '2026-09', 'category': 'zero',
+        'rows': [{'id': 'a', 'vendor': '甲机械', 'amount': '100.00'}],
+    }, 0)
+    state = W.reconciliation_state(s, '2026-12')
+    comparison = state['monthly']['甲']['notice']
+    assert comparison['unmatched_reports'] == comparison['unmatched_notices'] == []
+    assert notice_relation(state)['notice_tier'] == 4
+
+    s.add(ProcMechManual(warehouse_name='甲', ym='2026-10', mech_2=50))
+    s.add(ProcMechManual(warehouse_name='甲', ym='2026-11', mech_2=80))
+    add_notice(s, 'other', '2026-12-01', '60.00')
+    state = W.reconciliation_state(s, '2026-12')
+    comparison = state['monthly']['甲']['notice']
+    assert {r['is_grace_period'] for r in comparison['unmatched_reports']} == {False, True}
+    assert comparison['unmatched_notices']
+    row = notice_relation(state)
+    assert (row['overdue_amount'], row['unexplained'], row['notice_tier']) == ('0.00', '-70.00', 2)
 
 
 def assert_notice_partition(state, warehouse='甲'):
@@ -461,15 +495,18 @@ def test_legacy_bridge_conversion_withdrawal_and_conflicts(session):
     assert (clue['id'], clue['relation'], clue['original_amount']) == ('legacy-matter:m1', 'report', None)
     assert legacy['projects'][0]['tier_label'] == 'attention'
     finished = change(s, 'save', clue, completed=True)
-    assert W.state(s)['matters'][0]['completed'] and finished['metadata'] == {'凭据': ['A']}
+    assert W.state(s)['matters'][0]['completed']
+    assert finished['metadata'] == {'凭据': ['A']}
     native = change(s, 'save', ignore, note='已核历史依据')
-    assert native['id'] != ignore['id'] and native['original_amount'] == '10.00'
+    assert native['id'] != ignore['id']
+    assert native['original_amount'] == '10.00'
     with pytest.raises(MustReportError):
         change(s, 'delete', ignore)
     assert W.read(s, W.key('ignore', '甲', 'report'))[0]['amount'] == '0.00'
     assert len(W.reconciliation_state(s)['reconciling_items']) == 2
     recovered = change(s, 'save', finished, kind='permanent', original_amount='4.55', origin_month='2025-12')
-    assert recovered['origin_month'] == '2025-12' and recovered['metadata'] == {'凭据': ['A']}
+    assert recovered['origin_month'] == '2025-12'
+    assert recovered['metadata'] == {'凭据': ['A']}
     assert not W.page_state(s, '2026-03')['matters']
     with pytest.raises(MustReportError):
         W.matter_save(s, {'id': 'm1', 'revision': 3, 'warehouse': '甲', 'text': '旧页面重复提交'})

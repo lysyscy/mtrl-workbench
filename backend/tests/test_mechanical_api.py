@@ -17,6 +17,7 @@ from app.core import app_settings, db
 from app.core.session import set_current_name
 from app.core.errors import AppError, MustReportError
 from app.mod01_projects.models import Project
+from app.mod03_notice import notice_api_router as notice_api
 from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc.models import ProcMechManual
 from app.mod06_proc.workbench_models import MechanicalNoticeMatch, MechanicalWorkbenchRecord, MechanicalWorkbenchPreview
@@ -31,7 +32,9 @@ def api(session, monkeypatch, tmp_path):
     factory = db.get_session_factory()
     with factory.begin() as session:
         for wh, phid in [('甲', 'i8-a'), ('乙', 'i8-b')]:
-            session.scalar(select(Project).where(Project.warehouse_name == wh)).phid = phid
+            project = session.scalar(select(Project).where(Project.warehouse_name == wh))
+            assert project is not None
+            project.phid = phid
 
     tracker = {'active': 0, 'commits': 0, 'rollbacks': 0}
 
@@ -79,6 +82,8 @@ def api(session, monkeypatch, tmp_path):
     async def app_error(request: Request, error: AppError):
         return JSONResponse(status_code=error.http_status, content={'ok': False, **error.to_payload()})
 
+    monkeypatch.setattr(notice_api, 'session_scope', session_scope)
+    app.include_router(notice_api.api_router)
     app.include_router(API.router)
     with TestClient(app) as client:
         yield SimpleNamespace(client=client, factory=factory, tracker=tracker, captured=captured)
@@ -121,16 +126,19 @@ def test_page_route_is_current_month_while_full_state_keeps_saved_contract(api):
     page = page.json()
     full = full_state(api, '2026-09')
     assert page['months'] == full['months'] == ['2026-08', '2026-09']
-    assert len(page['details']) == 1 and len(full['details']) == 2
+    assert len(page['details']) == 1
+    assert len(full['details']) == 2
     assert page['details'][0]['rows'] == next(row for row in full['details'] if row['ym'] == '2026-09')['rows']
-    assert 'source' not in page['effective'][0] and 'source' in full['effective'][0]
+    assert 'source' not in page['effective'][0]
+    assert 'source' in full['effective'][0]
     assert page['history_bases'] == full['history_bases']
-    assert len(page['company_rows']) == 2 and all(len(row['values']) == 15 for row in page['company_rows'])
+    assert len(page['company_rows']) == 2
+    assert all(len(row['values']) == 15 for row in page['company_rows'])
     response = api.client.get('/api/m06/workbench/page', params={'ym': 'invalid'})
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize('name,payload', [('unsupported-action', {}), ('details-save', draft(warehouse='未知项目'))])
+@pytest.mark.parametrize(('name', 'payload'), [('unsupported-action', {}), ('details-save', draft(warehouse='未知项目'))])
 def test_illegal_action_and_unmapped_warehouse_do_not_write(api, name, payload):
     response = api.client.post('/api/m06/workbench/' + name, json=payload)
     assert response.status_code == 400
@@ -259,7 +267,8 @@ def test_i8_network_failure_does_not_open_write_session(api, monkeypatch):
         assert list(session.scalars(select(MechanicalWorkbenchPreview))) == []
         record = session.scalar(select(RunRecord).where(RunRecord.target == '机械费三类来源（当前累计）')
                                 .order_by(RunRecord.id.desc()))
-        assert record.status == 'failed' and record.triggered_by == 'isolated-test'
+        assert record.status == 'failed'
+        assert record.triggered_by == 'isolated-test'
         assert record.error_message == '读取失败，旧值保持'
 
 
@@ -318,7 +327,8 @@ def test_i8_preview_failure_rolls_back_business_but_keeps_execution_record(api, 
         assert list(session.scalars(select(MechanicalWorkbenchPreview))) == []
         record = session.scalar(select(RunRecord).where(RunRecord.target == '机械费三类来源（当前累计）')
                                 .order_by(RunRecord.id.desc()))
-        assert record.status == 'failed' and record.error_message == '预览未保存'
+        assert record.status == 'failed'
+        assert record.error_message == '预览未保存'
 
 
 def test_complete_empty_fetch_keeps_omitted_old_project_out_of_adoption(api, monkeypatch):
@@ -358,12 +368,13 @@ def test_reconciliation_endpoint_and_actions_share_operator_revision_and_amounts
     assert set(state) == {'ok', 'as_of_month', 'settings', 'projects', 'shown', 'warehouses', 'relations',
                           'reconciling_items', 'billDifferences', 'history_bases',
                           'monthly', 'i8_diffs', 'cycle_map'}
-    assert state['as_of_month'] == '2026-01' and state['warehouses'] == ['甲', '乙']
+    assert state['as_of_month'] == '2026-01'
+    assert state['warehouses'] == ['甲', '乙']
     notice = next(row for row in state['relations'] if row['warehouse'] == '甲' and row['relation'] == 'notice')
     assert (notice['due_cutoff'], notice['notice_tier'], notice['clue_count']) == ('2025-11', 4, 0)
     assert state['monthly']['甲']['notice'] == {
         'matched_groups': [], 'unmatched_reports': [], 'unmatched_notices': [],
-        'stale_manual_matches': [], 'excluded_notices': [], 'supplier_hints': [],
+        'stale_manual_matches': [], 'excluded_notices': [],
     }
     assert api.client.get(url + 'reconciliation', params={'as_of': '2026-13'}).status_code == 400
     assert api.client.post(url + 'i8-period-map', json={'revision': 0, 'periodKey': 'x', 'ym': '2026-11'}).json()['revision'] == 1
@@ -394,7 +405,8 @@ def test_month_offset_and_quick_permanent_routes(api):
         }, 0)
     payload = {'warehouse': '甲', 'relation': 'internal', 'negative_ym': '2026-01', 'positive_ym': '2026-02'}
     created = api.client.post(url + 'month-offsets', json=payload)
-    assert created.status_code == 200 and created.json()['amount'] == '9.68'
+    assert created.status_code == 200
+    assert created.json()['amount'] == '9.68'
     offset_id = created.json()['offset_id']
     assert api.client.post(url + 'month-offsets', json=payload).status_code == 400
     state = api.client.get(url + 'reconciliation').json()
@@ -406,7 +418,8 @@ def test_month_offset_and_quick_permanent_routes(api):
     quick = {'warehouse': '甲', 'relation': 'internal', 'kind': 'permanent', 'origin_month': '',
              'original_amount': '-0.32', 'note': '小数尾差', 'revision': 0, 'quick': True}
     saved = api.client.post(url + 'reconciling-item-save', json=quick)
-    assert saved.status_code == 200 and saved.json()['original_amount'] == '-0.32'
+    assert saved.status_code == 200
+    assert saved.json()['original_amount'] == '-0.32'
     assert api.client.post(url + 'reconciling-item-save', json=quick).status_code == 400
     state = api.client.get(url + 'reconciliation').json()
     relation = next(r for r in state['relations'] if r['relation'] == 'internal')
@@ -430,7 +443,8 @@ def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):
     monkeypatch.setattr(reconciling_items, 'write', fail_native_insert)
     failed = api.client.post(url + 'reconciling-item-save', json={'kind': 'permanent', 'original_amount': '0.01',
                              'id': 'legacy-matter:old', 'revision': clue['revision']})
-    assert failed.status_code == 400 and '模拟新项写入失败' in failed.json()['message']
+    assert failed.status_code == 400
+    assert '模拟新项写入失败' in failed.json()['message']
     rows = api.client.get(url + 'reconciliation').json()['reconciling_items']
     assert [(r['id'], r['revision'], r['metadata']) for r in rows] == [('legacy-matter:old', 1, {'source': '原单'})]
 
@@ -523,7 +537,7 @@ def notice_readback(api, base):
     return relation, state['monthly']['甲']['notice'], state['reconciling_items']
 
 
-@pytest.mark.parametrize('reports,notices,left,right', [
+@pytest.mark.parametrize(('reports', 'notices', 'left', 'right'), [
     ([20, 30], [10, 40], [], []),
     ([20, 30], [-10, 60], [], []),
     ([20, 30], [60], [], [('60.00', '10.00')]),
@@ -542,7 +556,7 @@ def test_notice_offsets_allocate_every_selected_cent_and_undo(api, reports, noti
     assert sum(Decimal(row['stat_settle']) for row in group['notices']) == 50
     assert [(r['amount'], r['remaining_amount']) for r in current['unmatched_reports']] == left
     assert [(r['stat_settle'], r['remaining_amount']) for r in current['unmatched_notices']] == right
-    assert relation == before[0]
+    assert relation == {**before[0], 'notice_tier': before[0]['notice_tier'] if left or right else 4}
     assert api.client.delete(base + '/notice-matches/' + group['group_id'], params={'warehouse': '甲'}).is_success
     assert notice_readback(api, base) == before
 
@@ -550,7 +564,8 @@ def test_notice_offsets_allocate_every_selected_cent_and_undo(api, reports, noti
 def test_notice_offsets_replay_in_order_keep_amounts_and_reject_ambiguous_partials(api):
     base, keys, ids = seed_notice_offset(api, [('2026-08', 100), ('2026-09', 20)], [40, 30, 20])
     for ambiguous in (notice_offset(api, base, keys, ids[:2]), notice_offset(api, base, keys[1:], ids[:2])):
-        assert ambiguous.status_code == 400 and '较大的一边只能选一项' in ambiguous.json()['message']
+        assert ambiguous.status_code == 400
+        assert '较大的一边只能选一项' in ambiguous.json()['message']
     first = notice_offset(api, base, keys[:1], ids[:1]).json()['group_id']
     second = notice_offset(api, base, keys[:1], ids[1:]).json()['group_id']
     assert [(r['item_key'], r['remaining_amount']) for r in notice_readback(api, base)[1]['unmatched_reports']] == [
@@ -568,7 +583,7 @@ def test_notice_offsets_replay_in_order_keep_amounts_and_reject_ambiguous_partia
     assert api.client.delete(base + '/notice-matches/' + second, params={'warehouse': '甲'}).is_success
 
 
-@pytest.mark.parametrize('side,partial', [('report', False), ('report', True), ('notice', False), ('notice', True)])
+@pytest.mark.parametrize(('side', 'partial'), [('report', False), ('report', True), ('notice', False), ('notice', True)])
 def test_bound_notice_permanent_readback_edit_withdrawal_and_totals(api, side, partial):
     left = side == 'report'
     base, keys, ids = seed_notice_offset(api, [('2026-08', 100 if left else 40)] if left or partial else [],
@@ -623,6 +638,84 @@ def test_bound_notice_permanent_caps_to_source_and_preserves_legacy_and_grace(ap
         assert (item['original_amount'], item['applied_amount']) == ('-30.00', expected)
         assert relation['unexplained'] == '-95.00'
         assert [row['item_key'] for row in comparison['unmatched_reports']] == keys[:1]
+
+
+def test_excluding_one_notice_undoes_the_entire_group_only_after_confirmation(api, monkeypatch):
+    base, keys, ids = seed_notice_offset(api, [('2026-08', 100)], [60, 40])
+    assert notice_offset(api, base, keys, ids).is_success
+    before = notice_readback(api, base)
+    path = '/api/m03/actions/exclude'
+    payload = {'ids': ids[:1]}
+    assert api.client.post(path, json=payload).json()['detail'] == {'matches': 1, 'permanent': 0}
+    assert notice_readback(api, base) == before
+    payload['confirm_mechanical_cleanup'] = True
+
+    def fail_write(*args, **kwargs):
+        raise RuntimeError('模拟通知书保存失败')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(notice_api.repo, 'set_excluded', fail_write)
+        with pytest.raises(RuntimeError, match='模拟通知书保存失败'):
+            api.client.post(path, json=payload)
+    assert notice_readback(api, base) == before
+    assert api.client.post(path, json=payload).json()['ok']
+    _, current, _ = notice_readback(api, base)
+    assert current['matched_groups'] == current['stale_manual_matches'] == []
+    assert [row['id'] for row in current['unmatched_notices']] == ids[1:]
+    assert current['unmatched_reports'][0]['remaining_amount'] == '100.00'
+
+
+@pytest.mark.parametrize('action', ['exclude', 'category', 'manual-save', 'backdate', 'manual-delete'])
+def test_detaching_notice_confirms_and_withdraws_only_its_links(api, action):
+    base, keys, ids = seed_notice_offset(api, [('2026-08', 40)], [100, 25])
+    with api.factory.begin() as session:
+        doc = session.get(PaymentNotice, ids[0])
+        doc.is_manual = True
+        other = session.scalar(select(Project.id).where(Project.warehouse_name == '乙'))
+        owner = doc.ownership_id
+    assert notice_offset(api, base, keys, ids[:1]).is_success
+    for notice_id, amount in zip(ids, ['60', '25'], strict=True):
+        assert api.client.post(base + '/reconciling-item-save', json={
+            'revision': 0, 'warehouse': '甲', 'relation': 'notice', 'kind': 'permanent',
+            'notice_target': {'kind': 'notice', 'id': notice_id}, 'note': '个人报销',
+            'original_amount': amount, 'quick': True,
+        }).is_success
+    before = notice_readback(api, base)
+    path = '/api/m03/actions/' + action
+    payload = {'ids': ids[:1], 'category': 'material'}
+    if action == 'manual-save':
+        payload = {'row_id': str(ids[0]), 'doc_date': '2026-12-12', 'category': 'mechanical',
+                   'ownership_id': str(other), 'stat_settle': '100', 'amount_approved': '100', 'stat_paid': '0'}
+    elif action == 'backdate':
+        path = '/api/m03/actions/manual-save'
+        payload = {'row_id': str(ids[0]), 'doc_date': '2025-11-30', 'category': 'mechanical',
+                   'ownership_id': str(owner), 'stat_settle': '100', 'amount_approved': '100', 'stat_paid': '0'}
+    elif action == 'manual-delete':
+        payload = {'notice_id': ids[0]}
+        impact = api.client.post(path + '-impact', json=payload).json()
+        assert any('机械费' in effect and '1 组' in effect and '1 项' in effect for effect in impact['effects'])
+    prompt = api.client.post(path, json=payload).json()
+    assert not prompt['ok']
+    assert prompt['code'] == 'confirm_mechanical_cleanup'
+    assert prompt['detail'] == {'matches': 1, 'permanent': 1}
+    assert notice_readback(api, base) == before
+    result = api.client.post(path, json={**payload, 'confirm_mechanical_cleanup': True}).json()
+    assert result['ok']
+    assert '已同步撤销' in result['message']
+    with api.factory.begin() as session:
+        doc = session.get(PaymentNotice, ids[0])
+        if action == 'manual-delete':
+            assert doc is None
+        else:
+            assert doc.excluded == (action == 'exclude')
+            assert doc.category == ('material' if action == 'category' else 'mechanical')
+            assert doc.ownership_id == (other if action == 'manual-save' else owner)
+            if action == 'backdate':
+                assert doc.doc_date == '2025-11-30'
+    _, current, ledger = notice_readback(api, base)
+    assert current['stale_manual_matches'] == current['matched_groups'] == []
+    assert current['unmatched_reports'][0]['remaining_amount'] == '40.00'
+    assert [item['notice_target'] for item in ledger] == [{'kind': 'notice', 'id': ids[1]}]
 
 
 def test_legacy_manual_notice_group_is_read_and_undoable(api):

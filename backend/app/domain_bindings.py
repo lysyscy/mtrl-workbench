@@ -35,6 +35,15 @@ def _load_mech(session, **kwargs):
     return proc.load_mech(session, **kwargs)
 
 
+def _mechanical_notice_cleanup(session, owners, confirmed):
+    from app.mod06_proc import service as proc
+
+    links = proc.inspect_notice_links(session, owners)
+    if confirmed:
+        proc.cleanup_notice_links(session, links)
+    return {'matches': len(links.matches), 'permanent': len(links.permanent)}
+
+
 def _notice_flow_rows(session, notice_ids=None):
     from app.mod05_flow import service as flow_service
 
@@ -145,6 +154,7 @@ def register_all() -> None:
 
     QUERY_REG.register_load_mech(_load_mech)
 
+    PAY_REG.register("mechanical_notice_cleanup", _mechanical_notice_cleanup)
     PAY_REG.register("notice_flow_rows", _notice_flow_rows)
     PAY_REG.register("flows_of_notices", _flows_of_notices)
     PAY_REG.register("has_request_id", _has_request_id)

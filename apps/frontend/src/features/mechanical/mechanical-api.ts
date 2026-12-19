@@ -189,8 +189,6 @@ const noticeComparison = v.object({
   stale_manual_matches: v.array(v.object({ group_id: id, note: v.string(), report_keys: v.array(id),
     notice_ids: v.array(natural), partial: v.boolean() })),
   excluded_notices: v.array(v.object({ ...noticeFields, amount_approved: moneySchema, exclude_reason: v.string() })),
-  supplier_hints: v.array(v.object({ ym: noticeMonthSchema, supplier: id,
-    report_amount: moneySchema, notice_amount: moneySchema, diff: moneySchema })),
 });
 const breakdown = v.object({
   months: v.array(monthRow), month_offsets: v.array(monthOffset), notice: noticeComparison,

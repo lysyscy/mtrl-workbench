@@ -1,12 +1,13 @@
 import { BusinessDate } from '@/shared/ui/time-picker';
 import { ProjectPicker } from '@/shared/ui/ledger-controls';
+import App from 'antd/es/app';
 import Button from 'antd/es/button';
 import { BusinessModal } from '@/shared/ui/business-modal';
 import { createContext, useContext, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, assertAmountText, confirmWrite, record, requestJson, uncertainWrite } from '@/shared/api/api';
 import type { Project } from '@/shared/api/api';
-import { body, categories, currentMonth, money, receipt } from './notices-api';
+import { body, categories, currentMonth, money, receipt, submitNoticeAction } from './notices-api';
 import type { NoticeRow } from './notices-api';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
 
@@ -28,6 +29,8 @@ export function DraftField({ draft, field, label, projects }: { draft: Draft; fi
 export function NoticeDeleteDialog({ row, blocked, close, refresh, announce }: {
   row: NoticeRow; blocked: boolean; close: () => void; refresh: () => Promise<NoticeRow[]>; announce: (message: string) => void;
 }) {
+  const client = useQueryClient();
+  const { modal } = App.useApp();
   const lock = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [readback, setReadback] = useState<'saved' | 'unknown' | null>(null);
@@ -64,12 +67,17 @@ export function NoticeDeleteDialog({ row, blocked, close, refresh, announce }: {
     lock.current = true; setBusy(true); setError('');
     let saved = false;
     try {
-      const response = await requestJson('/api/m03/actions/manual-delete', {
-        method: 'POST', ...body({ notice_id: row.notice_id }),
-      });
+      const result = await submitNoticeAction('/api/m03/actions/manual-delete', { notice_id: row.notice_id },
+        async content => await modal.confirm({
+          title: '撤销机械费核对记录并删除通知书？', content, okText: '撤销核对并删除', cancelText: '取消',
+          okButtonProps: { danger: true }, autoFocusButton: 'cancel',
+        }));
+      if (!result) return;
+      const response = result.value;
       confirmWrite(record(response) && response.ok === true && response.notice_id === row.notice_id
         && typeof response.message === 'string', '删除回执与本条通知书不一致。');
       saved = true;
+      void client.invalidateQueries({ queryKey: ['mechanical-reconciliation'] });
       if (await isStillListed()) throw new Error('列表仍可见这条通知书。');
       announce(receipt(response)); close();
     } catch (failure) {

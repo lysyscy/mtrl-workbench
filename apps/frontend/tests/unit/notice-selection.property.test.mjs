@@ -2,7 +2,30 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as fc from 'fast-check'
 import { readLinkConfirmation, readMatchPreview } from '../../src/features/notices/notice-link-matches.ts'
-import { matchNoticeCodes, noticePrintRows } from '../../src/features/notices/notices-api.ts'
+import { matchNoticeCodes, noticePrintRows, submitNoticeAction } from '../../src/features/notices/notices-api.ts'
+
+test('notice detachment only retries the original action after explicit confirmation', async t => {
+  const calls = []
+  const message = '撤销人工抵消 1 组、通知书侧「不再补平」2 项'
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    const data = JSON.parse(init.body)
+    calls.push([path, data])
+    return Response.json(data.confirm_mechanical_cleanup
+      ? { ok: true, message: '已同步撤销' }
+      : { ok: false, code: 'confirm_mechanical_cleanup', message })
+  })
+  for (const action of ['exclude', 'category', 'manual-save']) {
+    const path = '/api/m03/actions/' + action
+    const payload = action === 'manual-save' ? { row_id: '8', ownership_id: '3' } : { ids: [8], category: 'jc' }
+    assert.equal(await submitNoticeAction(path, payload, async () => false), null)
+    const result = await submitNoticeAction(path, payload, async text => {
+      assert.equal(text, message)
+      return true
+    })
+    assert.equal(result.value.message, '已同步撤销')
+    assert.deepEqual(calls.splice(0), [[path, payload], [path, payload], [path, { ...payload, confirm_mechanical_cleanup: true }]])
+  }
+})
 
 const options = { seed: 41021, numRuns: 70 }
 const invalidReceipt = { code: 'invalid_response' }

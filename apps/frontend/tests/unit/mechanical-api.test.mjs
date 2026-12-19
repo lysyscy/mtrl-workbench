@@ -185,7 +185,7 @@ test('notice queue reads cumulative supervision signals without monthly differen
       unmatched_reports: [{ item_key: 'month:2026-10', month: '2026-10', kind: 'month_total',
         label: '整月外租报表', supplier: null, amount: '100.00', remaining_amount: '100.00',
         is_grace_period: true, status_tag: '宽限内', details: [] }],
-      unmatched_notices: [], matched_groups: [], stale_manual_matches: [], excluded_notices: [], supplier_hints: [],
+      unmatched_notices: [], matched_groups: [], stale_manual_matches: [], excluded_notices: [],
     },
   };
   const project = { warehouse, name: '甲项目', phid: null, has_data: true, tier: 1, tier_label: 'unexplained' };
@@ -213,9 +213,11 @@ test('notice queue reads cumulative supervision signals without monthly differen
     stat_settle: '100.00', approve_status: '已批' };
   const group = { group_id: '1', match_type: 'manual', evidence_label: '人工确认已对平', can_undo: true, partial: false,
     amount: '100.00', report_items: [report], notices: [settlement], note: '已核对' };
-  assert.doesNotThrow(() => readReconciliationState({ ...waiting, monthly: {
+  const settled = readReconciliationState({ ...snapshot({ ...notice, notice_tier: 4, unexplained: '0.00' }), monthly: {
     [warehouse]: { ...breakdown, notice: { ...breakdown.notice, matched_groups: [group], unmatched_reports: [] } },
-  } }));
+  } });
+  assert.equal(projectRelationTier(settled, project, 'notice'), 4);
+  assert.equal(projectQueueSignals(settled, project, 'notice').text, '已对平');
   assert.throws(() => readReconciliationState({ ...waiting, monthly: { [warehouse]: {
     ...breakdown, notice: { ...breakdown.notice, matched_groups: [{ ...group, can_undo: false }] },
   } } }));

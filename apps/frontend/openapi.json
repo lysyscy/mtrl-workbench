@@ -1242,6 +1242,11 @@
             "title": "Category",
             "type": "string"
           },
+          "confirm_mechanical_cleanup": {
+            "default": false,
+            "title": "Confirm Mechanical Cleanup",
+            "type": "boolean"
+          },
           "ids": {
             "items": {
               "type": "integer"
@@ -1519,6 +1524,24 @@
           "links"
         ],
         "title": "DeliveryBatchCreate",
+        "type": "object"
+      },
+      "DetachIn": {
+        "properties": {
+          "confirm_mechanical_cleanup": {
+            "default": false,
+            "title": "Confirm Mechanical Cleanup",
+            "type": "boolean"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "title": "DetachIn",
         "type": "object"
       },
       "EntryCreate": {
@@ -3762,6 +3785,24 @@
         "title": "LocationResult",
         "type": "object"
       },
+      "ManualDeleteIn": {
+        "properties": {
+          "confirm_mechanical_cleanup": {
+            "default": false,
+            "title": "Confirm Mechanical Cleanup",
+            "type": "boolean"
+          },
+          "notice_id": {
+            "title": "Notice Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "notice_id"
+        ],
+        "title": "ManualDeleteIn",
+        "type": "object"
+      },
       "ManualInvoiceCreate": {
         "additionalProperties": false,
         "properties": {
@@ -3912,6 +3953,11 @@
             "default": "",
             "title": "Category",
             "type": "string"
+          },
+          "confirm_mechanical_cleanup": {
+            "default": false,
+            "title": "Confirm Mechanical Cleanup",
+            "type": "boolean"
           },
           "doc_date": {
             "default": "",
@@ -4426,6 +4472,31 @@
             },
             "title": "Changed",
             "type": "array"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
           },
           "message": {
             "title": "Message",
@@ -9061,7 +9132,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IdsIn"
+                "$ref": "#/components/schemas/DetachIn"
               }
             }
           },
@@ -9150,7 +9221,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NoticeIdIn"
+                "$ref": "#/components/schemas/ManualDeleteIn"
               }
             }
           },

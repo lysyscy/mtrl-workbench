@@ -9,7 +9,7 @@ import type { Identity, Project } from '@/shared/api/api';
 import { resetNoticeTodos } from '@/shared/api/notice-todos';
 import { readHistory } from '@/shared/history/history';
 import { timeRange } from '@/shared/ui/time-picker';
-import { body, cents, decimal, noticePrintRows, receipt } from './notices-api';
+import { body, cents, decimal, noticePrintRows, receipt, submitNoticeAction } from './notices-api';
 import type { NoticeRow } from './notices-api';
 import { noticeListQuery } from './notice-list';
 import { manualDraft } from './notice-maintenance';
@@ -103,7 +103,16 @@ export function useNoticeActions({
   setWarning: Dispatch<SetStateAction<string>>;
   setError: Dispatch<SetStateAction<string>>;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+
+  async function confirmCleanup(content: string) {
+    if (!mounted.current) return false;
+    const confirmed = await modal.confirm({
+      title: '撤销机械费核对记录？', content, okText: '确认撤销并继续', cancelText: '取消',
+      okButtonProps: { danger: true }, autoFocusButton: 'cancel',
+    });
+    return confirmed && mounted.current;
+  }
   const client = useQueryClient();
   const exportLock = useRef(false);
   const [exporting, setExporting] = useState(false);
@@ -167,6 +176,7 @@ export function useNoticeActions({
   async function refresh(targetScope: 'notice' | 'ownership' = 'notice') {
     void resetNoticeTodos(client);
     await client.invalidateQueries({ refetchType: 'none' });
+    void client.refetchQueries({ queryKey: ['mechanical-reconciliation'], type: 'active' });
     await client.cancelQueries({ queryKey: ['notices'], exact: true });
     const data = await client.fetchQuery({ ...noticeListQuery, staleTime: 0 });
     if (targetScope === 'ownership') await projects.refetch({ throwOnError: true });
@@ -235,7 +245,9 @@ export function useNoticeActions({
     if (!currentDraft || draftUncertain || unavailable || lock.current) return;
     lock.current = true; setBusy(true); setError(''); setWarning(''); message.destroy('notice-success'); let saved = false;
     try {
-      const value = await requestJson('/api/m03/actions/manual-save', { method: 'POST', ...body(currentDraft) });
+      const result = await submitNoticeAction('/api/m03/actions/manual-save', currentDraft, confirmCleanup);
+      if (!result) return;
+      const { value } = result;
       if (!mounted.current) return;
       confirmWrite(record(value) && value.ok === true && typeof value.row_id === 'string' && /^[1-9]\d*$/.test(value.row_id) && Number.isSafeInteger(Number(value.row_id)) && typeof value.message === 'string', '保存结果待核实，请重读列表核对，勿重复新增。');
       saved = true;
@@ -261,7 +273,10 @@ export function useNoticeActions({
     if (actionsUnavailable || lock.current) return false;
     lock.current = true; setBusy(true); setError(''); setWarning(''); message.destroy('notice-success'); let saved = false;
     try {
-      const value = await requestJson(path, { method: 'POST', ...body(payload) }); saved = true;
+      const result = await submitNoticeAction(path, payload, confirmCleanup);
+      if (!result) return false;
+      const { value } = result;
+      saved = true;
       if (!mounted.current) return false;
       const text = receipt(value), attention = record(value) && typeof value.warning === 'string' ? value.warning : '';
       if (clear) clearSelection();

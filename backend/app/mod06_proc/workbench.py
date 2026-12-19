@@ -1102,6 +1102,43 @@ def page_state(s, ym):
     return result
 
 
+class NoticeLinks(NamedTuple):
+    matches: list[MechanicalNoticeMatch]
+    permanent: list[Record]
+
+
+def inspect_notice_links(s, owners: dict[int, int]) -> NoticeLinks:
+    projects = project_service.warehouse_index(s)
+    warehouses = {wh: p.id for wh, p in projects.items() if p.id in owners.values()}
+    for wh in sorted(warehouses):
+        repo.lock_mech_month(s, 'reconciliation', wh)
+    matches = [match for project_id, groups in _notice_matches(s, set(owners.values())).items()
+               for match in groups if any(owners.get(i) == project_id for i in match.notice_ids)]
+    target = Record.payload['notice_target']
+    records = s.scalars(select(Record).where(
+        Record.key.like('reconciling-item:%'), target['kind'].as_string() == 'notice',
+        target['id'].as_integer().in_(owners.keys()),
+    ).order_by(Record.key).with_for_update())
+    permanent = []
+    for row in records:
+        data = row.payload
+        if (data.get('relation') == 'notice' and data.get('kind') == 'permanent'
+                and not data.get('withdrawn') and not data.get('migrated_to')
+                and warehouses.get(data['warehouse']) == owners[data['notice_target']['id']]):
+            permanent.append(row)
+    return NoticeLinks(matches, permanent)
+
+
+def cleanup_notice_links(s, links: NoticeLinks):
+    for match in links.matches:
+        s.delete(match)
+    for row in links.permanent:
+        row.payload = {**row.payload, 'withdrawn': True}
+        row.revision += 1
+        row.updated_at = datetime.now()
+    s.flush()
+
+
 def _notice_matches(s, project_ids):
     by_project = defaultdict(list)
     for match in s.scalars(select(MechanicalNoticeMatch).where(MechanicalNoticeMatch.project_id.in_(project_ids))

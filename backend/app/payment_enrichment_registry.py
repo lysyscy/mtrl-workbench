@@ -26,6 +26,10 @@ def _get(name: str) -> Callable[..., Any]:
     return fn
 
 
+def mechanical_notice_cleanup(session: Any, owners: dict[int, int], confirmed: bool) -> dict[str, int]:
+    return _get("mechanical_notice_cleanup")(session, owners, confirmed)
+
+
 def notice_flow_rows(session: Any, notice_ids: list[int] | None = None) -> list[Any]:
     return _get("notice_flow_rows")(session, notice_ids)
 
@@ -112,6 +116,7 @@ __all__ = [
     "links_by_notice",
     "list_contracts",
     "make_link_selection",
+    "mechanical_notice_cleanup",
     "notice_flow_rows",
     "notice_payment_effect",
     "payment_contexts",

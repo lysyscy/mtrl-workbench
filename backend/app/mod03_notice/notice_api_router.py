@@ -40,6 +40,8 @@ from app.mod03_notice.list_page import SORT_NONE
 from app.mod03_notice.list_view import CATEGORY_ALL, NoticeFilters, home_todo_counts
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_NONE
 from app.mod03_notice.notice_actions import (
+    MechanicalCleanupRequired,
+    detach_mechanical_notices,
     change_category,
     manual_exclude,
     restore_excluded,
@@ -99,7 +101,11 @@ class IdsIn(BaseModel):
     ids: list[int] = Field(default_factory=list)
 
 
-class CategoryIn(IdsIn):
+class DetachIn(IdsIn):
+    confirm_mechanical_cleanup: bool = Field(default=False, strict=True)
+
+
+class CategoryIn(DetachIn):
     category: str = ""
 
 
@@ -116,27 +122,38 @@ def _action_feedback(message: str, *warnings: str) -> dict[str, str]:
 def api_category(req: CategoryIn, session: Session = DBSession) -> dict:
     """**批量改分类**（§4.2.4）—— 单行「就地改分类」= 只传一个 id，走同一条路。"""
     try:
-        rows = repo.notices_as_dicts(session, ids=req.ids)
-        change = change_category(rows, req.ids, req.category)
+        rows = repo.get_notices_by_ids(session, req.ids, for_update=True)
+        change = change_category([repo.notice_as_dict(row) for row in rows], req.ids, req.category)
+        cleanup = detach_mechanical_notices(
+            session, [row for row in rows if row.id in change.changed], req.confirm_mechanical_cleanup,
+        ) if change.category != 'mechanical' else ''
         repo.apply_category(session, change.changed, change.category)
         return {
             "ok": True,
             "changed": list(change.changed),
             "category": change.category,
-            **_action_feedback(change.message, change.warning),
+            **_action_feedback(change.message + cleanup, change.warning),
         }
+    except MechanicalCleanupRequired as exc:
+        return {**exc.response, "changed": []}
     except MustReportError as exc:
         return {"ok": False, "changed": [], "message": exc.message}
 
 
 @api_router.post("/api/m03/actions/exclude")
-def api_exclude(req: IdsIn, session: Session = DBSession) -> dict:
+def api_exclude(req: DetachIn, session: Session = DBSession) -> dict:
     """**人工批量剔除**（§4.2.2）—— 标记来源 = `manual`（只有这一类能被「恢复剔除」放开）。"""
     try:
-        report = manual_exclude(repo.notices_as_dicts(session, ids=req.ids), req.ids)
+        rows = repo.get_notices_by_ids(session, req.ids, for_update=True)
+        report = manual_exclude([repo.notice_as_dict(row) for row in rows], req.ids)
+        cleanup = detach_mechanical_notices(
+            session, [row for row in rows if row.id in report.marked], req.confirm_mechanical_cleanup,
+        )
         repo.set_excluded(session, report.marked, excluded=True, source=EXCLUDE_BY_MANUAL)
         return {"ok": True, "marked": list(report.marked),
-                **_action_feedback(report.message, report.warning)}
+                **_action_feedback(report.message + cleanup, report.warning)}
+    except MechanicalCleanupRequired as exc:
+        return {**exc.response, "marked": []}
     except MustReportError as exc:
         return {"ok": False, "marked": [], "message": exc.message}
 
@@ -231,6 +248,7 @@ class ManualSaveIn(BaseModel):
     ⚠️ 金额都是**字符串**（原样交给 `manual_row_payload` 校验 —— 判定只许有一处）。
     """
 
+    confirm_mechanical_cleanup: bool = Field(default=False, strict=True)
     row_id: str = ""
     doc_date: str = ""
     approve_status: str = ""
@@ -257,12 +275,15 @@ def api_manual_save(req: ManualSaveIn, session: Session = DBSession) -> dict:
     from app.core.identity import current_operator
     from app.mod03_notice.notice_manual_actions import apply_manual_save
 
-    data = req.model_dump()
+    data = req.model_dump(exclude={"confirm_mechanical_cleanup"})
     row_id = data.pop("row_id", "")
     try:
         row, message = apply_manual_save(
-            session, row_id=row_id, entered_by=current_operator(), fields=data
+            session, row_id=row_id, entered_by=current_operator(), fields=data,
+            confirm_mechanical_cleanup=req.confirm_mechanical_cleanup,
         )
+    except MechanicalCleanupRequired as exc:
+        return {**exc.response, "row_id": row_id}
     except MustReportError as exc:
         return {"ok": False, "row_id": row_id, "message": exc.message}
 
@@ -303,8 +324,12 @@ def api_manual_delete_impact(req: NoticeIdIn, session: Session = DBSession) -> d
         return {"ok": False, "message": exc.message}
 
 
+class ManualDeleteIn(NoticeIdIn):
+    confirm_mechanical_cleanup: bool = Field(default=False, strict=True)
+
+
 @api_router.post("/api/m03/actions/manual-delete")
-def api_manual_delete(req: NoticeIdIn, session: Session = DBSession) -> dict:
+def api_manual_delete(req: ManualDeleteIn, session: Session = DBSession) -> dict:
     """**删除一条手动行**（§4.2.6）—— 只对手动行开放；i8 抓取行永不可删（§4.2.7）。
 
     ⚠️ 出口 = `notice_manual_actions.apply_manual_delete`（校验 / 落库 / 文案**只此一份**）——
@@ -314,7 +339,11 @@ def api_manual_delete(req: NoticeIdIn, session: Session = DBSession) -> dict:
     from app.mod03_notice.notice_manual_actions import apply_manual_delete
 
     try:
-        row, message = apply_manual_delete(session, req.notice_id)
+        row, message = apply_manual_delete(
+            session, req.notice_id, confirm_mechanical_cleanup=req.confirm_mechanical_cleanup,
+        )
+    except MechanicalCleanupRequired as exc:
+        return {**exc.response, "notice_id": req.notice_id}
     except MustReportError as exc:
         return {"ok": False, "notice_id": req.notice_id, "message": exc.message}
     return {"ok": True, "notice_id": int(row.id), "message": message}

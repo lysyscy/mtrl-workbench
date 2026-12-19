@@ -347,6 +347,8 @@ class NoticeAmountActionResponse(ApiResponseBase):
 
 
 class NoticeCategoryActionResponse(ApiResponseBase):
+    code: str | None = None
+    detail: dict[str, int] | None = None
     ok: bool
     changed: list[int]
     message: str

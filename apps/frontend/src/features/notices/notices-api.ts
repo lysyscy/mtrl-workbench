@@ -1,10 +1,21 @@
-import { body, cents, confirmWrite, decimal, record, requestJson } from '@/shared/api/api';
+import { ApiError, body, cents, confirmWrite, decimal, record, requestJson } from '@/shared/api/api';
 import Decimal from 'decimal.js';
 import type { GridApi } from 'ag-grid-community';
 import type { MoneyKey, NoticeRow } from './notice-list';
 export type { MoneyKey, NoticeRow } from './notice-list';
 export { live, moneyKeys, readNotices } from './notice-list';
 export { body, cents, decimal, money, receipt, searchKey } from '@/shared/api/api';
+export async function submitNoticeAction(path: string, payload: unknown, confirmCleanup: (message: string) => Promise<boolean>) {
+  const post = (data: unknown) => requestJson(path, { method: 'POST', ...body(data) });
+  try {
+    return { value: await post(payload) };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'confirm_mechanical_cleanup' || !record(payload)) throw error;
+    if (!await confirmCleanup(error.message)) return null;
+    return { value: await post({ ...payload, confirm_mechanical_cleanup: true }) };
+  }
+}
+
 export const categories: Record<string, string> = { material: '辅材', mechanical: '机械', jc: '集采' };
 export type NoticeAmountField = 'amount_approved' | 'stat_settle' | 'stat_paid';
 export const noticeAmountLabels: Record<NoticeAmountField, string> = { amount_approved: '审批金额', stat_settle: '统计结算金额', stat_paid: '统计付款金额' };

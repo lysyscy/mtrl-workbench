@@ -107,11 +107,10 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
   const rel = projectRelation(data, warehouse, mode);
   const breakdown = data.monthly[warehouse]!;
   if (rel.relation === 'notice') {
-    const { supplier_hints: hints, excluded_notices: excluded } = breakdown.notice;
+    const { excluded_notices: excluded } = breakdown.notice;
     const signals = [
       noticeOverdueSignal(rel),
       rel.over_invoiced && `多做 ${signedMoney(rel.unexplained)}`,
-      hints.length > 0 && `${hints.length} 处供应商差额`,
       rel.clue_count > 0 && `${rel.clue_count} 项待核实`,
       rel.notice_tier === 3 && `宽限内 ${signedMoney(rel.unexplained)}`,
       excluded.length > 0 && `${excluded.length} 笔已剔除通知书`,

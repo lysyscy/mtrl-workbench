@@ -23,8 +23,10 @@ from uuid import uuid4
 from app.core.errors import MustReportError
 from app.core.money import MoneyError, require_non_negative, to_money
 from app.mod03_notice.models import EXCLUDE_NONE
-from app.mod03_notice.notice_actions import CATEGORY_CHOICES, category_name
-from app.core.payment_contracts import classify
+from app.mod03_notice.notice_actions import (
+    CATEGORY_CHOICES, MechanicalCleanupRequired, category_name, detach_mechanical_notices,
+)
+from app.core.payment_contracts import MECHANICAL_NOTICE_START_MONTH, classify
 
 # 审批状态字面量 ⛔ **同一个出口**（§4.4.1 唯一需要识别的字面量 =「已批」，附录 E 枚举 = 已批 / 未批）
 # —— 另有一处同值声明在 `mod02_i8.notice_source`，`tests/test_i8_contract.py` 钉着两处不漂移。
@@ -225,7 +227,8 @@ def manual_project_options(projects) -> list[dict]:
     return out
 
 
-def apply_manual_save(session, *, row_id: str = "", entered_by: str, fields: dict) -> tuple[object, str]:
+def apply_manual_save(session, *, row_id: str = "", entered_by: str, fields: dict,
+                      confirm_mechanical_cleanup: bool = False) -> tuple[object, str]:
     """**手动行新增 / 编辑**（§4.2.6）的**唯一出口** —— PRG（`POST /m03/notices/save`）与 JSON API
     （`POST /api/m03/actions/manual-save`）**共用这一份**：⛔ 不许两份校验、不许两份文案。
 
@@ -246,7 +249,7 @@ def apply_manual_save(session, *, row_id: str = "", entered_by: str, fields: dic
     rid = str(row_id or "").strip()
     row = None
     if rid.isdigit():
-        row = repo.get_notice(session, int(rid))
+        row = repo.get_notice(session, int(rid), with_for_update=True, populate_existing=True)
         if row is None:
             raise MustReportError(f"要保存的手动行 {row_id} 不存在")
         assert_manual_editable(row)
@@ -261,12 +264,16 @@ def apply_manual_save(session, *, row_id: str = "", entered_by: str, fields: dic
         trace = adjust_stat(notice_id=row.id, field="stat_settle", value=values["stat_settle"],
                             approved=values["amount_approved"], before=row.stat_settle,
                             changed_by=entered_by)
+        cleanup = ''
+        leaves_period = values['doc_date'] < f'{MECHANICAL_NOTICE_START_MONTH}-01' <= (row.doc_date or '')
+        if values['category'] != 'mechanical' or values['ownership_id'] != row.ownership_id or leaves_period:
+            cleanup = detach_mechanical_notices(session, [row], confirm_mechanical_cleanup)
         touched = repo.update_manual_notice(session, row, values)
         if trace is not None:
             repo.add_stat_trace(session, trace)
         msg = (
             f"已保存手动行 {row.bill_no or row.id}（改动 {len(touched)} 个字段：{'、'.join(touched) or '无'}）"
-            " —— 它参与欠款统计、与 i8 数据无关"
+            " —— 它参与欠款统计、与 i8 数据无关" + cleanup
         )
     else:
         row = repo.create_manual_notice(session, values)
@@ -297,6 +304,12 @@ def manual_delete_impact(session, notice_id: int) -> dict:
     def money(value):
         return f"{(value if value is not None else _ZERO):.2f}"
 
+    cleanup_effects = []
+    try:
+        detach_mechanical_notices(session, [row], confirmed=False)
+    except MechanicalCleanupRequired as exc:
+        cleanup_effects.append(f'同步撤销{exc.summary}，未对平的余额将重新参与匹配')
+
     settle = money(row.stat_settle)
     paid_stat = money(row.stat_paid)
     label = row.bill_no or row.ph_id
@@ -309,6 +322,7 @@ def manual_delete_impact(session, notice_id: int) -> dict:
         "stat_paid": paid_stat,
         "amount_paid": money(row.amount_paid),
         "effects": [
+            *cleanup_effects,
             f"该行的「统计付款金额」{paid_stat} 退出「逐月欠款台账」当月「付款」列（欠款**回增** {paid_stat}）",
             "「已付金额」不受影响（付款流水是另一份记录、不会跟着消失）",
             "该行是**人工补录**的记录 ⇒ 删除即移出列表、**不做软删**",
@@ -321,7 +335,7 @@ def manual_delete_impact(session, notice_id: int) -> dict:
     }
 
 
-def apply_manual_delete(session, notice_id: int) -> tuple[object, str]:
+def apply_manual_delete(session, notice_id: int, *, confirm_mechanical_cleanup: bool = False) -> tuple[object, str]:
     """**删除一条手动行**（§4.2.6）的**唯一出口** —— PRG（`POST /m03/notices/delete`）与 JSON API
     （`POST /api/m03/actions/manual-delete`）**共用这一份**：⛔ 不许两份校验、不许两份文案。
 
@@ -330,13 +344,14 @@ def apply_manual_delete(session, notice_id: int) -> tuple[object, str]:
     """
     from app.mod03_notice import repository as repo
 
-    row = repo.get_notice(session, int(notice_id))
+    row = repo.get_notice(session, int(notice_id), with_for_update=True, populate_existing=True)
     if row is None:
         raise MustReportError(f"要删除的行 {notice_id} 不存在")
     assert_manual_editable(row)
+    cleanup = detach_mechanical_notices(session, [row], confirm_mechanical_cleanup)
     label = row.bill_no or row.ph_id
     repo.delete_notice(session, row)
-    return row, f"已删除手动行「{label}」（只删这一行；欠款随取数实时重算）"
+    return row, f"已删除手动行「{label}」{cleanup}（欠款随取数实时重算）"
 
 
 __all__ = [
