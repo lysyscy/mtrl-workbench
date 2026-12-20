@@ -24,9 +24,9 @@ React 重写已签收，现行业务和界面约束归 requirements 与 frontend
 
 目录审计脚本由 My-Skills 的 `deploy_workflow_tools.py --module directory-governance` 管理。来源版本和脚本哈希见[部署登记](../../tools/audit/.setup-directory-governance.json)。项目维护自己的[目录清单](../../tools/audit/directory-manifest.json)。
 
-本项目沿用 `backend/app`、`backend/tests`、`backend/alembic`、`backend/app/resources` 的 Python 组件契约，React 组件沿 `apps/frontend/{src,tests}` 及组件根依赖/锁/构建契约；网页字体、模板按运行消费者保留。`.scratch/<effort>`只放活动Markdown/票；默认开发输出由`tools/audit/workspace_paths.py`自动登记到项目`.artifacts/runs`，短命计算文件用系统TEMP。现有自动生产者按原收尾约定运行，新增和迁移后的留存规则见产物生命周期；未知、在用与恢复资料继续保护。setup负责随仓固定版本部署，实际路径、显式任务和失败分支见[实际接入](../guides/artifact-lifecycle.md#本项目实际接入)。旧AgentArtifacts登记区和显式`.artifacts/active`运行沿原入口与期限；未迁移旧运行才执行旧workspace_check，不扩扫历史目录。无相关产物的简单任务不造effort/run；仍供验收的主预览按原用途保留，不能因回复结束停服。
+本项目沿用 `backend/app`、`backend/tests`、`backend/alembic`、`backend/app/resources` 的 Python 组件契约，React 组件沿 `apps/frontend/{src,tests}` 及组件根依赖/锁/构建契约；网页字体、模板按运行消费者保留。全仓统一使用 `.scratch/` 作为本地临时工作区（已 Git 忽略、格式与静态检查排除、凭据扫描覆盖）：自动开发运行由 `tools/audit/workspace_paths.py` 扁平写入主检出 `.scratch/run-<id>/`，短命计算文件用系统 TEMP，生产发布回执持久化到 `var/state/frontend-release/deployments/<run-id>/deployment.json`。`.scratch/` 结论归位后及时清空，闲置 14 天自动移入 `D:\_quarantine` 留存 14 天后清理。仍供验收的主预览按原用途保留，不能因回复结束停服。
 
-pstack 需要落盘时，按项目产物指南登记、租用和结项。[pstack 临时产物](../guides/artifact-lifecycle.md#pstack-临时产物)
+pstack 需要落盘临时待办或日志时，直接写入 `.scratch/`，任务结束后清空。
 
 历史有效独有知识先归现行正文；可达Git提交及原路径足够追溯且无活动用途时，旧正文退出。本项目仍保活动依赖、验收和范围裁决所需最小集合，终态不推定缺票已完成。恢复用可达提交及原路径，核后续修改后只取所需内容。
 
@@ -34,21 +34,13 @@ pstack 需要落盘时，按项目产物指南登记、租用和结项。[pstack
 
 ### 任务文件退出
 
-采用 My-Skills `709a9001f3c8c1e67fa0e28f45d000d032308a4e` 的独立只读检查；原生命周期登记和固定旧运行保持。收尾范围从现有任务记录取得，不新建清理台账。使用实际安装的脚本，重复`--path`列本任务目录及散置票，先固定已保存的完整提交：
-
-```text
-backend/.venv/Scripts/python.exe -B -X utf8 C:/Users/Administrator/.skills-manager/skills/setup-solo-workflow/scripts/task_files.py --root D:/dev/mtrl-workbench --path .scratch/<effort> --path .scratch/tails/issues/<本任务票>.md --revision <已保存提交>
-```
-
-首查核在场文件、未保存增量和仓内内联Markdown链接/代码字面路径。负责人确认现行知识归位、Git可恢复性及活动消费者后，按授权处置；处置后用同一范围/提交加`--closed`，仍有路径或本地引用时非零。另运行`tools/dev/_list_tails.py --all`核余下票的实际依赖。动态路径、外部脚本及历史聊天等消费者不由文本扫描证明，具名保留的材料在原记录说明用途与解除条件。检查不删除、不判业务结项、不按年龄清理、不接每次提交钩子，也不替代运行组/预览/schema/工作树的各自退出核验。
+活动任务计划统一维护在 `docs/tasks/`，由 `tools/audit/doc_ops.py` 核对状态与仓内链接。收尾时确认现行知识已归位、Git 可恢复且无活动消费者后，再按授权处置任务文档。检查不删除、不判业务结项、不按年龄清理、不接每次提交钩子，也不替代预览/schema/工作树的各自退出核验。
 
 ### 文档运维与阶段收尾试点
 
 项目通过 My-Skills 的 `deploy_workflow_tools.py --module doc-ops` 管理 `tools/audit/doc_ops.py` 和 `tools/audit/doc_ops/`。部署来源、固定提交及文件哈希见 [doc-ops 部署清单](../../tools/audit/.setup-doc-ops.json)。项目直接维护 `tools/audit/doc-ops.config.json`。
 
 从[当前活动工作](../status.md)进入试点任务。试点任务的状态和验收写在 `docs/tasks/`。frontmatter 采用 YAML 顶层字段，列表用 JSON 形式（如 `["任务标识"]`）或缩进的 `-` 条目。工作树已退场时，将 `worktree` 和 `branch` 置空，`worktree_state` 记为 `retired`。
-
-现有 TAIL 命令仍读取 `.scratch/tails/issues/`。旧票退出前按上节核对实际依赖、引用和 Git 恢复位置。
 
 更新任务或取得正式发布回执后，在主检出运行：
 
@@ -57,9 +49,9 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py refresh --con
 backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py check --config tools/audit/doc-ops.config.json
 ```
 
-核对刷新后的状态页。以 Git 索引识别任务和仓内链接的目标。历史运行从状态页的 Git 历史及本机发布回执追溯。
+核对刷新后的状态页。以 Git 索引识别任务和仓内链接的目标。历史运行从状态页的 Git 历史及本机 `var/state/frontend-release/deployments/*/deployment.json` 发布回执追溯。
 
-没有待删远端分支时，合入本地主线即可满足本地工作树和分支的合并条件。删除远端分支还须确认提交已合入远端主线。退出前核实任务、消费者和保留证据。附加工作树新开的默认开发运行直接登记到主检出的 `.artifacts/runs/`，运行记录保留来源工作树。
+没有待删远端分支时，合入本地主线即可满足本地工作树和分支的合并条件。删除远端分支还须确认提交已合入远端主线。退出前核实任务、消费者和保留证据。附加工作树新开的默认开发运行直接写入主检出的 `.scratch/run-<id>/`。
 
 收尾时在主检出运行 `closeout-plan --config tools/audit/doc-ops.config.json`。核对 `actions`、`blocked`、`retained`、`review` 和 `disk_orphans`。需执行时，用 `--out <新 JSON 路径>` 保存待审批计划。得到当次授权后，执行 `closeout-apply --config tools/audit/doc-ops.config.json --plan <JSON 路径>`。遇到 `PLAN_STALE` 或 `APPLY_STEP_FAILED`，根据当前现场重新生成计划并核对变化。
 
@@ -73,8 +65,6 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/audit/doc_ops.py check --confi
 
 本仓历史React重写分支沿用同一记忆库。2026-10-28用户已签收正式React入口并批准旧版退役，原React与切换候选两棵冻结工作树在必要本机资料保全后均已退出；分支提交仍可达。源码退役、现场加载和资源退出分别记录，当前状态回status；[退役回执](https://github.com/lysyscy/mtrl-workbench/blob/040bbdc2b9462a264490de2e9fd5add19ba96ffe/.scratch/tails/issues/TAIL-424-旧前端退役与清理.md)按Git追溯，后续任务的预览按实际登记由对应owner持有。
 
-## 已接入的个人产物生命周期
+## 临时运行区收敛（2026-12）
 
-新接入或获准迁移的生产者采用个人包 `c4f1b57dc596216774c23628678dc36d0cfb5121` 的结项退出规则，分类与实际入口见[产物生命周期](../guides/artifact-lifecycle.md#本项目实际接入)；现有自动生产者、旧登记及固定运行沿原基线。
-
-2026-11-06按[ADR](../adr/0001-development-artifact-ownership.md)采用个人包`2e0e153c0b434da03a2b1363b45945599a76b0c9`的项目内默认与setup固定版本部署。实际CLI、保留分支、调度验收和旧运行边界统一见[产物生命周期](../guides/artifact-lifecycle.md)，其他项目不因此切换。
+原随仓 `artifact_lifecycle.py` 生命周期引擎与 `.artifacts/runs` 已退役（历史决策记录见 [ADR-0001](../adr/0001-development-artifact-ownership.md)）。现行开发工具输出全部收敛到主检出 `.scratch/run-<id>/`，正式发布回执持久化到 `var/state/frontend-release/deployments/<run-id>/deployment.json`，闲置临时目录由本机 14 天隔离清理机制统一回收。

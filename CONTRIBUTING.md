@@ -16,7 +16,6 @@
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/backend_verify.py --source-env <明确来源.env> --test <backend内测试文件或节点> -- <pytest选项>
 backend/.venv/Scripts/python.exe -X utf8 tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --staged
 uv run --directory backend --locked prek run
-backend/.venv/Scripts/python.exe -X utf8 tools/dev/_list_tails.py
 ```
 
 ## 后端类型检查
@@ -50,9 +49,9 @@ backend/.venv/Scripts/python.exe -X utf8 tools/dev/_list_tails.py
 - **具名保留**：有活动任务、验收、恢复用途或独有未保存状态，记录负责人、具体材料和解除条件；仅保留必要范围，不用一个未决项无限保留全部现场。
 - **收尾受阻**：归属、内容吸收、消费者、链接边界或授权无法核清，保留相关现场并报告具体阻碍；不能将资源收尾报完成。
 
-执行移除前重新核绝对路径、全部本地状态和消费者；Junction/符号链接按链接本身处置，不递归进入共享目标。Windows 上独立安装的前端依赖可能含长路径；满足上述退出条件后，从主检出运行 `git -c core.longpaths=true worktree remove <工作树绝对路径>`，核实登记和目录均已退出。源码工作树、预览进程、数据库及证据各按自身用途退出；必要证据沿[已接入生命周期](docs/guides/artifact-lifecycle.md#本项目实际接入)保留，不为释放工作树复制整棵现场，也不把未知历史目录交给通用清理器。
+执行移除前重新核绝对路径、全部本地状态和消费者；Junction/符号链接按链接本身处置，不递归进入共享目标。Windows 上独立安装的前端依赖可能含长路径；满足上述退出条件后，从主检出运行 `git -c core.longpaths=true worktree remove <工作树绝对路径>`，核实登记和目录均已退出。源码工作树、预览进程、数据库及证据各按自身用途退出；必要证据按需保留在主检出 `.scratch/run-<id>/` 或归档回现行文档，不为释放工作树复制整棵现场，也不把未知历史目录交给通用清理器。
 
-阶段收尾按[文档运维与阶段收尾试点](docs/agents/workflow.md#文档运维与阶段收尾试点)运行 `closeout-plan --strict`，核对待执行动作、待定归属和磁盘孤儿目录均已清空。附加工作树新开的默认开发运行直接登记到主检出的 `.artifacts/runs/`。
+阶段收尾按[文档运维与阶段收尾试点](docs/agents/workflow.md#文档运维与阶段收尾试点)运行 `closeout-plan --strict`，核对待执行动作、待定归属和磁盘孤儿目录均已清空。附加工作树新开的默认开发运行直接写入主检出的 `.scratch/run-<id>/`。
 
 ## 保存与操作权限
 

@@ -13,7 +13,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / 'tools/audit/doc_ops.py'
-RUNTIME = 'tools/_vendor/setup_solo_workflow/artifact_lifecycle.py'
 COMMIT = 'a' * 40
 
 
@@ -53,7 +52,7 @@ def task(root, name, **changes):
 
 
 def receipt(root, run_id, action, commit, at, pid):
-    put_json(root / f'proof/{run_id}/data/release.json', {
+    put_json(root / f'proof/{run_id}/release.json', {
         'event': action, 'ok': True, 'revision': commit, 'listener': {'process': pid}, 'time': at,
     })
 
@@ -73,7 +72,7 @@ def checkout(tmp_path):
             'labels': {'status': 'State', 'acceptance': 'Accept', 'next': 'Next', 'none': 'None'},
             'release_limit': 2, 'utc_offset_minutes': -300,
             'release_history_note': 'Find earlier runs in Git history and local receipts.',
-            'release_sources': [{'glob': 'proof/*/data/release.json', 'run_id_parent': 1}],
+            'release_sources': [{'glob': 'proof/*/release.json', 'run_id_parent': 0}],
             'release_verified': {'ok': True},
             'release_fields': {'action': 'event', 'product_commit': 'revision',
                                'pid': 'listener.process', 'finished_at': 'time'},
@@ -84,7 +83,7 @@ def checkout(tmp_path):
         'closeout': {'worktrees': []},
     }
     config_path = put_json(tmp_path / 'settings.json', config)
-    put(root / '.gitignore', '/proof/\n/runtime/\n/outputs/\n/.artifacts/\n')
+    put(root / '.gitignore', '/proof/\n/runtime/\n/outputs/\n/.scratch/\n')
     status = put(root / 'handbook/index.md', '# Dashboard\n\n## Running now\n\n'
                  '<!-- Begin activity -->\n\n<!-- End activity -->\n')
     receipt(root, 'old', 'rollout', COMMIT, '2026-11-26T12:00:00+00:00', 421)
@@ -195,24 +194,7 @@ def closeout_repo(checkout, tmp_path):
     return root, config_path, config, base, bare
 
 
-@pytest.fixture
-def runtime_cli(closeout_repo):
-    root, config_path, config, _, _ = closeout_repo
-    script = root / RUNTIME
-    script.parent.mkdir(parents=True)
-    script.write_bytes((REPO / RUNTIME).read_bytes())
-    config['closeout']['runs'] = {'runtime': RUNTIME, 'root': '.artifacts/runs'}
-    put_json(config_path, config)
-    return [sys.executable, '-B', '-X', 'utf8', str(script)]
-
-
-def register_run(project, runtime_cli, area, name, kind):
-    command(project, *runtime_cli, 'register', '--root', str(area), '--group', name, '--kind', kind,
-            '--owner', 'fixture', '--reason', 'Exercise the real lifecycle runtime')
-    return area / name / 'run.json'
-
-
-def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runtime_cli, tmp_path):
+def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, tmp_path):
     root, config_path, config, base, bare = closeout_repo
     receipt(root, 'saved-job', 'rollout', base, '2026-11-25T12:00:00+00:00', 550)
     handoff = put(root / 'outputs/old.md', '# Superseded handoff\n')
@@ -221,12 +203,6 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runt
     rollback = put(root / 'outputs/releases/rollback/bundle.txt', 'rollback')
     put_json(root / 'outputs/retention.json', {'version': 1, 'previous': str(rollback.parent),
                                              'enrolled': {current.parent.name: 'sample', 'rollback': 'sample'}})
-
-    run_root = root / 'runtime'
-    command(root, *runtime_cli, 'enroll', '--root', str(run_root), '--project', str(root))
-    for name, kind in [('temporary-run', 'work'), ('rejected-run', 'evidence'), ('protected-run', 'evidence')]:
-        register_run(root, runtime_cli, run_root, name, kind)
-        put(run_root / name / 'notes.txt', name)
     protected = put(root / 'outputs/keep.txt', 'other local material')
 
     specs, paths = [], {}
@@ -241,15 +217,10 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runt
             'reason': 'Disposable closeout fixture', 'consumers_checked': True,
             'thread_bindings': [{'id': name + '-owner', 'state': state}],
         })
-    specs[1]['runs'] = [{'id': 'protected-run', 'location': 'primary'}]
     config['closeout'].update(
         worktrees=specs,
         handoffs=[{'path': 'outputs/old.md', 'sha256': hashlib.sha256(handoff.read_bytes()).hexdigest(),
                    'saved_commit': base, 'run_id': 'saved-job', 'action': 'rollout', 'reason': 'Saved and released'}],
-        runs={'runtime': RUNTIME, 'root': 'runtime', 'retention_days': 30,
-              'release': [{'id': name, 'kind': kind, 'owner': 'fixture', 'released_on': '2026-01-01',
-                           'reason': 'Approved release'} for name, kind in
-                          [('temporary-run', 'work'), ('rejected-run', 'evidence')]]},
         retention={'path': 'outputs/retention.json', 'directories': 'outputs/releases',
                    'registry_field': 'enrolled', 'rollback_field': 'previous', 'schema_version': 1,
                    'dir_pattern': '[a-z]+', 'revision_prefix_length': 12},
@@ -260,12 +231,9 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runt
     assert plan == json.loads(plan_path.read_text(encoding='utf-8'))
     assert [(item['kind'], item['id']) for item in plan['actions']] == [
         ('retire_worktree', 'finished-tree'), ('remove_stale_handoff', 'outputs/old.md'),
-        ('close_run', 'rejected-run'), ('close_run', 'temporary-run'),
     ]
-    assert plan['actions'][2]['arguments'] == ['close', '--group', 'rejected-run', '--days', '30']
-    assert plan['actions'][3]['arguments'] == ['close', '--group', 'temporary-run', '--discard-work']
     assert plan['blocked'][0]['id'] == 'blocked-tree'
-    assert {item['code'] for item in plan['blocked'][0]['finalizers']} == {'THREAD_UNSETTLED', 'MANAGED_RUN_RETAINED'}
+    assert {item['code'] for item in plan['blocked'][0]['finalizers']} == {'THREAD_UNSETTLED'}
     assert plan['worktrees'][1]['diff_vs_remote_base'] == {'ahead': 0, 'behind': 0}
     assert [(item['id'], item['reason']) for item in plan['review']] == [('unknown', 'unknown-ownership')]
     assert handoff.exists() and paths['finished-tree'].exists()
@@ -295,16 +263,17 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runt
     del config['closeout']['preview_registries']
     put_json(config_path, config)
 
-    note = run_root / 'temporary-run/notes.txt'
-    put(note, 'changed after approval')
+    put(handoff, '# Changed after approval\n')
     refused = doc(root, config_path, 'closeout-apply', '--plan', str(plan_path), expected=1)
     assert refused['diagnostics'] == [{'code': 'PLAN_STALE'}]
-    assert refused['applied'] == [] and handoff.exists() and paths['finished-tree'].exists() and note.exists()
+    assert refused['applied'] == [] and handoff.exists() and paths['finished-tree'].exists()
 
+    config['closeout']['handoffs'][0]['sha256'] = hashlib.sha256(handoff.read_bytes()).hexdigest()
+    put_json(config_path, config)
     approved = tmp_path / 'rechecked.json'
     doc(root, config_path, 'closeout-plan', '--out', str(approved))
     result = doc(root, config_path, 'closeout-apply', '--plan', str(approved))
-    assert len(result['applied']) == 4
+    assert len(result['applied']) == 2
     assert not handoff.exists() and not paths['finished-tree'].exists()
     assert 'finished-tree' not in git(root, 'worktree', 'list', '--porcelain')
     assert git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/finished-tree',
@@ -312,11 +281,6 @@ def test_closeout_rechecks_plan_and_finalizers_and_converges(closeout_repo, runt
     assert git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/finished-tree') == ''
     assert paths['blocked-tree'].exists() and git(bare, 'rev-parse', 'refs/heads/blocked-tree') == base
     assert current.exists() and rollback.exists() and unknown.exists() and protected.exists()
-    work = json.loads((run_root / 'temporary-run/run.json').read_text(encoding='utf-8'))
-    evidence = json.loads((run_root / 'rejected-run/run.json').read_text(encoding='utf-8'))
-    assert work['state'] == 'deleted' and not note.exists()
-    assert evidence['state'] == 'closed' and evidence['days'] == 30
-    assert (run_root / 'rejected-run/notes.txt').read_text(encoding='utf-8') == 'rejected-run'
 
     second = doc(root, config_path, 'closeout-plan')
     assert second['actions'] == []
@@ -349,7 +313,7 @@ def test_unowned_disk_orphan_requires_review_and_keeps_contents(closeout_repo, t
     note = put(orphan / 'note.txt', 'local material')
     plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
     assert plan['disk_orphans'] == [{
-        'id': orphan.name, 'path': str(orphan), 'kind': 'directory', 'protected_runs': [],
+        'id': orphan.name, 'path': str(orphan), 'kind': 'directory',
         'disposition': 'review', 'reason': 'unknown-worktree-ownership',
     }]
     assert plan['actions'] == []
@@ -414,20 +378,13 @@ def test_apply_reports_git_error_and_resumes_unregistered_worktree(closeout_repo
     assert doc(root, config_path, 'closeout-plan', '--strict')['actions'] == []
 
 
-def test_strict_flags_unowned_worktree_and_accepts_declared_in_use(closeout_repo, runtime_cli):
+def test_strict_flags_unowned_worktree_and_accepts_declared_in_use(closeout_repo):
     root, config_path, config, _, _ = closeout_repo
     path, spec = add_worktree(root, 'active-tree')
-    area = path / '.artifacts/runs'
-    command(path, *runtime_cli, 'enroll', '--root', str(area), '--project', str(path))
-    record = register_run(path, runtime_cli, area, 'local-proof', 'evidence')
     unknown = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
     assert unknown['actions'] == unknown['disk_orphans'] == []
     item, = unknown['review']
     assert (item['id'], item['reason']) == (path.name, 'unknown-worktree-ownership')
-    assert item['protected_runs'] == [{
-        'code': 'WORKTREE_LOCAL_RUN_RETAINED', 'run_id': 'local-proof', 'state': 'active',
-        'expires_at': None, 'record': str(record),
-    }]
     config['closeout']['worktrees'] = [{**spec, 'state': 'in-use'}]
     put_json(config_path, config)
     retained = doc(root, config_path, 'closeout-plan', '--strict')
@@ -456,55 +413,3 @@ def test_only_remote_branch_requires_remote_base_inclusion(closeout_repo, tmp_pa
     assert git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/local-merge') == ''
     assert git(bare, 'rev-parse', 'refs/heads/trunk') == base
     assert doc(root, config_path, 'closeout-plan', '--strict')['actions'] == []
-
-
-def test_worktree_local_runs_require_enrollment(closeout_repo, runtime_cli):
-    root, config_path, config, _, _ = closeout_repo
-    path, spec = add_worktree(root, 'finished-tree')
-    config['closeout']['worktrees'] = [spec]
-    put_json(config_path, config)
-    area = path / '.artifacts/runs'
-    area.mkdir(parents=True)
-    unconfirmed = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
-    assert unconfirmed['actions'] == []
-    finding, = unconfirmed['blocked'][0]['finalizers']
-    assert (finding['code'], finding['path']) == ('WORKTREE_LOCAL_RUN_UNCONFIRMED', str(area))
-
-    command(path, *runtime_cli, 'enroll', '--root', str(area), '--project', str(path))
-    record = register_run(path, runtime_cli, area, 'local-proof', 'work')
-    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
-    assert plan['actions'] == plan['disk_orphans'] == []
-    assert [(item['code'], item['record']) for item in plan['blocked'][0]['finalizers']] == [
-        ('WORKTREE_LOCAL_RUN_RETAINED', str(record)),
-    ]
-
-
-def test_disk_orphan_review_reports_protected_runs(closeout_repo, runtime_cli):
-    root, config_path, _, _, _ = closeout_repo
-    orphan = root.parent / 'trees' / 'orphan-protected-states'
-    orphan.mkdir(parents=True)
-    area = orphan / '.artifacts/runs'
-    command(orphan, *runtime_cli, 'enroll', '--root', str(area), '--project', str(orphan))
-    cases = (
-        ('unexpired', 'evidence', 'closed', '2099-01-01T00:00:00+00:00', None),
-        ('permanent', 'permanent', 'closed', None, None),
-        ('held-expired', 'evidence', 'closed', '2000-01-01T00:00:00+00:00', {'reason': 'keep'}),
-        ('mid-delete', 'evidence', 'deleting', '2000-01-01T00:00:00+00:00', None),
-        ('expired', 'evidence', 'closed', '2000-01-01T00:00:00+00:00', None),
-    )
-    for name, kind, state, expiry, hold in cases:
-        record = register_run(orphan, runtime_cli, area, name, kind)
-        value = json.loads(record.read_text(encoding='utf-8'))
-        put_json(record, {**value, 'state': state, 'expires_at': expiry, 'hold': hold})
-
-    plan = doc(root, config_path, 'closeout-plan', '--strict', expected=1)
-    assert plan['actions'] == plan['blocked'] == []
-    observation, = plan['disk_orphans']
-    assert observation['id'] == orphan.name
-    assert observation['disposition'] == 'review'
-    assert {item['run_id']: item['code'] for item in observation['protected_runs']} == {
-        'unexpired': 'WORKTREE_LOCAL_RUN_RETAINED',
-        'permanent': 'WORKTREE_LOCAL_RUN_RETAINED',
-        'held-expired': 'WORKTREE_LOCAL_RUN_RETAINED',
-        'mid-delete': 'WORKTREE_LOCAL_RUN_RETAINED',
-    }

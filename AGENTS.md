@@ -11,7 +11,7 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 |---|---|
 | 后端类型 | `uv run --directory backend --locked --managed-python --isolated ty check` |
 | 后端静态检查 | `uv run --directory backend --locked ruff check --config pyproject.toml app ../tools/audit` |
-| 无库测试示例 | `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py` |
+| 无库测试示例 | `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -x -q --tb=short tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py` |
 | 前端 | `pnpm --dir apps/frontend lint`、`pnpm --dir apps/frontend typecheck`、`pnpm --dir apps/frontend test:unit` |
 | 暂存检查 | `uv run --directory backend --locked prek run` |
 
@@ -24,6 +24,7 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 - 不提交凭据、会话、真实 Excel、备份或业务原件。部署、重启、生产数据和外部写入各自需要授权。
 - 当次限制优先。按贡献指南核准范围，逐路径暂存，运行真实钩子。按约定由主控合并、推送并核对远端 SHA。
 - 保护其他任务的改动和索引，公共票号由指定整合者串行分配。
+- 本机临时探索与自动工具运行输出（`.scratch/run-<id>/`）统一放 `.scratch/`（已在 `.gitignore` 忽略、格式与静态检查排除，凭据与密钥扫描仍覆盖；结论归位后及时清空，闲置 14 天自动移入 `D:\_quarantine` 留存 14 天后清理）。
 
 ## 技能冲突裁决（约束 poteto-mode 与 /correct）
 

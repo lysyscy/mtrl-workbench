@@ -178,10 +178,10 @@ def test_soft_threshold_is_advisory_and_protects_from_apply(tmp_path, capsys, li
 
 def test_apply_removes_only_verified_unowned_residue(tmp_path, capsys):
     git(tmp_path, 'init', '-q')
-    hard_protected = ['data', 'exports', 'var/backups', '.artifacts/runs', 'var/frontend/releases', 'private']
+    hard_protected = ['data', 'exports', 'var/backups', 'var/state/frontend-release/deployments', 'var/frontend/releases', 'private']
     protected = [*hard_protected, 'producer', 'held', 'permanent', 'retained-run']
     write_manifest(
-        tmp_path, rule('src'), rule('var'), rule('var/frontend'), rule('.artifacts'),
+        tmp_path, rule('src'), rule('var'), rule('var/frontend'), rule('var/state'), rule('var/state/frontend-release'),
         *(rule(name) if name != 'producer' else {**rule(name), 'manager': 'producer cleanup'} for name in protected),
         *(residue(f'{name}/empty') for name in protected),
         residue('retired'), residue('occupied'), residue('**/__pycache__'),

@@ -26,7 +26,7 @@ def identity(pid):
 
 
 def register(directory, root, port, pid, *, legacy=False, schema=None):
-    path = root / '.artifacts/active/preview/run/worktree-run/reports/real_owner.json'
+    path = root / '.scratch/run-worktree/reports/real_owner.json'
     owner = dict(process=identity(pid), source_root=str(root), port=port, schema=schema or f'frontend_rewrite_397_{pid}',
                  started_at='2026-11-24T00:00:00Z', status='ready', synthetic=False, host='127.0.0.1',
                  database='mtrl_workbench_test', revision='fixture', cookie_name='fixture', index_sha256='fixture',
@@ -311,7 +311,7 @@ def test_prune_reaps_dead_entries_and_protects_active_and_unowned_schemas(regist
 def test_build_uses_corepack_and_rejects_wrong_package_manager(tmp_path,monkeypatch,actual):
     root=tmp_path/'带 空格的项目';front=root/'apps/frontend';front.mkdir(parents=True)
     (front/'package.json').write_text('{"packageManager":"pnpm@12.15.0"}',encoding='utf-8')
-    run=root/'.artifacts/active/build/one';build=run/'work/build'
+    run=root/'.scratch/run-build-one';build=run/'work/build'
     monkeypatch.setattr(server,'ROOT',root)
     monkeypatch.setattr(server,'product_sources',lambda **kwargs:{'input':'stable'})
     monkeypatch.setattr(server.shutil,'which',lambda name:'corepack' if name.startswith('corepack') else pytest.fail('Direct pnpm fallback is forbidden'))
@@ -341,13 +341,13 @@ def test_missing_corepack_cannot_fall_back_to_path_pnpm(tmp_path,monkeypatch):
     monkeypatch.setattr(server,'ROOT',tmp_path)
     monkeypatch.setattr(server,'product_sources',lambda **kwargs:{})
     monkeypatch.setattr(server.shutil,'which',lambda name:None if name.startswith('corepack') else 'wrong-pnpm')
-    run=tmp_path/'.artifacts/active/build/one'
+    run=tmp_path/'.scratch/run-build-one'
     with pytest.raises(RuntimeError,match='未找到Corepack'):
         server.prepare_build(SimpleNamespace(run=run,prepare_build=run/'work/build'))
 
 
 @pytest.mark.parametrize(('state', 'error'), [
-    ('unregistered', '运行未登记'),
+    ('unowned', r'\.scratch/run-\*'),
     ('missing-version', '--prepare-build'),
     ('stale-build', '构建的前端输入已变化'),
     ('other-run-build', '构建须属于本次运行'),
@@ -355,28 +355,21 @@ def test_missing_corepack_cannot_fall_back_to_path_pnpm(tmp_path,monkeypatch):
     ('ready', None),
 ])
 def test_print_command_validates_handoff(registry, tmp_path, monkeypatch, capsys, state, error):
-    from tools._vendor.setup_solo_workflow import artifact_lifecycle
     from tools.dev import frontend_preview as cli
 
     root = tmp_path / "worktree [with space]'s"
     root.mkdir()
-    area = root / '.artifacts/runs'
-    artifact_lifecycle.enroll(area, project=root)
-    run = area / 'handoff'
-    if state == 'unregistered':
-        run.mkdir()
-    else:
-        artifact_lifecycle.register(area, run.name, 'test', 'preview handoff', workspace=root)
+    area = root / '.scratch'
+    run = area / ('handoff' if state == 'unowned' else 'run-handoff')
+    run.mkdir(parents=True)
     source = root / 'source env'
     source.touch()
     monkeypatch.setattr(server, 'ROOT', root)
     monkeypatch.setattr(runtime, 'ROOT', root)
     monkeypatch.setattr(runtime, 'listening', lambda port: False)
     monkeypatch.setattr(cli, 'verified_database_source', lambda path: (None, None))
-    if state not in {'unregistered', 'missing-version'}:
-        build_run = run
-        if state == 'other-run-build':
-            build_run = Path(artifact_lifecycle.register(area, 'other', 'test', 'other build', workspace=root))
+    if state not in {'unowned', 'missing-version'}:
+        build_run = area / 'run-other' if state == 'other-run-build' else run
         build = build_run / 'work/build-handoff'
         build.mkdir(parents=True)
         index = b'preview handoff fixture'

@@ -68,23 +68,23 @@ def test_outputs_never_overwrite_existing_evidence(tmp_path):
     assert path.read_text(encoding='utf-8').find('original') >= 0
 
 
-@pytest.mark.parametrize('damage', ['port', 'schema', 'instrumented', 'asset'])
+@pytest.mark.parametrize('damage', ['port', 'schema', 'instrumented', 'asset', 'outside'])
 def test_preview_guard_rejects_unsafe_or_changed_input(tmp_path, monkeypatch, damage):
     import hashlib
     import json
     from tools.dev import frontend_measure as m
     monkeypatch.setattr(m, 'ROOT', tmp_path)
-    run = tmp_path/'.artifacts/active/fixture/run'
-    build = run/'work/dist'
+    run = (tmp_path / '.artifacts/active/fixture/run') if damage == 'outside' else (tmp_path / '.scratch/run-fixture')
+    build = run / 'work/dist'
     build.mkdir(parents=True)
-    (run/'reports').mkdir()
-    (build/'index.html').write_text('fixture', encoding='utf-8')
+    (run / 'reports').mkdir()
+    (build / 'index.html').write_text('fixture', encoding='utf-8')
     digest = hashlib.sha256(b'fixture').hexdigest()
     owner = dict(status='ready', host='127.0.0.1', port=8065, read_only=True,
                  database='mtrl_workbench_test', schema='fixture', preview_account='preview-user',
                  cookie_name='mw_real_preview_fixture', index_sha256=digest)
     version = dict(build_path=str(build), index_sha256=digest, diagnostic_instrumentation=False,
-                   files={'index.html':digest})
+                   files={'index.html': digest})
     if damage == 'port':
         owner['port'] = 8000
     if damage == 'schema':
@@ -92,8 +92,8 @@ def test_preview_guard_rejects_unsafe_or_changed_input(tmp_path, monkeypatch, da
     if damage == 'instrumented':
         version['diagnostic_instrumentation'] = True
     if damage == 'asset':
-        (build/'index.html').write_text('changed', encoding='utf-8')
+        (build / 'index.html').write_text('changed', encoding='utf-8')
     for name, value in [('real_owner', owner), ('version', version)]:
-        (run/f'reports/{name}.json').write_text(json.dumps(value), encoding='utf-8')
+        (run / f'reports/{name}.json').write_text(json.dumps(value), encoding='utf-8')
     with pytest.raises(ValueError):
         m.preview_identity(run)

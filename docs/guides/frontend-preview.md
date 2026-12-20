@@ -40,7 +40,7 @@ Owner 回执中 `session_identity_verified_by` 固定为 `origin_only`。`declar
 
 ## 离线构建
 
-依赖及最低版本读 `apps/frontend/package.json`（Node范围）与锁文件（pnpm精确版本）；复用已准备环境。仓根运行，`<run>`默认取已登记的`.artifacts/runs/<run-id>`，旧全局登记的files目录和`.artifacts/active/<effort>/<run>`沿原配置兼容。构建目录须为run/work下不存在的新目录；构建、提权交接和在用预览分别登记消费者，不能随构建命令结束就删除待用资源。发布、构建和资源核验共用归属检查，拒绝未登记目录、链接及已关闭或保护中的写入：
+依赖及最低版本读 `apps/frontend/package.json`（Node范围）与锁文件（pnpm精确版本）；复用已准备环境。仓根运行，`<run>` 位于主检出 `.scratch/run-<id>`（由 `tools/audit/workspace_paths.py` 校验归属与链接边界）。构建目录须为 `run/work` 下不存在的新目录；活动预览保护由 `var/state/react-writable-preview/` 登记承担，不能随构建命令结束就删除待用资源。发布、构建和资源核验共用归属检查，拒绝越界目录与链接：
 
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run <run> --prepare-build <run>/work/<new-build>
@@ -75,7 +75,7 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --sour
 
 Agent 自动核验可在本次运行内启动可丢弃预览，检查结束后正常停止。前端或界面改动交付用户验看时（无论宿主是否回收后台进程），默认用 `--print-command` 生成并附上单行启动命令供用户一键粘贴运行，无需等用户追问；用户可在自己的 PowerShell 终端中运行，预览随该终端运行。
 
-先登记本次预览 run，再用 `--prepare-build` 完成前端离线构建。若 `8065` 已被旧预览占用，先执行 `--stop --port 8065` 释放端口，再用同一 run 和 `--port 8065` 运行 `--print-command`。工具复用启动时对 run、来源和构建的校验，并检查当前端口占用。执行输出的原命令，确认 `/visual-version` 返回 HTTP 200 后再交付。
+先确定本次预览 run 目录（如 `.scratch/run-<id>`），再用 `--prepare-build` 完成前端离线构建。若 `8065` 已被旧预览占用，先执行 `--stop --port 8065` 释放端口，再用同一 run 和 `--port 8065` 运行 `--print-command`。工具复用启动时对 run、来源和构建的校验，并检查当前端口占用。执行输出的原命令，确认 `/visual-version` 返回 HTTP 200 后再交付。
 
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --print-command --source-env <正式检出的.env> --run <run> --copy-source --disposable --port 8065

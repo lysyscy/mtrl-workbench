@@ -20,15 +20,15 @@ def test_prune_files_only_preserves_live_runs_and_registry_skeleton(tmp_path, mo
     monkeypatch.setattr(runtime, 'process_identity', lambda pid: identity(pid) if pid == 41 else None)
 
     def register(name, run, pid):
-        owner = tmp_path / '.artifacts/runs' / run / 'reports/real_owner.json'
+        owner = tmp_path / '.scratch' / run / 'reports/real_owner.json'
         runtime.write_json(owner, {'process': identity(pid)})
         runtime.write_json(state / 'instances' / f'{name}.json',
                            {'owner_path': str(owner), 'process': identity(pid)})
 
-    register('active', 'live', 41)
-    register('alias', 'also-live', 41)
-    register('dead', 'old', 42)
-    for name in ('old', 'unregistered', 'live', 'also-live', 'files', 'trial', 'held'):
+    register('active', 'run-live', 41)
+    register('alias', 'run-also-live', 41)
+    register('dead', 'run-old', 42)
+    for name in ('run-old', 'unregistered', 'run-live', 'run-also-live', 'files', 'trial', 'held'):
         env = state / name / 'runtime.env'
         env.parent.mkdir(parents=True, exist_ok=True)
         env.write_bytes(b'fixture=1' if name == 'trial' else b'')
@@ -46,12 +46,12 @@ def test_prune_files_only_preserves_live_runs_and_registry_skeleton(tmp_path, mo
     report = json.loads(capsys.readouterr().out)
     assert report == {
         'removed_registrations': ['dead.json'],
-        'removed_runtime_dirs': ['old', 'unregistered'],
+        'removed_runtime_dirs': ['run-old', 'unregistered'],
         'dropped_schemas': [],
         'schema_cleanup': 'files-only',
     }
     assert set(path.name for path in state.iterdir()) == {
-        'live', 'also-live', 'files', 'trial', 'held', 'instances', 'slots', 'instance.lock', 'registry.lock',
+        'run-live', 'run-also-live', 'files', 'trial', 'held', 'instances', 'slots', 'instance.lock', 'registry.lock',
     }
     assert (state / 'instances/active.json').is_file() and (state / 'instances/alias.json').is_file()
     assert (state / 'slots/slot.lock').is_file()

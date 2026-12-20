@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.audit.workspace_paths import output_dir, finish_run
+from tools.audit.workspace_paths import output_dir, finish_run, owned_run
 
 PAGES = [('', '首页'), ('projects', '项目档案'), ('i8', 'i8 接入层'),
          ('notices', '付款通知书'), ('ledger', '付款流水与欠款统计'),
@@ -213,9 +213,12 @@ def inventory_interactions(page):
 
 
 def preview_identity(run):
-    run = run.resolve(strict=True)
-    if not run.is_relative_to(ROOT/'.artifacts/active'):
-        raise ValueError('Preview run must belong to this checkout active artifacts')
+    try:
+        run = owned_run(run, root=ROOT, writing=False)
+    except RuntimeError as exc:
+        raise ValueError('Preview run must belong to this checkout .scratch/run-* directory') from exc
+    if not run.is_dir():
+        raise ValueError('Preview run directory does not exist')
     owner, version = read_json(run/'reports/real_owner.json'), read_json(run/'reports/version.json')
     if (owner['status'] != 'ready' or owner['host'] != '127.0.0.1' or owner['port'] == 8000
             or not 1024 <= owner['port'] <= 65535 or owner['read_only'] is not True

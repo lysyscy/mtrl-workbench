@@ -13,11 +13,11 @@
     "release_heading": "## 当前正式运行",
     "release_limit": 2,
     "utc_offset_minutes": 480,
-    "release_history_note": "较早的正式运行可从 Git 中的本页历史及本机 `.artifacts/runs/*/reports/deployment.json` 追溯。表中 PID 为 HTTP 监听进程。",
+    "release_history_note": "较早的正式运行可从 Git 中的本页历史及本机 `var/state/frontend-release/deployments/*/deployment.json` 追溯。表中 PID 为 HTTP 监听进程。",
     "release_sources": [
       {
-        "glob": ".artifacts/runs/*/reports/deployment.json",
-        "run_id_parent": 1
+        "glob": "var/state/frontend-release/deployments/*/deployment.json",
+        "run_id_parent": 0
       }
     ],
     "release_verified": {
@@ -58,25 +58,6 @@
     ],
     "worktrees": [],
     "handoffs": [],
-    "runs": {
-      "runtime": "tools/_vendor/setup_solo_workflow/artifact_lifecycle.py",
-      "root": ".artifacts/runs",
-      "retention_days": 30,
-      "collection": {
-        "record": "impeccable.json",
-        "field": "phase",
-        "complete": "collected"
-      },
-      "release": [
-        {
-          "id": "tail502-20261118-workbench-preview",
-          "kind": "evidence",
-          "owner": "TAIL-502",
-          "released_on": "2026-11-22",
-          "reason": "用户否决该设备工作区预览，确认从设备分布重新设计。"
-        }
-      ]
-    },
     "retention": {
       "path": "var/state/frontend-release/retention.json",
       "directories": "var/frontend/releases",

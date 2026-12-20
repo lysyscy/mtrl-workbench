@@ -1,6 +1,5 @@
-"""运行目录迁移的边界：唯一状态、相对cwd、越界与真实收尾。"""
+"""运行目录边界：统一落盘 .scratch/run-<id>/、相对cwd、越界与收尾。"""
 from pathlib import Path
-import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -8,28 +7,32 @@ from tools.audit import workspace_paths as W
 
 
 def test_run_outputs_close_and_release_work(tmp_path, monkeypatch):
-    monkeypatch.delenv('MTRL_RUN_ID', raising=False)
-    monkeypatch.setenv('MTRL_EFFORT', 'migration-fixture')
+    for key in ('MTRL_RUN_ID', 'MTRL_OUTPUT_DIR', 'MTRL_LIFECYCLE_OUTPUT'):
+        monkeypatch.delenv(key, raising=False)
     report = W.output('result.json', root=tmp_path)
     report.write_text('verified', encoding='utf-8')
     work = W.output('private.tmp', kind='work', root=tmp_path)
     work.write_text('temporary', encoding='utf-8')
+    run = report.parent.parent
+    assert run.parent == (tmp_path / '.scratch').resolve()
+    assert run.name.startswith('run-')
     W.close_runs()
-    assert not (tmp_path / '.artifacts/active/migration-fixture').exists()
-    archive = tmp_path / '.artifacts/archive/migration-fixture'
-    assert list(archive.rglob('result.json'))[0].read_text() == 'verified'
-    assert not list(archive.rglob('private.tmp'))
-    assert json.loads((archive / 'retention.json').read_text(encoding='utf-8'))['expires_on']
+    assert (run / 'reports/result.json').read_text(encoding='utf-8') == 'verified'
+    assert not (run / 'work').exists()
+    assert not (tmp_path / '.artifacts').exists()
 
 
 def test_output_rejects_path_traversal(tmp_path, monkeypatch):
     import pytest
+    for key in ('MTRL_RUN_ID', 'MTRL_OUTPUT_DIR', 'MTRL_LIFECYCLE_OUTPUT'):
+        monkeypatch.delenv(key, raising=False)
     for name in ('../secret', 'D:/secret', 'a\\secret'):
         with pytest.raises(ValueError):
             W.output(name, root=tmp_path)
-    monkeypatch.setenv('MTRL_EFFORT', '../bad')
-    with pytest.raises(ValueError):
-        W.output('result.json', root=tmp_path)
+    for bad_id in ('../bad', 'BAD', 'run-'):
+        monkeypatch.setenv('MTRL_RUN_ID', bad_id)
+        with pytest.raises(ValueError):
+            W.output('result.json', root=tmp_path)
 
 
 def test_runtime_paths_are_absolute_and_separate(monkeypatch, tmp_path):

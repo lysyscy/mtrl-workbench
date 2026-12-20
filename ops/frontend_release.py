@@ -120,11 +120,23 @@ def check_status_document(root, product_commit, *, run_id=None, action=None, pid
     return {'state': 'needs_update', 'recorded_commit': recorded, 'action': update}
 
 
+def deployment_run_id(run):
+    run_id = Path(run).name.removeprefix('run-')
+    if not re.fullmatch(r'[\w.-]+', run_id):
+        raise ValueError('运行标识格式不正确')
+    return run_id
+
+
+def deployment_receipt_path(root, run):
+    run_id = deployment_run_id(run)
+    return no_links(Path(root) / 'var/state/frontend-release/deployments' / run_id / 'deployment.json', root)
+
+
 def status_run_identity(run, report):
     listener = report.get('listener')
     pids = listener.get('listener_pids') if isinstance(listener, dict) else None
     pid = pids[0] if isinstance(pids, list) and len(pids) == 1 else None
-    return {'run_id': Path(run).name, 'action': report.get('action'), 'pid': pid}
+    return {'run_id': deployment_run_id(run), 'action': report.get('action'), 'pid': pid}
 
 
 def record_status_document_check(root, run, report):
@@ -598,8 +610,6 @@ def elevate(arguments):
 
 def outcome(code, run, **details):
     close_runs(success=code == 0)
-    if not run.exists() and run.is_relative_to(ROOT / '.artifacts/active'):
-        run = ROOT / '.artifacts/archive' / run.relative_to(ROOT / '.artifacts/active')
     print(json.dumps({**details, 'run': str(run)}, ensure_ascii=False))
     return code
 
@@ -659,6 +669,7 @@ def main():
             write_json(run / 'reports/preflight.json', {'status': 'checked', 'action': args.action,
                 'source_commit': git('rev-parse', 'HEAD'), 'candidate': str(candidate) if candidate else None})
             return outcome(0, run, status='checked')
+        receipt_path = deployment_receipt_path(ROOT, run)
         if not ctypes.windll.shell32.IsUserAnAdmin():
             if args.elevated: raise RuntimeError('未取得管理员权限，未执行服务操作')
             command = ['-B', '-X', 'utf8', str(Path(__file__).resolve()), args.action,
@@ -666,16 +677,16 @@ def main():
             if candidate: command += ['--candidate', str(candidate)]
             code = elevate(command)
             if code == 0:
-                report = read_json(run / 'reports/deployment.json')
+                report = read_json(receipt_path)
                 status_document = read_status_document_check(run, report)
                 return outcome(0, run, status=report['status'], product_commit=report['product_commit'],
-                               status_document=status_document)
+                               receipt=str(receipt_path), status_document=status_document)
             return outcome(code, run, status='failed')
         with release_lock(ROOT), httpx.Client(base_url='http://127.0.0.1:8000', timeout=3, trust_env=False) as client:
-            report = apply_release(ROOT, host, client.get, run / 'reports/deployment.json', candidate=candidate, wait=args.wait_sec)
+            report = apply_release(ROOT, host, client.get, receipt_path, candidate=candidate, wait=args.wait_sec)
             status_document = record_status_document_check(ROOT, run, report)
         return outcome(0, run, status=report['status'], product_commit=report['product_commit'],
-                       status_document=status_document)
+                       receipt=str(receipt_path), status_document=status_document)
     except Exception as exc:
         reason = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__
         write_json(run / 'reports/failure.json', {'status': 'failed', 'reason': reason})

@@ -15,15 +15,12 @@ build/
 .ruff_cache/
 htmlcov/
 .coverage
-artifacts/*
-!artifacts/.gitkeep
 var/state/i8_cookie/
 logs/*
 !logs/.gitkeep
 .edge_profile/
 .sigcache/
 .cache/
-output/
 delivery/PRD素材包-20260911/i8一键打印/
 ops/nssm/
 node_modules/
@@ -36,14 +33,13 @@ node_modules/
 Thumbs.db
 desktop.ini
 
-# 本机恢复现场与临时输出；活动票及规格不整体忽略。
+# 本机恢复现场与统一临时工作区。
 /var/
 /data/source/
 /data/reference/
 /exports/
 /dist/
-/.artifacts/
-/.scratch/local/
+/.scratch/
 
 # Codex user attachments; original input stays local.
 .codex-attachments/

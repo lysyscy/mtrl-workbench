@@ -18,8 +18,8 @@
     "data",
     "exports",
     "var/backups",
-    ".artifacts/runs",
-    "var/frontend/releases"
+    "var/frontend/releases",
+    "var/state/frontend-release/deployments"
   ],
   "releases": {
     "directory": "var/frontend/releases",
@@ -102,7 +102,7 @@
     {
       "path": ".impeccable/mocks",
       "owner": "设计评审", "class": "artifact", "git_policy": "ignored",
-      "manager": "tools/_vendor/setup_solo_workflow/impeccable_artifacts.py finish", "retention": "按登记和评审用途保留", "exit_condition": "已关闭评审且消费者已退出",
+      "manager": "人工核对设计评审", "retention": "按评审用途保留", "exit_condition": "评审结束且消费者已退出",
       "apply_eligible": false
     },
     {
@@ -113,62 +113,8 @@
     },
     {
       "path": ".scratch",
-      "owner": "任务负责人", "class": "task", "git_policy": "mixed",
-      "manager": "tools/audit/doc_ops.py closeout-plan", "retention": "活动 Markdown、规格和票", "exit_condition": "核可恢复性与消费者后按任务文件退出",
-      "apply_eligible": false
-    },
-    {
-      "path": ".scratch/tails",
-      "owner": "票负责人", "class": "task", "git_policy": "tracked",
-      "manager": "tools/dev/_list_tails.py --all", "retention": "旧票协议和登记", "exit_condition": "按票协议退出",
-      "apply_eligible": false, "check_children": true
-    },
-    {
-      "path": ".scratch/tails/issues",
-      "owner": "票负责人", "class": "task", "git_policy": "tracked",
-      "manager": "tools/dev/_list_tails.py --all", "retention": "旧票仍在用时保留", "exit_condition": "按票协议退出",
-      "apply_eligible": false
-    },
-    {
-      "path": ".scratch/local",
-      "owner": "本机开发者", "class": "artifact", "git_policy": "ignored",
-      "manager": "人工核对用途", "retention": "按固定旧运行保留", "exit_condition": "确认无消费者、唯一内容和恢复用途",
-      "apply_eligible": false
-    },
-    {
-      "path": ".artifacts",
-      "owner": "开发产物负责人", "class": "artifact", "git_policy": "ignored",
-      "manager": "none", "retention": "按各运行归属和期限", "exit_condition": "交所属生产者结项",
-      "apply_eligible": false, "check_children": true
-    },
-    {
-      "path": ".artifacts/runs",
-      "owner": "运行组负责人", "class": "artifact", "git_policy": "ignored",
-      "manager": "tools/artifact_lifecycle.py check", "retention": "按 run.json 的状态、租约和期限", "exit_condition": "使用已登记生命周期结项和清理",
-      "apply_eligible": false, "retention_groups": true
-    },
-    {
-      "path": ".artifacts/active",
-      "owner": "旧运行负责人", "class": "artifact", "git_policy": "ignored",
-      "manager": "人工核验", "retention": "按固定运行用途", "exit_condition": "核实消费者和退出条件后专项退出",
-      "apply_eligible": false, "retention_groups": true
-    },
-    {
-      "path": ".artifacts/archive",
-      "owner": "旧运行负责人", "class": "artifact", "git_policy": "ignored",
-      "manager": "人工核验", "retention": "按各组 retention.json", "exit_condition": "到期、无保护且已授权的组才能退出",
-      "apply_eligible": false, "retention_groups": true
-    },
-    {
-      "path": ".artifacts/machinery-skill-rebind-backup",
-      "owner": "机械费技能恢复负责人", "class": "backup", "git_policy": "ignored",
-      "manager": "人工核验技能回退", "retention": "作为本机恢复资料保留", "exit_condition": "确认已无回退用途后沿原负责人退出",
-      "apply_eligible": false
-    },
-    {
-      "path": ".artifacts/machinery-skill-rebind-name-backup",
-      "owner": "机械费技能恢复负责人", "class": "backup", "git_policy": "ignored",
-      "manager": "人工核验技能回退", "retention": "作为本机恢复资料保留", "exit_condition": "确认已无回退用途后沿原负责人退出",
+      "owner": "本机开发者与开发工具", "class": "work", "git_policy": "ignored",
+      "manager": "tools/audit/workspace_paths.py", "retention": "本机临时探索与自动运行输出（.scratch/run-<id>/），闲置 14 天自动移入 D:\\_quarantine 留存 14 天", "exit_condition": "结论归位后清空或超期自动隔离",
       "apply_eligible": false
     },
     {
@@ -574,18 +520,6 @@
       "apply_eligible": false
     },
     {
-      "path": "tools/_vendor",
-      "owner": "setup 部署维护者", "class": "source", "git_policy": "tracked",
-      "manager": "setup-solo-workflow", "retention": "按项目锁定版本", "exit_condition": "经维护源升级或卸载",
-      "apply_eligible": false, "check_children": true
-    },
-    {
-      "path": "tools/_vendor/setup_solo_workflow",
-      "owner": "setup 部署维护者", "class": "source", "git_policy": "tracked",
-      "manager": "setup-solo-workflow", "retention": "按 deployment.json", "exit_condition": "经维护源升级或卸载",
-      "apply_eligible": false
-    },
-    {
       "path": "var",
       "owner": "运行维护者", "class": "runtime", "git_policy": "ignored",
       "manager": "none", "retention": "按各具体状态和用途", "exit_condition": "交相应运行机制",
@@ -660,7 +594,7 @@
     {
       "path": "var/state/frontend-release",
       "owner": "前端发布器", "class": "runtime", "git_policy": "ignored",
-      "manager": "ops/frontend_release.py（正式发布收尾）", "retention": "正式发布归属和回退登记", "exit_condition": "随发布器维护",
+      "manager": "ops/frontend_release.py（正式发布收尾）", "retention": "正式发布归属、回退登记与部署回执（deployments/<run-id>/deployment.json）", "exit_condition": "随发布器维护",
       "apply_eligible": false
     },
     {

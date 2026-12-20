@@ -34,7 +34,7 @@ React 实现与交互约束回 [frontend-design](frontend-design.md)。旧 HTML/
 
 工具用途及边界读 tools/README.md。prek 内置检查和凭据文件名保护在真实 pre-commit 执行，不能跳钩子。前端源码、配置、单测或依赖变化由.github/workflows/frontend-checks.yml在push/PR运行锁定依赖安装、lint、typecheck和test:unit；纯Markdown变化不触发，检查无需数据库或浏览器。票工具用临时 tracker/票目录验证高水位、依赖和失败回滚，干跑不得写入。wiring_audit 的 W2 只是候选线索，不能当成业务缺陷或删除授权。
 
-默认新运行由workspace_paths自动登记到项目`.artifacts/runs/<run-id>/<kind>`，使用setup部署的随仓固定版本；路径以回执为准。后端pytest中间件用系统TEMP，日志和报告留项目；预览及发布候选继续使用受消费者保护的work。已核纯开发失败可保留30天，未知退出与恢复用途仍保护；清理结果不覆盖原命令退出码，完整规则见[产物生命周期](artifact-lifecycle.md)。固定旧运行沿原入口和期限。删除/移动仍核绝对路径、链接边界、实际用途与恢复依据。
+默认新运行由 `tools/audit/workspace_paths.py` 统一写入主检出 `.scratch/run-<run-id>/<kind>`；路径以回执为准。后端 pytest 中间件用系统 TEMP，日志和报告留在本轮 `.scratch/run-<run-id>/`；预览及发布候选使用本轮 `work/`，成功关闭后自动释放 `work/`，失败保留现场待查。生产发布回执持久化到 `var/state/frontend-release/deployments/<run-id>/deployment.json`。`.scratch/` 结论归位后及时清空，闲置超过 14 天的目录自动移入 `D:\_quarantine` 留存 14 天后清理。删除/移动仍核绝对路径、链接边界、实际用途与恢复依据。
 
 
 在仓根运行 uv run --directory backend --locked prek run 检查暂存内容。首次运行会为 Betterleaks 下载并构建 Go 依赖，Windows 需要 Git Bash。修复器改动文件后，核对差异并重新暂存。

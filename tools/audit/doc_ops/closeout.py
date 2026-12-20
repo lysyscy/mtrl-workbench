@@ -3,19 +3,16 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
 import hashlib
-import importlib.util
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
-import sys
 
 from .links import referrers
 from .processes import process_references
-from .releases import COMMIT_PATTERN, receipts, timestamp, value_at
+from .releases import COMMIT_PATTERN, receipts
 from .repo import git, git_bytes, json_text, read_json, relative_path, safe_path, strip_windows_prefix, tracked_paths
 from .tasks import load_tasks, tree_specs
 
@@ -230,127 +227,6 @@ def orphan_inventory(root: Path, path: Path, head: str) -> dict[str, str | None]
     return dict(sorted(inventory.items()))
 
 
-class RunRecords:
-    """Use the shipped lifecycle implementation and verify its enrolled project root."""
-
-    def __init__(self, project: Path, settings: dict):
-        self.settings = settings
-        install = Path(__file__).resolve().parents[1]
-        self.script = (relative_path(project, settings['runtime']) if 'runtime' in settings
-                       else relative_path(install, 'artifact_lifecycle.py'))
-        self.script_digest = sha256(self.script.read_bytes())
-        spec = importlib.util.spec_from_file_location('_doc_ops_lifecycle', self.script)
-        if spec is None or spec.loader is None:
-            raise ValueError(f'expected a Python lifecycle runtime: {self.script}')
-        self.runtime = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.runtime)
-
-    def area(self, project: Path) -> Path:
-        root = relative_path(project, self.settings['root'])
-        enrollment = self.runtime.configuration(root)
-        if enrollment.get('layout') != 'runs' or not Path(enrollment['project']).samefile(project):
-            raise ValueError('lifecycle area belongs to a different project')
-        return root
-
-    def open(self, project: Path, run_id: str):
-        return self.runtime.load(self.area(project), run_id)
-
-    def protected(self, value: dict, now: datetime) -> bool:
-        state, expiry = value['state'], value['expires_at']
-        hold = value['hold']
-        consumers = self.runtime.consumption_state(value)
-        if consumers == 'unknown' or (hold is not None and not isinstance(hold, dict)):
-            raise ValueError('run hold or consumption state unconfirmed')
-        unexpired = expiry is None or timestamp(expiry) > now
-        return bool(hold is not None or consumers != 'ended'
-                    or state in {'active', 'deleting'}
-                    or (state == 'closed' and (value['kind'] == 'permanent' or unexpired)))
-
-    def retention(self, project: Path, run_id: str, now: datetime) -> dict | None:
-        try:
-            receipt, _, value = self.open(project, run_id)
-            if not self.protected(value, now):
-                return None
-            return {'code': 'MANAGED_RUN_RETAINED', 'run_id': run_id, 'state': value['state'],
-                    'expires_at': value['expires_at'], 'record': str(receipt)}
-        except (AttributeError, KeyError, OSError, TypeError, ValueError):
-            return {'code': 'MANAGED_RUN_UNCONFIRMED', 'run_id': run_id, 'project': str(project)}
-
-    def close_action(self, root: Path, candidate: dict, now: datetime) -> tuple[dict | None, dict]:
-        run_id = candidate['id']
-        report = {'id': run_id}
-        try:
-            record, files, value = self.open(root, run_id)
-            report.update(state=value['state'], kind=value['kind'])
-            kind, state = value['kind'], value['state']
-            if state == 'deleted' or (kind == 'evidence' and state == 'closed'):
-                return None, {**report, 'reason': 'CLOSURE_RECORDED', 'expires_at': value.get('expires_at')}
-            if kind not in {'work', 'evidence'} or kind != candidate['kind'] or value['owner'] != candidate['owner']:
-                return None, {**report, 'reason': 'RUN_OWNERSHIP_UNCONFIRMED'}
-            if date.fromisoformat(candidate['released_on']) > now.date():
-                return None, {**report, 'reason': 'RUN_RELEASE_PENDING'}
-            if value.get('hold') or self.runtime.consumption_state(value) != 'ended':
-                return None, {**report, 'reason': 'RUN_HELD_OR_CONSUMED'}
-            if collection := self.settings.get('collection'):
-                guard = relative_path(files, collection['record'])
-                if guard.exists() and value_at(read_json(guard), collection['field']) != collection['complete']:
-                    return None, {**report, 'reason': 'RUN_COLLECTION_PENDING', 'record': str(guard)}
-            if state != 'active' and (kind != 'work' or self.runtime.evaluate(value, files, now) != 'due'):
-                return None, {**report, 'reason': 'RUN_STATE_UNCONFIRMED'}
-            inventory = self.runtime.data_inventory(files, value)
-            options = ['--discard-work'] if kind == 'work' else ['--days', str(self.settings['retention_days'])]
-            action = {**report, 'kind': 'close_run', 'group_kind': kind, 'record': str(record),
-                      'runtime_sha256': self.script_digest,
-                      'record_sha256': sha256(record.read_bytes()), 'inventory_sha256': sha256(json_text(inventory).encode()),
-                      'arguments': ['close', '--group', run_id, *options], 'basis': candidate['reason']}
-            return action, report
-        except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
-            return None, {**report, 'reason': 'RUN_UNCONFIRMED', 'detail': str(exc)}
-
-    def close(self, root: Path, action: dict) -> dict:
-        if sha256(self.script.read_bytes()) != action['runtime_sha256']:
-            raise RuntimeError('lifecycle runtime changed before close')
-        output_root = relative_path(root, self.settings['root'])
-        result = subprocess.run(
-            [sys.executable, '-B', '-X', 'utf8', str(self.script), *action['arguments'],
-             '--root', str(output_root)], cwd=root, check=False, capture_output=True, encoding='utf-8', timeout=60,
-        )
-        if result.returncode:
-            detail = result.stderr.strip() or result.stdout.strip()
-            raise RuntimeError(f'lifecycle close failed for {action["id"]} (exit {result.returncode}): {detail}')
-        _, _, value = self.open(root, action['id'])
-        expected = 'deleted' if action['group_kind'] == 'work' else 'closed'
-        if value['state'] != expected:
-            raise RuntimeError(f'lifecycle did not reach {expected} for {action["id"]}')
-        return {'state': value['state'], 'expires_at': value['expires_at']}
-
-
-def local_run_finalizers(path: Path, now: datetime, runs: RunRecords | None) -> list[dict]:
-    name = runs.settings['root'] if runs else '.artifacts/runs'
-    try:
-        area = relative_path(path, name)
-        if disk_kind(area) is None:
-            return []
-        runs = runs or RunRecords(path, {'root': name})
-        entries = sorted(runs.area(path).iterdir())
-    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
-        return [{'code': 'WORKTREE_LOCAL_RUN_UNCONFIRMED', 'path': str(path / name), 'detail': str(error)}]
-    reports = []
-    for entry in entries:
-        if entry.name in {'.lifecycle.json', '.lock'}:
-            continue
-        try:
-            if disk_kind(entry) != 'directory':
-                raise ValueError('expected a run directory')
-            receipt, _, value = runs.runtime.load(area, entry.name)
-            if runs.protected(value, now):
-                reports.append({'code': 'WORKTREE_LOCAL_RUN_RETAINED', 'run_id': entry.name,
-                                'state': value['state'], 'expires_at': value['expires_at'], 'record': str(receipt)})
-        except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
-            reports.append({'code': 'WORKTREE_LOCAL_RUN_UNCONFIRMED', 'path': str(entry), 'detail': str(error)})
-    return reports
-
-
 def normalized_path(value: Path) -> Path:
     text = str(strip_windows_prefix(value.resolve()))
     return Path(os.path.normcase(os.path.normpath(text)))
@@ -385,7 +261,7 @@ def preview_source(record: Path, root: Path, checkouts: set[Path]) -> Path:
     return path.resolve(strict=True)
 
 
-def tree_finalizers(root, path, tree, runs, now, active_owners, settings, checkouts, *, retired_and_absent: bool) -> list[dict]:
+def tree_finalizers(root, path, tree, active_owners, settings, checkouts, *, retired_and_absent: bool) -> list[dict]:
     blocked = []
     if active_owners or (tree['state'] != 'retiring' and not retired_and_absent):
         blocked.append({'code': 'TASK_OR_WORKTREE_RETAINED', 'state': tree['state'], 'tasks': active_owners})
@@ -398,12 +274,6 @@ def tree_finalizers(root, path, tree, runs, now, active_owners, settings, checko
         blocked.append({'code': 'CONSUMERS_UNCONFIRMED'})
     if retired_and_absent:
         return blocked
-    for binding in tree.get('runs', []):
-        project = {'primary': root, 'worktree': path}[binding['location']]
-        retained = (runs.retention(project, binding['id'], now) if runs else
-                    {'code': 'MANAGED_RUN_UNCONFIRMED', 'run_id': binding['id']})
-        if retained:
-            blocked.append(retained)
     if tree['state'] == 'retiring':
         if disk_kind(path) == 'directory' and settings.get('inspect_windows_processes'):
             observed = process_references([path])
@@ -424,8 +294,7 @@ def tree_finalizers(root, path, tree, runs, now, active_owners, settings, checko
 
 
 def inspect_tree(root: Path, path: Path, tree: dict, records: dict[Path, dict], state: GitState,
-                 runs: RunRecords | None, now: datetime, active_owners: list[str], settings: dict, disk: str | None,
-                 local_runs: list[dict]) -> dict:
+                 active_owners: list[str], settings: dict, disk: str | None) -> dict:
     record = records.get(path)
     branch = tree.get('branch')
     ref = f'refs/heads/{branch}' if branch else None
@@ -444,8 +313,8 @@ def inspect_tree(root: Path, path: Path, tree: dict, records: dict[Path, dict], 
             and not ({'prunable', 'bare'} & record.keys())):
         return {**observation, 'disposition': 'in-use'}
 
-    finalizers = tree_finalizers(root, path, tree, runs, now, active_owners, settings, set(records),
-                                 retired_and_absent=retired_and_absent) + local_runs
+    finalizers = tree_finalizers(root, path, tree, active_owners, settings, set(records),
+                                 retired_and_absent=retired_and_absent)
     reasons = [item['code'] for item in finalizers]
     if retired_and_absent:
         if reasons:
@@ -566,7 +435,6 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
     tasks, errors = load_tasks(root, config['tasks'], trees)
     if errors:
         return {'ok': False, 'diagnostics': errors}
-    now = datetime.now(timezone.utc)
     state = git_state(root, config['git'], trees)
     records = registered_trees(root)
     if next(iter(records), None) != root:
@@ -575,7 +443,6 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
     directory = worktree_directory(root, configured_directory) if configured_directory is not None else None
     if trees and directory is None:
         raise ValueError('git.worktree_root is required for declared worktrees')
-    runs = RunRecords(root, settings['runs']) if 'runs' in settings else None
     verified = receipts(root, config['entry'])
     actions, blocked, observations, retained, review, disk_orphans = [], [], [], [], [], []
     known_paths = {root}
@@ -585,15 +452,13 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
             raise ValueError(f'duplicate worktree path: {path}')
         known_paths.add(path)
         disk = disk_kind(path)
-        local_runs = (local_run_finalizers(path, now, runs)
-                      if disk == 'directory' and (tree['state'] == 'retiring' or path not in records) else [])
         active = sorted(task.id for task in tasks.values()
                         if task.worktree == tree['id'] and task.status not in config['tasks']['finished_states'])
-        seen = inspect_tree(root, path, tree, records, state, runs, now, active, settings, disk, local_runs)
+        seen = inspect_tree(root, path, tree, records, state, active, settings, disk)
         observations.append(seen)
         if path not in records and disk is not None:
             disk_orphans.append({'id': tree['id'], 'path': str(path), 'kind': disk,
-                                 'disposition': seen['disposition'], 'protected_runs': local_runs})
+                                 'disposition': seen['disposition']})
         if seen['disposition'] == 'blocked':
             blocked.append({'id': tree['id'], 'reasons': seen['reasons'], 'finalizers': seen['finalizers']})
         elif seen['disposition'] == 'retiring':
@@ -603,18 +468,15 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
                             'bare_remote': str(state.bare_remote) if state.bare_remote else None})
     for path, record in sorted(records.items()):
         if path not in known_paths:
-            local_runs = local_run_finalizers(path, now, runs) if disk_kind(path) == 'directory' else []
             review.append({'id': path.name, 'path': str(path), 'head': record.get('HEAD'),
-                           'branch': record.get('branch'), 'reason': 'unknown-worktree-ownership',
-                           'protected_runs': local_runs})
+                           'branch': record.get('branch'), 'reason': 'unknown-worktree-ownership'})
     if directory is not None and disk_kind(directory) is not None:
         for path in sorted(directory.iterdir()):
             if path in known_paths or path in records:
                 continue
             disk = disk_kind(path)
             if disk in {'directory', 'link'}:
-                local_runs = local_run_finalizers(path, now, runs) if disk == 'directory' else []
-                orphan = {'id': path.name, 'path': str(path), 'kind': disk, 'protected_runs': local_runs,
+                orphan = {'id': path.name, 'path': str(path), 'kind': disk,
                           'disposition': 'review', 'reason': 'unknown-worktree-ownership'}
                 disk_orphans.append(orphan)
     verified_keys = {(run.run_id, run.action, run.product_commit): run for run in verified}
@@ -624,24 +486,6 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
             actions.append(action)
         if pending:
             review.append(pending)
-    pending_runs = False
-    if runs:
-        candidates = {item['id']: item for item in settings['runs'].get('release', [])}
-        if len(candidates) != len(settings['runs'].get('release', [])):
-            raise ValueError('duplicate run release declaration')
-        for candidate in sorted(candidates.values(), key=lambda item: item['id']):
-            action, keep = runs.close_action(root, candidate, now)
-            if action:
-                actions.append(action)
-            elif keep['reason'] != 'CLOSURE_RECORDED':
-                retained.append(keep)
-                pending_runs = True
-        locations = {binding['id']: tree_path(root, directory, tree['id'])
-                     for tree in trees.values() for binding in tree.get('runs', [])
-                     if binding['location'] == 'worktree'}
-        for run_id in sorted({run for task in tasks.values() for run in task.managed_runs} - candidates.keys()):
-            if keep := runs.retention(locations.get(run_id, root), run_id, now):
-                retained.append(keep)
     if policy := settings.get('retention'):
         if not verified:
             raise ValueError('cannot classify release directories without a verified current receipt')
@@ -649,8 +493,7 @@ def plan(root: Path, config: dict, *, strict: bool = False) -> dict:
         retained.extend(keep)
         review.extend(unknown)
     return {
-        'ok': not (strict and (state.remote_refs is None or actions or blocked or review or disk_orphans or pending_runs
-                              or any(item.get('code') == 'MANAGED_RUN_UNCONFIRMED' for item in retained))),
+        'ok': not (strict and (state.remote_refs is None or actions or blocked or review or disk_orphans)),
         'schema_version': 1, 'repo': str(root), 'config_sha256': sha256(json_text(config).encode()),
         'head': git(root, 'rev-parse', 'HEAD').stdout.strip(), 'local_base': state.local_base,
         'remote_base': state.remote_base, 'remote_error': state.remote_error,
@@ -804,8 +647,7 @@ def apply(root: Path, config: dict, approved: dict) -> dict:
                     path.unlink()
                     steps.append({'step': 'unlink_handoff', 'path': str(path)})
                 else:
-                    observed = RunRecords(root, config['closeout']['runs']).close(root, action)
-                    steps.append({'step': 'close_registered_run', **observed})
+                    raise RuntimeError(f'unsupported closeout action: {action["kind"]}')
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 return {'ok': False, 'applied': applied, 'partial': steps,
                         'diagnostics': [{'code': 'APPLY_STEP_FAILED', 'id': action['id'], 'detail': str(error)}]}

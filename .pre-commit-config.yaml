@@ -10,14 +10,20 @@ repos:
   - repo: builtin
     hooks:
       - id: check-merge-conflict
+        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: check-json
+        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: check-toml
+        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: end-of-file-fixer
+        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
+        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: mixed-line-ending
+        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: fix-byte-order-marker
-        exclude: '(?i)\.ps1$'
+        exclude: '(?i)(\.ps1$|(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/))'
   - repo: local
     hooks:
       - id: ruff

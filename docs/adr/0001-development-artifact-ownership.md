@@ -1,10 +1,12 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # 开发产物由项目与生产者负责管理
 
-2026-11-06，用户通过 grill-with-docs 确认 Q1–Q6，并进一步明确 setup 继续负责规则与配套工具部署、升级，随后要求“开始”。本方案已批准实施，材料工作台为唯一先行项目；具体接入和验证状态沿[产物生命周期](../guides/artifact-lifecycle.md)核实，方案通过不代表已完成切换。
+> 已于 2026-12 被简化后的单一 `.scratch/` 临时工作区与 `var/state/frontend-release/deployments/` 发布回执方案取代，原随仓生命周期引擎已退役；现行口径见 [项目执行绑定](../agents/workflow.md#目录与退出)。
+
+2026-11-06，用户通过 grill-with-docs 确认 Q1–Q6，并进一步明确 setup 继续负责规则与配套工具部署、升级，随后要求“开始”。本方案当时批准实施，材料工作台为唯一先行项目。
 
 ## 背景与取舍
 
@@ -104,7 +106,6 @@ setup-solo-workflow 继续负责将规则与配套工具部署、升级到获准
 
 ## 当前实现依据
 
-- [开发输出入口](../../tools/audit/workspace_paths.py)：父子运行归属、消费者登记与成功/失败收尾。
-- [生命周期 CLI](../../tools/artifact_lifecycle.py)：setup部署的项目固定版本与专用根绑定。
+- [开发输出入口](../../tools/audit/workspace_paths.py)：统一写入主检出 `.scratch/run-<id>/`、父子运行继承与成功收尾释放 `work/`。
 - [预览退出](../guides/frontend-preview.md#实际核验与退出)：活动试用状态和可丢弃副本分别处理。
-- [正式发布](../guides/deployment.md)：在用与回退资源沿发布器管理。
+- [正式发布](../guides/deployment.md)：在用与回退资源沿发布器管理，发布回执持久化到 `var/state/frontend-release/deployments/<run-id>/deployment.json`。

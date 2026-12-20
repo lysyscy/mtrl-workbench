@@ -29,7 +29,7 @@ Before a browser test, confirm the registered owner, current worktree, loopback 
 
 ## Launch
 
-Use [frontend_preview.py](../../../tools/dev/frontend_preview.py) and the [preview guide](../../../docs/guides/frontend-preview.md). Register a run via `tools/artifact_lifecycle.py register --group <name> --owner <owner> --kind evidence --reason <purpose> --development` (omit `--root`, which is fixed to the project artifact root; from a secondary worktree pass `--workspace <worktree-abs-path>` so preview ownership matches). Before starting a new instance, prepare its frontend build from the repository root using a fresh directory under the registered run's `work` folder (reusing an existing build directory fails).
+Use [frontend_preview.py](../../../tools/dev/frontend_preview.py) and the [preview guide](../../../docs/guides/frontend-preview.md). Choose a run directory directly under the primary checkout's `.scratch/` named `run-<id>` (for example `.scratch/run-<task-id>`). Before starting a new instance, prepare its frontend build from the repository root using a fresh directory under that run's `work` folder (reusing an existing build directory fails).
 
 ~~~powershell
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run "$run" --prepare-build "$run/work/<fresh-build-dir>"
@@ -47,7 +47,7 @@ Run the feature's Playwright pytest node against its registered instance. Use `-
 
 ## Cleanup
 
-Use `frontend_preview.py --stop --port <owned-port>` after checking the run's registration and owner (stopping by port can target another worktree's registration). A zero exit confirms the process and listening port exited; verify disposable schema cleanup separately in `reports/real_owner.json` (`stopped-disposable`) or `ISOLATION cleaned schema=...` logs. For stale residue after an abnormal exit, use `--prune --files-only` (registrations/runtime dirs only) or `--prune` (also prunes eligible test-DB schemas). Use [artifact_lifecycle.py](../../../tools/artifact_lifecycle.py) (`register`, `lease`, `close`) to manage or retain evidence under the [artifact lifecycle rules](../../../docs/guides/artifact-lifecycle.md). Confirm the owned preview exited and record any retained evidence and its release condition.
+Use `frontend_preview.py --stop --port <owned-port>` after checking the run's registration and owner (stopping by port can target another worktree's registration). A zero exit confirms the process and listening port exited; verify disposable schema cleanup separately in `reports/real_owner.json` (`stopped-disposable`) or `ISOLATION cleaned schema=...` logs. For stale residue after an abnormal exit, use `--prune --files-only` (registrations/runtime dirs only) or `--prune` (also prunes eligible test-DB schemas). Temporary run outputs under `.scratch/run-<id>/` can be cleared once conclusions are captured (idle directories older than 14 days are auto-quarantined to `D:\_quarantine`). Confirm the owned preview exited and record any retained evidence path.
 
 After approved worktree closeout, verify all five outcomes.
 

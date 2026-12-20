@@ -14,7 +14,6 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ops import frontend_release as release
-from tools._vendor.setup_solo_workflow import artifact_lifecycle
 from tools.dev import frontend_preview_runtime as runtime
 
 
@@ -128,11 +127,13 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         self.old = make_release(self.root / 'var/frontend/releases/previous', 'a' * 40, 'previous saved release')
-        self.candidate = make_release(self.root / '.artifacts/active/operation/run/work/build', 'b' * 40, 'new saved release')
+        self.run_id = '042158-051533-31852'
+        self.run_dir = self.root / '.scratch' / f'run-{self.run_id}'
+        self.candidate = make_release(self.run_dir / 'work/build', 'b' * 40, 'new saved release')
         self.original = (f'TOKEN=private-before\r\nFRONTEND_APP_DIR="{self.old.as_posix()}"\r\nKEEP=保留\r\n').encode('utf-8')
         (self.root / '.env').write_bytes(self.original)
         self.service = IsolatedService(self.root)
-        self.report = self.root / '.artifacts/active/operation/run/reports/deployment.json'
+        self.report = self.root / 'var/state/frontend-release/deployments' / self.run_id / 'deployment.json'
         self.registry = self.root / 'var/state/react-writable-preview'
         state_dir = patch.object(runtime, 'state_dir', return_value=self.registry)
         state_dir.start()
@@ -150,7 +151,7 @@ class ReleaseTests(unittest.TestCase):
         return path
 
     def release_main(self, *, admin, action='publish', corrupt_evidence=False, fail_evidence=False):
-        run = self.report.parent.parent
+        run = self.run_dir
         service = self.service
 
         class Client:
@@ -251,7 +252,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_elevated_parent_rejects_contradictory_status_evidence(self):
         report = self.apply()
-        run = self.report.parent.parent
+        run = self.run_dir
         release.write_json(run / 'reports/status-document-check.json',
                            {'state': 'matched', 'product_commit': 'b' * 40, 'recorded_commit': 'a' * 8,
                             'release_finished_at': report['finished_at']})
@@ -337,44 +338,36 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(checked['state'], 'needs_update')
         self.assertEqual(checked['recorded_run_id'], 'earlier-run')
         self.assertEqual((checked['release_action'], checked['release_run_id'], checked['release_pid']),
-                         ('restart', self.report.parent.parent.name, 11))
+                         ('restart', self.run_id, 11))
+        self.assertTrue(self.report.is_file())
 
     def test_restart_keeps_exact_configuration(self):
         self.assertEqual(self.apply(candidate=False)['status'], 'loaded')
         self.assertEqual((self.root / '.env').read_bytes(), self.original)
 
-    def test_registered_build_publishes_through_the_same_ownership_check(self):
-        from types import SimpleNamespace
-        managed = self.root / 'registered-output'
-        files = managed / 'groups/release-check/files'
-        self.candidate = make_release(files / 'work/build', 'c' * 40, 'registered build')
-        lifecycle = SimpleNamespace(enrolled=lambda path: managed,
-            configuration=lambda path: {'layout': 'groups'},
-            load=lambda path, group: (None, files, {'state': 'active', 'hold': False}))
-        with patch('tools.audit.workspace_paths._lifecycle', return_value=(lifecycle, managed)):
-            result = self.apply()
+    def test_scratch_run_build_publishes_through_the_same_ownership_check(self):
+        self.candidate = make_release(self.root / '.scratch/run-release-check/work/build', 'c' * 40, 'scratch build')
+        result = self.apply()
         self.assertEqual(result['status'], 'loaded')
         self.assertEqual(self.service.calls, ['stop', 'start'])
 
-    def test_held_registered_build_is_rejected_before_stopping_service(self):
-        from types import SimpleNamespace
-        managed = self.root / 'registered-output'
-        files = managed / 'groups/release-check/files'
-        self.candidate = make_release(files / 'work/build', 'c' * 40, 'held build')
-        lifecycle = SimpleNamespace(enrolled=lambda path: managed,
-            configuration=lambda path: {'layout': 'groups'},
-            load=lambda path, group: (None, files, {'state': 'active', 'hold': True}))
-        with patch('tools.audit.workspace_paths._lifecycle', return_value=(lifecycle, managed)):
-            with self.assertRaisesRegex(RuntimeError, '已登记运行'):
-                self.apply()
-        self.assertEqual(self.service.calls, [])
-        self.assertEqual((self.root / '.env').read_bytes(), self.original)
+    def test_outside_or_legacy_build_is_rejected_before_stopping_service(self):
+        for bad in (
+            self.root / '.artifacts/active/operation/run/work/build',
+            self.root / '.scratch/not-a-run/work/build',
+        ):
+            with self.subTest(candidate=str(bad)):
+                self.candidate = make_release(bad, 'c' * 40, 'disallowed build')
+                with self.assertRaisesRegex(RuntimeError, 'work 目录'):
+                    self.apply()
+                self.assertEqual(self.service.calls, [])
+                self.assertEqual((self.root / '.env').read_bytes(), self.original)
 
     def test_successful_publications_retire_only_owned_versions_beyond_rollback(self):
         unknown = make_release(self.root / 'var/frontend/releases' / ('e' * 12), 'e' * 40, 'prepared by another task')
         self.apply()
         for commit in ('c', 'd'):
-            self.candidate = make_release(self.root / '.artifacts/active/operation/run/work' / commit,
+            self.candidate = make_release(self.run_dir / 'work' / commit,
                                           commit * 40, commit)
             result = self.apply()
         releases = self.root / 'var/frontend/releases'
@@ -396,7 +389,7 @@ class ReleaseTests(unittest.TestCase):
         # Move the live selection to a separate complete release, so b is only a
         # retirement candidate; corrupt current releases still block publication.
         (self.root / '.env').write_bytes(self.original)
-        self.candidate = make_release(self.root / '.artifacts/active/operation/run/work/c', 'c' * 40, 'c')
+        self.candidate = make_release(self.run_dir / 'work/c', 'c' * 40, 'c')
         result = self.apply()
         self.assertTrue(owned.is_dir())
         self.assertIn({'name': owned.name, 'reason': 'identity-or-cleanup-unconfirmed'}, result['release_cleanup']['retained'])
@@ -405,7 +398,7 @@ class ReleaseTests(unittest.TestCase):
         self.apply()
         state = self.root / 'var/state/frontend-release/retention.json'
         before = state.read_bytes()
-        self.candidate = make_release(self.root / '.artifacts/active/operation/run/work/c', 'c' * 40, 'c')
+        self.candidate = make_release(self.run_dir / 'work/c', 'c' * 40, 'c')
         self.service.fail_starts = 1
         with self.assertRaisesRegex(RuntimeError, 'startup failure'):
             self.apply()
@@ -422,15 +415,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.service.calls, ['stop', 'start'])
 
     def test_preview_cleanup_targets_only_same_worktree_disposable_after_publish_verification(self):
-        area = self.root / '.artifacts/runs'
-        artifact_lifecycle.enroll(area, project=self.root)
         other = self.root / 'other-worktree'
 
         def preview(root, port, run_id, *, disposable, legacy=False):
-            if root == self.root:
-                run = Path(artifact_lifecycle.register(area, run_id, 'test', 'preview test', workspace=root))
-            else:
-                run = root / '.artifacts/runs' / run_id
+            run = root / '.scratch' / f'run-{run_id}'
             build = run / 'work/build-preview'
             build.mkdir(parents=True)
             (build / 'index.html').write_bytes(b'preview')
@@ -477,19 +465,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(trial_build.is_dir() and foreign_build.is_dir() and self.old.is_dir())
         self.assertEqual(runtime.read_json(self.report)['preview_cleanup'], result['preview_cleanup'])
 
-    def test_preview_build_cleanup_preserves_leased_and_protected_runs(self):
-        area = self.root / '.artifacts/runs'
-        artifact_lifecycle.enroll(area, project=self.root)
-        run = Path(artifact_lifecycle.register(area, 'leased', 'test', 'preview', workspace=self.root))
+    def test_preview_build_cleanup_preserves_active_preview_and_outside_runs(self):
+        run = self.root / '.scratch/run-active'
         build = run / 'work/build-preview'
         build.mkdir(parents=True)
-        with artifact_lifecycle.consume(area, run.name):
-            self.assertEqual(release.retire_preview_builds(run, root=self.root),
-                             {'retained': 'active-or-unverified-consumer'})
-        record, _, value = artifact_lifecycle.load(area, run.name)
-        artifact_lifecycle.atomic(record, {**value, 'hold': {'reason': 'pending review'}})
-        self.assertEqual(release.retire_preview_builds(run, root=self.root), {'retained': 'protected-run'})
+        owner_path = run / 'reports/real_owner.json'
+        process = {'pid': 9123, 'created': '1', 'command': 'isolated-preview'}
+        runtime.write_json(owner_path, {'process': process, 'status': 'ready'})
+        pointer = self.registry / 'instances/active.json'
+        runtime.write_json(pointer, {'owner_path': str(owner_path), 'process': process})
+        with patch.object(runtime, 'live_process', return_value=True):
+            self.assertEqual(release.retire_preview_builds(run, root=self.root), {'retained': 'active-preview'})
         self.assertTrue(build.is_dir())
+
+        outside = self.root / '.scratch/not-a-run'
+        outside.mkdir(parents=True)
+        self.assertEqual(release.retire_preview_builds(outside, root=self.root), {'retained': 'outside-local-runs'})
+
+        pointer.unlink()
+        self.assertEqual(release.retire_preview_builds(run, root=self.root), {'removed': [str(build)]})
+        self.assertFalse(build.exists())
 
     def test_changed_frontend_pointer_is_rejected_even_when_http_content_matches(self):
         other = make_release(self.root / 'var/frontend/releases/manual', 'b' * 40, 'new saved release')
@@ -515,7 +510,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.root / '.env').read_bytes(), self.original)
 
     def test_preview_base_is_rejected_before_stopping(self):
-        other = make_release(self.root / '.artifacts/active/preview/run/work/build', 'c' * 40, 'preview', base='/preview/')
+        other = make_release(self.root / '.scratch/run-preview/work/build', 'c' * 40, 'preview', base='/preview/')
         with self.assertRaisesRegex(ValueError, '基址'):
             release.apply_release(self.root, self.service, self.service.get, self.report, candidate=other)
         self.assertEqual(self.service.calls, [])
@@ -598,7 +593,7 @@ class ProductInputTests(unittest.TestCase):
     def prepare(self):
         with patch.object(release,'ROOT',self.root), patch.object(runtime,'ROOT',self.root), \
              patch('tools.dev.frontend_preview_server.prepare_build',side_effect=BuilderReached):
-            release.prepare(self.root / '.artifacts/active/release/run')
+            release.prepare(self.root / '.scratch/run-release')
 
     def test_untracked_product_input_stops_before_building(self):
         (self.root / 'backend/app/new.py').write_text('NEW = 1\n',encoding='utf-8')

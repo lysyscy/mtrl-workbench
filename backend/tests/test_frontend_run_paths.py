@@ -1,4 +1,4 @@
-"""Build/publication path contracts; temporary files only, no service or database."""
+"""Build/publication path contracts under .scratch/run-<id>/; no service or database."""
 from contextlib import ExitStack
 import hashlib
 import json
@@ -25,22 +25,19 @@ class RunPathTests(unittest.TestCase):
         base = Path(self.temporary.name).resolve()
         self.repo = base / 'repo'
         self.repo.mkdir()
-        # Consume the project's fixed lifecycle runtime, independent of personal skills.
-        self.lifecycle, _ = paths._lifecycle()
-        self.managed = base / 'managed'
-        self.lifecycle.enroll(self.managed)
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.addCleanup(lambda: paths.close_runs(success=False))
-        self.stack.enter_context(patch.dict(os.environ, {'MTRL_LIFECYCLE_ROOT': str(self.managed)}))
-        for name in ('MTRL_RUN_ID', 'MTRL_LIFECYCLE_OUTPUT', 'MTRL_EFFORT'):
+        for name in ('MTRL_RUN_ID', 'MTRL_OUTPUT_DIR', 'MTRL_LIFECYCLE_OUTPUT', 'MTRL_EFFORT'):
             self.stack.enter_context(patch.dict(os.environ))
             os.environ.pop(name, None)
         for module in (paths, runtime, server, release):
             self.stack.enter_context(patch.object(module, 'ROOT', self.repo))
 
-    def register(self, name='test-run', root=None):
-        return Path(self.lifecycle.register(root or self.managed, name, 'frontend-release', 'isolated path regression'))
+    def make_run(self, name='run-test', root=None):
+        run = (root or self.repo) / '.scratch' / name
+        run.mkdir(parents=True, exist_ok=True)
+        return run
 
     def version(self, run):
         build = run / 'work' / 'build'
@@ -48,8 +45,8 @@ class RunPathTests(unittest.TestCase):
         (build / 'index.html').write_text('verified entry', encoding='utf-8')
         return {'build_path': str(build), 'files': {'index.html': hashlib.sha256(b'verified entry').hexdigest()}}
 
-    def test_registered_managed_run_and_build_are_accepted(self):
-        run = self.register()
+    def test_scratch_run_and_build_are_accepted(self):
+        run = self.make_run()
         self.assertEqual(server.owned_run(run), run)
         version = self.version(run)
         self.assertEqual(runtime.verify_build(version, check_sources=False), Path(version['build_path']))
@@ -57,56 +54,38 @@ class RunPathTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '散列'):
             runtime.verify_build(version, check_sources=False)
 
-    def test_legacy_active_run_remains_accepted(self):
-        run = self.repo / '.artifacts/active/release/old-run'
-        self.assertEqual(server.owned_run(run), run)
-        version = self.version(run)
-        self.assertEqual(runtime.verify_build(version, check_sources=False), Path(version['build_path']))
+    def test_input_may_use_windows_short_and_long_names(self):
+        raw_repo = Path(self.temporary.name) / 'repo'
+        run = raw_repo / '.scratch/run-short'
+        run.mkdir(parents=True)
+        self.assertTrue(server.owned_run(run).samefile(run))
 
-    def test_registered_root_and_input_may_use_windows_short_and_long_names(self):
-        # Windows TEMP commonly spells Administrator as ADMINI~1. The enrollment
-        # must retain its own spelling while path containment uses canonical names.
-        root = Path(self.temporary.name) / 'short-managed'
-        self.lifecycle.enroll(root)
-        run = self.register(root=root)
-        with patch.dict(os.environ, {'MTRL_LIFECYCLE_ROOT': str(root)}):
-            self.assertTrue(server.owned_run(run.resolve()).samefile(run))
+    def test_legacy_and_outside_and_non_run_paths_are_rejected(self):
+        other = self.repo.parent / 'other-project'
+        other_run = self.make_run(root=other)
+        for bad in (
+            self.repo / '.artifacts/active/release/old-run',
+            self.repo / '.artifacts/runs/old-run',
+            self.repo / '.scratch/notes',
+            self.repo / '.scratch/run-a/nested',
+            other_run,
+            self.repo.parent / 'arbitrary',
+        ):
+            with self.subTest(run=str(bad)), self.assertRaises((RuntimeError, ValueError)):
+                server.owned_run(bad)
 
-    def test_unregistered_and_other_project_runs_are_rejected(self):
-        self.register()  # The other project deliberately uses the same group ID.
-        unknown = self.managed / 'groups/missing/files'
-        other = self.managed.parent / 'other-project'
-        self.lifecycle.enroll(other)
-        for run in (unknown, self.register(root=other), self.managed.parent / 'arbitrary'):
-            with self.subTest(run=str(run)), self.assertRaises((RuntimeError, ValueError)):
-                server.owned_run(run)
-
-    def test_held_and_closed_runs_cannot_prepare_new_writes(self):
-        run = self.register()
-        version = self.version(run)
-        self.lifecycle.hold(self.managed, 'test-run', 'failed evidence', 'review before reuse')
+    def test_parent_escape_and_file_run_are_rejected(self):
         with self.assertRaises((RuntimeError, ValueError)):
-            server.owned_run(run)
-        self.assertEqual(runtime.verify_build(version, check_sources=False), Path(version['build_path']))
-        self.lifecycle.release(self.managed, 'test-run')
-        self.lifecycle.close(self.managed, 'test-run')
+            server.owned_run(self.repo / '.scratch/../../outside')
+        not_dir = self.repo / '.scratch/run-file'
+        not_dir.parent.mkdir(parents=True, exist_ok=True)
+        not_dir.write_text('not a directory', encoding='utf-8')
         with self.assertRaises((RuntimeError, ValueError)):
-            server.owned_run(run)
-        self.assertEqual(runtime.verify_build(version, check_sources=False), Path(version['build_path']))
+            server.owned_run(not_dir)
 
-    def test_mismatched_registration_and_parent_escape_are_rejected(self):
-        run = self.register()
-        record, _, data = self.lifecycle.load(self.managed, 'test-run')
-        self.lifecycle.atomic(record, {**data, 'id': 'different-run'})
-        with self.assertRaises((RuntimeError, ValueError)):
-            server.owned_run(run)
-        with self.assertRaises((RuntimeError, ValueError)):
-            server.owned_run(self.repo / '.artifacts/active/../../outside')
-
-    def test_link_is_rejected_before_resolving_to_valid_managed_run(self):
-        run = self.register()
-        alias = self.repo / '.artifacts/active/release/linked-run'
-        alias.parent.mkdir(parents=True)
+    def test_link_is_rejected_before_resolving_to_valid_scratch_run(self):
+        run = self.make_run('run-real')
+        alias = self.repo / '.scratch/run-linked'
         if os.name == 'nt':
             subprocess.run(['cmd', '/c', 'mklink', '/J', str(alias), str(run)], check=True, capture_output=True)
             self.addCleanup(alias.rmdir)
@@ -144,14 +123,13 @@ class RunPathTests(unittest.TestCase):
         class ReadOnlyHost:
             def __init__(self, *args):
                 pass
+
             def validate(self):
                 pass
 
         argv = ['frontend_release.py', 'publish', '--check-only']
         if explicit:
-            argv += ['--run', str(self.register())]
-        # Real allocation, prepare(), prepare_build(), path checks and sealing;
-        # only host queries and external package-manager execution are replaced.
+            argv += ['--run', str(self.make_run('run-explicit'))]
         with patch.object(release, 'output_dir', side_effect=lambda kind: paths.output_dir(kind, root=self.repo)), \
              patch.object(release, 'WindowsService', ReadOnlyHost), \
              patch.object(server, 'subprocess', SimpleNamespace(run=external)), \
@@ -160,29 +138,19 @@ class RunPathTests(unittest.TestCase):
             self.assertEqual(release.main(), 0)
         self.assertEqual(len(builds), 1)
         run = builds[0].parent.parent
-        self.assertTrue(run.is_relative_to(self.managed))
+        self.assertEqual(run.parent, self.repo / '.scratch')
+        self.assertTrue(run.name.startswith('run-'))
         self.assertEqual(json.loads((run / 'reports/preflight.json').read_text(encoding='utf-8'))['status'], 'checked')
         return run
 
-    def test_default_publication_preflight_uses_and_closes_managed_run(self):
+    def test_default_publication_preflight_uses_scratch_and_releases_work(self):
         run = self.preflight(explicit=False)
-        _, _, record = self.lifecycle.load(self.managed, run.parent.name)
-        self.assertEqual(record['state'], 'closed')
         self.assertFalse((run / 'work').exists())
 
-    def test_explicit_managed_run_survives_publication_handoff(self):
-        self.preflight(explicit=True)
-
-    def test_project_layout_publication_preserves_binding_and_releases_candidate(self):
-        self.managed = self.repo / '.artifacts/runs'
-        self.lifecycle.enroll(self.managed, project=self.repo)
-        with patch.dict(os.environ, {'MTRL_LIFECYCLE_ROOT': str(self.managed)}):
-            run = self.preflight(explicit=False)
-            _, _, record = self.lifecycle.load(self.managed, run.name)
-            self.assertEqual(record['state'], 'closed')
-            self.assertEqual(record['operation_result'], 'success')
-            self.assertEqual(record['consumers'], [])
-            self.assertFalse((run / 'work').exists())
+    def test_explicit_scratch_run_survives_publication_handoff(self):
+        run = self.preflight(explicit=True)
+        self.assertEqual(run.name, 'run-explicit')
+        self.assertTrue((run / 'work').is_dir())
 
 
 if __name__ == '__main__':
