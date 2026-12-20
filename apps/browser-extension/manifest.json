@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "工作台 i8 会话桥",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "通过已登录的 i8 标签执行工作台取数及设备同步。不读 Cookie，不登录，不顶号。",
   "permissions": [
     "activeTab",
@@ -25,7 +25,8 @@
       "http://localhost:8000/*",
       "http://127.0.0.1:8065/*",
       "http://localhost:8065/*",
-      "http://192.168.5.3:8000/*"
+      "http://192.168.5.3:8000/*",
+      "http://100.109.246.5:8000/*"
     ]
   }
 }
