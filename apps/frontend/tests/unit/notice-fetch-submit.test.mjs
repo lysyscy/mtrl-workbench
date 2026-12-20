@@ -99,7 +99,7 @@ registerHooks({
     if (local === './grid') return stub("export const numberColumnWidth = () => ({}); export const textWidth = numberColumnWidth;");
     if (local === './grid-text') return stub("export const EllipsisText = 'ellipsis'; export const completeColumnWidth = () => ({});");
     if (local === './mechanical-details') return stub("export const MechanicalDialog = 'mechanical-dialog';");
-    if (specifier === 'antd') return stub("export const App = { useApp: () => ({ message: { success() {} } }) }; export const Button = 'button'; export const Checkbox = 'checkbox'; export const Input = {}; export const Select = 'select'; export const Segmented = 'segmented'; export const Popconfirm = 'popconfirm';");
+    if (specifier === 'antd') return stub("export const App = { useApp: () => ({ message: { success() {} } }) }; export const Button = 'button'; export const Checkbox = 'checkbox'; export const Input = { TextArea: 'textarea' }; export const Select = 'select'; export const Segmented = 'segmented'; export const Popconfirm = 'popconfirm';");
     if (specifier.startsWith('antd/es/')) {
       return stub('export default function Stub(p) { return { type: "antd", props: p }; }');
     }
@@ -915,4 +915,112 @@ test('mechanical reopens its unconfirmed i8 preview across warehouse changes and
   open(['乙']);
   await settle();
   assert.equal(review(['乙']).preview.preview_id, 'preview-3');
+});
+
+test('mechanical i8 confirm button stays disabled until reduction checkbox and reason are both filled', async () => {
+  const counts = {usage:1, project:0, team:0};
+  const totals = {usage:'10.00', project:'0.00', team:'0.00'};
+  const diff = {
+    added:[], changed:[],
+    removed:[{kind:'usage', id:'r1', bill:'SBSY-1', title:'设备使用记录', month:'2026-11', amount:'37000.00', approval:null}],
+    affected_months:['2026-11'], unmapped_count:0, previous_fetched_at:null,
+  };
+  const relation = {delta:null, needs_clearing_review:false};
+  const project = {warehouse:'甲', complete:true, changed:true, reduction:true, source_status:'available',
+    totals, diff, before:{},
+    unmapped_bills:[], impact:{report:relation, internal:relation}};
+  const confirmations = [];
+  globalThis.fetch = async (path, options) => {
+    if (path === '/api/m06/workbench/i8-confirm') {
+      confirmations.push(JSON.parse(options.body));
+      return response({ok:true, warehouses:['甲']});
+    }
+    return response({ok:true, preview_id:'preview-red', counts, missing_projects:[], unmapped_projects:[], projects:[project]});
+  };
+  const work = () => {
+    cells.index = 0;
+    cells.month = null;
+    return MechanicalWork({
+      me, data:{projects:[], relations:[]}, warehouses:['甲'], label:String, writable:true, busy:false, paused:false,
+      operate:async issue => { await issue(); }, refresh:async () => true,
+    });
+  };
+  const contents = () => {
+    const props = walk(work(), node => node.type === 'mechanical-dialog')[0].props;
+    return props.children(props.close);
+  };
+  const confirmButton = () => walk(contents(), node => node.props?.children === '确认所选项目')[0];
+  const reductionCheck = () => walk(contents(), node => node.type === 'checkbox' && node.props?.required)[0];
+  const reductionReason = () => walk(contents(), node => node.type === 'textarea' && node.props?.required)[0];
+
+  walk(work(), node => node.props?.children === '抓取 i8')[0].props.onClick();
+  await settle();
+  assert.equal(confirmButton().props.disabled, true);
+
+  reductionCheck().props.onChange({target:{checked:true}});
+  assert.equal(confirmButton().props.disabled, true);
+
+  reductionReason().props.onChange({target:{value:'   '}});
+  assert.equal(confirmButton().props.disabled, true);
+
+  reductionReason().props.onChange({target:{value:'已核实作废单据'}});
+  assert.equal(confirmButton().props.disabled, false);
+
+  reductionCheck().props.onChange({target:{checked:false}});
+  assert.equal(confirmButton().props.disabled, true);
+
+  reductionCheck().props.onChange({target:{checked:true}});
+  assert.equal(confirmButton().props.disabled, false);
+  confirmButton().props.onClick();
+  await settle();
+  assert.deepEqual(confirmations, [{
+    preview_id:'preview-red', warehouses:['甲'], allow_reduction:true, reduction_reason:'已核实作废单据',
+  }]);
+});
+
+test('I8Review highlights removed and decreased-amount bills ahead of added bills', () => {
+  const diff = {
+    added:[{kind:'usage', id:'a1', bill:'SBSY-ADD', title:'新增记录', month:'2026-11', amount:'30000.00'}],
+    changed:[{kind:'usage', id:'c1', bill:'SBSY-CHG', title:'调减记录', month:'2026-11', before_month:'2026-11', before_amount:'5000.00', after_amount:'3000.00'}],
+    removed:[{kind:'usage', id:'r1', bill:'SBSY-REM', title:'减少记录', month:'2026-11', amount:'37000.00'}],
+    affected_months:['2026-11'], unmapped_count:0, previous_fetched_at:null,
+  };
+  const relation = {delta:null, needs_clearing_review:false};
+  const project = {
+    warehouse:'甲', complete:true, changed:true, reduction:true, source_status:'available',
+    totals:{usage:'33000.00', project:'0.00', team:'0.00'},
+    before:{warehouse:'甲', totals:{usage:'42000.00', project:'0.00', team:'0.00'}},
+    diff, unmapped_bills:[], impact:{report:relation, internal:relation},
+  };
+  const preview = {
+    preview_id:'p1', counts:{usage:2, project:0, team:0},
+    projects:[project], unmapped_projects:[], missing_projects:[],
+  };
+  const renderReview = () => {
+    cells.index = 0;
+    cells.month = null;
+    return I8Review({
+      preview, label:String, changedOnly:true, setChangedOnly() {},
+      selected:['甲'], setSelected() {}, disabled:false, refetchDisabled:false, refetch() {},
+    });
+  };
+  const expand = () => {
+    const projectItem = walk(renderReview(), node => typeof node.type === 'function' && node.type.name === 'ProjectReview')[0];
+    return projectItem.type(projectItem.props);
+  };
+  const closed = expand();
+  walk(closed, node => node.type === 'details')[0].props.onToggle({currentTarget:{open:true}});
+  const opened = expand();
+  const changesNode = walk(opened, node => typeof node.type === 'function' && node.type.name === 'ProjectChanges')[0];
+  const changesTree = changesNode.type(changesNode.props);
+  const rows = walk(changesTree, node => node.type === 'li' && String(node.props?.className ?? '').includes('recon-review-row'));
+  assert.equal(rows.length, 3);
+  assert.ok(rows[0].props.className.includes('recon-review-row-removed'));
+  assert.ok(rows[1].props.className.includes('recon-review-row-removed'));
+  assert.equal(rows[2].props.className, 'recon-review-row');
+  assert.ok(walk(rows[0], node => node.props?.children === '减少').length);
+  assert.ok(walk(rows[1], node => node.props?.children === '变动减少').length);
+  assert.ok(walk(rows[2], node => node.props?.children === '新增').length);
+  const monthBadge = walk(changesTree, node => node.type === 'h4')[0];
+  assert.ok(walk(monthBadge, node => Array.isArray(node.props?.children) && node.props.children.join('') === '减少 2 笔').length);
 });

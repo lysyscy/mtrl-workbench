@@ -334,8 +334,13 @@ details.recon-notice-matched > summary { padding: .65rem .75rem; }
 .recon-review-evidence { background: var(--sf2); padding: .65em .85em; margin-block-end: .6em; border-radius: var(--radius-inner); }
 .recon-review-month { margin-block-start: .65em; overflow-wrap: anywhere; }
 .recon-review-month h4, .recon-review-month p { margin: 0 0 .25em; }
+.recon-review-month h4 { display: flex; align-items: center; flex-wrap: wrap; gap: .45em; }
 .recon-review-month li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .15em .75em; padding-block: .25em; border-top: 1px solid var(--bd2); }
 .recon-review-month li > :last-child { margin-inline-start: auto; color: var(--tx2); }
+.recon-review-row-main { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: .4em; min-inline-size: 0; }
+.recon-review-row-removed { background: var(--dg-l); border-inline-start: 3px solid var(--dg-d); padding-inline: .45em; border-radius: 4px; }
+.recon-review-month li.recon-review-row-removed > :last-child,
+.recon-review-count-removed { color: var(--dg-d); font-weight: 600; }
 .recon-adoption-count { margin-inline-end: auto; color: var(--tx2); }
 .mechanical-reduction-fields .recon-warning { margin: 0; }
 .mechanical-work .recon-hint { color: var(--wn-d); }

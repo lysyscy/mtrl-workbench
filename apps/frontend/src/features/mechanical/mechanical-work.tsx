@@ -163,6 +163,7 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
   }
 
   const reduction = preview?.projects.some(p => selected.includes(p.warehouse) && p.reduction) ?? false;
+  const reductionIncomplete = reduction && (!allowReduction || !reason.trim());
   const fetchInProgress = blocked || fetchAction.waiting || Boolean(fetchAction.kickMessage);
   const scale = Number(me?.ui_scale_css) || 1;
   const historyRows = data.relations.filter(r => r.relation === 'report');
@@ -240,7 +241,7 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
             : <div className="dialog-actions">
               {preview && <span className="recon-adoption-count">已选 {selected.length} 个项目</span>}
               <Button disabled={blocked} onClick={requestClose}>{preview ? '暂不采用' : '关闭'}</Button>
-              {preview ? <Button type="primary" disabled={!writable || blocked || !selected.length} onClick={() => {
+              {preview ? <Button type="primary" disabled={!writable || blocked || !selected.length || reductionIncomplete} onClick={() => {
                 if (reduction && !reductionValidation.validate()) return;
                 write('i8-confirm', { preview_id:preview.preview_id, warehouses:selected, allow_reduction:reduction && allowReduction, reduction_reason:reduction ? reason.trim() : '' },
                   '已核对所选项目的 i8 累计。', () => { setPreview(null); setDialog(null); });
