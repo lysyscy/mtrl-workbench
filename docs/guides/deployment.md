@@ -16,7 +16,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action p
 powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action restart
 ```
 
-publish沿预览运行时的同一输入声明检查已跟踪增删改及实际未跟踪输入，包含根锁文件和构建工具；全部提交后用锁定Corepack/pnpm生成完整`/app/`构建，核源码与文件散列后按提交存到稳定发布目录，再停止原服务、只切换根`.env`的FRONTEND_APP_DIR、启动并核实际索引/公开资源、缺资源404及8000监听进程归属。restart核当前完整资源与前端源码一致后重启；前端输入已变则提示使用publish。两者校验服务注册模板、账号及相关环境覆盖，发布锁只覆盖实际切换与重启；NSSM管道按真实UTF-16解码。`-CheckOnly`执行只读核对，publish还构建核候选，随后释放临时构建；不进入服务操作。报告、日志和失败退出沿workspace_paths，运行结束后给出实际证据路径；失败现场暂缓删除。
+publish沿预览运行时的同一输入声明检查已跟踪增删改及实际未跟踪输入，包含根锁文件和构建工具；全部提交后用锁定版本pnpm生成完整`/app/`构建，核源码与文件散列后按提交存到稳定发布目录，再停止原服务、只切换根`.env`的FRONTEND_APP_DIR、启动并核实际索引/公开资源、缺资源404及8000监听进程归属。restart核当前完整资源与前端源码一致后重启；前端输入已变则提示使用publish。两者校验服务注册模板、账号及相关环境覆盖，发布锁只覆盖实际切换与重启；NSSM管道按真实UTF-16解码。`-CheckOnly`执行只读核对，publish还构建核候选，随后释放临时构建；不进入服务操作。报告、日志和失败退出沿workspace_paths，运行结束后给出实际证据路径；失败现场暂缓删除。
 
 正式发布或重启已验证加载后，命令在发布锁内将实际核验的前端`product_commit`与[状态文档](../status.md)“当前正式运行”段的`正式前端资源`版本只读比较，结果写入本次`reports/status-document-check.json`并由外层输出`status_document`。`matched`表示版本一致；`needs_update`或`unverified`时，负责人按发布回执及实际回退资源核对、更新并保存状态文档，不能把收尾记为完成。核对回执未保存也须单独报告。该检查不修改状态文档，不改变已成功发布的退出码或触发回滚；前端版本取已核发布清单，不用Git HEAD代替，后端及数据库状态分别按实际核验记录。
 

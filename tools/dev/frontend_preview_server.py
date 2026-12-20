@@ -63,14 +63,14 @@ def _prepare_build(args):
     if not build.is_relative_to(run / 'work') or build.exists():
         raise RuntimeError('新构建必须位于本run/work且不能覆盖已有资源')
     before = product_sources(frontend_only=True)
-    executable = shutil.which('corepack.cmd') or shutil.which('corepack')
+    executable = shutil.which('pnpm.cmd') or shutil.which('pnpm')
     if not executable:
-        raise RuntimeError('未找到Corepack，不能核验项目声明的pnpm')
+        raise RuntimeError('未找到pnpm，不能核验项目声明的pnpm')
     declaration = json.loads((ROOT / 'apps/frontend/package.json').read_text(encoding='utf-8'))['packageManager']
     if not declaration.startswith('pnpm@'):
         raise RuntimeError('前端packageManager须声明pnpm版本')
     expected = declaration.removeprefix('pnpm@').split('+', 1)[0]
-    command = [executable, 'pnpm']
+    command = [executable]
     probe = subprocess.run([*command, '--version'], cwd=ROOT / 'apps/frontend',
         capture_output=True, encoding='utf-8')
     version_log = run / 'logs/package-manager.log'
@@ -94,7 +94,7 @@ def _prepare_build(args):
                               encoding='utf-8', check=True).stdout.strip()
     write_json(run / 'reports/version.json', dict(build_path=str(build), files=files,
         index_sha256=files['index.html'], frontend_sources=before, source_commit=revision,
-        package_manager=dict(declaration=declaration, version=actual, corepack=executable),
+        package_manager=dict(declaration=declaration, version=actual, pnpm=executable),
         diagnostic_instrumentation=False, prepared_at=datetime.now(timezone.utc).isoformat()))
 
 

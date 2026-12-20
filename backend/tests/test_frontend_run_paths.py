@@ -133,7 +133,7 @@ class RunPathTests(unittest.TestCase):
         with patch.object(release, 'output_dir', side_effect=lambda kind: paths.output_dir(kind, root=self.repo)), \
              patch.object(release, 'WindowsService', ReadOnlyHost), \
              patch.object(server, 'subprocess', SimpleNamespace(run=external)), \
-             patch.object(server.shutil, 'which', return_value='corepack'), \
+             patch.object(server.shutil, 'which', return_value='pnpm'), \
              patch.object(sys, 'argv', argv):
             self.assertEqual(release.main(), 0)
         self.assertEqual(len(builds), 1)

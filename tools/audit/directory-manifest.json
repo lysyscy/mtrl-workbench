@@ -186,7 +186,7 @@
     {
       "path": "apps/frontend/node_modules",
       "owner": "pnpm", "class": "cache", "git_policy": "ignored",
-      "manager": "corepack pnpm install --frozen-lockfile", "retention": "按生产者策略", "exit_condition": "无消费者后按锁文件重建",
+      "manager": "pnpm install --frozen-lockfile", "retention": "按生产者策略", "exit_condition": "无消费者后按锁文件重建",
       "apply_eligible": false
     },
     {
