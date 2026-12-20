@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {detailProblems,readDetail,companySummaryRows,historyInitialization,internalAmount,readInternalSave,readI8Preview,readMechanicalReport,readReconciliationState,readWorkbench,readWorkbenchPage,readWorkResult,reconcileDetailDraft} from '../../src/features/mechanical/mechanical-api.ts';
 import { normalizeAmountInput, parseSignedAmount, previewUnexplained, validAmount } from '../../src/features/mechanical/mechanical-api.ts';
-import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, projectQueueSignals, projectRelationTier, signedMoney } from '../../src/features/mechanical/mechanical-work-model.ts';
+import { countPendingByMode, gapClass, monthDraftKey, monthOffsetSelection, noticeAction, noticeSelection, partitionPreviewUnmapped, projectQueueSignals, projectRelationTier, signedMoney, unmappedCycleGroups } from '../../src/features/mechanical/mechanical-work-model.ts';
 import { filterNoticeComparison } from '../../src/features/mechanical/mechanical-months.tsx';
 import { ProjectDesk } from '../../src/features/mechanical/mechanical-project-desk.tsx';
 
@@ -534,4 +534,41 @@ test('notice offsets use selected remainders and require one row on the larger s
   assert.doesNotThrow(() => readWorkResult({ ok: true, group_id: '12' }, 'notice-matches', {}));
   assert.throws(() => readWorkResult({ ok: true }, 'notice-matches', {}));
   assert.throws(() => readWorkResult({ ok: true, group_id: '13' }, 'notice-match-undo', { group_id: '12' }));
+});
+
+test('preview unmapped partitioning avoids duplicating diff rows and groups distinct cycle keys', () => {
+  const diff = {
+    added: [{ kind: 'usage', id: 'u1', bill: 'B1', title: '12月', month: 'unmapped', amount: '10.00', approval: null }],
+    changed: [{ kind: 'team', id: 't1', bill: 'B2', title: '未知', month: 'unmapped', before_month: '2026-11',
+      before_amount: '5.00', after_amount: '6.00', before_approval: '5.00', after_approval: '6.00' }],
+    removed: [],
+    previous_fetched_at: null,
+    affected_months: ['2026-11', 'unmapped'],
+    unmapped_count: 3,
+  };
+  const unmappedBills = [
+    { kind: 'usage', id: 'u1', bill: 'B1', title: '12月', periodName: '12', periodKey: 'k1', amount: '10.00', approval: null },
+    { kind: 'team', id: 't1', bill: 'B2', title: '未知', periodName: '', periodKey: 'k2', amount: '6.00', approval: '6.00' },
+    { kind: 'usage', id: 'u2', bill: 'B3', title: '历史', periodName: 'Q1', periodKey: 'k1', amount: '3.00', approval: null },
+  ];
+  const partitioned = partitionPreviewUnmapped(diff, unmappedBills);
+  assert.equal(partitioned.hasDiffUnmapped, true);
+  assert.deepEqual(partitioned.remaining.map(r => `${r.kind}:${r.id}`), ['usage:u2']);
+  assert.equal(partitioned.byKey.get('usage:u1')?.periodKey, 'k1');
+
+  const groups = unmappedCycleGroups({
+    usage: [
+      { id: 'u1', bill: 'B1', title: '', periodName: '', periodKey: 'k2', amount: '1.00', approval: null, cross_month_hint: '' },
+      { id: 'u2', bill: 'B2', title: '', periodName: 'Q1', periodKey: 'k1', amount: '2.00', approval: null, cross_month_hint: '' },
+      { id: 'u3', bill: 'B3', title: '', periodName: '', periodKey: '', amount: '3.00', approval: null, cross_month_hint: '' },
+    ],
+    project: [],
+    team: [
+      { id: 't1', bill: 'B4', title: '', periodName: '01', periodKey: 'k2', amount: '4.00', approval: '4.00', cross_month_hint: '' },
+    ],
+  });
+  assert.deepEqual(groups, [
+    { periodKey: 'k1', periodName: 'Q1', count: 1 },
+    { periodKey: 'k2', periodName: '01', count: 2 },
+  ]);
 });

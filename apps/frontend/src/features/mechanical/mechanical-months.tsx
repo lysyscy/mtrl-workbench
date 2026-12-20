@@ -5,7 +5,7 @@ import { detailSum, mechanicalMoney, noticeStartMonth } from './mechanical-api';
 import type { MonthComparison, MonthlyBreakdown, NoticeComparison, NoticeTarget, ReconciliationMode, ReconciliationState } from './mechanical-api';
 import { Amount, MonthPicker, validMonth } from './mechanical-fields';
 import { PermanentReasonForm } from './mechanical-items';
-import { gapClass, monthGap, monthOffsetSelection, noticeSelection, reconciliationLabels, signedMoney } from './mechanical-work-model';
+import { gapClass, monthGap, monthOffsetSelection, noticeSelection, reconciliationLabels, signedMoney, unmappedCycleGroups } from './mechanical-work-model';
 
 import type { WorkWrite } from './mechanical-types';
 export type { WorkWrite } from './mechanical-types';
@@ -287,11 +287,11 @@ function MonthDetail({row, diff, mode}: {row: MonthComparison; diff: Diff | unde
     {removed.map(d => <small key={d.kind+d.id}>本次抓取变动 · 已移除 {d.bill || d.id}（{kinds[d.kind]}）</small>)}
   </div></div>;
 }
-function MapBill({onSave, disabled}: {onSave: (ym: string, after: () => void) => void; disabled: boolean}) {
+function MapBill({onSave, disabled, buttonLabel = '指定月份'}: {onSave: (ym: string, after: () => void) => void; disabled: boolean; buttonLabel?: string}) {
   const [open,setOpen] = useState(false), [ym,setYm] = useState('');
   return open ? <div className="recon-inline"><MonthPicker label="指定归属月份" value={ym} disabled={disabled} onChange={setYm}/>
     <Button size="small" disabled={!ym || disabled} onClick={()=>onSave(ym,()=>setOpen(false))}>保存归月</Button><Button size="small" type="text" disabled={disabled} onClick={()=>setOpen(false)}>取消</Button></div>
-    : <Button size="small" disabled={disabled} onClick={()=>setOpen(true)}>指定月份</Button>;
+    : <Button size="small" disabled={disabled} onClick={()=>setOpen(true)}>{buttonLabel}</Button>;
 }
 export function MonthlyComparison({warehouse, mode, data, diff, revision, disabled, write, create, counts, hasDraft,
   editingMonth, editor}: {
@@ -391,7 +391,14 @@ export function MonthlyComparison({warehouse, mode, data, diff, revision, disabl
       {history.months.map(m=><Fragment key={m.ym}><tr className="recon-month-row" onClick={()=>disclose(m.ym)}><th scope="row">{toggleButton(m.ym,m.ym)}</th><td>{!report && <small>历史报表</small>}<Amount value={m.total}/></td><td>—</td><td>—</td><td/></tr>
         {showing(m.ym)&&<tr><td colSpan={5} className="recon-inset"><ReportParts parts={m}/></td></tr>}</Fragment>)}
     </>,report ? history.diff : undefined)}
-    {hasUnmapped && group('unmapped','待核月旧单',<tr><td colSpan={5} className="recon-inset">
+    {hasUnmapped && group('unmapped','待归月单据',<tr><td colSpan={5} className="recon-inset">
+      {unmappedCycleGroups(unmapped).map(({ periodKey, periodName, count }) => (
+        <div className="recon-inline" key={periodKey}>
+          <span>原周期 {periodName || '—'}，周期键 {periodKey}（{count} 笔）</span>
+          <MapBill buttonLabel="按周期键归月" disabled={disabled}
+            onSave={(ym, after) => write('i8-period-map', { revision, cycle_keys: { [periodKey]: ym } }, '已按周期键指定归属月份。', after)}/>
+        </div>
+      ))}
       <BillList bills={unmapped} diff={diff} mode={mode} map={(kind,id)=><MapBill disabled={disabled} onSave={(ym,after)=>write('i8-period-map',{revision,bills:{[warehouse+':'+kind+':'+id]:ym}},'已指定单据归属月份。',after)}/>}/>
       {sourceKinds.map(k=>unmapped.undetailed_totals[k] != null && <p key={k}>{kinds[k]}未附单据余额 <Amount value={unmapped.undetailed_totals[k] ?? null}/></p>)}
     </td></tr>)}

@@ -16,9 +16,14 @@ CUTOFF = '2025-11'
 RELATIONS = ('report', 'internal', 'notice')
 KINDS = ('usage', 'project', 'team')
 COLUMNS = {'zero': 'mech_2', 'monthly': 'mech_3', 'internal': 'mech_1'}
+_VERIFIED_CYCLE_YEAR_STARTS = {
+    2020: 3, 2021: 72, 2022: 141, 2023: 210, 2024: 279,
+    2025: 349, 2026: 418, 2027: 487, 2028: 556, 2029: 625, 2030: 695,
+}
 VERIFIED_CYCLES = {
-    '3700000000000360': '2025-12',
-    **{f'370000000000{417 + month:04}': f'2026-{month:02}' for month in range(1, 12)},
+    f'370000000000{start + month - 1:04}': f'{year}-{month:02}'
+    for year, start in _VERIFIED_CYCLE_YEAR_STARTS.items()
+    for month in range(1, 13)
 }
 UNMAPPED = 'unmapped'
 MONTH = re.compile(r'[0-9]{4}-(?:0[1-9]|1[0-2])')

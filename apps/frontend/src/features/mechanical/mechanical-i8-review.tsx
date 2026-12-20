@@ -4,7 +4,7 @@ import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
 import type { I8Preview } from './mechanical-api';
 import { Amount } from './mechanical-fields';
-import { reconciliationLabels, sourceTotals, workTime } from './mechanical-work-model';
+import { partitionPreviewUnmapped, reconciliationLabels, sourceTotals, workTime } from './mechanical-work-model';
 
 type Project = I8Preview['projects'][number];
 type SourceKind = keyof Project['totals'];
@@ -22,6 +22,11 @@ function BillAmounts({ kind, amount, approval }: { kind: SourceKind; amount?: st
 
 function ProjectChanges({ project }: { project: Project }) {
   const { diff, impact, unmapped_bills } = project;
+  const { byKey: unmappedByKey, hasDiffUnmapped, remaining: remainingUnmapped } = partitionPreviewUnmapped(diff, unmapped_bills);
+  const periodMeta = (kind: SourceKind, id: string) => {
+    const row = unmappedByKey.get(`${kind}:${id}`);
+    return row ? <>原周期 {row.periodName || '—'}，周期键 {row.periodKey || '—'}，</> : null;
+  };
   return <div className="recon-review-evidence">
     {impact && <div className="recon-review-meta">
       <span title={reconciliationLabels.report.amountHint}>报表差额变化 <Amount value={impact.report.delta} gap/>{impact.report.needs_clearing_review && '，需核实销账'}</span>
@@ -29,15 +34,17 @@ function ProjectChanges({ project }: { project: Project }) {
     </div>}
     {diff.affected_months.map(month => <section className="recon-review-month" key={month}>
       <h4>{monthLabel(month)}</h4>
+      {month === 'unmapped' && unmapped_bills.length > 0 && <p>采用后可在项目的「待归月单据」按周期键或逐单指定归属月份。</p>}
       <ul>
         {diff.added.filter(row => row.month === month).map(row => <li key={'added:' + row.kind + ':' + row.id}>
           <span>新增 {sourceLabel[row.kind]} {row.bill || row.id} {row.title}</span>
-          <span><BillAmounts {...row}/></span>
+          <span>{month === 'unmapped' && periodMeta(row.kind, row.id)}<BillAmounts {...row}/></span>
         </li>)}
         {diff.changed.filter(row => row.month === month || row.before_month === month).map(row => <li key={'changed:' + row.kind + ':' + row.id}>
           <span>变动 {sourceLabel[row.kind]} {row.bill || row.id} {row.title}</span>
           <span>
             {row.before_month !== row.month && <>{monthLabel(row.before_month)} → {monthLabel(row.month)}，</>}
+            {row.month === 'unmapped' && periodMeta(row.kind, row.id)}
             <BillAmounts kind={row.kind} amount={row.before_amount} approval={row.before_approval}/> → <BillAmounts kind={row.kind} amount={row.after_amount} approval={row.after_approval}/>
           </span>
         </li>)}
@@ -47,15 +54,15 @@ function ProjectChanges({ project }: { project: Project }) {
         </li>)}
       </ul>
     </section>)}
-    {unmapped_bills.length > 0 && <section className="recon-review-month">
-      <h4>待归月单据</h4>
-      <p>采用后可在项目的「待核月旧单」指定归属月份。</p>
-      <ul>{unmapped_bills.map(row => <li key={row.kind + ':' + row.id}>
+    {remainingUnmapped.length > 0 && <section className="recon-review-month">
+      <h4>{hasDiffUnmapped ? '其余待归月单据' : '待归月单据'}</h4>
+      {!hasDiffUnmapped && <p>采用后可在项目的「待归月单据」按周期键或逐单指定归属月份。</p>}
+      <ul>{remainingUnmapped.map(row => <li key={row.kind + ':' + row.id}>
         <span>{sourceLabel[row.kind]} {row.bill || row.id} {row.title}</span>
         <span>原周期 {row.periodName || '—'}，周期键 {row.periodKey || '—'}，<BillAmounts {...row}/></span>
       </li>)}</ul>
     </section>}
-    {!diff.affected_months.length && !unmapped_bills.length && <p className="muted">没有逐单变化。</p>}
+    {!diff.affected_months.length && !remainingUnmapped.length && <p className="muted">没有逐单变化。</p>}
   </div>;
 }
 

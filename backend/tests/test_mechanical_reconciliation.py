@@ -794,8 +794,13 @@ def test_i8_dates_are_optional_evidence_and_conflicting_cycles_are_unmapped():
     for ym in ['2026-11', '2026年11月', '202611']:
         assert R.bill_month('甲', 'usage', {**clean, 'periodName': ym}, {}) == '2026-11'
     assert R.bill_month('甲', 'usage', {**clean, 'periodName': '202610', 'periodKey': '3700000000000428'}, {}) == 'unmapped'
-    for i in range(5, 12):
+    for i in range(1, 13):
         assert R.bill_month('甲', 'usage', {**clean, 'periodName': f'{i:02}', 'periodKey': str(3700000000000417+i)}, {}) == f'2026-{i:02}'
+    assert R.bill_month('甲', 'usage', {**clean, 'periodName': '12', 'periodKey': '3700000000000429'}, {}) == '2026-12'
+    assert R.bill_month('甲', 'usage', {**clean, 'periodName': '2026年的第一个季度', 'periodKey': '3700000000000430'}, {}) == 'unmapped'
+    assert R.bill_month('甲', 'usage', {**clean, 'periodName': '01', 'periodKey': '3700000000000487'}, {}) == '2027-01'
+    assert R.bill_month('甲', 'usage', {**clean, 'periodName': '12', 'periodKey': '3700000000000498'}, {}) == '2027-12'
+    assert R.bill_month('甲', 'usage', {**clean, 'periodName': '12', 'periodKey': '3700000000000706'}, {}) == '2030-12'
 
 
 def test_export_bytes_keep_confirmed_cumulatives_and_both_detail_formulas():

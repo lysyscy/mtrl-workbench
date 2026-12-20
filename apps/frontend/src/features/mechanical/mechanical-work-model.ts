@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { mechanicalMoney } from './mechanical-api';
-import type { MonthComparison, NoticeComparison, NoticeRelation, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { I8Preview, MonthComparison, NoticeComparison, NoticeRelation, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
 type Tier = 1 | 2 | 3 | 4;
@@ -188,6 +188,40 @@ export function noticeAction(relation: NoticeRelation, data: NoticeComparison) {
 }
 
 export const sourceTotals = [['usage', '班组使用'], ['project', '项目结算'], ['team', '班组审批']] as const;
+
+type PreviewProject = I8Preview['projects'][number];
+type PreviewUnmappedBill = PreviewProject['unmapped_bills'][number];
+
+export function partitionPreviewUnmapped(diff: PreviewProject['diff'], unmappedBills: PreviewUnmappedBill[]) {
+  const byKey = new Map(unmappedBills.map(row => [`${row.kind}:${row.id}`, row]));
+  const inDiff = new Set([
+    ...diff.added.filter(row => row.month === 'unmapped').map(row => `${row.kind}:${row.id}`),
+    ...diff.changed.filter(row => row.month === 'unmapped').map(row => `${row.kind}:${row.id}`),
+  ]);
+  return {
+    byKey,
+    hasDiffUnmapped: inDiff.size > 0,
+    remaining: unmappedBills.filter(row => !inDiff.has(`${row.kind}:${row.id}`)),
+  };
+}
+
+export function unmappedCycleGroups(bills: MonthComparison['bills']) {
+  const groups = new Map<string, { periodKey: string; periodName: string; count: number }>();
+  for (const [kind] of sourceTotals) {
+    for (const bill of bills[kind]) {
+      const periodKey = (bill.periodKey ?? '').trim();
+      if (!periodKey) continue;
+      const existing = groups.get(periodKey);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.periodName && bill.periodName) existing.periodName = bill.periodName;
+      } else {
+        groups.set(periodKey, { periodKey, periodName: bill.periodName || '', count: 1 });
+      }
+    }
+  }
+  return [...groups.values()].sort((left, right) => left.periodKey.localeCompare(right.periodKey));
+}
 
 const beijingTime = new Intl.DateTimeFormat('sv-SE', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',

@@ -327,3 +327,10 @@ IPP 成功表示打印机已接收。回执保留设备返回的作业号、作�
 POST `/JFileSrv/api/getPreviewUrl`，JSON带`asrFids`文件键数组、当前会话的`loginId`/`orgId`、`busTypeCode=PCM_BAL7`，本次`wmDisabled="1"`、`billWM=""`沿页面实际参数。响应`code=200`、`data`为文件键到相对预览文件路径的映射；随后GET返回的`/JFileSrv/previewFiles/...`地址，保留服务生成的签名参数，不自行拼接、修改或长期保存。实际验证单键及最多20键一批、99个PDF/图片读取成功；检验Word不作为发票来源，未验证其预览转换。
 
 调用复用I8Client及当前浏览器恢复的会话，未重新登录或踢人；目录与文件读取不修改业务单据，页面原生PDF预览空白不等于文件无法下载。预览转换可能产生服务端缓存；未验证永久缓存期限或原件下载接口，不登记为通用原件下载能力。未新增常驻封装；Cookie/签名URL不入Git。
+
+## 机械费周期字典（2026-12-20 Edge 浏览器会话只读核实）
+
+- **接口**：`GET /SUP/RichHelp/GetHelpList?helpid=workcycle&page=<从0起>&start=<偏移>&limit=500`
+- **返回结构**：`totalRows=762`，`Record` 含 `phid`、`bill_no`、`bill_name`、`bdt`、`edt`、`ctype`（`GCYEAR` / `GCMONTH` / `GCSEASON` / `GCWEEK`）与 `upphid`。机械费三类表单（`sbsy.u_orkcycle`、`xmxhd.u_workcycle`、`jxxhd.u_workcycle`）共用本表 `phid`。
+- **实测范围**：已核 2020–2030 共 132 条 `GCMONTH` 记录，各年内 12 个月主键连续，但跨年因包含 52/53 周而步进 +69 或 +70（如 `2026-12` 为 `3700000000000429`，`...0430` 为 2026 第 1 季度，`2027-01` 为 `3700000000000487`）。
+- **落地方式**：已将 2020–2030 全部 132 条 `GCMONTH` 主键静态收录至 `backend/app/mod06_proc/mech_reconciliation.py` 的 `VERIFIED_CYCLES`，无需在运行期额外请求本接口或调整浏览器扩展只读白名单；2031 年起或非月周期仍走人工按周期键/逐单归月。
