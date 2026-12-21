@@ -11,6 +11,8 @@ on:
       - 'backend/tests/test_openapi_contracts.py'
       - 'backend/tests/test_guard_selftest.py'
       - 'backend/tool_tests/test_doc_path_guard.py'
+      - 'backend/tool_tests/test_ops_readme_guard.py'
+      - 'ops/**'
       - 'backend/.python-version'
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
@@ -29,6 +31,8 @@ on:
       - 'backend/tests/test_openapi_contracts.py'
       - 'backend/tests/test_guard_selftest.py'
       - 'backend/tool_tests/test_doc_path_guard.py'
+      - 'backend/tool_tests/test_ops_readme_guard.py'
+      - 'ops/**'
       - 'backend/.python-version'
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
@@ -61,4 +65,4 @@ jobs:
       - name: Lint backend and audit tools
         run: uv run --directory backend --no-sync ruff check --config pyproject.toml app ../tools/audit
       - name: Run DB-free backend and audit tests
-        run: uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py
+        run: uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py tool_tests/test_ops_readme_guard.py

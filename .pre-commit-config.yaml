@@ -48,6 +48,12 @@ repos:
         entry: uv run --project backend --locked python -B -X utf8 tools/audit/doc_path_guard.py --root . --staged
         pass_filenames: false
         always_run: true
+      - id: ops-readme
+        name: Ops README scripts
+        language: system
+        entry: uv run --project backend --locked python -B -X utf8 tools/audit/ops_readme_guard.py --root . --staged
+        pass_filenames: false
+        always_run: true
   - repo: https://github.com/betterleaks/betterleaks
     rev: a3c0cbf77ff855d0d11eae82ee5c695d154316e2
     hooks:
