@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-03T10:39:00Z",
+  "generatedAt": "2026-12-20T14:43:30Z",
   "title": "Design System: 材料工作台",
   "extensions": {
     "colorMeta": {
@@ -354,27 +354,27 @@
       {
         "name": "component-state",
         "value": "240ms",
-        "purpose": "Ant Design组件状态过渡；取自apps/frontend/src/ui-provider.tsx。"
+        "purpose": "Ant Design组件状态过渡；取自apps/frontend/src/app/ui-provider.tsx。"
       },
       {
         "name": "workspace-spring",
         "value": "type: spring; stiffness: 420; damping: 38; mass: 1",
-        "purpose": "保活页面纵向接续、工作区标签横向接续及导航/标签位置指示；取自apps/frontend/src/workspace-motion.tsx，不是CSS令牌。旧内容退出立即停止交互，保节点和业务上下文。"
+        "purpose": "保活页面纵向接续、工作区标签横向接续及导航/标签位置指示；取自apps/frontend/src/shared/ui/workspace-motion.tsx，不是CSS令牌。旧内容退出立即停止交互，保节点和业务上下文。"
       },
       {
         "name": "dialog-enter",
         "value": "320ms cubic-bezier(.16,1,.3,1)",
-        "purpose": "业务弹窗纵向16px与scale(.96)进入；透明度同为320ms ease-out。Ant Design保关闭与焦点机制，条件挂载由DialogPresence接续；取自apps/frontend/src/ui-theme.css。"
+        "purpose": "业务弹窗纵向16px与scale(.96)进入；透明度同为320ms ease-out。Ant Design保关闭与焦点机制，条件挂载由DialogPresence接续；取自apps/frontend/src/app/ui-theme.css。"
       },
       {
         "name": "dialog-exit",
         "value": "180ms cubic-bezier(.4,0,1,1)",
-        "purpose": "业务弹窗纵向10px与scale(.98)退出；透明度同为180ms ease-in，退出期不可点击；取自apps/frontend/src/ui-theme.css。"
+        "purpose": "业务弹窗纵向10px与scale(.98)退出；透明度同为180ms ease-in，退出期不可点击；取自apps/frontend/src/app/ui-theme.css。"
       },
       {
         "name": "details-expand",
         "value": "280ms cubic-bezier(.16,1,.3,1)",
-        "purpose": "原生details通过::details-content与interpolate-size展开/收起，不支持时即时开合；取自apps/frontend/src/ui-theme.css。"
+        "purpose": "原生details通过::details-content与interpolate-size展开/收起，不支持时即时开合；取自apps/frontend/src/app/ui-theme.css。"
       },
       {
         "name": "reduced-motion",
@@ -484,7 +484,7 @@
     "rules": [
       {
         "name": "The 单一主题来源 Rule",
-        "body": "色值由[主题主人](backend/app/mod03_notice/page.py)维护，[React主题消费](backend/app/mod03_notice/theme_react.py)同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。",
+        "body": "色值由[主题主人](backend/app/core/ui_theme.py)维护，[React主题消费](backend/app/mod03_notice/theme_react.py)同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。",
         "section": "colors"
       },
       {
