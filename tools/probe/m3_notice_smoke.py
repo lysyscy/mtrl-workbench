@@ -15,7 +15,7 @@
    同批还把原文件里那半截 **m04 段**删掉了：它打的 `/m04` · `/m04/import` 页**在批 2 就删了**
    ⇒ 那段早已烂成"404 也算过"的死断言（m04 的存活面 = `/api/m04/*`，由 `tests/test_api_m04_*.py` 守）。
 
-跑法：`backend/.venv/Scripts/python.exe tools/m3_notice_smoke.py`
+跑法：`backend/.venv/Scripts/python.exe tools/probe/m3_notice_smoke.py`
 """
 
 from __future__ import annotations

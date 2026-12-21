@@ -9,7 +9,7 @@
 ⇒ 本脚本走**第三条独立路径**：直接用 SQL 在**库**上算四个金额口径，与成品文件里
    `Sheet1` 的「总计」行逐分比对；并与**分仓库文件**的行数/合计对账。
 
-用法：`cd D:\\dev\\mtrl-workbench && backend/.venv/Scripts/python.exe tools/_verify_tail04.py [期间]`
+用法：`cd D:\\dev\\mtrl-workbench && backend/.venv/Scripts/python.exe tools/dev/_verify_tail04.py [期间]`
 默认期间 = `2026-09`。只读（不写库、不抓 i8）。
 """
 

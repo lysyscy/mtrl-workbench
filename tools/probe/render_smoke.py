@@ -5,8 +5,8 @@
 本机实况：playwright 缓存**只有 `chromium_headless_shell`**（无完整 chromium ⇒ `headless=False` 必失败）。
 
 用法：
-    python tools/render_smoke.py                       # 交互式会话直接跑
-    python tools/render_smoke.py --out artifacts/x.pdf
+    python tools/probe/render_smoke.py                       # 交互式会话直接跑
+    python tools/probe/render_smoke.py --out artifacts/x.pdf
 
 ⚠️ **收尾策略**：**不调 `browser.close()` / `playwright.stop()`**
    —— 旧实现实测这两处在 Windows 上会**永久挂住**（§2.4）。

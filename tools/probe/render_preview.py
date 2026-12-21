@@ -11,7 +11,7 @@
 ⚠️ **不打印、不写库**。
 
 用法（工程根）：
-    backend/.venv/Scripts/python.exe tools/render_preview.py [YYYY-MM]
+    backend/.venv/Scripts/python.exe tools/probe/render_preview.py [YYYY-MM]
 """
 
 from __future__ import annotations

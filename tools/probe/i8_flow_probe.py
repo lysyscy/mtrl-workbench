@@ -9,7 +9,7 @@
 3. 流程节点的 `signature` 到底有没有值（有 ⇒ 可下载签名图）。
 
 用法（工程根）：
-    backend/.venv/Scripts/python.exe tools/i8_flow_probe.py [YYYY-MM]
+    backend/.venv/Scripts/python.exe tools/probe/i8_flow_probe.py [YYYY-MM]
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.mod02_i8.client import I8Client  # noqa: E402
@@ -31,7 +31,7 @@ from app.mod03_notice.print.template import (  # noqa: E402
 )
 
 DESIGN_PATH = "/reportcenter/printManage/getPrintDesign"
-# 命名与 `tools/render_preview.py` 一致（样本只留一份，避免两份副本漂移）
+# 命名与 `tools/probe/render_preview.py` 一致（样本只留一份，避免两份副本漂移）
 TEMPLATES = (("其他支出", "3700000000000215", "i8_print_design_sample.json"),
              ("付款通知书", "3700000000000203", "i8_print_design_notice.json"))
 FIXTURES = ROOT / "backend" / "tests" / "fixtures"

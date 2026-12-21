@@ -12,7 +12,7 @@
    归档壳下**最后一个**在建小微 ⇒ 壳**自动跟着归档**
 
 ⚠️ 它**会写库**（只写自己建的临时行），结束前 `finally` 里删净 ＋ 重编号复原。
-用法：服务在跑 ⇒ `python tools/_e2e_m01_wired.py`（从 `backend/` 或仓库根都能跑）。
+用法：服务在跑 ⇒ `python tools/probe/_e2e_m01_wired.py`（从 `backend/` 或仓库根都能跑）。
 """
 
 from __future__ import annotations

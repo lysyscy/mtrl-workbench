@@ -5,7 +5,7 @@
 ⚠️ 只读探测：**不改任何数据**（getList 是查询、getPrintDesign 是取模板）。
 
 用法（在工程根）：
-    backend/.venv/Scripts/python.exe tools/i8_contract_probe.py [YYYY-MM]
+    backend/.venv/Scripts/python.exe tools/probe/i8_contract_probe.py [YYYY-MM]
 
 结论回写处：`docs/reference/i8-contract.md`（真机核验后把"旁证"升级为"实测"）。
 """
@@ -16,7 +16,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.core.config import get_settings  # noqa: E402

@@ -1,4 +1,4 @@
-"""现行文档的仓库路径守卫：旧的前端平铺路径必须失败，迁走后的路径必须通过。"""
+"""现行文档与 Python 源码的仓库路径守卫：旧平铺路径必须失败，迁走后的路径必须通过。"""
 from __future__ import annotations
 
 import os
@@ -98,6 +98,73 @@ apps/frontend/src/missing-example.tsx
 
 def test_unreadable_git_index_is_a_distinct_failure(tmp_path: Path):
     assert main(['--root', str(tmp_path)]) == 2
+
+
+def stale_flat_tool(name: str) -> str:
+    return 'tools/' + name
+
+
+def checkout_python(tmp_path: Path) -> Path:
+    root = tmp_path / 'repo'
+    root.mkdir()
+    git(root, 'init', '--initial-branch=trunk')
+    put(root / 'tools/dev/kept.py', 'ROOT = 1\n')
+    put(root / 'tools/probe/usage.py', '"""用法：python ' + stale_flat_tool('usage.py') + '"""\n')
+    put(root / 'backend/app/mod.py', '# 见 `' + stale_flat_tool('_mut_example.py') + '`\n')
+    put(
+        root / 'backend/alembic/versions/rev.py',
+        '# 历史记录 `' + stale_flat_tool('audit_common.py') + '::CANCELLED`\n',
+    )
+    put(root / 'docs/tasks/done.py', '计划新增 `' + stale_flat_tool('usage.py') + '`\n')
+    git(
+        root, 'add', '--',
+        'tools/dev/kept.py', 'tools/probe/usage.py', 'backend/app/mod.py',
+        'backend/alembic/versions/rev.py', 'docs/tasks/done.py',
+    )
+    return root
+
+
+def test_flat_tool_script_path_fails_and_the_moved_path_passes(tmp_path: Path):
+    root = checkout_python(tmp_path)
+    found = [(item.source, item.line, item.path) for item in scan(root)]
+    assert found == [
+        ('backend/app/mod.py', 1, stale_flat_tool('_mut_example.py')),
+        ('tools/probe/usage.py', 1, stale_flat_tool('usage.py')),
+    ]
+    assert main(['--root', str(root)]) == 1
+
+    put(root / 'tools/probe/usage.py', '"""用法：python tools/probe/usage.py"""\n')
+    put(root / 'backend/app/mod.py', '# 见 `tools/mut/_mut_example.py`\n')
+    put(root / 'tools/mut/_mut_example.py', 'ROOT = 1\n')
+    git(root, 'add', '--', 'tools/probe/usage.py', 'backend/app/mod.py', 'tools/mut/_mut_example.py')
+    assert scan(root) == []
+    assert main(['--root', str(root)]) == 0
+
+
+def test_python_history_external_and_nested_paths_stay_quiet(tmp_path: Path):
+    root = checkout_python(tmp_path)
+    put(root / 'tools/probe/usage.py', '"""用法：python tools/probe/usage.py"""\n')
+    put(root / 'backend/app/mod.py', '# 见 `tools/mut/_mut_example.py`\n')
+    put(root / 'tools/mut/_mut_example.py', 'ROOT = 1\n')
+    put(
+        root / 'skills/demo.py',
+        'cmd = "python -X utf8 D:/dev/业务流程/' + stale_flat_tool('sync_business_skills.py') + '"\n'
+        'nested = "tools/dev/kept.py"\n'
+        'retired = "tools/mut/_mut_tbl.py"\n',
+    )
+    git(
+        root, 'add', '--',
+        'tools/probe/usage.py', 'backend/app/mod.py', 'tools/mut/_mut_example.py', 'skills/demo.py',
+    )
+    assert scan(root) == []
+
+
+def test_unstaged_python_fix_cannot_hide_a_stale_staged_path(tmp_path: Path):
+    root = checkout_python(tmp_path)
+    put(root / 'tools/probe/usage.py', '"""用法：python tools/probe/usage.py"""\n')
+    put(root / 'backend/app/mod.py', '# 见 `tools/dev/kept.py`\n')
+    assert main(['--root', str(root)]) == 0
+    assert main(['--root', str(root), '--staged']) == 1
 
 
 def test_repository_docs_name_tracked_files():

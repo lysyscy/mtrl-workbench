@@ -6,7 +6,7 @@
 ⚠️ 子进程带 `PYTHONIOENCODING=utf-8`（否则 pytest 输出里的 `✅` 撞 GBK ⇒ `UnicodeDecodeError` 噪音）
    ＋ `CODEBUDDY_SAFE_DELETE_ENABLED=0`（多轮 pytest 会撞 safe-delete 护栏 ⇒ 假红）。
 
-用法： backend/.venv/Scripts/python.exe tools/_mut_ledger.py
+用法： backend/.venv/Scripts/python.exe tools/mut/_mut_ledger.py
 """
 from __future__ import annotations
 

@@ -11,7 +11,7 @@
 | React 真实副本预览/复制及历史冻结样本 | dev/frontend_preview.py（运行与排他实现在同目录server/runtime模块）、frontend_preview_copy.py；操作与目标保护见docs/guides/frontend-preview.md |
 | 暂存检查 | ops/hooks/pre-commit 调用 prek。规则见仓根 .pre-commit-config.yaml，含目录、凭据、文本、Ruff、Oxlint 和文档路径检查。 |
 | 工作区目录审计 | `tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --dry-run` 从仓根执行只读巡检。目录归属与阈值见[目录清单](audit/directory-manifest.json)，清理边界见 [ADR-0002](../docs/adr/0002-workspace-directory-governance.md)。 |
-| 现行文档的仓库文件路径 | `tools/audit/doc_path_guard.py --root .` 从仓根只读检查。完成计划 `docs/tasks/` 与设计档案 `.impeccable/` 不参与；代码块、占位符、通配符和本地虚拟环境路径不判缺失。 |
+| 现行文档与 Python 源码的仓库文件路径 | `tools/audit/doc_path_guard.py --root .` 从仓根只读检查。Markdown 核行内代码中的仓库相对路径；Python 核平铺 `tools/<script>.py` 引用。完成计划 `docs/tasks/`、设计档案 `.impeccable/` 与迁移 `backend/alembic/versions/` 不参与；代码块、占位符、通配符、本地虚拟环境和仓外前缀路径不判缺失。 |
 | 工作树退出证据 | audit/worktree_check.py；仅任务收尾按需调用，只读输出JSON，0表示扫描完整、2表示失败/不完整；不决定删除资格。退出判据由CONTRIBUTING持有 |
 | 运行输出路径 | audit/workspace_paths.py 统一将自动工具运行输出写入主检出 `.scratch/run-<id>/`，子进程继承父轮，成功关闭释放 `work/` |
 | 疑似未调用公共定义 | audit/wiring_audit.py，只保W2候选提示，不自动判缺陷或删代码 |
