@@ -2,7 +2,9 @@
 import re
 
 from playwright.sync_api import expect
-from test_preview import server,browser_page,login
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 from live_data import contract_sample,get,ledger_sample,open_page
 from preview_select import pick_option, pick_popup_option
 
@@ -123,7 +125,7 @@ def test_oilcard_transfer_and_manual_invoice_calendars(server, browser_page):
     page, _ = browser_page
     open_page(page, server, 'oilcard', '油卡管理')
     for action, field_name in [('转账', '转账日期'), ('手动增行', '手工登记日期或原标记')]:
-        page.get_by_role('tab', name='充值流水' if action == '转账' else '发票明细').click()
+        page.locator('.oilcard-activity-bar .ant-segmented-item').filter(has_text='充值流水' if action == '转账' else '发票明细').click()
         page.get_by_role('button', name=action, exact=True).click()
         dialog = page.get_by_role('dialog', name=action, exact=True)
         select_oilcard_calendar_date(page, dialog, field_name)
@@ -174,16 +176,24 @@ def test_inventory_period_popup_closes_when_leaving_page(server, browser_page):
 
 
 def test_real_unsaved_dialog_confirms_discard_and_keeps_input(server,browser_page):
-    page,_=browser_page;login(page,server)
-    page.get_by_role('button',name='+ 手工建档',exact=True).click();dialog=page.get_by_role('dialog')
-    textbox=dialog.get_by_role('textbox').first;textbox.fill('未保存输入')
-    dialog.press('Escape');expect(dialog.get_by_role('heading',name='放弃未保存的修改？')).to_be_visible()
-    dialog.get_by_role('button',name='继续编辑',exact=True).click();expect(textbox).to_have_value('未保存输入')
-    dialog.press('Escape');dialog.get_by_role('button',name='放弃并关闭',exact=True).click();expect(dialog).not_to_be_visible()
+    page,_=browser_page
+    login(page,server)
+    page.get_by_role('button',name='手工建档',exact=True).click()
+    dialog=page.get_by_role('dialog')
+    textbox=dialog.get_by_role('textbox').first
+    textbox.fill('未保存输入')
+    dialog.press('Escape')
+    expect(dialog.get_by_role('heading',name='放弃未保存的修改？')).to_be_visible()
+    dialog.get_by_role('button',name='继续编辑',exact=True).click()
+    expect(textbox).to_have_value('未保存输入')
+    dialog.press('Escape')
+    dialog.get_by_role('button',name='放弃并关闭',exact=True).click()
+    expect(dialog).not_to_be_visible()
 
 
 def test_real_history_confirmation_cancel_undo_redo_and_changed_head(server,browser_page,api,projects,disposable):
-    page,_=browser_page;project,side,row,_=ledger_sample(api,projects,editable=True)
+    page,_=browser_page
+    project,side,row,_=ledger_sample(api,projects,editable=True)
     def write_remark(text):
         current=get(api,'/api/m05/ledger',project_id=project['id'],end_ym='')
         actual=next(r for item in current['sides'] if item['category']==side['category'] for r in item['rows'] if r['record_id']==row['record_id'] and r['month']==row['month'])
@@ -192,21 +202,32 @@ def test_real_history_confirmation_cancel_undo_redo_and_changed_head(server,brow
     def current_remark():
         data=get(api,'/api/m05/ledger',project_id=project['id'],end_ym='')
         return next(r['remark'] for item in data['sides'] if item['category']==side['category'] for r in item['rows'] if r['record_id']==row['record_id'] and r['month']==row['month'])
-    original=current_remark();changed=original+'核验历史';write_remark(changed)
-    head=get(api,'/api/history/status')['undo'];assert head
-    login(page,server);sent=[];page.on('request',lambda r:sent.append(r) if r.url.endswith('/api/history/undo') else None)
+    original=current_remark()
+    changed=original+'核验历史'
+    write_remark(changed)
+    head=get(api,'/api/history/status')['undo']
+    assert head
+    login(page,server)
+    sent=[]
+    page.on('request',lambda r:sent.append(r) if r.url.endswith('/api/history/undo') else None)
     page.get_by_role('button',name='撤销',exact=True).click()
     dialog=page.get_by_role('dialog',name=f"撤销 · {head['label']}",exact=True)
     expect(dialog.get_by_role('row').filter(has_text='备注').get_by_role('cell').first).to_have_text(changed)
     expect(dialog.get_by_role('row').filter(has_text='备注').get_by_role('cell').last).to_have_text(original or '未填写')
-    dialog.get_by_role('button',name='取消',exact=True).click();assert not sent
-    page.get_by_role('button',name='撤销',exact=True).click();dialog.get_by_role('button',name='确认撤销',exact=True).click()
-    expect(page.locator('.history-tools [role=status]')).to_contain_text('已撤销');assert len(sent)==1
+    dialog.get_by_role('button',name='取消',exact=True).click()
+    assert not sent
+    page.get_by_role('button',name='撤销',exact=True).click()
+    dialog.get_by_role('button',name='确认撤销',exact=True).click()
+    expect(page.locator('.history-tools [role=status]')).to_contain_text('已撤销')
+    assert len(sent)==1
     assert current_remark()==original
     page.get_by_role('button',name='重做',exact=True).click()
     redo=page.get_by_role('dialog',name=f"重做 · {head['label']}",exact=True)
     expect(redo.get_by_role('row').filter(has_text='备注').get_by_role('cell').last).to_have_text(changed)
     redo.get_by_role('button',name='确认重做',exact=True).click()
     expect(page.locator('.history-tools [role=status]')).to_contain_text('已重做')
-    page.get_by_role('button',name='撤销',exact=True).click();write_remark(changed+'后续')
-    dialog.get_by_role('button',name='确认撤销',exact=True).click();expect(page.locator('.history-tools [role=status]')).to_contain_text('历史已变化');assert len(sent)==1
+    page.get_by_role('button',name='撤销',exact=True).click()
+    write_remark(changed+'后续')
+    dialog.get_by_role('button',name='确认撤销',exact=True).click()
+    expect(page.locator('.history-tools [role=status]')).to_contain_text('历史已变化')
+    assert len(sent)==1

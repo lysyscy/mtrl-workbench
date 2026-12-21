@@ -27,7 +27,8 @@ def test_page_reads_current_month_without_building_excel(server,browser_page,api
     assert any('/workbench/page?ym='+ym in url for url in requests)
     assert not any('/workbench/export?' in url for url in requests)
     state=get(api,'/api/m06/workbench/page',ym=ym)
-    assert state['company_rows'] and all(row['ym']==ym for name in ('details','effective','summary') for row in state[name])
+    assert state['company_rows']
+    assert all(row['ym']==ym for name in ('details','effective','summary') for row in state[name])
     assert all('source' not in row for row in state['effective'])
     assert all(not {'baseline_rows','versions','source'} & set(row) for row in state['details'])
     for category in ('零租', '包月'):
@@ -37,9 +38,9 @@ def test_page_reads_current_month_without_building_excel(server,browser_page,api
         expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible()
         expect(page.get_by_role('complementary',name='项目队列').get_by_role('button',name=re.compile('^'+re.escape(name)))).to_have_attribute('aria-current','true')
         expect(page.get_by_text('临时筛选',exact=False)).to_have_count(0)
-        page.get_by_role('button',name='表1 公司汇总',exact=True).click()
+        page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='表1 公司汇总').click()
         expect(grid).to_have_attribute('data-layout-state','ready')
-    page.get_by_role('button',name='核对工作台',exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
     expect(page.get_by_role('button',name='i6历史数据',exact=True)).to_be_visible()
     expect(page.get_by_label('月份',exact=True)).to_be_visible()
     expect(page.get_by_label('月份',exact=True)).to_be_disabled()
@@ -145,11 +146,16 @@ def test_detail_desk_sticky_columns_and_interactions(server, browser_page, api, 
           return result;
         }""")
         assert geometry['documentOverflow'] <= 1, geometry
-        assert geometry['pinnedDrift'] <= 1 and geometry['leftSeam'] <= 1 and 0 <= geometry['rightSeam'] <= 20, geometry
-        assert abs(geometry['rowHeight'] - 36 * scale) <= .1 and geometry['clippedKeyFields'] == 0, geometry
-        assert geometry['height'] <= height * .64 + 1 and geometry['gap'] <= 1, geometry
+        assert geometry['pinnedDrift'] <= 1, geometry
+        assert geometry['leftSeam'] <= 1, geometry
+        assert 0 <= geometry['rightSeam'] <= 20, geometry
+        assert abs(geometry['rowHeight'] - 36 * scale) <= .1, geometry
+        assert geometry['clippedKeyFields'] == 0, geometry
+        assert geometry['height'] <= height * .64 + 1, geometry
+        assert geometry['gap'] <= 1, geometry
         if width == 2560:
-            assert abs(geometry['columnWidth'] - geometry['viewportWidth']) <= 1 and geometry['scroll'] == 0, geometry
+            assert abs(geometry['columnWidth'] - geometry['viewportWidth']) <= 1, geometry
+            assert geometry['scroll'] == 0, geometry
         preview_screenshot(f'{category}-detail-desk-{width}')
         if category == 'zero' and width == 2560:
             clipped = grid.locator('[col-id=vendor] .grid-ellipsis').first
@@ -197,8 +203,8 @@ def test_detail_desk_sticky_columns_and_interactions(server, browser_page, api, 
             queue.get_by_role('button', name=re.compile('^' + re.escape(project))).click()
         search.clear()
         if width == 2560:
-            page.get_by_role('button', name='表1 公司汇总', exact=True).click()
-            page.get_by_role('button', name='表2 零租明细' if category == 'zero' else '表3 包月明细', exact=True).click()
+            page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='表1 公司汇总').click()
+            page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='表2 零租明细' if category == 'zero' else '表3 包月明细').click()
             expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
         expect(grid).to_have_attribute('data-layout-state', 'ready')
         expect(spec).to_have_css('width', manual_width)
@@ -240,7 +246,7 @@ def test_detail_desk_sticky_columns_and_interactions(server, browser_page, api, 
 def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable):
     page, _ = browser_page
     open_page(page, server, 'mechanical', '机械费')
-    page.get_by_role('button', name='核对工作台', exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
     expect(page.get_by_role('table', name='月度对账')).to_be_visible()
     for name in ('更新i8', '＋ 挂项'):
         expect(page.get_by_role('button', name=name, exact=True)).to_have_count(0)
@@ -365,7 +371,7 @@ def test_reconciliation_queue_and_desk_geometry(server, browser_page, disposable
 def test_report_month_offset_quick_exception_and_cent_residuals(server, browser_page, api, disposable):
     page, _ = browser_page
     open_page(page, server, 'mechanical', '机械费')
-    page.get_by_role('button', name='核对工作台', exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
     queue = page.locator('.recon-shell > aside .recon-queue')
     active = queue.get_by_role('button', name=re.compile(r'^有未解释差额')).locator('xpath=..')
     for name, amount in [('兰考金不换', '-1.00'), ('内蒙宜化项目', '-0.32')]:
@@ -388,7 +394,8 @@ def test_report_month_offset_quick_exception_and_cent_residuals(server, browser_
     expect(page.get_by_role('status').filter(has_text='可跨月抵消 4,000.00 元')).to_contain_text('2026-10 余 +1,300.00')
     with page.expect_response('**/api/m06/workbench/month-offsets') as created:
         page.get_by_role('button', name='跨月抵消', exact=True).click()
-    assert created.value.ok and created.value.json()['amount'] == '4000.00'
+    assert created.value.ok
+    assert created.value.json()['amount'] == '4000.00'
     expect(september).to_have_count(0)
     expect(october).to_contain_text('+1,300.00')
     drawer = page.get_by_text(re.compile(r'^已对平 / 已抵消月份')).locator('xpath=..')
@@ -410,7 +417,8 @@ def test_report_month_offset_quick_exception_and_cent_residuals(server, browser_
     with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
         page.get_by_role('form', name='2026-10 不再补平').get_by_role('button', name='个人报销', exact=True).click()
     receipt = saved.value.json()
-    assert saved.value.ok and (receipt['origin_month'], receipt['original_amount'], receipt['note']) == (
+    assert saved.value.ok
+    assert (receipt['origin_month'], receipt['original_amount'], receipt['note']) == (
         '2026-10', '-1500.00', '个人报销')
     expect(october).to_have_count(0)
     expect(table.locator('[data-month="2026-11"]')).to_contain_text('+4,500.00')
@@ -449,7 +457,7 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     mode_switch = page.locator('.recon-toolbar')
 
     def select_notice_project():
-        page.get_by_role('button', name='核对工作台', exact=True).click()
+        page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
         mode_switch.get_by_text('通知书核对').click()
         queue = page.locator('.recon-shell > aside .recon-queue')
         queue.get_by_role('textbox', name='搜索项目').fill(name)
@@ -507,7 +515,9 @@ def test_notice_reconciliation_filters_references_and_saves_permanent_exception(
     with page.expect_response('**/api/m06/workbench/reconciling-item-save') as saved:
         editor.get_by_role('button', name='确认不再补平', exact=True).click()
     receipt = saved.value.json()
-    assert saved.value.ok and receipt['relation'] == 'notice' and receipt['kind'] == 'permanent'
+    assert saved.value.ok
+    assert receipt['relation'] == 'notice'
+    assert receipt['kind'] == 'permanent'
     assert Decimal(receipt['original_amount']) == gap
     assert receipt['notice_target'] == ({'kind': 'report', 'item_key': month['item_key']} if gap < 0
                                         else {'kind': 'notice', 'id': notice['id']})
@@ -568,7 +578,7 @@ def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,
     picker.get_by_role('button',name='全不选',exact=True).click()
     picker.get_by_role('checkbox',name=name,exact=True).check()
     picker.get_by_role('button',name='应用项目选择',exact=True).click()
-    page.get_by_role('button',name='核对工作台',exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
     expect(page.get_by_text('累计起点待补',exact=True).first).to_be_visible()
     expect(page.get_by_text('已采用i8 '+format(Decimal(relation['i8_usage']),',.2f'),exact=False)).to_be_visible()
     preview_screenshot('cumulative-opening-missing')
@@ -596,12 +606,14 @@ def test_cumulative_opening_saves_and_preserves_real_months(server,browser_page,
     expect(page.get_by_role('button',name='补齐累计起点',exact=True)).to_have_count(0)
     after = workbench_page(api, '2026-10')
     report=next(r for r in after['reconciliations'] if r['warehouse']==wh and r['relation']=='report')
-    assert report['left']==relation['recorded_total'] and report['right']==relation['i8_usage']
+    assert report['left']==relation['recorded_total']
+    assert report['right']==relation['i8_usage']
     assert Decimal(report['raw'])==Decimal(relation['recorded_total'])-Decimal(relation['i8_usage'])
-    assert after['months'] == months and report['recorded_months'] == relation['recorded_months']
+    assert after['months'] == months
+    assert report['recorded_months'] == relation['recorded_months']
     assert read_monthly_facts() == before_monthly
     page.reload()
-    page.get_by_role('button',name='核对工作台',exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
     expect(page.get_by_text('累计起点待补',exact=True)).to_have_count(0)
     preview_screenshot('cumulative-opening-saved')
 

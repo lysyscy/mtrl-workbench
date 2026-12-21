@@ -1,6 +1,8 @@
 """A retained grid must let the next page open and preserve its own scroll position."""
 from playwright.sync_api import expect
-from test_preview import browser_page, login, server  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 
 def test_retained_page_first_display_and_return(server, browser_page, disposable):
@@ -41,7 +43,7 @@ def test_rules_grids_do_not_paint_through_the_retained_page(server, browser_page
     login(page, server)
     page.locator('a[href="/preview/rules"]').click()
     expect(page.get_by_role('region', name='剔除规则列表')).to_be_visible()
-    page.get_by_role('navigation', name='规则所属业务').get_by_role('button', name='集采台账').click()
+    page.locator('.rules-navigation .ant-segmented-item').filter(has_text='集采台账').click()
     expect(page.get_by_role('region', name='剔除规则列表')).to_have_count(0)
     expect(page.get_by_role('region', name='集采剔除规则')).to_be_visible()
     page.locator('a[href="/preview/users"]').click()
@@ -55,8 +57,10 @@ def test_rules_grids_do_not_paint_through_the_retained_page(server, browser_page
           .filter(grid => grid.getClientRects().length && getComputedStyle(grid).visibility === 'visible')
           .map(grid => grid.getAttribute('aria-label'))};
     }""")
-    assert state['hidden'] and state['inert'], state
-    assert state['width'] > 0 and state['height'] > 0, state
+    assert state['hidden'], state
+    assert state['inert'], state
+    assert state['width'] > 0, state
+    assert state['height'] > 0, state
     assert state['visibleGrids'] == [], state
 
 
@@ -65,7 +69,7 @@ def test_read_grid_uses_the_current_filter(server, browser_page):
     login(page, server)
     page.get_by_role('link', name='机械费', exact=True).click()
     expect(page.locator('.mechanical-grid')).to_have_attribute('data-layout-state', 'ready', timeout=30000)
-    page.get_by_role('button', name='核对工作台', exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='核对工作台').click()
     table = page.get_by_role('region', name='当前累计核对', exact=True, include_hidden=True)
     expect(table).to_be_visible(timeout=30000)
     before = table.locator('.ag-row[row-id]').evaluate_all('rows => rows.map(row => row.getAttribute("row-id"))')

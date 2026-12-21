@@ -191,7 +191,7 @@ function ContractRemarkEditor({ row, initial, busy, disabled, paused, error, sav
     <p className="muted">{row.contract_no||row.material}{date?`，历史核对截至 ${date}`:''}</p>
     <Input.TextArea autoFocus aria-label="合同备注全文" value={text} maxLength={maxLength} showCount disabled={busy||disabled} onChange={event=>setText(event.target.value)}/>
     {error&&<p className="notice" role="alert">{error}</p>}
-    <div className="dialog-actions"><Button disabled={busy} onClick={closing.requestClose}>取消</Button><Button className="primary" disabled={busy||disabled} onClick={()=>void save(text).then(ok=>{if(ok)close();})}>{busy?'正在保存…':'保存'}</Button></div>
+    <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>取消</Button><Button htmlType="button" type="primary" disabled={busy||disabled} onClick={()=>void save(text).then(ok=>{if(ok)close();})}>{busy?'正在保存…':'保存'}</Button></div>
   </DialogContents></BusinessModal>;
 }
 export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:boolean;active:boolean }) {
@@ -509,27 +509,27 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   const pageState=useRef({blocked,active,editorId});pageState.current={blocked,active,editorId};
   function created(id:number){if(pageState.current.blocked||!pageState.current.active||pageState.current.editorId!=='new')return;setFilters({...initialFilters(),tag:''});setSearch('');pendingFocus.current=id;const row=client.getQueryData<{rows:ContractRow[]}>(['contracts'])?.rows.find(r=>r.id===id);closeEditor('new');if(row){grid.current?.ensureNodeVisible(node=>node.data?.id===id,'middle');if(contractHistoryDate(row.remark))setSubtable({row,kind:'supplier'});}}
   return <section className="wb-surface contracts-page page-shell page-shell--fill" data-page-layout="fill" aria-labelledby="page-title" data-page-chrome>
-    <div className="contract-toolbar">
+    <div className="wb-toolbar contract-toolbar">
       <h2>集采台账，合同主表</h2>
-      <div className="contract-chrome-actions">
-        <Button disabled={unavailable} onClick={()=>setTool('fetch')}>抓取采购合同信息</Button>
-        <Button onClick={()=>{if(trade)grid.current?.applyColumnState({state:['trade_co','trade_contract_amt','trade_inv_sum'].map(colId=>({colId,sort:null}))});setTrade(old=>!old);}}>{trade?'隐藏':'显示'}贸易公司列</Button>
-        <Button disabled={unavailable} onClick={()=>openEditor(null)}>+ 手工新增合同</Button>
+      <div className="contract-chrome-actions wb-toolbar-actions">
+        <Button htmlType="button" onClick={()=>{if(trade)grid.current?.applyColumnState({state:['trade_co','trade_contract_amt','trade_inv_sum'].map(colId=>({colId,sort:null}))});setTrade(old=>!old);}}>{trade?'隐藏':'显示'}贸易公司列</Button>
+        <Button htmlType="button" disabled={unavailable} onClick={()=>setTool('fetch')}>抓取采购合同信息</Button>
         <ContractExports owner={me?`${me.id}:${me.account}`:'anonymous'} projects={projectRows} project={filters.projects.length===1?filters.projects[0]!:0} getIds={exportIds} scope={JSON.stringify([filters,searchInput.value,sort,query.dataUpdatedAt,projects.dataUpdatedAt])} searchBusy={searchBusy} unavailable={exportUnavailable} paused={blocked||!active}/>
+        <Button htmlType="button" type="primary" disabled={unavailable} onClick={()=>openEditor(null)}>手工新增合同</Button>
       </div>
     </div>
-    <div className="jc-bulk-selection"><span className="contract-selection-count">已勾选 {selectedCount} 行{hidden>0?`（列表外 ${hidden} 行）`:''}</span>{picked.size>0&&<Button size="small" onClick={()=>setPicked(new Set())}>清空勾选</Button>}<div>{(query.data?.tags??[]).map(value=><Button key={value} disabled={unavailable||searchBusy||!picked.size||hidden>0} title={hidden?'请先清空搜索或调整筛选核对勾选范围':''} onClick={()=>void tag([...picked],value)}>批量{value}</Button>)}</div></div>
+    <div className="wb-toolbar wb-toolbar--compact jc-bulk-selection"><span className="contract-selection-count">已勾选 {selectedCount} 行{hidden>0?`（列表外 ${hidden} 行）`:''}</span>{picked.size>0&&<Button htmlType="button" size="small" onClick={()=>setPicked(new Set())}>清空勾选</Button>}<div>{(query.data?.tags??[]).map(value=><Button htmlType="button" key={value} disabled={unavailable||searchBusy||!picked.size||hidden>0} title={hidden?'请先清空搜索或调整筛选核对勾选范围':''} onClick={()=>void tag([...picked],value)}>批量{value}</Button>)}</div></div>
     <div className="wb-toolbar contract-filters">
       <label className="contract-project-field">项目<ProjectPicker projects={projectRows} selected={filters.projects} multiple label="合同筛选项目" emptyLabel="全部项目" disabled={blocked||projects.isPending} pick={ids=>setFilters(old=>({...old,projects:ids}))}/></label>
       <label>纳入状态<Select aria-label="纳入状态" value={filters.tag} options={['',...(query.data?.tags??[])].map(value=>({value,label:value||'全部'}))} onChange={tag=>setFilters(old=>({...old,tag}))}/></label>
       <label>审批状态<Select aria-label="审批状态" value={filters.approval} options={approvalOptions} onChange={approval=>setFilters(old=>({...old,approval}))}/></label>
       <label>存档情况<Select aria-label="合同存档筛选" value={filters.arch} options={['','未存档','资产处','已存档'].map(value=>({value,label:value||'全部'}))} onChange={arch=>setFilters(old=>({...old,arch}))}/></label>
       <label className="contract-search-field">搜索<Input aria-label="搜索" placeholder="搜索各列内容" allowClear {...searchInput}/></label>
-      <Button disabled={blocked||!active} onClick={()=>setTool('party')}>甲方单位分类</Button>
-      <Button onClick={()=>{setFilters(initialFilters());setSearch('');}}>重置</Button>
+      <Button htmlType="button" disabled={blocked||!active} onClick={()=>setTool('party')}>甲方单位分类</Button>
+      <Button htmlType="button" onClick={()=>{setFilters(initialFilters());setSearch('');}}>重置</Button>
       <span className="contract-filter-count">已勾选 <b>{selectedCount}</b> 行 · {placeheld ? (readState==='reading'?'正在读取…':'尚未读取') : searchBusy ? '正在筛选…' : <>显示 <b>{shown.length}</b> 条</>}</span>
     </div>
-    {error&&<p className="notice" role="alert">{error}<Button onClick={()=>void reread()}>重读核对</Button></p>}
+    {error&&<p className="notice" role="alert">{error}<Button htmlType="button" onClick={()=>void reread()}>重读核对</Button></p>}
     <ReadStatusLane phase={readState} announce="正在读取集采合同…" className="contract-read-status">
       {(readState==='error'||readState==='stale')&&<ReadFailure read={query} retained="合同更新失败，保留上次结果。"/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单"/>}

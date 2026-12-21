@@ -1,7 +1,9 @@
 """Real project filtering, composition and delayed-read continuity."""
 import pytest
 from playwright.sync_api import expect
-from test_preview import server, browser_page, login
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 
 def test_real_project_search_composition_and_filter_are_local(server, browser_page, projects):
@@ -34,12 +36,13 @@ def test_delayed_real_project_response_preserves_search(server, browser_page, pr
         field = page.get_by_label('项目搜索', exact=True)
         expect(field).to_be_visible()
         field.fill(row['disp'])
-        expect(page.get_by_role('button',name='+ 手工建档',exact=True)).to_be_disabled()
+        expect(page.get_by_role('button',name='手工建档',exact=True)).to_be_disabled()
         expect(page.locator('.projects-page .result')).to_have_count(0)
         page.wait_for_function('document.readyState === "complete"')
         assert pending
     finally:
-        for route in pending: route.continue_()
+        for route in pending:
+            route.continue_()
         page.unroute('**/api/m01/projects?status=all')
     expect(field).to_have_value(row['disp'])
     expect(page.get_by_label('展示名：'+row['disp'], exact=True)).to_be_visible()
@@ -50,24 +53,29 @@ def test_notice_reread_retains_active_payment_draft(server, browser_page):
     page, _ = browser_page
     login(page, server)
     page.get_by_role('link', name='付款通知书', exact=True).click()
-    grid = page.locator('.notice-grid');expect(grid).to_be_visible()
+    grid = page.locator('.notice-grid')
+    expect(grid).to_be_visible()
     expect(grid).to_have_attribute('aria-busy', 'false', timeout=30000)
     first = grid.locator('[col-id=pay_amount] input:not(:disabled)').first
     expect(first).to_be_visible()
     field = page.get_by_label(first.get_attribute('aria-label'), exact=True)
-    field.fill('321.09');field.focus()
+    field.fill('321.09')
+    field.focus()
     held=[]
     page.route('**/api/m03/notice-list?*', lambda route: held.append(route))
     with page.expect_request('**/api/m03/notice-list?*'):
         page.evaluate("window.dispatchEvent(new Event('offline'));window.dispatchEvent(new Event('online'))")
     try:
-        expect(field).to_have_value('321.09');expect(field).to_be_focused()
+        expect(field).to_have_value('321.09')
+        expect(field).to_be_focused()
         assert held
     finally:
-        for route in held:route.continue_()
+        for route in held:
+            route.continue_()
         page.unroute('**/api/m03/notice-list?*')
     page.wait_for_load_state('networkidle')
-    expect(field).to_have_value('321.09');expect(field).to_be_focused()
+    expect(field).to_have_value('321.09')
+    expect(field).to_be_focused()
 
 
 def test_notice_checkbox_tracks_selection_without_blur(server, browser_page):
@@ -80,7 +88,8 @@ def test_notice_checkbox_tracks_selection_without_blur(server, browser_page):
     first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] [role="checkbox"]:not(:disabled)').first
     expect(first).to_be_visible()
     label = first.get_attribute('aria-label')
-    assert label and label.startswith('勾选')
+    assert label
+    assert label.startswith('勾选')
     page.get_by_label('通知书搜索', exact=True).fill(label[2:])
     checkbox = grid.get_by_label(label, exact=True).first
     selection = page.locator('.notice-selection > span').first
@@ -113,7 +122,8 @@ def test_notice_amount_blur_keeps_first_mouse_selection(server, browser_page, pr
     first = grid.locator('.ag-row:not(.ag-row-pinned) [col-id="pick"] [role="checkbox"]:not(:disabled)').first
     expect(first).to_be_visible()
     label = first.get_attribute('aria-label')
-    assert label and label.startswith('勾选')
+    assert label
+    assert label.startswith('勾选')
     search = page.get_by_label('通知书搜索', exact=True)
     search.fill(label[2:])
     checkbox = grid.get_by_label(label, exact=True).first

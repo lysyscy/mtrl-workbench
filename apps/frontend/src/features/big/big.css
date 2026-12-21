@@ -6,7 +6,7 @@
 }
 .big-page > div { min-width: 0; }
 .big-period, .big-toolbar { border-bottom: 1px solid var(--bd2); }
-.big-period-picker, .big-toolbar > div {
+.big-period-picker, .big-toolbar > div:not(.wb-toolbar-actions) {
   display: flex;
   align-items: center;
   gap: calc(8px * var(--fscale));
@@ -15,13 +15,11 @@
 .big-period-picker { flex-wrap: nowrap; color: var(--tx2); font-weight: 500; white-space: nowrap; }
 .big-period .business-period-trigger { min-height: var(--big-control); }
 .big-toolbar { justify-content: space-between; }
-.big-toolbar > .big-export-actions { margin-inline-start: auto; justify-content: flex-end; min-width: 0; }
 
-.big-page .ant-btn { height: var(--control-h); white-space: nowrap; }
+.big-page .ant-btn { white-space: nowrap; }
 .big-page .ant-btn > span { min-width: 0; white-space: normal; }
 .big-count { color: var(--tx2); font-size: calc(12px * var(--fscale)); }
 .big-month > p { margin: calc(12px * var(--fscale)) calc(16px * var(--fscale)); }
-.big-month > .notice .ant-btn { margin-inline-start: calc(8px * var(--fscale)); }
 .big-grid {
   height: auto;
   width: 100%;

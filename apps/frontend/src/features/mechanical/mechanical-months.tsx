@@ -122,10 +122,10 @@ export function NoticeTotalComparison({data, warehouse, disabled, write, editing
       <div className="recon-inline">
         <Input aria-label="对平备注" placeholder="备注（选填）" maxLength={200} disabled={disabled} value={note}
           onChange={event => setNote(event.target.value)}/>
-        <Button type="primary" htmlType="submit" disabled={disabled || Boolean(selection.error)}>
+        <Button htmlType="button" size="small" disabled={disabled} onClick={clearSelection}>清除选择</Button>
+        <Button type="primary" size="small" htmlType="submit" disabled={disabled || Boolean(selection.error)}>
           {selection.partial && !selection.error ? '确认部分抵消' : '确认已对平'}
         </Button>
-        <Button disabled={disabled} onClick={clearSelection}>清除选择</Button>
       </div>
       <small aria-live="polite">{selection.error || (selection.partial && `本次抵消 ${mechanicalMoney(selection.offset)} 元。`)}</small>
     </form>}
@@ -367,15 +367,14 @@ export function MonthlyComparison({warehouse, mode, data, diff, revision, disabl
   const labels = reconciliationLabels[mode];
   return <section className="recon-section"><h3>月度对账</h3>
     {checked.length > 0 && <div className="recon-inline recon-preview" role="status">
-      {selection ? <>
-        <span>可跨月抵消 {mechanicalMoney(selection.amount)} 元（
-          {selection.negative_ym} {selection.negative_after === '0.00' ? '归零' : '余 ' + signedMoney(selection.negative_after)}，
-          {selection.positive_ym} {selection.positive_after === '0.00' ? '归零' : '余 ' + signedMoney(selection.positive_after)}）</span>
-        <Button type="primary" disabled={disabled} onClick={() => write('month-offsets', {
-          warehouse, relation: mode, negative_ym: selection.negative_ym, positive_ym: selection.positive_ym, amount: selection.amount,
-        }, '已跨月抵消。', () => setSelected([]))}>跨月抵消</Button>
-      </> : <span>请选择一个负差额月份和一个正差额月份。</span>}
-      <Button size="small" disabled={disabled} onClick={() => setSelected([])}>取消选择</Button>
+      {selection ? <span>可跨月抵消 {mechanicalMoney(selection.amount)} 元（
+        {selection.negative_ym} {selection.negative_after === '0.00' ? '归零' : '余 ' + signedMoney(selection.negative_after)}，
+        {selection.positive_ym} {selection.positive_after === '0.00' ? '归零' : '余 ' + signedMoney(selection.positive_after)}）</span>
+        : <span>请选择一个负差额月份和一个正差额月份。</span>}
+      <Button htmlType="button" size="small" disabled={disabled} onClick={() => setSelected([])}>取消选择</Button>
+      {selection && <Button htmlType="button" size="small" type="primary" disabled={disabled} onClick={() => write('month-offsets', {
+        warehouse, relation: mode, negative_ym: selection.negative_ym, positive_ym: selection.positive_ym, amount: selection.amount,
+      }, '已跨月抵消。', () => setSelected([]))}>跨月抵消</Button>}
     </div>}
     <table className="wb-native-table recon-months" aria-label="月度对账"><thead><tr>
     <th scope="col">月份</th><th scope="col">{report ? '报表金额' : labels.left}</th>

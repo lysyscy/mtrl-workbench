@@ -222,6 +222,10 @@ def test_http_mode_submit_keeps_scope_and_requires_kick_confirmation(server, bro
     login(page, server)
     open_i8(page)
     select_mode(page, '工作台直连')
+    relay = page.locator('.i8-relay')
+    expect(relay.get_by_text('未连接', exact=True)).to_have_count(0)
+    expect(relay.get_by_role('button', name='连接浏览器会话', exact=True)).to_have_count(0)
+    expect(relay.locator('.i8-relay-warning')).to_have_count(0)
     me = page.request.get(server + '/api/m15/users').json()['me']
     page.route('**/api/m02/config*', json_route({
         'ready': True, 'account': me['account'], 'i8_user': 'tester001', 'message': '',

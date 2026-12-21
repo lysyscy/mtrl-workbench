@@ -83,14 +83,14 @@ export function Inventory({ scale, goToDistribution }: {
   }, [data, goToDistribution, scale, totals]);
   return (
     <div className="equipment-sheet">
-      <div data-page-chrome className="equipment-toolbar equipment-workspace-bar">
+      <div data-page-chrome className="equipment-toolbar equipment-workspace-bar wb-toolbar">
         <Segmented
           value={category}
           options={categoryOptions}
           onChange={value => setCategory(value)}
         />
-        <div className="equipment-actions equipment-toolbar-actions">
-          <Button disabled={action.busy} onClick={() => void action.run(() => exportEquipment('inventory'), false)}>
+        <div className="equipment-actions equipment-toolbar-actions wb-toolbar-actions">
+          <Button htmlType="button" type="primary" disabled={action.busy} onClick={() => void action.run(() => exportEquipment('inventory'), false)}>
             导出盘点 Excel
           </Button>
         </div>

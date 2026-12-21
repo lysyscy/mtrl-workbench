@@ -126,7 +126,7 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
       <label>金额（元）<Input aria-label={kind === 'supplier' && historyDate ? '历史未结金额（元）' : labels[kind] + '金额（元）'} inputMode="decimal" value={state.drafts[kind].amount} disabled={!writable || paused || state.busy || state.uncertain} onChange={e => input(kind, 'amount', e.target.value)}/></label>
       {kind === 'payment' && <span>手工录入</span>}
       <div className="subtable-draft-actions">
-        <Button htmlType="button" className="primary" disabled={unavailable} onClick={() => void save(kind)}>{retry ? `重试上次${labels[kind]}` : `新增${labels[kind]}`}</Button>
+        <Button htmlType="button" type="primary" disabled={unavailable} onClick={() => void save(kind)}>{retry ? `重试上次${labels[kind]}` : `新增${labels[kind]}`}</Button>
         <Button htmlType="button" disabled={!writable || paused || state.busy || state.uncertain || !draftDirty(state.drafts[kind])} onClick={() => workspace.discard(contractId, kind)}>取消</Button>
       </div>
     </div>;

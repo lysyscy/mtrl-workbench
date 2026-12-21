@@ -453,45 +453,45 @@ export function Distribution({ goToRental, targetIds, scale }: {
   const retryable = pending && pending.equipment.length + pending.transfers.length > 0;
   return (
     <div className="equipment-sheet" ref={sheet}>
-      <div data-page-chrome className="equipment-toolbar equipment-workspace-bar">
+      <div data-page-chrome className="equipment-toolbar equipment-workspace-bar wb-toolbar">
         <Segmented value={tab} options={options(tabs)} onChange={value => {
           setTab(value as keyof typeof tabs);
           setSelected([]);
           setDestination(null);
           setHistoryItem(null);
         }} />
-        <div className="equipment-actions equipment-toolbar-actions">
+        <div className="equipment-actions equipment-toolbar-actions wb-toolbar-actions">
           {listTab && <Checkbox checked={only} onChange={event => setOnly(event.target.checked)}>
             仅看异常/待同步{issues.length ? ' (' + issues.length + ')' : ''}
           </Checkbox>}
+          <Button htmlType="button" onClick={() => setDialog({ kind: 'locations' })}>非系统项目维护</Button>
           {retryable && (
-            <Button disabled={!writable || action.busy} onClick={() => setDialog({ kind: 'retry-sync' })}>
+            <Button htmlType="button" disabled={!writable || action.busy} onClick={() => setDialog({ kind: 'retry-sync' })}>
               一键补同步 i8
             </Button>
           )}
+          <Button htmlType="button" type={listTab ? 'default' : 'primary'} disabled={action.busy} onClick={() => void action.run(() => exportEquipment('distribution'), false)}>
+            导出分布 Excel
+          </Button>
           {listTab && <>
-            <Button disabled={!writable || !selectedRows.length} onClick={() => setDialog({ kind: 'transfer', items: selectedRows })}>
+            <Button htmlType="button" disabled={!writable || !selectedRows.length} onClick={() => setDialog({ kind: 'transfer', items: selectedRows })}>
               批量调拨{selectedRows.length ? ' (' + selectedRows.length + ')' : ''}
             </Button>
-            <Button type="primary" disabled={!writable} onClick={() => setDialog({ kind: 'create', category })}>
+            <Button htmlType="button" type="primary" disabled={!writable} onClick={() => setDialog({ kind: 'create', category })}>
               {category === 'equipment' ? '新增设备' : '新增周转材料'}
             </Button>
           </>}
-          <Button onClick={() => setDialog({ kind: 'locations' })}>非系统项目维护</Button>
-          <Button disabled={action.busy} onClick={() => void action.run(() => exportEquipment('distribution'), false)}>
-            导出分布 Excel
-          </Button>
         </div>
       </div>
       {tab === 'transfers' && historyItem && (
         <div className="equipment-history-scope">
           {historyItem.code}
-          <Button size="small" type="text" onClick={() => setHistoryItem(null)}>查看全部调拨</Button>
+          <Button htmlType="button" size="small" type="text" onClick={() => setHistoryItem(null)}>查看全部调拨</Button>
         </div>
       )}
       {receipt && (
         <div className="equipment-receipt" role="status">
-          {receipt}{' '}<Button type="text" size="small" onClick={() => setReceipt('')}>收起</Button>
+          {receipt}{' '}<Button htmlType="button" type="text" size="small" onClick={() => setReceipt('')}>收起</Button>
         </div>
       )}
       {action.error && <div className="notice" role="alert">{action.error}</div>}

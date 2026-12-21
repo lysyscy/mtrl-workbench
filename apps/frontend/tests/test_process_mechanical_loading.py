@@ -109,7 +109,7 @@ def test_mechanical_tools_appear_before_the_month_read(server, browser_page):
 
     expect(page.locator('.mechanical-toolbar')).to_be_visible()
     expect(page.get_by_label('月份')).to_be_visible()
-    expect(page.get_by_role('button', name='表2 零租明细')).to_be_visible()
+    expect(page.locator('.mechanical-tabs .ant-segmented-item').filter(has_text='表2 零租明细')).to_be_visible()
     expect(page.locator('.mechanical-read-status[data-read-phase="reading"]')).to_have_count(1)
     expect(page.locator('.mechanical-read-status [role=status]')).to_have_count(1)
     expect(page.locator('.mechanical-read-status .notice')).to_have_count(0)
@@ -119,7 +119,7 @@ def test_mechanical_tools_appear_before_the_month_read(server, browser_page):
     expect(page.locator('.mechanical-read-body .read-placeholder')).to_have_count(1)
     assert len(held) == 1, len(held)
     toolbar_top = lane_top(page, '.mechanical-toolbar')
-    page.get_by_role('button',name='表2 零租明细',exact=True).click()
+    page.locator('.mechanical-tabs .ant-segmented-item').filter(has_text='表2 零租明细').click()
     expect(page.get_by_role('button',name='车牌规则',exact=True)).to_be_visible()
     expect(page.get_by_role('button',name='导出台账…',exact=True)).to_be_visible()
     expect(page.get_by_role('complementary',name='项目队列')).to_have_count(0)
@@ -153,4 +153,4 @@ def test_mechanical_read_failure_reports_in_place(server, browser_page):
     expect(page.get_by_role('status').filter(has_text='请选择项目查看报表')).to_have_count(0)
     # The report areas stay in the page; only their own region is held back.
     expect(page.locator('.mechanical-toolbar')).to_be_visible()
-    expect(page.get_by_role('button', name='核对工作台')).to_be_visible()
+    expect(page.locator('.mechanical-tabs .ant-segmented-item').filter(has_text='核对工作台')).to_be_visible()

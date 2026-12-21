@@ -355,14 +355,14 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
   const saveReceipt = <span className="oilcard-save-receipt" aria-live="polite">{(receipt || drag.receipt) &&
     <span>{receipt ? '已保存' : '顺序已保存'}<span className="oilcard-sr-only">，{receipt?.text ?? drag.receipt}</span></span>}</span>;
   return <div className="oilcard-archives">
-    <div className="oilcard-archive-toolbar" data-page-chrome>
+    <div className="oilcard-archive-toolbar wb-toolbar" data-page-chrome>
       <div className="oilcard-archive-controls">
         <Input className="oilcard-archive-search" type="search" aria-label="搜索油卡档案" placeholder="搜索卡号、项目或账户"
           value={search} disabled={editor !== null} allowClear onChange={event => setSearch(event.target.value)} />
         <Checkbox checked={showArchived} disabled={editor !== null} onChange={event => setShowArchived(event.target.checked)}>
           显示已归档 <span className="oilcard-archive-count">({directory.archivedCount})</span>
         </Checkbox>
-        <Button className={pendingCount > 0 ? 'status-pending oilcard-pending-filter' : ''} aria-pressed={pendingOnly}
+        <Button htmlType="button" className={pendingCount > 0 ? 'status-pending oilcard-pending-filter' : ''} aria-pressed={pendingOnly}
           disabled={editor !== null || (!pendingOnly && pendingCount === 0)} onClick={() => {
             setPendingOnly(!pendingOnly);
             if (pendingOnly) {
@@ -374,9 +374,9 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
           }}>待处理 ({pendingCount})
         </Button>
       </div>
-      <div className="oilcard-archive-controls">
-        <Button type="primary" disabled={editDisabled} onClick={() => begin({ kind: 'create-card', cardKind: 'primary', parentId: null, requestId: randomUUID() })}>
-          <span aria-hidden="true">+</span>新增主卡
+      <div className="oilcard-archive-controls wb-toolbar-actions">
+        <Button htmlType="button" type="primary" disabled={editDisabled} onClick={() => begin({ kind: 'create-card', cardKind: 'primary', parentId: null, requestId: randomUUID() })}>
+          新增主卡
         </Button>
       </div>
     </div>

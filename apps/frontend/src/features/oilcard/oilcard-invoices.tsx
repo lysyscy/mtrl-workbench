@@ -406,26 +406,26 @@ export function OilInvoiceSheet({ me, archives, projects, active, visible, block
   return <section className="oilcard-ledger-pane" aria-label="发票台账">
     <div className="oilcard-ledger-chrome">
     {actions && visible && createPortal(<>
+      <Button htmlType="button" disabled={disabled || busy || !exportIds.size} loading={downloading} onClick={exportOriginals}>
+        下载选中原件{exportIds.size ? '（' + exportIds.size + '）' : ''}
+      </Button>
+      <Button htmlType="button" disabled={structuralDisabled} onClick={openManual}>手动增行</Button>
+      {pendingCount > 0 && <Button htmlType="button" disabled={structuralDisabled} onClick={() => { saves.clearFeedback(); setPdfOpen('pending'); }}>核对归属（{pendingCount}）</Button>}
       <Dropdown trigger={['click']} menu={{ items: [{ key: 'links', label: '交付链接收票' }, { key: 'pdf', label: '上传PDF' }], onClick: ({ key }) => {
         if (structuralDisabled) return;
         if (key === 'pdf') { setUploads([]); saves.clearFeedback(); setPdfOpen('pdf'); }
         else setReceiveOpen(true);
-      } }}><Button type="primary" disabled={structuralDisabled} loading={busy || preparing}>收票</Button></Dropdown>
-      {pendingCount > 0 && <Button disabled={structuralDisabled} onClick={() => { saves.clearFeedback(); setPdfOpen('pending'); }}>核对归属（{pendingCount}）</Button>}
-      <Button disabled={structuralDisabled} onClick={openManual}>手动增行</Button>
-      <Button disabled={disabled || busy || !exportIds.size} loading={downloading} onClick={exportOriginals}>
-        下载选中原件{exportIds.size ? '（' + exportIds.size + '）' : ''}
-      </Button>
+      } }}><Button htmlType="button" type="primary" disabled={structuralDisabled} loading={busy || preparing}>收票</Button></Dropdown>
       </>, actions)}
     <ReadStatusLane phase={readState} announce="正在读取发票台账…">
-      {query.isError && <p className="notice" role="alert"><span className="read-failure-text">{query.data && '更新未成功，保留上次结果。'}{query.error.message}</span><Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
+      {query.isError && <p className="notice" role="alert"><span className="read-failure-text">{query.data && '更新未成功，保留上次结果。'}{query.error.message}</span><Button htmlType="button" disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
     </ReadStatusLane>
     {(pending > 0 || conflicts > 0) && <p className="oilcard-pending-hint">{pending > 0 && `${pending}张待确认，尚未计入开票合计。`}{conflicts > 0 && `${conflicts}份同票号冲突原件待核，原已确认金额保持。`}</p>}
-    {error && !pdfOpen && <p className="notice" role="alert">{error}<Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
+    {error && !pdfOpen && <p className="notice" role="alert">{error}<Button htmlType="button" disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
     {result && <p className="oilcard-pending-hint" role="status">{result}</p>}
     {downloadError && <p className="notice" role="alert">{downloadError}</p>}
-    {!pdfOpen && (uncertain || verified && Object.keys(drafts).length > 0) && <p className="notice" role="alert">{uncertain ? '请先重读核对刚才的发票保存结果。' : '已读取当前发票，请核对保留输入。'}<Button disabled={!verified || blocked || busy} onClick={confirmRead}>已核对，保留输入继续</Button></p>}
-    {Object.entries(drafts).filter(([, d]) => d.error).map(([key, d]) => <p className="oilcard-draft-error" key={key}>发票 #{d.id}：{d.error}<Button disabled={disabled || busy} onClick={() => saves.save(key, true)}>重试保存</Button><Button disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[key]; return next; })}>放弃本次输入</Button></p>)}
+    {!pdfOpen && (uncertain || verified && Object.keys(drafts).length > 0) && <p className="notice" role="alert">{uncertain ? '请先重读核对刚才的发票保存结果。' : '已读取当前发票，请核对保留输入。'}<Button htmlType="button" disabled={!verified || blocked || busy} onClick={confirmRead}>已核对，保留输入继续</Button></p>}
+    {Object.entries(drafts).filter(([, d]) => d.error).map(([key, d]) => <p className="oilcard-draft-error" key={key}>发票 #{d.id}：{d.error}<Button htmlType="button" size="small" className="wb-btn-compact" disabled={disabled || busy} onClick={() => saves.save(key, true)}>重试保存</Button><Button htmlType="button" size="small" className="wb-btn-compact" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[key]; return next; })}>放弃本次输入</Button></p>)}
     {row && <div className="oilcard-invoice-detail">{row.reason && <p className="notice">{row.reason}</p>}{row.kind === 'credit' && <p>红冲关联原票：{query.data?.invoices.find(r => r.id === row.related_invoice_id)?.invoice_no || `#${row.related_invoice_id}`}</p>}{row.change_note && <p>{row.void_date ? `作废日期 ${row.void_date}，` : ''}{row.change_note}</p>}{row.originals.length > 1 && <label>原件<Select aria-label="选择发票原件" value={original?.id ?? null} options={row.originals.map((o, i) => ({ value: o.id, label: `${i === 0 ? '主原件' : o.outcome === 'conflict' ? o.resolution ? '已核冲突原件' : '冲突原件待核' : '补档原件'} #${o.id}` }))} onChange={value => setOriginalId(value)} /></label>}{original?.outcome === 'conflict' && <><p className={original.resolution ? '' : 'notice'}>{original.resolution || original.reason}</p>{!original.resolution && <div className="oilcard-toolbar"><Button disabled={structuralDisabled} onClick={() => open('resolve', original.id)}>确认保留原票</Button><Button disabled={structuralDisabled || row.status === 'voided'} onClick={() => open('edit', original.id)}>采用此原件更正</Button></div>}</>}</div>}
     {row?.manual_cutoff_ym && <p className="oilcard-pending-hint">历史截至月 {row.manual_cutoff_ym}</p>}
     {manualPhase === 'retry' && !uncertain && <p className="notice" role="alert">本次手工登记尚未读到，可按原请求重试。<Button disabled={disabled || busy} onClick={() => void manual.retry(saves.run)}>重试原登记</Button></p>}

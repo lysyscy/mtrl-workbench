@@ -73,7 +73,7 @@ function Monthly({ me, blocked, active }: Props) {
   const placeheld = query.data === undefined;
   return <>
     <div data-page-chrome className="wb-toolbar settlement-toolbar"><label>核算月<TimePicker value={ym} onChange={setYm} modes={['月']} label="收发结存核算月" disabled={paused} /></label>
-      <div><Button type="primary" disabled={paused || !me} onClick={() => setFetchMonth(pending.month ?? ym)}>{pending.month ? '核对抓取…' : '抓取 i8…'}</Button>
+      <div className="wb-toolbar-actions"><Button htmlType="button" disabled={paused || !me} onClick={() => setFetchMonth(pending.month ?? ym)}>{pending.month ? '核对抓取…' : '抓取 i8…'}</Button>
       <SettlementExport scope={`${ym} 收发结存`} url={`/api/m07/settlement/export?${new URLSearchParams({period:ym})}`} paused={!active || blocked} disabled={!query.data?.rows.length || query.isFetching || query.isError}>
         <p>{query.data?.counts.warehouses} 个分仓库工作簿 ＋ 1 个总表，打包 ZIP。</p>
         <ul className="settlement-export-list">{query.data?.rows.map(row => <li key={row.id}>{row.name}，{row.rows} 行</li>)}</ul>
@@ -133,21 +133,21 @@ function Extract({ me, blocked, active }: Props) {
   return <>
     <div data-page-chrome className="wb-toolbar settlement-toolbar"><div><label>年份<TimePicker value={year} onChange={setYear} modes={['年']} label="提取年份" disabled={blocked} /></label>
       <label>项目状态<Select aria-label="提取项目状态" value={status} onChange={setStatus} options={['在建','归档','全部'].map(value => ({value,label:value}))} disabled={blocked} /></label></div>
-      <SettlementExport scope={`${year} 焊材 / 气体`} url={`/api/m07/extract/export?${new URLSearchParams({period:year,status})}`} paused={!active || blocked} disabled={!query.data || query.isFetching || query.isError || busy || dirty || uncertain}>
+      <div className="wb-toolbar-actions"><SettlementExport scope={`${year} 焊材 / 气体`} url={`/api/m07/extract/export?${new URLSearchParams({period:year,status})}`} paused={!active || blocked} disabled={!query.data || query.isFetching || query.isError || busy || dirty || uncertain}>
         <p>{year}，{status}，焊材 {query.data?.annual.焊材.rows.length} 仓 / 气体 {query.data?.annual.气体.rows.length} 仓</p>
         <p>保留原模板，并附年度汇总；合计包含历史值与所选年 12 个月，2025 年 1–11 月留空。</p>
-      </SettlementExport>
+      </SettlementExport></div>
     </div>
-    {(error || uncertain) && <p className="notice" role="alert">{error || '核对刚才的操作结果后再继续。'}<Button disabled={busy || blocked} onClick={() => {
+    {(error || uncertain) && <p className="notice" role="alert">{error || '核对刚才的操作结果后再继续。'}<Button htmlType="button" disabled={busy || blocked} onClick={() => {
       void saves.reread();
     }}>重读核对</Button></p>}
-    {uncertain && <p className="notice" role="alert">核对刚才的操作结果后再继续。<Button disabled={!verified || busy || query.isFetching || query.isError} onClick={() => {saves.confirm();}}>已核对，保留输入继续</Button></p>}
+    {uncertain && <p className="notice" role="alert">核对刚才的操作结果后再继续。<Button htmlType="button" disabled={!verified || busy || query.isFetching || query.isError} onClick={() => {saves.confirm();}}>已核对，保留输入继续</Button></p>}
     <ReadStatusLane phase={readState} announce="正在读取库存年度汇总…" className="settlement-read-status">
       {(readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained="库存年度汇总更新失败，保留上次结果。" />}
     </ReadStatusLane>
     {Object.entries(drafts).filter(([,d])=>d.error).map(([key,d]) => <div className="settlement-draft" key={key}><span>{d.kind}，{d.warehouse}，2025-11及之前：{d.value || '清空'}<span role="alert">，{d.error}</span></span>
-      <Button disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => {save(key,true);}}>保存这项</Button>
-      <Button disabled={blocked||busy||uncertain} onMouseDown={e => e.preventDefault()} onClick={() => {saves.update(drafts=>{const next={...drafts};delete next[key];return next;});}}>取消修改</Button></div>)}
+      <Button htmlType="button" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => {save(key,true);}}>保存这项</Button>
+      <Button htmlType="button" disabled={blocked||busy||uncertain} onMouseDown={e => e.preventDefault()} onClick={() => {saves.update(drafts=>{const next={...drafts};delete next[key];return next;});}}>取消修改</Button></div>)}
     {placeheld ? <div className="settlement-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : query.data && <Cells.Provider value={{drafts,disabled,save,
       change:(kind,warehouse,original,value)=>{const key=keyOf(kind,warehouse);saves.update((drafts,writing)=>{const old=drafts[key],next={...drafts,[key]:{kind,warehouse,original:old?.original??original,value,error:''}};if(value===(old?.original??original)&&!writing)delete next[key];return next;});},
       cancel:key=>saves.update((drafts,writing)=>{if(writing)return drafts;const next={...drafts};delete next[key];return next;})}}>

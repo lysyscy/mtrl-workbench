@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class PreviewAddress(str):
     def __new__(cls,base,owner):
-        value=super().__new__(cls,base);value.owner=owner;return value
+        value=super().__new__(cls,base)
+        value.owner=owner
+        return value
 
 
 @pytest.fixture(scope='session')
@@ -58,7 +60,8 @@ def login(page, server, account=None):
     expect(page).to_have_url(server + '/preview/projects')
     expect(page.get_by_role('heading', name='项目档案', exact=True)).to_be_visible()
     me = page.request.get(server + '/api/m15/users').json()['me']
-    assert me and me['account'] == account
+    assert me
+    assert me['account'] == account
     return me
 
 
@@ -95,16 +98,20 @@ def test_disposable_preview_signs_in_on_navigation_and_honors_logout(server, bro
 def test_fastapi_build_assets_cookie_and_real_read(server, browser_page, real_preview, projects):
     page, context = browser_page
     html = httpx.get(server + '/preview/projects')
-    assert html.status_code == 200 and html.headers['cache-control'] == 'no-cache'
+    assert html.status_code == 200
+    assert html.headers['cache-control'] == 'no-cache'
     assets = re.findall(r'(?:src|href)="(/preview/assets/[^" ]+)"', html.text)
-    assert assets and any(asset.endswith('.js') for asset in assets) and any(asset.endswith('.css') for asset in assets)
+    assert assets
+    assert any(asset.endswith('.js') for asset in assets)
+    assert any(asset.endswith('.css') for asset in assets)
     assert all(httpx.get(server + asset).status_code == 200 for asset in assets)
     assert httpx.get(server + '/preview/assets/missing.js').status_code == 404
     assert httpx.get(server + '/app').status_code == 404  # Preview deliberately leaves the formal React entry unconfigured.
     me = login(page, server)
     owner = real_preview[1]
     cookies = {c['name']:c for c in context.cookies()}
-    assert cookies[owner['cookie_name']]['httpOnly'] and cookies[owner['cookie_name']]['sameSite'] == 'Lax'
+    assert cookies[owner['cookie_name']]['httpOnly']
+    assert cookies[owner['cookie_name']]['sameSite'] == 'Lax'
     assert 'mw_session' not in cookies
     row = next(p for p in projects if p['status'] == 'active')
     expect(page.get_by_label('展示名：' + row['disp'], exact=True)).to_have_value(row['disp'])
@@ -132,8 +139,11 @@ def test_real_read_failure_retry_and_session_expiry(server, browser_page, projec
     page.locator('a[href="/preview/i8"]').click()
     expect(page.locator('#page-title')).to_have_text('i8 接入层')
     assert len(pending) == 1, 'The first click must navigate while identity is still pending'
-    route = pending.pop(); response = route.fetch(); assert response.ok
-    route.fulfill(response=response); page.unroute('**/api/m15/users')
+    route = pending.pop()
+    response = route.fetch()
+    assert response.ok
+    route.fulfill(response=response)
+    page.unroute('**/api/m15/users')
     page.wait_for_load_state('networkidle')
     page.route('**/api/m15/users', lambda route: route.abort('failed'))
     page.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -147,7 +157,7 @@ def test_real_read_failure_retry_and_session_expiry(server, browser_page, projec
     context.clear_cookies()
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(page.get_by_text('未登录，只读', exact=True)).to_be_visible()
-    expect(page.get_by_role('button', name='+ 手工建档', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='手工建档', exact=True)).to_be_disabled()
 
 
 def test_actual_permission_rejection_and_invalid_cookie(server, real_preview):

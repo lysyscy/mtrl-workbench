@@ -82,7 +82,7 @@ def test_detail_draft_keeps_inputs_and_complete_totals(
     dialog.get_by_role('button', name='全不选', exact=True).click()
     dialog.get_by_role('checkbox', name=project['disp'], exact=True).check()
     dialog.get_by_role('button', name='应用项目选择', exact=True).click()
-    page.get_by_role('button', name='表2 零租明细', exact=True).click()
+    page.locator('.mechanical-toolbar .ant-segmented-item').filter(has_text='表2 零租明细').click()
     desk = page.get_by_role('region', name=project['disp'] + ' 明细工作台', exact=True)
     total = desk.locator('.recon-term').filter(has_text='合价').locator('.recon-money')
     original = total.inner_text().replace(',', '')
@@ -124,12 +124,12 @@ def test_detail_draft_keeps_inputs_and_complete_totals(
     expect(pending.locator('[col-id=device]')).to_have_text('迁移验证待补设备')
     expect(total).to_have_text(expected)
     page.get_by_role('checkbox', name='仅看待补字段', exact=True).uncheck()
-    expect(page.get_by_role('button', name='表1 公司汇总', exact=True)).to_be_enabled()
+    expect(page.get_by_role('radio', name='表1 公司汇总', exact=True)).to_be_enabled()
     for entry in (row, pending):
         with page.expect_response('**/api/m06/workbench/details-save') as removal:
             entry.get_by_role('button', name='移除', exact=True).click()
         assert removal.value.ok
-        expect(page.get_by_role('button', name='表1 公司汇总', exact=True)).to_be_enabled()
+        expect(page.get_by_role('radio', name='表1 公司汇总', exact=True)).to_be_enabled()
     expect(desk.locator('header')).to_contain_text(f'{before} 条明细')
     expect(page.get_by_role('button', name='撤销未保存修改', exact=True)).to_have_count(0)
     preview_screenshot('pilot-mechanical-details')

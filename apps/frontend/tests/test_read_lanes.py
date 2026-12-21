@@ -10,10 +10,12 @@ import pytest
 
 from playwright.sync_api import expect
 
-from test_preview import browser_page, login, server  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 
-@pytest.mark.parametrize('route,endpoint,lane,success', [
+@pytest.mark.parametrize(('route', 'endpoint', 'lane', 'success'), [
     ('ledger','**/api/m05/stats?*','.payment-stats-status','.payment-stat-columns'),
     ('debt','**/api/m05/debt','.debt-overviews-status','.debt-overviews-grid'),
 ])
@@ -189,7 +191,7 @@ def test_flow_statistics_failure_reports_in_place_without_moving_the_list(server
     # A different statistics window is a different read; its failure stays in the
     # statistics region and the already published flow list keeps its box.
     page.route('**/api/m05/stats?*', lambda route: route.fulfill(status=503, content_type='application/json', body='{"detail": "统计读取暂时失败"}'))
-    page.get_by_role('button', name='按月', exact=True).click()
+    page.locator('.payment-stat-head .ant-segmented-item').filter(has_text='按月').click()
 
     failure = page.locator('.payment-stats-status .notice')
     expect(failure).to_have_count(1)

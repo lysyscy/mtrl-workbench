@@ -1,5 +1,6 @@
 import { DialogPresence, WorkspacePanel } from '@/shared/ui/workspace-motion';
 import Button from 'antd/es/button';
+import Segmented from 'antd/es/segmented';
 import Select from 'antd/es/select';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -337,35 +338,37 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
   const readState = readPhase(query);
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
   return <div className="oilcard-ledger-sheet" role="region" aria-label="充值与发票">
-    <div data-page-chrome className="oilcard-activity-bar">
-    <div className="oilcard-activity-tabs" role="tablist" aria-label="账务明细类型">
-      {([{ id: 'recharge', label: '充值流水', count: entries && scopedEntries.length },
-        { id: 'invoice', label: '发票明细', count: invoiceCount }] as const).map(item =>
-        <button key={item.id} type="button" id={`oilcard-activity-${item.id}`} role="tab"
-          aria-controls={`oilcard-stage-${item.id}`} aria-selected={activity === item.id}
-          onClick={() => setActivity(item.id)}>{item.label}（{item.count ?? '…'}）</button>)}
-    </div>
-    <div className="oilcard-activity-actions" ref={setActions} />
+    <div data-page-chrome className="oilcard-activity-bar wb-toolbar">
+      <Segmented<Activity>
+        aria-label="账务明细类型"
+        value={activity}
+        onChange={setActivity}
+        options={[
+          { value: 'recharge', label: <span id="oilcard-activity-recharge">充值流水（{entries ? scopedEntries.length : '…'}）</span>, title: `充值流水（${entries ? scopedEntries.length : '…'}）` },
+          { value: 'invoice', label: <span id="oilcard-activity-invoice">发票明细（{invoiceCount ?? '…'}）</span>, title: `发票明细（${invoiceCount ?? '…'}）` },
+        ]}
+      />
+      <div className="oilcard-activity-actions wb-toolbar-actions" ref={setActions} />
     </div>
     {(activity === 'recharge' && invoiceUncertain || activity === 'invoice' && uncertain) && <p className="notice" role="alert">
-      保存结果待核实。<Button size="small" onClick={() => setActivity(uncertain ? 'recharge' : 'invoice')}>核对保存结果</Button>
+      保存结果待核实。<Button htmlType="button" size="small" onClick={() => setActivity(uncertain ? 'recharge' : 'invoice')}>核对保存结果</Button>
     </p>}
     <div className="oilcard-activity-panels">
     <WorkspacePanel id="oilcard-stage-recharge" labelledBy="oilcard-activity-recharge" active={activity === 'recharge'}>
     <PageActivity.Provider value={active && activity === 'recharge'}>
     <section className="oilcard-ledger-pane" aria-label="充值台账">
-    {error && <p className="notice" role="alert">{error}<Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
-    {(uncertain || verified && Object.keys(drafts).length > 0) && <p className="notice" role="alert">{uncertain ? '核对刚才的充值登记后再继续。' : '已读取当前记录，请核对保留的输入。'}<Button disabled={!verified || blocked || busy} onClick={confirm}>已核对，保留输入继续</Button></p>}
+    {error && <p className="notice" role="alert">{error}<Button htmlType="button" disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
+    {(uncertain || verified && Object.keys(drafts).length > 0) && <p className="notice" role="alert">{uncertain ? '核对刚才的充值登记后再继续。' : '已读取当前记录，请核对保留的输入。'}<Button htmlType="button" disabled={!verified || blocked || busy} onClick={confirm}>已核对，保留输入继续</Button></p>}
     <div className="oilcard-ledger-chrome">
       {actions && activity === 'recharge' && createPortal(<>
-        <Button type="primary" disabled={structuralDisabled} onClick={add}>新增充值</Button>
-        <Button disabled={structuralDisabled} onClick={() => { saves.clearFeedback(); setTransferOpen(true); }}>转账</Button>
+        <Button htmlType="button" disabled={structuralDisabled} onClick={() => { saves.clearFeedback(); setTransferOpen(true); }}>转账</Button>
+        <Button htmlType="button" type="primary" disabled={structuralDisabled} onClick={add}>新增充值</Button>
       </>, actions)}
       <OilOpeningHistory archives={archives} projects={projects} enabled={active && !blocked && activity === 'recharge'} scale={scale} />
       <ReadStatusLane phase={readState} announce="正在读取充值台账…">
-        {query.isError && <p className="notice" role="alert"><span className="read-failure-text">{query.data && '更新未成功，保留上次结果。'}{query.error.message}</span><Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
+        {query.isError && <p className="notice" role="alert"><span className="read-failure-text">{query.data && '更新未成功，保留上次结果。'}{query.error.message}</span><Button htmlType="button" disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
       </ReadStatusLane>
-      {scopedDrafts.filter(draft => draft.error).map(draft => <p className="oilcard-draft-error" key={draft.request_id}>充值记录 {draft.id || '草稿'}：{draft.error}<Button size="small" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => saves.save(draft.request_id, true)}>重试保存</Button><Button size="small" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[draft.request_id]; draftRef.current = next; return next; })}>放弃本次输入</Button></p>)}
+      {scopedDrafts.filter(draft => draft.error).map(draft => <p className="oilcard-draft-error" key={draft.request_id}>充值记录 {draft.id || '草稿'}：{draft.error}<Button htmlType="button" size="small" disabled={disabled || busy} onMouseDown={e => e.preventDefault()} onClick={() => saves.save(draft.request_id, true)}>重试保存</Button><Button htmlType="button" size="small" disabled={blocked || busy || uncertain} onMouseDown={e => e.preventDefault()} onClick={() => saves.update(ds => { const next = { ...ds }; delete next[draft.request_id]; draftRef.current = next; return next; })}>放弃本次输入</Button></p>)}
       </div>
       <FirstReadRegion className="oilcard-grid-slot" phase={query.data ? 'content' : readState === 'error' ? 'error' : 'pending'} placeholder={<div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={10} quiet={readState === 'error'} /></div>}>
       {query.data ? <LedgerCells.Provider value={{ drafts, entries: byRequest, options, disabled: disabled || activity !== 'recharge', busy, structuralDisabled, remove, change, save }}><BusinessGrid table="oilcard-ledger" context={actionState} label="油卡充值台账" rows={rows} columns={columns} totals={totals} measurement={measurement} rowId={row => row.request_id} scale={scale} domLayout="normal" initialScroll="bottom" grid={{

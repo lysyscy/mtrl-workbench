@@ -2,6 +2,7 @@ import { DialogPresence } from '@/shared/ui/workspace-motion';
 import Button from 'antd/es/button';
 import App from 'antd/es/app';
 import Input from 'antd/es/input';
+import Segmented from 'antd/es/segmented';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ColGroupDef, GridApi, ICellRendererParams } from 'ag-grid-community';
@@ -109,8 +110,16 @@ function CompanyRentalWarning({ alerts, month }: { alerts: WorkbenchPage['compan
     {locations && `以下位置尚未关联项目，金额未计入汇总：${locations}。`}
   </p>;
 }
-function MechanicalExport({ owner, month, projects, defaults, unavailable, paused, message }: {
+type MechanicalTab = 'summary' | 'zero' | 'monthly' | 'work';
+const viewTabs: { value: MechanicalTab; label: string }[] = [
+  { value: 'summary', label: '表1 公司汇总' },
+  { value: 'zero', label: '表2 零租明细' },
+  { value: 'monthly', label: '表3 包月明细' },
+  { value: 'work', label: '核对工作台' },
+];
+function MechanicalExport({ owner, month, projects, defaults, unavailable, paused, message, triggerType = 'default' }: {
   owner: string; month: string; projects: Project[]; defaults: number[]; unavailable: string; paused: boolean; message: (text: string) => void;
+  triggerType?: 'primary' | 'default';
 }) {
   const request = useRef<AbortController | null>(null), lock = useRef(false);
   const current = useRef({ owner, month, unavailable, paused }); current.current = { owner, month, unavailable, paused };
@@ -127,7 +136,7 @@ function MechanicalExport({ owner, month, projects, defaults, unavailable, pause
     finally { lock.current = false; }
   }
   return <ProjectExport kind="mechanical" owner={owner} projects={projects} project={0} defaultProjects={defaults}
-    unavailable={unavailable} paused={paused} run={run} valid={valid} signal={undefined} message={message}
+    unavailable={unavailable} paused={paused} run={run} valid={valid} signal={undefined} message={message} triggerType={triggerType}
     title="导出台账" description={`${month}，生成含公司汇总、零租明细、包月明细的一个 Excel 工作簿。`}
     summary={count => `已选 ${count} 个项目，按以下顺序导出。`} success="机械费台账已导出。"
     exportFile={chosen => requestFile(`/api/m06/workbench/export?${new URLSearchParams({ ym: month, projects: JSON.stringify(chosen.map(item => item.warehouse_name!)) })}`, request.current!.signal)} />;
@@ -139,7 +148,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const [pickerIds,setPickerIds]=useState<number[]>([]); const [pickerOrder,setPickerOrder]=useState<number[]>([]);
   const [pickerBaseline,setPickerBaseline]=useState<number[]>([]),[keywordsBaseline,setKeywordsBaseline]=useState('');
   const [message, setMessage] = useState('');
-  const [tab, setTab] = useState<'summary' | 'zero' | 'monthly' | 'work'>('summary');
+  const [tab, setTab] = useState<MechanicalTab>('summary');
   const [workDirty, setWorkDirty] = useState(false);
   const [workDraftVersion, setWorkDraftVersion] = useState(0);
   const [afterDiscard, setAfterDiscard] = useState<(() => void) | null>(null);
@@ -388,7 +397,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const settingsDirty=dialog==='plate'?JSON.stringify(plateKeywords(keywords))!==keywordsBaseline:dialog==='projects'&&JSON.stringify(pickerSelection)!==JSON.stringify(pickerBaseline);
   const settingsFeedback=(message||needsRead)&&<p className="notice" role="alert">{message||'设置操作结果待核实，请重新读取核对；输入已保留。'}{needsRead&&<Button disabled={writing||state.isFetching||blocked} onClick={()=>void rereadSettings()}>重新读取</Button>}</p>;
   const exportUnavailable = !me ? '登录后可导出。' : exportGuard || (blocked ? '账号待核实，请稍候。' : writing ? '机械费正在保存，请稍候。' : needsRead||saves.uncertain ? '机械费操作结果待核实，请先重新读取。' : Object.keys(saves.drafts).length ? '请先处理机械费未保存输入。' : projects.isError || state.isError ? '项目或月份读取失败，请先重新读取。' : projects.isFetching || state.isFetching ? '正在核对项目和月份，请稍候。' : !ym ? '请选择报表月份。' : '');
-  function exportControl(){const owner=me ? `${me.id}:${me.account}` : 'anonymous';return <MechanicalExport key={owner} owner={owner} month={ym} projects={candidates} defaults={selected} unavailable={exportUnavailable} paused={blocked||!active} message={text=>{void toast.success(text);}}/>;}
+  function exportControl(triggerType: 'primary' | 'default' = 'default'){const owner=me ? `${me.id}:${me.account}` : 'anonymous';return <MechanicalExport key={owner} owner={owner} month={ym} projects={candidates} defaults={selected} unavailable={exportUnavailable} paused={blocked||!active} triggerType={triggerType} message={text=>{void toast.success(text);}}/>;}
   const historyGuard = writing ? '机械费正在保存，请稍候。' : needsRead||saves.uncertain ? '机械费操作结果待核实，请返回重新读取。' : Object.keys(saves.drafts).length || settingsDirty ? '机械费有未保存输入，请先处理。' : '';
   const workHistoryGuard = tab === 'work' && workDirty ? '核对工作台有未保存输入，请先处理。' : '';
   useHistoryGuard('mechanical', () => historyGuard);
@@ -400,23 +409,24 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const readBody = <ReadPlaceholder rows={6} quiet={monthRead==='error'} />;
   return <section className="wb-surface mechanical-card page-shell page-shell--flow" data-page-layout="flow" aria-labelledby="page-title"><div data-page-chrome className="wb-toolbar mechanical-toolbar">
     <div className={`mechanical-month${tab === 'work' ? ' mechanical-month--inactive' : ''}`}><span>月份</span><TimePicker label="月份" modes={['月']} value={ym} disabled={tab==='work'||blocked||writing} onChange={value=>{setMonth(value);setProblemsOnly(false);setDetailReview(null);}} /></div>
-    <div className="mechanical-tabs" role="group" aria-label="机械费报表">{([['summary','表1 公司汇总'],['zero','表2 零租明细'],['monthly','表3 包月明细'],['work','核对工作台']] as const).map(([id,name])=><Button key={id} disabled={writing} aria-pressed={tab===id} onClick={()=>{
-      if (tab !== id) confirmDraftChange(() => { setTab(id);setProblemsOnly(false);setDetailReview(null); });
-    }}>{name}</Button>)}</div>
-    <div className="mechanical-project-entry"><Button disabled={blocked||writing||currentRead.isFetching||!currentData} onClick={() => confirmDraftChange(() => {
+    <Segmented<MechanicalTab> className="mechanical-tabs" aria-label="机械费视图" value={tab} disabled={writing} options={viewTabs}
+      onChange={next => {
+        if (tab !== next) confirmDraftChange(() => { setTab(next); setProblemsOnly(false); setDetailReview(null); });
+      }} />
+    <div className="mechanical-project-entry wb-toolbar-actions"><Button htmlType="button" disabled={blocked||writing||currentRead.isFetching||!currentData} onClick={() => confirmDraftChange(() => {
       if (workDirty) setWorkDraftVersion(version => version + 1);
       openPicker();
     })}>管理显示名单</Button></div>
     </div>
-    {tab==='summary'&&<div data-page-chrome className="wb-toolbar mechanical-summary-tools"><strong>公司汇总</strong><span className="muted">金额单位：元</span><div className="mechanical-project-tools">{exportControl()}</div></div>}
+    {tab==='summary'&&<div data-page-chrome className="wb-toolbar mechanical-summary-tools"><strong>公司汇总</strong><span className="muted">金额单位：元</span><div className="mechanical-project-tools wb-toolbar-actions">{exportControl('primary')}</div></div>}
     {tab==='summary' && !scopeMismatch && state.data && <CompanyRentalWarning alerts={state.data.company_rental_alerts} month={ym} />}
-    {needsRead && tab !== 'work' && <p className="notice" role="alert">保存后需要重新读取。<Button onClick={()=>void refresh()}>重新读取</Button></p>}
-    {saves.uncertain&&<p className="notice" role="alert">{saves.error||'已重读，请核对保存结果后继续。'}<Button disabled={blocked||writing||verifying||state.isFetching} onClick={()=>void rereadCells()}>{internalSubmitted.current?'重读内租':'重读明细'}</Button><Button disabled={blocked||writing||verifying||!saves.verified||state.isFetching||state.isError} onClick={confirmCellRead}>已核对，继续</Button></p>}
+    {needsRead && tab !== 'work' && <p className="notice" role="alert">保存后需要重新读取。<Button htmlType="button" onClick={()=>void refresh()}>重新读取</Button></p>}
+    {saves.uncertain&&<p className="notice" role="alert">{saves.error||'已重读，请核对保存结果后继续。'}<Button htmlType="button" disabled={blocked||writing||verifying||state.isFetching} onClick={()=>void rereadCells()}>{internalSubmitted.current?'重读内租':'重读明细'}</Button><Button htmlType="button" disabled={blocked||writing||verifying||!saves.verified||state.isFetching||state.isError} onClick={confirmCellRead}>已核对，保留输入继续</Button></p>}
     <ReadStatusLane phase={monthRead} announce="正在读取机械报表…" className="mechanical-read-status">
       {(monthRead==='error'||monthRead==='stale')&&<ReadFailure read={currentRead}/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}
     </ReadStatusLane>
-    {(tab==='zero'||tab==='monthly') && <div data-page-chrome className="wb-toolbar mechanical-edit-tools"><strong>{category==='zero'?'零租设备月报':'包月外租设备月报'}</strong><span className="mechanical-tools-spacer" /><Button disabled={!writable||writing||state.isFetching} onClick={()=>{const text=(state.data?.settings.plate_keywords??[]).join('\n');setKeywords(text);setKeywordsBaseline(JSON.stringify(plateKeywords(text)));setMessage('');setDialog('plate');}}>车牌规则</Button>{exportControl()}</div>}
+    {(tab==='zero'||tab==='monthly') && <div data-page-chrome className="wb-toolbar mechanical-edit-tools"><strong>{category==='zero'?'零租设备月报':'包月外租设备月报'}</strong><div className="wb-toolbar-actions"><Button htmlType="button" disabled={!writable||writing||state.isFetching} onClick={()=>{const text=(state.data?.settings.plate_keywords??[]).join('\n');setKeywords(text);setKeywordsBaseline(JSON.stringify(plateKeywords(text)));setMessage('');setDialog('plate');}}>车牌规则</Button>{exportControl('default')}</div></div>}
     {Object.entries(saves.drafts).filter(([, draft]) => draft.error && (isInternalDraft(draft) || tab !== draft.category
       || draft.ym !== ym || !warehouses.includes(draft.warehouse) && draft !== reviewing))
       .map(([key, draft]) => draftFeedback(key, draft))}
@@ -436,14 +446,14 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     {!scopeMismatch && tab==='summary' && (state.data ? (warehouses.length > 0 && <Summary active={active} scale={Number(me?.ui_scale_css) || 1} key={ym} ym={ym} projects={summaryProjects} detail={detail} internal={internal} data={state.data} warehouses={warehouses} />) : <div className="mechanical-read-body">{readBody}</div>)}
     </FirstReadRegion>
     <DialogPresence>{dialog==='projects'&&<MechanicalDialog layout="pane" className="mechanical-project-dialog" title="选择显示项目及顺序" close={()=>setDialog(null)} busy={writing} paused={blocked||!active} dirty={settingsDirty}
-      footer={requestClose=><><Button disabled={writing} onClick={requestClose}>取消</Button><Button type="primary" disabled={!writable} onClick={()=>void saveSettings({shown_projects:pickerSelection.flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[])},()=>setIds(pickerSelection),'显示项目及顺序已保存。')}>应用项目选择</Button></>}>
+      footer={requestClose=><><Button htmlType="button" disabled={writing} onClick={requestClose}>取消</Button><Button htmlType="button" type="primary" disabled={!writable} onClick={()=>void saveSettings({shown_projects:pickerSelection.flatMap(id=>candidates.find(p=>p.id===id)?.warehouse_name??[])},()=>setIds(pickerSelection),'显示项目及顺序已保存。')}>应用项目选择</Button></>}>
       <p>按勾选项目显示，顺序可调整；其他项目的数据保留。</p>
       <ProjectSelectionOrder projects={pickerOrder.flatMap(id=>candidates.filter(project=>project.id===id))} selected={pickerSelection} choose={setPickerIds} move={(index,offset)=>{const next=[...pickerOrder];[next[index+offset],next[index]]=[next[index]!,next[index+offset]!];setPickerOrder(next);}} disabled={writing} label="显示项目选择与顺序" />
       {settingsFeedback}
     </MechanicalDialog>}</DialogPresence>
 
     <DialogPresence>{dialog==='plate'&&<MechanicalDialog layout="scroll-body" className="mechanical-plate-dialog" title="无需车牌设备关键词" close={()=>setDialog(null)} busy={writing} paused={blocked||!active} dirty={settingsDirty}
-      footer={requestClose=><><Button disabled={writing} onClick={requestClose}>取消</Button><Button type="primary" disabled={writing||!writable} onClick={()=>void saveSettings({plate_keywords:plateKeywords(keywords)},()=>{},'车牌规则已保存。')}>保存规则</Button></>}><label>每行一个关键词<Input.TextArea aria-label="无需车牌设备关键词" value={keywords} disabled={writing} onChange={e=>setKeywords(e.target.value)} /></label>{settingsFeedback}</MechanicalDialog>}</DialogPresence>
+      footer={requestClose=><><Button htmlType="button" disabled={writing} onClick={requestClose}>取消</Button><Button htmlType="button" type="primary" disabled={writing||!writable} onClick={()=>void saveSettings({plate_keywords:plateKeywords(keywords)},()=>{},'车牌规则已保存。')}>保存规则</Button></>}><label>每行一个关键词<Input.TextArea aria-label="无需车牌设备关键词" value={keywords} disabled={writing} onChange={e=>setKeywords(e.target.value)} /></label>{settingsFeedback}</MechanicalDialog>}</DialogPresence>
     <DialogPresence>{afterDiscard && <BusinessModal open={active && !blocked} layout="compact" className="mechanical-discard-dialog" titleId="mechanical-work-discard"
       requestClose={() => setAfterDiscard(null)} zIndex={1100}>
       <DiscardConfirmation titleId="mechanical-work-discard" closing={{ busy:writing, resume:() => setAfterDiscard(null), discard:() => {

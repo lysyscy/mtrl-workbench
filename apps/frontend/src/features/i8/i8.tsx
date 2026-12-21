@@ -33,7 +33,7 @@ function Status({ row }: { row: RunRecord }) {
   return <Tag className={`status-tag status-${tone==='success'?'positive':tone==='failed'?'negative':tone==='partial'||tone==='running'?'pending':'neutral'}`}>{text}</Tag>;
 }
 function ReadError({ message, retry, label }: { message: string; retry: () => void; label: string }) {
-  return <div className="notice" role="alert"><span>{message}</span><Button htmlType="submit" onClick={retry}>{label}</Button></div>;
+  return <div className="notice" role="alert"><span>{message}</span><Button htmlType="button" onClick={retry}>{label}</Button></div>;
 }
 const when = (value: string) => value.replace('T', ' ');
 const servers = [
@@ -70,7 +70,7 @@ function I8Server({blocked, me}: {blocked: boolean; me: Identity | null}) {
     <div className="i8-server wb-toolbar">
       <label>i8 服务器<Select<string> aria-label="i8 服务器" value={value ?? null} options={options}
         onChange={next => setSelected(next)} disabled={blocked || !me || saving || config.isFetching || needsRead} loading={config.isFetching}/></label>
-      <Button onClick={() => void save()} loading={saving} disabled={blocked || !me || !config.data || config.isFetching || needsRead || value === config.data.address}>保存</Button>
+      <Button htmlType="button" onClick={() => void save()} loading={saving} disabled={blocked || !me || !config.data || config.isFetching || needsRead || value === config.data.address}>保存</Button>
     </div>
     {(error || config.isError) && <ReadError message={error || config.error?.message || '读取失败'} retry={() => void reread()} label="重读配置" />}
   </>;
@@ -82,6 +82,7 @@ function I8Server({blocked, me}: {blocked: boolean; me: Identity | null}) {
  */
 function I8BrowserRelay() {
   const session = useI8Session();
+  const browserMode = session.mode === 'browser';
   const connected = session.connected;
   const state = session.state;
   const extensionReady = session.extensionReady;
@@ -90,31 +91,35 @@ function I8BrowserRelay() {
     { value: 'browser', label: '浏览器已有会话' },
   ];
   return <div className="i8-relay">
-    <h2>i8 接入 · 浏览器会话</h2>
+    <h2>i8 取数方式</h2>
     <p className="i8-relay-note">
-      工作台自动查找已授权站点的 i8 标签，复用浏览器当前登录态。
+      {browserMode
+        ? '工作台自动查找已授权站点的 i8 标签，复用浏览器当前登录态。'
+        : '由工作台服务器直接连接 i8，无需连接浏览器会话；遇到在线冲突时会在操作窗口确认后继续。'}
     </p>
     <div className="i8-relay-row">
       <span className="i8-relay-label">取数方式</span>
       <Segmented<SessionMode> aria-label="取数方式" value={session.mode} options={modeOptions}
         onChange={next => session.selectMode(next)} disabled={session.busy} block/>
     </div>
-    <div className="i8-relay-row">
-      <Tag className={`status-tag status-${connected ? 'positive' : session.maintaining ? 'pending' : 'neutral'}`}>{connected ? '已连接' : session.maintaining ? '正在连接' : '未连接'}</Tag>
-      {connected && state?.origin ? <span className="i8-relay-origin">站点 {state.origin}</span> : ''}
-      {connected && state?.i8_user ? <span className="i8-relay-origin">绑定账号 {state.i8_user}</span> : ''}
-      {connected && (state?.expected_org_name || state?.expected_org_code)
-        ? <span className="i8-relay-origin">取数组织 {state.expected_org_name}{state.expected_org_code ? `（${state.expected_org_code}）` : ''}</span>
-        : ''}
-      {session.maintaining
-        ? <Button onClick={() => void session.disconnect()}>{connected ? '断开' : '停止连接'}</Button>
-        : <Button htmlType="button" onClick={() => void session.connect()} loading={session.busy} disabled={!extensionReady}>连接浏览器会话</Button>}
-    </div>
-    {session.mode === 'browser' && session.connectionCode === 'permission-required' &&
-      <Button htmlType="button" onClick={() => void session.requestPermission()}>授权 i8 站点</Button>}
-    {!extensionReady && !connected && <p className="i8-relay-note i8-relay-warning"><strong>没检测到浏览器扩展</strong>：请按安装说明装好「工作台 i8 会话桥」（装一次即可，扩展 ID 是固定的），刷新本页后再点连接。</p>}
-    {session.maintaining && <p className="i8-relay-note">短暂断网后会自动恢复连接。请在 i8 标签页处理登录，已发出的抓取可在执行记录中核对。</p>}
-    {session.notice && <p role="status" className="i8-relay-note">{session.notice}</p>}
+    {browserMode && <>
+      <div className="i8-relay-row">
+        <Tag className={`status-tag status-${connected ? 'positive' : session.maintaining ? 'pending' : 'neutral'}`}>{connected ? '已连接' : session.maintaining ? '正在连接' : '未连接'}</Tag>
+        {connected && state?.origin ? <span className="i8-relay-origin">站点 {state.origin}</span> : ''}
+        {connected && state?.i8_user ? <span className="i8-relay-origin">绑定账号 {state.i8_user}</span> : ''}
+        {connected && (state?.expected_org_name || state?.expected_org_code)
+          ? <span className="i8-relay-origin">取数组织 {state.expected_org_name}{state.expected_org_code ? `（${state.expected_org_code}）` : ''}</span>
+          : ''}
+        {session.maintaining
+          ? <Button htmlType="button" danger onClick={() => void session.disconnect()}>{connected ? '断开' : '停止连接'}</Button>
+          : <Button htmlType="button" type="primary" onClick={() => void session.connect()} loading={session.busy} disabled={!extensionReady}>连接浏览器会话</Button>}
+      </div>
+      {session.connectionCode === 'permission-required' &&
+        <Button htmlType="button" onClick={() => void session.requestPermission()}>授权 i8 站点</Button>}
+      {!extensionReady && !connected && <p className="i8-relay-note i8-relay-warning"><strong>没检测到浏览器扩展</strong>：请按安装说明装好「工作台 i8 会话桥」（装一次即可，扩展 ID 是固定的），刷新本页后再点连接。</p>}
+      {session.maintaining && <p className="i8-relay-note">短暂断网后会自动恢复连接。请在 i8 标签页处理登录，已发出的抓取可在执行记录中核对。</p>}
+      {session.notice && <p role="status" className="i8-relay-note">{session.notice}</p>}
+    </>}
   </div>;
 }
 export function I8Page({ blocked, me }: { blocked: boolean; me: Identity | null }) {

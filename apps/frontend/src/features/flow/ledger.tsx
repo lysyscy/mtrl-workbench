@@ -83,7 +83,7 @@ function syncDeleteCell(gui: HTMLDivElement, { data: row, context, node }: ICell
   if (button !== child) gui.replaceChildren(button);
   syncNativeButton(button, { text: '删除', className: 'ledger-delete', disabled: context.actions.current.busy(),
     title: '删除历史行，可撤销', onClick: () => context.actions.current.remove(context.scope, row) });
-  button.type = 'submit';
+  button.type = 'button';
 }
 const DeleteCell = createDomCellRenderer({ render: syncDeleteCell, update: syncDeleteCell });
 function Side({ active, scale, side, scope, actions, grids, writable, busy, add, focusRecord, focused }: { active: boolean; scale: number; side: LedgerSide; scope: Scope; actions: React.RefObject<Actions>; grids: SideGrids; writable: boolean; busy: boolean; add: () => void; focusRecord: number | null; focused: () => void }) {
@@ -148,7 +148,7 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
   }, [focusRecord, visible, side.category, focused]);
   return <FirstReadRegion phase="content" placeholder={<div className="ledger-first-reserve"><ReadPlaceholder rows={8}/></div>}>
     <div ref={root} role="region" aria-label={`${side.label}欠款台账`} data-ledger-side={side.category} className="ledger-side">
-    <div className="ledger-summary" inert={!presentation.visible} style={{visibility:presentation.visible ? undefined : 'hidden'}}><h2>{side.label}欠款台账</h2>{side.category === 'material' && <Button htmlType="submit" aria-label="新增历史行" disabled={!writable || busy} onClick={add}>＋ 新增历史行</Button>}</div>
+    <div className="ledger-summary" inert={!presentation.visible} style={{visibility:presentation.visible ? undefined : 'hidden'}}><h2>{side.label}欠款台账</h2>{side.category === 'material' && <Button htmlType="button" className="wb-btn-compact" aria-label="新增历史行" disabled={!writable || busy} onClick={add}>新增历史行</Button>}</div>
     <PreparedGrid presentation={presentation} attachRoot={false} scrollClassName="ledger-table-scroll" className="ledger-grid" style={{height:tableHeight,maxHeight:'60dvh'}} grid={{theme:gridTheme,alwaysShowVerticalScroll:false,rowBuffer:25,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,
       getRowId:params=>params.data.key,defaultColDef:defaultColumn,suppressCellFocus:true,suppressScrollOnNewData:true,
       overlayNoRowsTemplate:'暂无台账数据。',animateRows:false,onGridReady:event=>{
@@ -385,16 +385,16 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
   const exportUnavailable = historyBusy || historyUncertain ? '全局操作正在处理或结果待核实，请在顶栏重读核对。' : !me ? '登录后可导出。' : blocked ? '正在核实账号，暂不能导出。' : controlBusy ? '正在处理操作，请稍候。' : receipt?.reload ? '操作结果待核实，请先重新加载核对。' : query.isError ? '台账读取失败，请先重新加载。' : projects.isError ? '项目读取失败，请先重试。' : projects.isPending ? '正在读取项目…' : '';
   const status = <div className="ledger-status">
     {receipt?.text && <span role="alert" aria-label="保存回执">{receipt.text}</span>}
-    {(receipt?.reload) && !query.isError && <Button htmlType="submit" disabled={blocked || controlBusy} onClick={() => void reload()}>重新加载</Button>}
+    {(receipt?.reload) && !query.isError && <Button htmlType="button" disabled={blocked || controlBusy} onClick={() => void reload()}>重新加载</Button>}
   </div>;
   return <>
     {active && document.getElementById('ledger-status') && createPortal(status, document.getElementById('ledger-status')!)}
     <section className="wb-surface ledger-card" aria-labelledby="ledger-title">
       <div className="ledger-card-head wb-toolbar" data-page-chrome>
         <h1 id="ledger-title">逐月欠款台账</h1>
-        <div className="ledger-exports">
+        <div className="ledger-exports wb-toolbar-actions">
           <ReducedMotion.Provider value={true}>
-            {(['ledger', 'debt', 'supplier'] as const).map(kind => <LedgerExport key={`${owner}:${kind}`} kind={kind} owner={owner} projects={candidates} project={project} unavailable={exportUnavailable} run={(action, ids) => control(scope, action, false, ids)} message={text => success(scope, text)} paused={blocked || !active} valid={() => mounted.current && !current.current.blocked && current.current.active && scope.key === current.current.scope.key} signal={lifetime.current?.signal} />)}
+            {(['supplier', 'debt', 'ledger'] as const).map(kind => <LedgerExport key={`${owner}:${kind}`} kind={kind} owner={owner} projects={candidates} project={project} unavailable={exportUnavailable} run={(action, ids) => control(scope, action, false, ids)} message={text => success(scope, text)} paused={blocked || !active} valid={() => mounted.current && !current.current.blocked && current.current.active && scope.key === current.current.scope.key} signal={lifetime.current?.signal} />)}
           </ReducedMotion.Provider>
           {exportUnavailable && <span className="muted" role="status">{exportUnavailable}</span>}
         </div>
@@ -408,14 +408,14 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
           const reason = stale && !receipt?.reload ? '该格的已保存值已变化，请取消这项修改后重新编辑。' : draft.error;
           return <div className="ledger-status ledger-draft-error" key={`${row.key}:${field}`}>
             <span role="alert">{row.category === 'material' ? '辅材' : '机械'} {row.month_label || row.month} {labels[field]}「{draft.text || '清空'}」：{reason}</span>
-            <Button size="small" disabled={disabled || Boolean(receipt?.reload) || stale} onMouseDown={e => e.preventDefault()} onClick={() => commit(edit, field, true)}>重试保存</Button>
-            <Button size="small" disabled={disabled} onClick={() => cancelFailed(edit, field)}>取消这项修改</Button>
+            <Button htmlType="button" size="small" disabled={disabled || Boolean(receipt?.reload) || stale} onMouseDown={e => e.preventDefault()} onClick={() => commit(edit, field, true)}>重试保存</Button>
+            <Button htmlType="button" size="small" disabled={disabled} onClick={() => cancelFailed(edit, field)}>取消这项修改</Button>
           </div>;
         })}
-        {projects.isError && <p role="alert">{projects.error.message}<Button htmlType="submit" disabled={blocked || controlBusy} onClick={() => void projects.refetch()}>重试项目</Button></p>}
+        {projects.isError && <p role="alert">{projects.error.message}<Button htmlType="button" disabled={blocked || controlBusy} onClick={() => void projects.refetch()}>重试项目</Button></p>}
         <div ref={content} className="ledger-content" style={!shown && retainedHeight.current ? {height:retainedHeight.current,minHeight:retainedHeight.current} : undefined} aria-busy={!shown && !query.isError && project > 0}>
         {!shown && <div className="ledger-placeholder" aria-hidden="true"><span/><span/></div>}
-        {project === 0 ? <p className="state">请选择项目查看台账。</p> : query.isError ? <p className="notice" role="alert">{shown ? '页面数据未能刷新，保留上次结果。' : ''}{query.error.message}<Button htmlType="submit" disabled={blocked || controlBusy} onClick={() => void reload()}>重新加载</Button></p> : !shown ? <p className="state" role="status">正在读取台账…</p> : null}
+        {project === 0 ? <p className="state">请选择项目查看台账。</p> : query.isError ? <p className="notice" role="alert">{shown ? '页面数据未能刷新，保留上次结果。' : ''}{query.error.message}<Button htmlType="button" disabled={blocked || controlBusy} onClick={() => void reload()}>重新加载</Button></p> : !shown ? <p className="state" role="status">正在读取台账…</p> : null}
         {shown && <div ref={body} className="ledger-sides" onPointerDownCapture={() => { pointerDown.current = true; }} onPointerCancelCapture={() => { pointerDown.current = false; requestAnimationFrame(publish); }} onClickCapture={() => { pointerDown.current = false; requestAnimationFrame(publish); }} onBlurCapture={() => requestAnimationFrame(publish)}>{shown.sides.map(side => <Side active={active && !blocked} scale={Number(me?.ui_scale_css) || 1} key={`${scope.key}:${side.category}`} side={side} scope={scope} actions={actions} grids={grids.current} writable={Boolean(me) && !blocked && !historyBusy && !historyUncertain} busy={controlBusy} add={() => void add()} focusRecord={focusRecord} focused={() => setFocusRecord(null)} />)}</div>}
         </div>
       </div>

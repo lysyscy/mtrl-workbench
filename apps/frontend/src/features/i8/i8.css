@@ -31,8 +31,6 @@
 .i8-record-tools .i8-record-type { inline-size: calc(112px * var(--fscale)); }
 .i8-record-tools > [role=status] { color: var(--tx2); }
 
-.i8-page .ant-btn:disabled { background: var(--sf2); color: var(--mut); }
-
 .i8-page :is(.i8-server .ant-select, .i8-record-tools .ant-select, .i8-relay .ant-segmented):has(:focus-visible) {
   outline: 2px solid var(--pri);
   outline-offset: 2px;

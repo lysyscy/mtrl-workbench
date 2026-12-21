@@ -7,7 +7,9 @@ the read stay disabled while it is unknown. Other controls stay usable.
 """
 from playwright.sync_api import expect
 
-from test_preview import server, browser_page, login  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 
 HELD = '**/api/m07/big?*'
@@ -207,7 +209,7 @@ def test_users_list_reports_its_own_read_and_gates_the_actions(server, browser_p
     expect(page.locator('.users-count')).to_have_count(0)
     expect(page.locator('.users-table:not(.users-read-reserve)')).to_have_count(0)
     # An action that needs the roster stays unavailable.
-    expect(page.get_by_role('button', name='+ 新增账号', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='新增账号', exact=True)).to_be_disabled()
     before = page.locator('.users-read-reserve').bounding_box()
 
     fail_held(held, '账号列表读取暂时失败')
@@ -245,13 +247,13 @@ def test_rules_blocks_read_independently_and_report_in_place(server, browser_pag
     expect(failure.get_by_role('button', name='重试读取')).to_be_visible()
     expect(first.locator('.rules-read-reserve .read-placeholder-quiet')).to_have_count(1)
     # Adding a rule needs the kinds that the failed read would have supplied.
-    expect(first.get_by_role('button', name='+ 增加规则', exact=True)).to_be_disabled()
+    expect(first.get_by_role('button', name='增加规则', exact=True)).to_be_disabled()
 
-    tabs = page.get_by_role('navigation', name='规则所属业务')
-    tabs.get_by_role('button', name='集采台账').click()
+    tabs = page.locator('.rules-navigation .ant-segmented')
+    tabs.locator('.ant-segmented-item').filter(has_text='集采台账').click()
     expect(blocks.nth(1).locator('.rules-read-reserve')).to_have_count(0, timeout=30000)
     expect(page.get_by_role('region', name='集采剔除规则')).to_be_visible()
-    tabs.get_by_role('button', name='付款通知书').click()
+    tabs.locator('.ant-segmented-item').filter(has_text='付款通知书').click()
 
     page.unroute('**/api/m14/rules')
     failure.get_by_role('button', name='重试读取').click()

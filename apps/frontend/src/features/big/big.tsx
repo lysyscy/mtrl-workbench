@@ -218,16 +218,16 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
   const presentation = useGridPresentation({table: 'monthly-big', root, active, rows, totals: total, columns, rowId: bigRowId, scale,
     contentWidths, measurement, scope: ym, identity: ym});
   return <>
-    <div data-page-chrome className="wb-toolbar big-toolbar"><div className="big-project-state"><span className="big-count">{query.data ? `${query.data.rows.length} 个项目` : readState === 'error' ? '项目数尚未读取' : readState === 'reading' ? '正在读取项目数…' : '尚未读取项目数'}</span>{query.data && <span className="big-selection-source">{query.data.selection.fixed ? `${ym} 名单已固定` : query.data.selection.source === 'legacy' ? '沿用原项目名单，待固定' : query.data.selection.source === 'default' ? '默认项目名单，待固定' : `名单沿用 ${query.data.selection.source}，待固定`}</span>}</div><div className="big-export-actions">
-      <Button disabled={controlsDisabled || !!projectsError || !query.data} onClick={()=>setPicking(true)}>选择项目与排序…</Button>
+    <div data-page-chrome className="wb-toolbar big-toolbar"><div className="big-project-state"><span className="big-count">{query.data ? `${query.data.rows.length} 个项目` : readState === 'error' ? '项目数尚未读取' : readState === 'reading' ? '正在读取项目数…' : '尚未读取项目数'}</span>{query.data && <span className="big-selection-source">{query.data.selection.fixed ? `${ym} 名单已固定` : query.data.selection.source === 'legacy' ? '沿用原项目名单，待固定' : query.data.selection.source === 'default' ? '默认项目名单，待固定' : `名单沿用 ${query.data.selection.source}，待固定`}</span>}</div><div className="big-export-actions wb-toolbar-actions">
+      <Button htmlType="button" disabled={controlsDisabled || !!projectsError || !query.data} onClick={()=>setPicking(true)}>选择项目与排序…</Button>
       <SettlementExport method="POST" onSettled={reconcileExport} scope={`${ym} 月度会大表`} url={`/api/m07/big/export?${new URLSearchParams({period:ym})}`} paused={!active || blocked} disabled={controlsDisabled || !query.data?.rows.length}>
         <p>{ym}，{query.data?.rows.length} 个项目，原模板 Excel</p><ol className="big-export-list" ref={markExportDialog}>{query.data?.rows.map(r=><li key={r.warehouse}>{r.display}</li>)}</ol>
       </SettlementExport>
     </div></div>
-    {(uncertain || error && !dirty) && error && <p className="notice" role="alert">{error}<Button disabled={busy || blocked} onClick={()=>{
+    {(uncertain || error && !dirty) && error && <p className="notice" role="alert">{error}<Button htmlType="button" disabled={busy || blocked} onClick={()=>{
       void projectsRead.refetch();void saves.reread();
     }}>重读核对</Button></p>}
-    {uncertain && <p className="notice" role="alert">核对刚才的保存结果后再继续。<Button disabled={!verified || busy || query.isFetching || query.isError} onClick={()=>{saves.confirm();}}>已核对，继续</Button></p>}
+    {uncertain && <p className="notice" role="alert">核对刚才的保存结果后再继续。<Button htmlType="button" disabled={!verified || busy || query.isFetching || query.isError} onClick={()=>{saves.confirm();}}>已核对，保留输入继续</Button></p>}
     <MissingRowDrafts drafts={drafts} rowKeys={rowKeys} draftRowKey={draft => draft.warehouse}
       label={draft => `${draft.warehouse} ${labels[draft.key]}`} disabled={blocked || busy || uncertain}
       cancel={(key, draft) => {
@@ -267,6 +267,6 @@ function ProjectOrder({data,projects,busy,disabled,paused,save,close}:{data:BigD
     <p className="big-order-summary">{selected.length} 个项目，页面与导出同序</p>
     {missing && <p className="notice" role="alert">项目档案已变化，请关闭后重读再选。</p>}
     {!selected.length && <p>保存后大表为空；以后可重新选择项目。</p>}
-    <div className="dialog-actions"><Button disabled={busy} onClick={closing.requestClose}>取消</Button><Button type="primary" loading={busy} disabled={disabled || missing || (!dirty && data.selection.fixed)} onClick={()=>void save([...selected]).then(ok=>{if(ok)close();})}>保存项目与顺序</Button></div>
+    <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>取消</Button><Button htmlType="button" type="primary" loading={busy} disabled={disabled || missing || (!dirty && data.selection.fixed)} onClick={()=>void save([...selected]).then(ok=>{if(ok)close();})}>保存项目与顺序</Button></div>
   </DialogContents></BusinessModal>;
 }

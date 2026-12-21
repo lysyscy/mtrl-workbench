@@ -191,19 +191,19 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
   const historyForm = cutoffField.input.id+'-form';
 
   return <div className="mechanical-work">
-    <div className="recon-toolbar">
+    <div className="recon-toolbar wb-toolbar">
       <Segmented<ReconciliationMode> aria-label="核对关系" value={mode} disabled={blocked}
         onChange={next => confirmDraftChange(() => { setMode(next); setFeedback(''); })} options={modeOptions}/>
-      {mode !== 'notice' && <div className="recon-toolbar-end">
-        <Button disabled={blocked} onClick={() => open('history')}>i6历史数据</Button>
-        <Button disabled={!writable || blocked} onClick={openFetch}>抓取 i8</Button>
+      {mode !== 'notice' && <div className="recon-toolbar-end wb-toolbar-actions">
+        <Button htmlType="button" disabled={blocked} onClick={() => open('history')}>i6历史数据</Button>
+        <Button htmlType="button" disabled={!writable || blocked} onClick={openFetch}>抓取 i8</Button>
       </div>}
     </div>
     {dialog !== 'fetch' && (fetchAction.pending || fetchAction.refreshError || fetchAction.storageError || fetchAction.revocationNotice) && fetchStatus}
     <div className="recon-shell">
       <aside aria-label="项目队列"><ProjectQueue {...queueProps} choose={choose}/></aside>
       <div className="recon-main">
-        <Button className="recon-choose" disabled={blocked} onClick={() => open('queue')}>切换项目（{visible.length}）</Button>
+        <Button htmlType="button" className="recon-choose" disabled={blocked} onClick={() => open('queue')}>切换项目（{visible.length}）</Button>
         {project ? <ProjectDesk key={JSON.stringify([project.warehouse, mode, draftVersion])} data={data} project={project} mode={mode}
           disabled={!writable || blocked} write={write} initialize={() => initialize(project.warehouse)}
           drafts={drafts} updateDraft={updateDraft} feedback={!dialog && feedbackView}

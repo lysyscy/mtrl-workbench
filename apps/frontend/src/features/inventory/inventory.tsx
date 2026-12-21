@@ -161,17 +161,17 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
       <ProjectPicker label="库存项目" projects={(projects.data ?? []).filter(p => query.data?.projects.includes(p.warehouse_name ?? ''))} selected={ids} pick={setIds} multiple emptyLabel="全部项目" disabled={paused || projects.isPending || projects.isError} />
       <label className="inventory-toolbar-field">方向<Select aria-label="库存方向" value={direction} onChange={setDirection} options={['全部','入库','出库'].map(value => ({value,label:value}))} disabled={paused} /></label>
       <Checkbox checked={onlyAdjusted} disabled={paused} onChange={e => setOnlyAdjusted(e.target.checked)}>只看被调整行</Checkbox>
-      <Button disabled={paused || !me || Boolean(pending)} onClick={() => setFetchMonth(fetchPending ?? (singleMonth ? period : reportMonth()))}>{fetchPending ? '核对抓取…' : '按月抓取…'}</Button>
-      <div className="inventory-toolbar-field">
+      <span className="inventory-count" aria-live="polite" aria-atomic="true"><span className="inventory-count-feedback" key={`${rows.length}:${query.data?.rows.length ?? 0}`}>{query.data ? `${rows.length} / ${query.data.rows.length} 行` : '尚未读取'}</span></span>
+      <div className="wb-toolbar-actions">
+        <Button htmlType="button" disabled={paused || !me || Boolean(pending)} onClick={() => setFetchMonth(fetchPending ?? (singleMonth ? period : reportMonth()))}>{fetchPending ? '核对抓取…' : '按月抓取…'}</Button>
+        {!singleMonth && <span className="inventory-export-hint">导出请选择单月</span>}
         <SettlementExport url={`/api/m08/inventory/export?${new URLSearchParams({period})}`} scope={`${period} 库存（含数据透视表）`} paused={paused} disabled={query.isPending || query.isError || !singleMonth}>
           <p>按核算期间导出全部项目；不受本页项目、方向和列筛选限制。</p><p>读取最近抓取的源文件，不叠加调整单。包含原单明细、过程资料透视、安全文明施工费透视；没有缓存时请先抓取。</p>
         </SettlementExport>
-        {!singleMonth && <span className="inventory-export-hint">导出请选择单月</span>}
       </div>
-      <span className="inventory-count" aria-live="polite" aria-atomic="true"><span className="inventory-count-feedback" key={`${rows.length}:${query.data?.rows.length ?? 0}`}>{query.data ? `${rows.length} / ${query.data.rows.length} 行` : '尚未读取'}</span></span>
     </div>
-    {rawTarget !== null && <p className="inventory-location" role="status">{target === null ? '定位参数无效。' : query.data ? rows.length ? `已定位 ${rows[0]!.doc_no} #${rows[0]!.seq}` : '原行已不在当前库存中，请重读核对。' : '正在定位库存原行…'}<Button disabled={paused} onClick={clearLocation}>清除定位</Button><span>清除后恢复原筛选</span></p>}
-    {pending && <p className="inventory-warning" role="alert">{pending.doc_no} #{pending.seq} 的调整结果待核实。<Button disabled={paused} onClick={() => setEditing(pending)}>核对这条调整</Button></p>}
+    {rawTarget !== null && <p className="inventory-location" role="status">{target === null ? '定位参数无效。' : query.data ? rows.length ? `已定位 ${rows[0]!.doc_no} #${rows[0]!.seq}` : '原行已不在当前库存中，请重读核对。' : '正在定位库存原行…'}<Button htmlType="button" disabled={paused} onClick={clearLocation}>清除定位</Button><span>清除后恢复原筛选</span></p>}
+    {pending && <p className="inventory-warning" role="alert">{pending.doc_no} #{pending.seq} 的调整结果待核实。<Button htmlType="button" disabled={paused} onClick={() => setEditing(pending)}>核对这条调整</Button></p>}
     {storageError && <p className="notice" role="alert">{storageError}</p>}
     <ReadStatusLane phase={readState} announce="正在读取库存单据…" className="inventory-read-status">{(readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained={query.data ? '读取更新失败，保留上次读取的内容。' : undefined} />}{projects.isError && <ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。" />}</ReadStatusLane>
     {firstRead ? <div className="inventory-grid page-fill-stage inventory-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : <PreparedGrid presentation={presentation} className="inventory-grid page-fill-stage" errorClassName="notice" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:20,

@@ -2,6 +2,12 @@ html{--control-h:calc(32px * var(--fscale));--control-sm:calc(28px * var(--fscal
 .wb-surface{background:var(--sf);border:1px solid var(--bd);border-radius:var(--radius-card)}
 .wb-toolbar{display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:calc(6px * var(--fscale)) calc(12px * var(--fscale));padding:calc(4px * var(--fscale)) calc(16px * var(--fscale))}
 .wb-toolbar>label{display:inline-flex;align-items:center;gap:calc(6px * var(--fscale));min-width:0;max-width:100%}
+.wb-toolbar-actions{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:calc(8px * var(--fscale));margin-inline-start:auto;min-width:0;max-width:100%}
+.wb-toolbar .ant-btn{height:var(--control-h);min-height:var(--control-h);font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
+.wb-toolbar .ant-btn.ant-btn-text{padding-inline:calc(8px * var(--fscale))}
+.wb-toolbar.wb-toolbar--compact .ant-btn,.wb-toolbar .wb-btn-compact.ant-btn{height:var(--control-sm);min-height:var(--control-sm);padding-inline:calc(8px * var(--fscale))}
+.notice .ant-btn{margin-inline-start:calc(8px * var(--fscale))}
+@media(max-width:760px){.wb-toolbar-actions{margin-inline-start:0;justify-content:flex-start}}
 .business-project-picker{display:inline-block;min-width:min(10rem,100%);max-width:100%;vertical-align:middle}
 .business-project-picker .ant-select{width:100%}
 .business-project-popup{max-width:calc(100vw - 24px)}

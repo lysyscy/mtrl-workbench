@@ -220,7 +220,7 @@ function mountNotices(t, handle, selection = rows) {
       assert.equal(button.disabled, false);
       if (button.checked !== checked) button.click();
     },
-    count: () => text(walk(page()).find(node => node.props.className === 'notice-selection').props.children[0]),
+    count: () => text(walk(page()).find(node => typeof node.props.className === 'string' && node.props.className.split(' ').includes('notice-selection')).props.children[0]),
     paste(ids) {
       click('粘贴单据号勾选');
       const paste = walk(page()).find(node => node.type === 'NoticePaste');

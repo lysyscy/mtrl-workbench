@@ -8,7 +8,9 @@ and its tabs stay usable meanwhile.
 from playwright.sync_api import expect
 
 from live_data import contract_sample, open_page
-from test_preview import browser_page, login, server  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page
+from test_preview import login
+from test_preview import server as server
 
 
 def test_contract_list_keeps_its_reserved_box_while_the_first_read_lands(server, browser_page):
@@ -85,7 +87,7 @@ def test_contract_project_read_failure_is_announced_and_blocks_writes(server, br
     # Necessary project data is not merged yet, so the writes that need it stay closed
     # rather than offering an action the page cannot complete.
     fetch = page.get_by_role('button', name='抓取采购合同信息', exact=True)
-    create = page.get_by_role('button', name='+ 手工新增合同', exact=True)
+    create = page.get_by_role('button', name='手工新增合同', exact=True)
     expect(fetch).to_be_disabled()
     expect(create).to_be_disabled()
 

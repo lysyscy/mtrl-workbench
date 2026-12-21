@@ -34,7 +34,7 @@ export function ProcessExport({ owner, projects, current, tab, paused, reason }:
     paused={paused} unavailable={unavailable} run={run} valid={valid} signal={undefined}
     title={`批量导出，${tabLabels[tab]}`}
     description={`每项目一本工作簿，多个项目打包为 ZIP。${tab === 2 ? '差异导出按月逐列列示调整后与原始的差额。' : ''}`}
-    renderTrigger={(ref, open) => <Button ref={ref} type="primary" aria-haspopup="dialog" disabled={paused || Boolean(unavailable)} title={unavailable} onClick={open}>批量导出（先选项目）…</Button>}
+    renderTrigger={(ref, open) => <Button htmlType="button" ref={ref} type="primary" aria-haspopup="dialog" disabled={paused || Boolean(unavailable)} title={unavailable} onClick={open}>批量导出（先选项目）…</Button>}
     exportFile={async chosen => {
       const signal = request.current?.signal;
       const params = new URLSearchParams({ projects: chosen.map(item => item.warehouse_name).join(','), tab: String(tab) });

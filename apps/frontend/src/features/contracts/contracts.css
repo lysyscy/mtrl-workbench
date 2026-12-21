@@ -4,7 +4,7 @@
   container: contracts / inline-size;
   font-size: 1rem;
 }
-.contract-toolbar,.contract-chrome-actions,.contract-filters,.jc-bulk-selection,.jc-bulk-selection>div,.contract-row-actions {
+.contract-toolbar,.contract-filters,.jc-bulk-selection,.jc-bulk-selection>div,.contract-row-actions {
   display: flex;
   align-items: center;
   gap: 6px 8px;
@@ -16,7 +16,6 @@
   border-block-end: 1px solid var(--bd);
 }
 .contract-toolbar h2 { margin: 0; font-size: calc(15px * var(--fscale)); font-weight: 650; }
-.contract-chrome-actions { margin-inline-start: auto; justify-content: flex-end; }
 .contract-chrome-actions > [role="status"] { color: var(--tx2); font-size: calc(12px * var(--fscale)); }
 .contract-filters {
   padding: 5px var(--contract-inset);
@@ -51,12 +50,9 @@
   font-variant-numeric: tabular-nums;
 }
 .contract-filter-count b { color: var(--tx); font-weight: 650; }
-.contracts-page :is(.contract-toolbar,.contract-filters) :is(.ant-select,.ant-input-affix-wrapper,.ant-btn) {
+.contracts-page :is(.contract-toolbar,.contract-filters) :is(.ant-select,.ant-input-affix-wrapper) {
   height: var(--control-h);
   min-height: var(--control-h);
-}
-.contracts-page :is(.contract-toolbar,.contract-filters,.jc-bulk-selection) .ant-btn {
-  border-radius: var(--radius-input);
 }
 .contracts-page :is(.contract-toolbar,.contract-filters,.jc-bulk-selection) .ant-btn-default:not(:disabled,[aria-disabled=true]) {
   border-color: var(--bd3);
@@ -64,7 +60,6 @@
 .contracts-page :is(.contract-toolbar,.contract-filters,.jc-bulk-selection) .ant-btn-default:not(:disabled,[aria-disabled=true]):hover {
   border-color: var(--pri);
 }
-.contract-toolbar .ant-btn-primary:not(:disabled) { border-color: var(--bd3); }
 .jc-bulk-selection {
   min-height: 38px;
   padding: 3px var(--contract-inset);
@@ -72,7 +67,6 @@
   border-block-end: 1px solid var(--bd);
   font-size: calc(12px * var(--fscale));
 }
-.contracts-page .jc-bulk-selection .ant-btn { height: var(--control-sm); min-height: var(--control-sm); }
 .contract-selection-count { font-weight: 600; }
 @container contracts (max-width: 1080px) {
   .contract-filters { column-gap: 8px; }
@@ -216,4 +210,3 @@
 /* 正常读取不留状态空行；失败提示按需占行，占位框与真表共用同一套外框。 */
 .contract-read-status{--read-status-pad:calc(16px * var(--fscale))}
 .contracts-grid.contract-read-reserve{padding:calc(8px * var(--fscale)) calc(16px * var(--fscale))}
-

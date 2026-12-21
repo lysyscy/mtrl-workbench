@@ -73,7 +73,7 @@
 .oilcard-queue-tools .ant-input-affix-wrapper { flex: 1; min-width: 0; }
 .oilcard-queue-tools .ant-select { min-width: calc(70px * var(--fscale)); }
 .oilcard-queue-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 10px 10px; }
-.oilcard-scope-option, .oilcard-picker-toggle, .oilcard-activity-tabs button {
+.oilcard-scope-option, .oilcard-picker-toggle {
   font: inherit;
   cursor: pointer;
   color: var(--tx);
@@ -81,8 +81,8 @@
   border-radius: var(--radius-input);
   background: var(--sf);
 }
-.oilcard-scope-option:hover, .oilcard-picker-toggle:hover, .oilcard-activity-tabs button:hover { border-color: var(--pri); color: var(--pri); }
-.oilcard-scope-option[aria-pressed="true"], .oilcard-activity-tabs button[aria-selected="true"] {
+.oilcard-scope-option:hover, .oilcard-picker-toggle:hover { border-color: var(--pri); color: var(--pri); }
+.oilcard-scope-option[aria-pressed="true"] {
   border-color: var(--pri);
   color: var(--pri);
   font-weight: 600;
@@ -118,9 +118,7 @@
 .oilcard-kpis dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .oilcard-kpi-attention dd { color: var(--wn-d); }
 .oilcard-ledger-sheet { flex: 1; }
-.oilcard-activity-bar, .oilcard-activity-tabs, .oilcard-activity-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.oilcard-activity-bar { justify-content: space-between; gap: 6px 12px; padding-block-end: 7px; }
-.oilcard-activity-tabs button { min-height: var(--control-h); padding-inline: 10px; font-variant-numeric: tabular-nums; }
+.oilcard-activity-bar { justify-content: space-between; padding: 0 0 7px; }
 .oilcard-activity-panels { flex: 1; position: relative; }
 .oilcard-activity-panels > [role="tabpanel"] { min-height: 0; min-width: 0; flex: 1; }
 .oilcard-ledger-pane { height: 100%; }
@@ -133,7 +131,7 @@
 .oilcard-edit-trigger:hover { border-color: var(--pri-bd); background: var(--pri-l); }
 .oilcard-edit-trigger[aria-invalid="true"] { border-color: var(--dg-d); }
 .oilcard-edit-trigger:focus-visible, .oilcard-scope-option:focus-visible, .oilcard-picker-toggle:focus-visible,
-.oilcard-activity-tabs button:focus-visible, .oilcard-export-check:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
+.oilcard-export-check:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
 .oilcard-active-editor { display: flex; align-items: center; min-width: 0; width: 100%; }
 .oilcard-page .read-mode-cell-trigger[aria-invalid="true"] { border-color: var(--dg-d); }
 .oilcard-active-editor > .ant-select { min-width: 0; width: 100%; height: var(--control-sm); }
@@ -277,19 +275,15 @@
 .oilcard-branch-toggle[aria-expanded="true"] span { transform: translateY(-2px) rotate(45deg); }
 .oilcard-order-handle:not([aria-disabled="true"]):is(:hover, :focus-visible), .oilcard-branch-toggle:enabled:hover { background: var(--sf3); color: var(--pri); }
 .oilcard-order-handle:focus-visible, .oilcard-branch-toggle:focus-visible, .oilcard-object-select:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; }
-.oilcard-page .ant-btn[aria-pressed="true"]:not(.ant-btn-primary) { color: var(--pri); border-color: var(--pri); background: var(--pri-l); }
+.oilcard-page .ant-btn[aria-pressed="true"]:not(.ant-btn-primary, .oilcard-pending-filter) { color: var(--pri); border-color: var(--pri); background: var(--pri-l); }
 
 .oilcard-archives { display: flex; flex-direction: column; flex: 1 1 0; contain: size; min-height: 380px; min-width: 0; }
 .oilcard-archive-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 3px calc(16px * var(--fscale)) 10px;
+  padding-block: 3px 10px;
   border-block-end: 1px solid var(--bd);
 }
-.oilcard-archive-controls, .oilcard-detail-actions, .oilcard-blocker-links {
+.oilcard-archive-controls:not(.wb-toolbar-actions), .oilcard-detail-actions, .oilcard-blocker-links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -300,9 +294,15 @@
 .oilcard-archive-search { inline-size: min(100%, calc(270px * var(--fscale))); }
 .oilcard-archive-count { color: var(--tx2); font-variant-numeric: tabular-nums; }
 .oilcard-archive-controls .oilcard-pending-filter:not(:disabled) {
-  --ant-btn-text-color: var(--status-pending-fg);
-  --ant-btn-bg-color: var(--status-pending-bg);
-  --ant-btn-border-color: var(--status-pending-bd);
+  color: var(--status-pending-fg);
+  background: var(--status-pending-bg);
+  border-color: var(--status-pending-bd);
+}
+.oilcard-archive-controls .oilcard-pending-filter[aria-pressed="true"]:not(:disabled) {
+  color: var(--pri-d);
+  background: var(--pri-l);
+  border-color: var(--pri);
+  font-weight: 600;
 }
 .oilcard-archive-layout {
   display: grid;
@@ -434,4 +434,3 @@
   .oilcard-object-column, .oilcard-detail-column { overflow: visible; overscroll-behavior: auto; }
   .oilcard-detail-column { border-inline-start: 0; border-block-start: 1px solid var(--bd); }
 }
-

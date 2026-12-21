@@ -85,7 +85,8 @@ def test_real_process_enter_saves_without_clicking_elsewhere(server,browser_page
         activate(cell).press('Escape')
     field=activate(cell)
     timings=page.evaluate('window.focusTimes')
-    assert len(timings)==5 and max(timings)<=25, timings
+    assert len(timings)==5, timings
+    assert max(timings)<=25, timings
     assert column_widths(grid)==widths
     assert field.bounding_box()['height']==28
     bounds=cell.bounding_box()
@@ -409,7 +410,8 @@ def test_process_mechanical_detail_requires_confirmation_to_edit_and_save(server
     field.press('Enter')
     confirmation.get_by_role('button',name='确认保存',exact=True).click()
     saved(cell,money(value))
-    assert len(writes)==1 and writes[0]['values']=={key:str(value)}
+    assert len(writes)==1
+    assert writes[0]['values']=={key:str(value)}
     assert writes[0]['confirmed'] is True
     fresh=get(api,'/api/m06/mech-screen')
     assert Decimal(fresh['effective_values'][warehouse][ym][key])==value
@@ -522,7 +524,8 @@ def test_history_failure_keeps_draft_other_cell_saves_and_blank_differs_from_zer
     matrix=get(api,'/api/m06/matrix')['matrices'][project['warehouse_name']]
     for kind in ('raw','adjusted'):
         row=next(row for row in matrix[kind] if row['ym']==ym)
-        assert row['out_工具'] is None and row['mech_1'] is None
+        assert row['out_工具'] is None
+        assert row['mech_1'] is None
         assert Decimal(str(row['in_主辅材']))==0
     expect(page.locator('.ant-message-notice')).to_have_count(0)
 
@@ -561,7 +564,7 @@ def test_process_unknown_receipt_keeps_submission_context_and_never_retries_itse
     control.fill(other['disp'])
     pick_popup_option(page,other['disp'])
     expect(panel).to_contain_text(project['disp']+'，'+ym+' 入库主辅材')
-    page.get_by_role('button',name='重新核对',exact=True).click()
+    page.get_by_role('button',name='重读核对',exact=True).click()
     resume=page.get_by_role('button',name='已核对，保留输入继续',exact=True)
     expect(resume).to_be_enabled()
     resume.click()
@@ -604,7 +607,7 @@ def test_unknown_receipt_does_not_rebase_a_later_draft_over_another_write(server
     page.unroute('**/api/m06/material')
     response=api.post('/api/m06/material',json={'warehouse':project['warehouse_name'],'ym':ym,'column':'in_主辅材','value':'300.00','expected':'100.00'})
     assert response.is_success
-    page.get_by_role('button',name='重新核对',exact=True).click()
+    page.get_by_role('button',name='重读核对',exact=True).click()
     resume=page.get_by_role('button',name='已核对，保留输入继续',exact=True)
     expect(resume).to_be_enabled()
     resume.click()

@@ -1,5 +1,6 @@
 import { DialogPresence } from '@/shared/ui/workspace-motion';
 import Button from 'antd/es/button';
+import Segmented from 'antd/es/segmented';
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
@@ -105,11 +106,13 @@ export function RulesPage({ me, blocked, active }: { me: Identity | null; blocke
 
   return <section className="wb-surface rules-page wb-flow-width page-shell page-shell--flow" data-page-layout="flow" aria-label="规则配置" data-page-chrome>
     <div className="rules-navigation wb-toolbar">
-      <nav className="rules-tabs" aria-label="规则所属业务">
-        {(Object.keys(ruleTabs) as RulePage[]).map(tab =>
-          <Button key={tab} aria-current={page === tab ? 'page' : undefined} onClick={() => selectTab(tab)}>{ruleTabs[tab]}</Button>)}
-      </nav>
-      <form className="rules-search" onSubmit={event => { event.preventDefault(); if (keyword) setSearchOpen(true); }}>
+      <Segmented<RulePage>
+        aria-label="规则模块"
+        value={page}
+        onChange={selectTab}
+        options={(Object.keys(ruleTabs) as RulePage[]).map(tab => ({ value: tab, label: ruleTabs[tab] }))}
+      />
+      <form className="rules-search wb-toolbar-actions" onSubmit={event => { event.preventDefault(); if (keyword) setSearchOpen(true); }}>
         <input type="search" aria-label="搜索全部规则" placeholder="项目、合同编号或关键词" value={search} onChange={event => setSearch(event.target.value)} />
         <Button htmlType="submit" disabled={!enabled || !keyword}>搜索全部规则</Button>
       </form>
@@ -264,10 +267,10 @@ function ExclusionRules({ query, writable, blocked, scale, selected, onPublished
     }
   }
   return <div className="rules-block">
-    <div className="rules-head"><h2>{headings.notice}{data && <span className="rules-count">（{data.rules.length} 条）</span>}</h2>
-      <div className="rules-head-tools">{data?.sourceLabel.startsWith('出厂默认') && <span className="muted">出厂默认</span>}
-        <Button htmlType="button" className="primary" disabled={writeDisabled || !empty}
-          onClick={() => openForm({ id: null, kind: empty, values: '', meaning: '' })}>+ 增加规则</Button></div></div>
+    <div className="rules-head wb-toolbar"><h2>{headings.notice}{data && <span className="rules-count">（{data.rules.length} 条）</span>}</h2>
+      <div className="rules-head-tools wb-toolbar-actions">{data?.sourceLabel.startsWith('出厂默认') && <span className="muted">出厂默认</span>}
+        <Button htmlType="button" type="primary" disabled={writeDisabled || !empty}
+          onClick={() => openForm({ id: null, kind: empty, values: '', meaning: '' })}>增加规则</Button></div></div>
     <ReadStatusLane phase={readState} announce="正在读取剔除规则…" className="rules-read-status">
       {!addition && (readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained="规则更新失败，保留上次结果。" />}
       {recovery && <p className="notice" role="alert"><span className="read-failure-text">新增结果待核对。请先处理本次新增，再更改规则。</span>
@@ -295,7 +298,7 @@ function ExclusionRules({ query, writable, blocked, scale, selected, onPublished
           return values.reduce((width, value) => width + measure.text(value) + measure.px(14) + 2, 0) + measure.px(4) * Math.max(0, values.length - 1);
         }),cellRenderer:({data:rule}:{data:RuleRow})=><div className="rules-values">{splitValues(rule.values).map(value=><span key={value}>{value}</span>)}</div>},
         {field:'meaning',headerName:'剔除的业务含义',...contentColumn('demand'),valueFormatter:p=>p.value||'—'},
-        {colId:'actions',headerName:'操作',...contentColumn('bounded', undefined, measure => measure.buttons(['编辑','删除'], { gap: 6 })),cellRenderer:({data:rule}:{data:RuleRow})=><div className="rules-actions"><Button disabled={writeDisabled} onClick={()=>openForm(rule)}>编辑</Button><Button danger disabled={writeDisabled} onClick={()=>{if(canStartWrite())setDeleting(rule);}}>删除</Button></div>},
+        {colId:'actions',headerName:'操作',...contentColumn('bounded', undefined, measure => measure.buttons(['编辑','删除'], { gap: 6 })),cellRenderer:({data:rule}:{data:RuleRow})=><div className="rules-actions"><Button htmlType="button" disabled={writeDisabled} onClick={()=>openForm(rule)}>编辑</Button><Button htmlType="button" danger disabled={writeDisabled} onClick={()=>{if(canStartWrite())setDeleting(rule);}}>删除</Button></div>},
       ]}/>
     </>}</FirstReadRegion>
     <DialogPresence>{draft && <BusinessModal open={!blocked} className="rules-dialog" titleId="rules-form-title" requestClose={closing.requestClose}><DialogContents title={recovery ? '核对剔除规则新增结果' : draft.id === null ? '新增剔除规则' : `编辑剔除规则，${original?.kindLabel ?? ''}`} titleId="rules-form-title" closing={closing}>
@@ -308,20 +311,20 @@ function ExclusionRules({ query, writable, blocked, scale, selected, onPublished
         {recovery.matches !== null && <p role="status">{recovery.matches === 0 ? '这次读取未见同内容的新规则，原提交仍可能稍后写入。' : `这次读取发现 ${recovery.matches} 条此前未见的同内容规则，无法确认是否来自本次提交。`}</p>}
         <div className="dialog-actions">
           <Button htmlType="button" disabled={busy} onClick={closing.requestClose}>先返回列表</Button>
-          <Button htmlType="button" className={recovery.matches === null ? 'primary' : ''} disabled={!writable || busy} onClick={() => void rereadAddition()}>{busy ? '正在读取…' : '重新读取'}</Button>
-          {recovery.matches !== null && <Button htmlType="button" className="primary" disabled={!writable || busy} onClick={finishAddition}>结束本次新增，不再提交</Button>}
+          <Button htmlType="button" type={recovery.matches === null ? 'primary' : 'default'} disabled={!writable || busy} onClick={() => void rereadAddition()}>{busy ? '正在读取…' : '重新读取'}</Button>
+          {recovery.matches !== null && <Button htmlType="button" type="primary" disabled={!writable || busy} onClick={finishAddition}>结束本次新增，不再提交</Button>}
         </div>
       </> : <>
         {formError && <p className="notice" role="alert">{formError}</p>}
         <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>取消</Button>
-          <Button htmlType="button" className="primary" disabled={!writable || busy} onClick={() => void save()}>{busy ? '正在保存…' : draft.id === null ? '新增' : '保存修改'}</Button></div>
+          <Button htmlType="button" type="primary" disabled={!writable || busy} onClick={() => void save()}>{busy ? '正在保存…' : draft.id === null ? '新增' : '保存修改'}</Button></div>
       </>}
     </DialogContents></BusinessModal>}</DialogPresence>
     <DialogPresence>{deleting && <BusinessModal open={!blocked} className="rules-dialog" titleId="rules-delete-title" requestClose={deleteClosing.requestClose}><DialogContents title="删除剔除规则" titleId="rules-delete-title" closing={deleteClosing}>
       <p>确定删除「{deleting.kindLabel}」这条规则？命中值：{splitValues(deleting.values).join('、')}。</p>
       <p className="rules-warning">{data?.rules.length === 1 ? '删除最后一条规则后，抓取将使用出厂默认规则。' : NO_RECOMPUTE}</p>
-      <div className="dialog-actions"><Button htmlType="submit" disabled={deleteBusy} onClick={deleteClosing.requestClose}>取消</Button>
-        <Button htmlType="submit" className="danger" disabled={deleteBusy} onClick={() => void remove()}>{deleteBusy ? '正在删除…' : '删除'}</Button></div>
+      <div className="dialog-actions"><Button htmlType="button" disabled={deleteBusy} onClick={deleteClosing.requestClose}>取消</Button>
+        <Button htmlType="button" danger disabled={deleteBusy} onClick={() => void remove()}>{deleteBusy ? '正在删除…' : '删除'}</Button></div>
     </DialogContents></BusinessModal>}</DialogPresence>
   </div>;
 }

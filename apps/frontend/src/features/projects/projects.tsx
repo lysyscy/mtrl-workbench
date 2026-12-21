@@ -288,13 +288,13 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
           options={[{value:'all',label:'全部'},...Object.entries(typeNames).map(([value,label])=>({value,label}))]}/></label>
         <label className="project-search">项目<Input aria-label="项目搜索" type="search" value={keyword}
           onChange={e => setKeyword(e.target.value)} placeholder="全名、仓库名或展示名" /></label>
-        <Button htmlType="submit" onClick={() => { setStatus('active'); setType('all'); setKeyword(''); setSort(null); }}>重置</Button>
+        <Button htmlType="button" onClick={() => { setStatus('active'); setType('all'); setKeyword(''); setSort(null); }}>重置</Button>
       </form>
-      <div className="project-toolbar wb-toolbar">
-        <Button htmlType="submit" disabled={unavailable} onClick={() => setModal({ kind: 'create' })}>+ 手工建档</Button>
-        <Button htmlType="submit" disabled={unavailable} onClick={() => setModal({ kind: 'sync', source: 'warehouses' })}>同步仓库名单</Button>
-        <Button htmlType="submit" disabled={unavailable} onClick={() => setModal({ kind: 'sync', source: 'common-projects' })}>同步常用项目列表</Button>
-        <Button htmlType="submit" className="primary" disabled={unavailable || !listPublished || !rows.length} onClick={() => void exportRows()}>导出 Excel</Button>
+      <div className="project-toolbar wb-toolbar-actions">
+        <Button htmlType="button" disabled={unavailable} onClick={() => setModal({ kind: 'sync', source: 'warehouses' })}>同步仓库名单</Button>
+        <Button htmlType="button" disabled={unavailable} onClick={() => setModal({ kind: 'sync', source: 'common-projects' })}>同步常用项目列表</Button>
+        <Button htmlType="button" disabled={unavailable || !listPublished || !rows.length} onClick={() => void exportRows()}>导出 Excel</Button>
+        <Button htmlType="button" type="primary" disabled={unavailable} onClick={() => setModal({ kind: 'create' })}>手工建档</Button>
       </div>
     </div>
     {feedback && <p className="notice project-feedback" role="alert">{feedback}</p>}
@@ -307,7 +307,7 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
     {[pending, archive].map((query, index) => {
       const label = index === 0 ? '待人工指认' : '待人工建档';
       if (!query.data?.items.length) return null;
-      return <div className="project-pending" key={index}><h2>{label}</h2><p className="project-source">{query.data.source.target}，{query.data.source.at}</p>{query.data.items.map((item, i) => <div className="project-task" key={`${item.full_name}:${item.warehouse_name ?? i}`}><span>{item.full_name}{item.warehouse_name ? `，${item.warehouse_name}` : ''}</span><Button htmlType="submit" disabled={unavailable} onClick={() => setModal({ kind: index === 0 ? 'promote' : 'archive', item })}>{index === 0 ? '选择档案扶正' : '选择仓库建档'}</Button></div>)}</div>;
+      return <div className="project-pending" key={index}><h2>{label}</h2><p className="project-source">{query.data.source.target}，{query.data.source.at}</p>{query.data.items.map((item, i) => <div className="project-task" key={`${item.full_name}:${item.warehouse_name ?? i}`}><span>{item.full_name}{item.warehouse_name ? `，${item.warehouse_name}` : ''}</span><Button htmlType="button" disabled={unavailable} onClick={() => setModal({ kind: index === 0 ? 'promote' : 'archive', item })}>{index === 0 ? '选择档案扶正' : '选择仓库建档'}</Button></div>)}</div>;
     })}
     {projectsPlaceheld ? <div className="project-table project-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={projectsRead === 'error'} /></div> : projects.data && <><p className="result project-count">共 <strong>{rows.length}</strong> 个项目</p>{!rows.length ? <p className="state">没有符合条件的项目。可调整筛选，或手工建档、同步名单。</p> : <BusinessGrid table="projects" className="project-table" label="项目列表" rows={rows} columns={columns} rowId={p=>String(p.id)} scale={scale} domLayout="normal" measurement={measurement} contentWidths={{ rows }} style={{height:archiveHeight}} grid={{...drag.grid,
       onGridReady: e => {
@@ -396,6 +396,6 @@ function ProjectDialog({ state, me, blocked, close, refresh, announce }: { state
     {state.kind === 'sync' && <>{connection.isPending ? <p role="status">正在核对当前账号的 i8 绑定…</p> : connection.isError ? <p className="notice" role="alert">{connection.error.message}<Button htmlType="button" onClick={() => void connection.refetch()}>重读绑定</Button></p> : <><dl className="project-sync-account"><div><dt>当前账号</dt><dd>{me?.name || me?.account}</dd></div><div><dt>i8 账号</dt><dd>{connection.data.i8_user || '未绑定'}</dd></div></dl>{(!connection.data.ready || connection.data.account !== me?.account) && <p role="alert">{connection.data.message || '账号已变化，请关闭后重新打开。'}</p>}</>}{!done && <p className="project-sync-summary">{state.source === 'warehouses' ? '从 i8 读取仓库名单，将唯一匹配的占位档案扶正；保留原档案及业务关联，需人工核对的逐项列出。' : '从 i8 读取常用项目列表，更新项目档案与待建档项。'}{session.mode === SESSION_MODE_BROWSER ? '使用浏览器已有会话。' : '工作台直连遇到在线冲突时，需要另行确认是否让现有会话下线。'}</p>}{waiting && <I8ConnectionWaitStatus />}{receipt && <p role="status">{receipt}</p>}{samples.length > 0 && <details open><summary>{state.source === 'warehouses' ? '扶正与待处理明细' : '需处理项目'}</summary>{samples.map((sample, i) => <p key={i}>{['warehouse_name', 'name_full', 'owner_full_name', 'reason'].map(key => sample[key]).filter(v => typeof v === 'string' && v).join('，')}</p>)}</details>}</>}
     {error && <p className="notice" role="alert">{error}</p>}{busy && <p role="status">正在执行，请稍候…</p>}
     <div role="status" className={kick.revocationNotice ? 'notice' : undefined}>{kick.revocationNotice}</div></div>
-    {kick.message ? <I8KickConfirmationActions {...kick} disabled={cannot} /> : <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>{done ? '关闭' : '取消'}</Button>{waiting && <Button htmlType="button" onClick={cancelWaiting}>取消等待</Button>}{!done && <Button htmlType="submit" className={state.kind === 'delete' ? 'danger' : 'primary'} disabled={cannot || waiting}>{state.kind === 'delete' ? '确认删除' : state.kind === 'sync' ? '确认同步' : '保存'}</Button>}</div>}
+    {kick.message ? <I8KickConfirmationActions {...kick} disabled={cannot} /> : <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>{done ? '关闭' : '取消'}</Button>{waiting && <Button htmlType="button" onClick={cancelWaiting}>取消等待</Button>}{!done && <Button htmlType="submit" type={state.kind === 'delete' ? 'default' : 'primary'} danger={state.kind === 'delete'} disabled={cannot || waiting}>{state.kind === 'delete' ? '确认删除' : state.kind === 'sync' ? '确认同步' : '保存'}</Button>}</div>}
   </form></DialogContents></BusinessModal>;
 }

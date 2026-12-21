@@ -91,17 +91,17 @@ export function NoticeToolbar({
   exportError: string;
 }) {
   return <>
-    <div className="notice-selection" data-page-chrome role="status">
+    <div className="notice-selection wb-toolbar" data-page-chrome role="status">
       <span>已勾选 <b>{picked.size}</b> 行</span>
       <span>审批金额 <b>{selectedAmounts.approved}</b> 元</span>
       <span>本次应付 <b>{selectedAmounts.due}</b> 元</span>
       {hidden > 0 && <><span className="notice-tag rule">当前列表外 {hidden} 条</span><span>{hiddenHint}</span></>}
       {picked.size > 0 && <Button htmlType="button" onClick={clearSelection}>清空勾选</Button>}
-      <div className="notice-selection-actions">
-        <Button htmlType="button" disabled={actionsUnavailable || Boolean(print) || !picked.size || Boolean(draft)} onClick={() => startPrint('print')}>批量打印</Button>
-        <Button htmlType="button" disabled={actionsUnavailable || Boolean(print) || !picked.size || Boolean(draft)} onClick={() => startPrint('pdf')}>导出 PDF</Button>
-        <Button htmlType="button" disabled={blocked || !active || Boolean(print) || !printOwner || Boolean(draft)} onClick={() => void recoverPrint()}>查看打印批次</Button>
+      <div className="notice-selection-actions wb-toolbar-actions">
         <Button htmlType="button" disabled={unavailable} onClick={() => setPrinterOpen(true)}>打印机设置</Button>
+        <Button htmlType="button" disabled={blocked || !active || Boolean(print) || !printOwner || Boolean(draft)} onClick={() => void recoverPrint()}>查看打印批次</Button>
+        <Button htmlType="button" disabled={actionsUnavailable || Boolean(print) || !picked.size || Boolean(draft)} onClick={() => startPrint('pdf')}>导出 PDF</Button>
+        <Button htmlType="button" disabled={actionsUnavailable || Boolean(print) || !picked.size || Boolean(draft)} onClick={() => startPrint('print')}>批量打印</Button>
         <Button htmlType="button" type="primary" className="notice-pay-action" disabled={batchUnavailable || !selectedPayCount || Boolean(draft)} title={batchReason} onClick={openPayment}>付款{selectedPayCount ? `（${selectedPayCount} 条）` : ''}</Button>
       </div>
     </div>
@@ -117,13 +117,13 @@ export function NoticeToolbar({
           <Button htmlType="button" disabled={batchUnavailable} title={batchReason || undefined} onClick={() => { if (!hidden) void action('/api/m03/actions/restore', { ids: [...picked.keys()] }, true); }}>恢复剔除</Button>
         </div>
       </div>
-      <div className="notice-toolbar">
-        <Button htmlType="button" disabled={unavailable} onClick={() => setFetchOpen(true)}>抓取 i8</Button>
-        <Button htmlType="button" disabled={actionsUnavailable || !shown.some(r => live(r) && r.category === 'jc' && !r.has_link)} onClick={() => setAutoIds(shown.filter(r => live(r) && r.category === 'jc' && !r.has_link).map(r => r.notice_id))}>批量关联集采合同</Button>
-        <Button type="primary" htmlType="button" disabled={unavailable || Boolean(draft)} onClick={() => begin()}>手动新增</Button>
-        <Button htmlType="button" loading={exporting} disabled={actionsUnavailable || !shown.length} onClick={() => void exportExcel()}>导出 Excel</Button>
+      <div className="notice-toolbar wb-toolbar-actions">
         <Button htmlType="button" type="text" className="notice-statistics-toggle" role="switch" aria-checked={statisticsVisible}
           disabled={Boolean(draft)} onClick={() => setShowStatistics(visible => !visible)}>显示统计列</Button>
+        <Button htmlType="button" disabled={unavailable} onClick={() => setFetchOpen(true)}>抓取 i8</Button>
+        <Button htmlType="button" loading={exporting} disabled={actionsUnavailable || !shown.length} onClick={() => void exportExcel()}>导出 Excel</Button>
+        <Button htmlType="button" disabled={actionsUnavailable || !shown.some(r => live(r) && r.category === 'jc' && !r.has_link)} onClick={() => setAutoIds(shown.filter(r => live(r) && r.category === 'jc' && !r.has_link).map(r => r.notice_id))}>批量关联集采合同</Button>
+        <Button htmlType="button" disabled={unavailable || Boolean(draft)} onClick={() => begin()}>手动新增</Button>
       </div>
     </div>
     <div className="notice-filters wb-toolbar" data-page-chrome>

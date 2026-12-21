@@ -3,21 +3,23 @@ from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
-from test_preview import server,browser_page,login
+from test_preview import browser_page as browser_page
+from test_preview import server as server
 from live_data import get,open_page
 
 
 def test_actual_rules_and_anonymous_write_protection(server,browser_page,api):
     page,_=browser_page
     data=get(api,'/api/m14/rules')
-    assert data['ok'] and data['rules']
+    assert data['ok']
+    assert data['rules']
     open_page(page,server,'rules','规则配置',authenticated=False)
     expect(page.locator('.rules-block').first).to_be_visible()
-    expect(page.get_by_role('button',name='+ 增加规则',exact=True)).to_be_disabled()
+    expect(page.get_by_role('button',name='增加规则',exact=True)).to_be_disabled()
     assert page.request.post(server+'/api/m14/rules',data={}).status==401
-    page.get_by_role('navigation', name='规则所属业务').get_by_role('button', name='集采台账').click()
+    page.locator('.rules-navigation .ant-segmented-item').filter(has_text='集采台账').click()
     expect(page.get_by_role('heading', name='集采合同抓取剔除', exact=False)).to_be_visible()
-    expect(page.get_by_role('button', name='+ 新增剔除规则', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='新增剔除规则', exact=True)).to_be_disabled()
     assert page.request.delete(server+'/api/m14/jc-ignore/1').status==401
 
 
@@ -25,10 +27,10 @@ def test_procurement_rule_create_search_filter_delete(server, browser_page, api,
     page, _ = browser_page
     number = 'QA-' + uuid4().hex
     open_page(page, server, 'rules', '规则配置')
-    nav = page.get_by_role('navigation', name='规则所属业务')
-    expect(nav.get_by_role('button')).to_have_text(['付款通知书', '集采台账'])
-    nav.get_by_role('button', name='集采台账').click()
-    page.get_by_role('button', name='+ 新增剔除规则').click()
+    nav = page.get_by_role('radiogroup', name='规则模块')
+    expect(nav.locator('.ant-segmented-item-label')).to_have_text(['付款通知书', '集采台账'])
+    nav.locator('.ant-segmented-item').filter(has_text='集采台账').click()
+    page.get_by_role('button', name='新增剔除规则').click()
     add = page.get_by_role('dialog', name='新增集采剔除规则')
     add.get_by_label('匹配条件').select_option('contract')
     add.get_by_label('完整合同编号').fill(number)
@@ -38,7 +40,7 @@ def test_procurement_rule_create_search_filter_delete(server, browser_page, api,
     page.get_by_label('条件类型').select_option('project')
     expect(page.get_by_text(number, exact=True)).to_have_count(0)
 
-    nav.get_by_role('button', name='付款通知书').click()
+    nav.locator('.ant-segmented-item').filter(has_text='付款通知书').click()
     page.get_by_role('searchbox', name='搜索全部规则').fill(number)
     page.get_by_role('button', name='搜索全部规则', exact=True).click()
     search = page.get_by_role('dialog', name='搜索全部规则')
@@ -142,7 +144,8 @@ def test_actual_rule_add_lost_response_never_resubmits(server, browser_page, api
     def fault(route):
         if route.request.method == 'POST':
             response = route.fetch()
-            assert response.ok and response.json()['ok']
+            assert response.ok
+            assert response.json()['ok']
             posted.append(route.request.post_data_json)
             route.abort('failed')
         elif read_mode == 'earlier':
@@ -154,7 +157,7 @@ def test_actual_rule_add_lost_response_never_resubmits(server, browser_page, api
 
     open_page(page, server, 'rules', '规则配置')
     page.route('**/api/m14/rules', fault)
-    new = page.get_by_role('button', name='+ 增加规则', exact=True)
+    new = page.get_by_role('button', name='增加规则', exact=True)
     new.click()
     form = page.get_by_role('dialog', name='新增剔除规则', exact=True)
     form.get_by_label('命中值', exact=False).fill(f' {value}，二号｜{value} ')
@@ -222,7 +225,7 @@ def test_rejected_rule_stays_editable_and_confirmed_rule_retries_only_the_read(s
             route.continue_()
 
     page.route('**/api/m14/rules', fault)
-    new = page.get_by_role('button', name='+ 增加规则', exact=True)
+    new = page.get_by_role('button', name='增加规则', exact=True)
     new.click()
     form = page.get_by_role('dialog', name='新增剔除规则', exact=True)
     values = form.get_by_label('命中值', exact=False)
@@ -232,7 +235,8 @@ def test_rejected_rule_stays_editable_and_confirmed_rule_retries_only_the_read(s
     expect(form.get_by_role('alert')).to_contain_text('没有任何命中值')
     expect(values).to_have_value('｜ |')
     expect(values).to_be_editable()
-    assert outcomes == [False] and len(get(api, '/api/m14/rules')['rules']) == before
+    assert outcomes == [False]
+    assert len(get(api, '/api/m14/rules')['rules']) == before
 
     values.fill(value)
     submit.click()
@@ -246,4 +250,5 @@ def test_rejected_rule_stays_editable_and_confirmed_rule_retries_only_the_read(s
     expect(new).to_be_enabled()
     current = get(api, '/api/m14/rules')['rules']
     assert outcomes == [False, True]
-    assert len(current) == before + 1 and sum(row['values'] == value for row in current) == 1
+    assert len(current) == before + 1
+    assert sum(row['values'] == value for row in current) == 1

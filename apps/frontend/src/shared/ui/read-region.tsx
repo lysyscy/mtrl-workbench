@@ -114,7 +114,7 @@ export function ReadFailure({ read, retained, label }: { read: ReadLike; retaine
   return (
     <p className="notice" role="alert">
       <span className="read-failure-text">{label ? `${label}：` : null}{note}{read.error?.message}</span>
-      <Button htmlType="submit" onClick={() => void read.refetch()}>重试读取</Button>
+      <Button htmlType="button" onClick={() => void read.refetch()}>重试读取</Button>
     </p>
   );
 }

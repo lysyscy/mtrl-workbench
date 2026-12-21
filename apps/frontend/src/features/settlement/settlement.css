@@ -4,14 +4,13 @@
 .settlement-tabs .ant-segmented{max-width:100%;border-radius:var(--radius-pill)}
 .settlement-tabs .ant-segmented-item,.settlement-tabs .ant-segmented-thumb{border-radius:var(--radius-pill)}
 .settlement-tabs .ant-segmented-item-label{min-height:var(--control-sm);line-height:var(--control-sm);padding-inline:calc(16px * var(--fscale));white-space:normal}
-.settlement-toolbar>div,.settlement-toolbar label,.settlement-summary,.settlement-draft{display:flex;align-items:center;gap:calc(12px * var(--fscale));flex-wrap:wrap}
+.settlement-toolbar>div:not(.wb-toolbar-actions),.settlement-toolbar label,.settlement-summary,.settlement-draft{display:flex;align-items:center;gap:calc(12px * var(--fscale));flex-wrap:wrap}
 .settlement-toolbar{justify-content:space-between;margin:0;border-bottom:1px solid var(--bd2)}
-.settlement-toolbar>div{gap:calc(12px * var(--fscale)) calc(16px * var(--fscale));min-width:0}
+.settlement-toolbar>div:not(.wb-toolbar-actions){gap:calc(12px * var(--fscale)) calc(16px * var(--fscale));min-width:0}
 .settlement-toolbar label{gap:calc(8px * var(--fscale));min-width:0;max-width:100%;color:var(--tx2)}
 .settlement-toolbar .ant-select{min-width:6em;max-width:100%}
 .settlement-toolbar .business-time-picker{max-width:100%}
-.settlement-page .ant-btn,.settlement-toolbar .ant-select,.settlement-toolbar .ant-picker{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font:inherit}
-.settlement-page .ant-btn{padding-inline:calc(12px * var(--fscale))}
+.settlement-toolbar .ant-select,.settlement-toolbar .ant-picker{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font:inherit}
 .settlement-summary{margin:0;padding:calc(12px * var(--fscale)) calc(16px * var(--fscale));color:var(--tx2);line-height:1.55;font-variant-numeric:tabular-nums}
 .settlement-grid{width:100%;min-width:0;border-radius:0 0 var(--radius-card) var(--radius-card);overflow:hidden;scrollbar-color:var(--bd3) var(--sf2)}
 .settlement-grid .ag-root-wrapper{border:0;border-radius:0 0 var(--radius-card) var(--radius-card)}
@@ -34,7 +33,6 @@
 .settlement-draft>span{min-width:0;overflow-wrap:anywhere;flex:1 1 20em}
 .settlement-draft [role=alert]{color:var(--dg-d)}
 .settlement-page .notice{line-height:1.55;overflow-wrap:anywhere}
-.settlement-page .notice .ant-btn{margin-inline-start:calc(8px * var(--fscale))}
 .business-modal .settlement-export-dialog{width:min(calc(640px * var(--fscale)),calc(100vw - 24px));padding:calc(20px * var(--fscale)) calc(24px * var(--fscale));font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .business-modal .settlement-export-dialog .dialog-frame .dialog-body{padding:4px;scroll-padding:4px}
 .settlement-export-dialog h2{margin:0;font-size:calc(18px * var(--fscale));font-weight:600;line-height:1.4}

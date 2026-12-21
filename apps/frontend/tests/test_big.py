@@ -6,7 +6,8 @@ import re
 import openpyxl
 import pytest
 from playwright.sync_api import expect
-from test_preview import server,browser_page
+from test_preview import browser_page as browser_page
+from test_preview import server as server
 from live_data import get,money,open_page
 
 
@@ -134,13 +135,15 @@ def test_real_month_cell_focus_and_desktop_geometry(server,browser_page,api,disp
                        border: parseFloat(getComputedStyle(input).borderTopWidth) };
             }""")
             assert abs(geometry['height']-28*float(scale_css))<0.1,geometry
-            assert abs(geometry['top']-geometry['bottom'])<=1 and min(geometry['top'],geometry['bottom'])>=2,geometry
+            assert abs(geometry['top']-geometry['bottom'])<=1,geometry
+            assert min(geometry['top'],geometry['bottom'])>=2,geometry
             assert geometry['border']==1,geometry
             assert headers(grid)==base_widths
             field.press('Escape')
             expect(page.locator('.big-page input')).to_have_count(0)
         timings=page.evaluate('window.bigFocus')
-        assert len(timings)==5 and max(timings)<=25,timings
+        assert len(timings)==5,timings
+        assert max(timings)<=25,timings
         print(f'/big {width}x{height} @{scale_css} 输入=0，DOM={counts}，横向溢出={overflow}，获焦毫秒={timings}，编辑框={geometry}')
     finally:
         assert api.post('/api/m15/ui-scale',json={'ui_scale':original['ui_scale']}).is_success
@@ -165,7 +168,9 @@ def test_half_screen_long_note_stays_readable_and_width_is_stable(server, browse
       rowHeight: button.closest('.ag-row').getBoundingClientRect().height,
       clipped: button.scrollHeight > button.clientHeight || button.scrollWidth > button.clientWidth
     })""")
-    assert before['note'] >= 156 and 35 < geometry['rowHeight'] < 150 and not geometry['clipped'], (before, geometry)
+    assert before['note'] >= 156, (before, geometry)
+    assert 35 < geometry['rowHeight'] < 150, (before, geometry)
+    assert not geometry['clipped'], (before, geometry)
     field = edit(cell)
     expect(field).to_have_value(note)
     assert headers(grid) == before
@@ -229,7 +234,8 @@ def test_real_carried_override_clear_preserves_width_and_next_draft(server,brows
     writes=[]
     page.on('request',lambda request: writes.append(request.post_data_json) if request.method=='POST' and request.url.endswith(CELL_URL) else None)
     readback_url=f'/api/m07/big?period={month}'
-    is_readback=lambda response: response.url.endswith(readback_url) and response.ok
+    def is_readback(response):
+        return response.url.endswith(readback_url) and response.ok
     held=[]
     def hold_readback(route):
         held.append(route)
@@ -249,7 +255,8 @@ def test_real_carried_override_clear_preserves_width_and_next_draft(server,brows
         expect(next_editor).to_have_value(carried_values['contract'])
         next_editor.fill(contract_override)
     page.wait_for_function('window.bigReadbackHeld === true')
-    assert len(writes)==1 and writes[0]['key']=='mech_est',writes
+    assert len(writes)==1,writes
+    assert writes[0]['key']=='mech_est',writes
     with page.expect_response(is_readback):
         held.pop().continue_()
     page.unroute('**'+readback_url)
@@ -270,7 +277,8 @@ def test_real_carried_override_clear_preserves_width_and_next_draft(server,brows
     assert get(api,'/api/m07/big',period=month)['selection']=={'fixed':True,'source':month}
     page.evaluate('window.bigWidthObserver.disconnect(); cancelAnimationFrame(window.bigWidthFrame)')
     frames=page.evaluate('window.bigWidthFrames')
-    assert frames and all(frame==before for frame in frames)
+    assert frames
+    assert all(frame==before for frame in frames)
     page.reload()
     grid=choose_month(page,month)
     assert headers(grid)==before
@@ -301,7 +309,8 @@ def test_real_carried_override_clear_preserves_width_and_next_draft(server,brows
     with page.expect_response(is_readback):
         with page.expect_response('**'+CELL_URL) as saved:
             note_editor.press('Enter')
-        assert saved.value.ok and saved.value.json()['ok']
+        assert saved.value.ok
+        assert saved.value.json()['ok']
     expect(note.locator('.read-mode-cell-trigger')).to_have_text(long_note)
     page.wait_for_function("""() => {
       const view = document.querySelector('.big-page').closest('.page-view');
@@ -336,7 +345,8 @@ def test_real_contract_save_reads_back_with_missing_output(server, browser_page,
     with page.expect_response(lambda r: r.url.endswith(read_url) and r.request.method == 'GET') as readback:
         with page.expect_response(lambda r: r.url.endswith('/api/m07/big/cell') and r.request.method == 'POST') as save:
             page.get_by_role('heading', name='月度会大表', exact=True).click()
-    assert save.value.ok and save.value.json()['ok']
+    assert save.value.ok
+    assert save.value.json()['ok']
     assert readback.value.ok, f'保存后的大表重读 HTTP {readback.value.status}'
     expect(page.get_by_role('button', name='取消未保存修改', exact=True)).to_have_count(0)
     expect(trigger).to_have_text('200.00')
@@ -362,7 +372,7 @@ def test_real_contract_save_reads_back_with_missing_output(server, browser_page,
     expect(trigger).to_be_disabled()
     expect(grid.locator('.read-mode-cell-trigger:enabled')).to_have_count(0)
     expect(cell.get_by_role('button',name='取消',exact=True)).to_have_count(0)
-    confirm = page.get_by_role('button', name='已核对，继续', exact=True)
+    confirm = page.get_by_role('button', name='已核对，保留输入继续', exact=True)
     expect(confirm).to_be_disabled()
 
     page.unroute('**' + read_url)
@@ -405,14 +415,16 @@ def test_real_rejected_cell_shows_reason_retry_and_cancel(server,browser_page,ap
 
 def test_real_selection_freezes_by_month_and_post_export(server,browser_page,api,disposable,tmp_path):
     page,_=browser_page
-    baseline=get(api,'/api/m07/big');month=baseline['month']
+    baseline=get(api,'/api/m07/big')
+    month=baseline['month']
     pair=next(((following_month(month,n),following_month(month,n+1)) for n in range(1,25)
                if not get(api,'/api/m07/big',period=following_month(month,n))['selection']['fixed']
                and not get(api,'/api/m07/big',period=following_month(month,n+1))['selection']['fixed']),None)
     assert pair,'真实副本最近24个月均已固定，继承到首次固定场景未覆盖'
     first,second=pair
     original=get(api,'/api/m07/big',period=month)['selected']
-    open_page(page,server,'big','月度会大表');choose_month(page,first)
+    open_page(page,server,'big','月度会大表')
+    choose_month(page,first)
     page.get_by_role('button',name='选择项目与排序…',exact=True).click()
     dialog=page.locator('.big-order-dialog')
     dialog.get_by_role('button',name='保存项目与顺序',exact=True).click()
@@ -421,17 +433,20 @@ def test_real_selection_freezes_by_month_and_post_export(server,browser_page,api
     assert fixed['selection']=={'fixed':True,'source':first}
     choose_month(page,second)
     inherited=get(api,'/api/m07/big',period=second)
-    assert inherited['selected']==fixed['selected'] and inherited['selection']=={'fixed':False,'source':first}
+    assert inherited['selected']==fixed['selected']
+    assert inherited['selection']=={'fixed':False,'source':first}
     page.get_by_role('button',name='导出文件…',exact=True).click()
     with page.expect_request(lambda r:'/api/m07/big/export?' in r.url and r.method=='POST'):
         with page.expect_download() as event:
             page.locator('.settlement-export-dialog').get_by_role('button',name='保存到本地',exact=True).click()
-    path=tmp_path/'big.xlsx';event.value.save_as(path)
+    path=tmp_path/'big.xlsx'
+    event.value.save_as(path)
     workbook=openpyxl.load_workbook(path,data_only=False)
     try:
         assert workbook.sheetnames==['Sheet1']
         sheet=workbook['Sheet1']
-        assert sheet.max_column==20 and sheet.max_row==len(inherited['rows'])+5
+        assert sheet.max_column==20
+        assert sheet.max_row==len(inherited['rows'])+5
         assert [sheet['A2'].value,sheet['B2'].value,sheet['D2'].value,sheet['H2'].value]==[
             '序号','项目名称','辅材使用（不含税）','外租使用（含税）']
         auto_fields=('hw_cum','hw_mon','qt_cum','qt_mon','rent_cum','rent_mon','lease_cum','lease_mon')
@@ -476,17 +491,40 @@ def test_real_post_export_pause_and_lost_response_lock_until_readback(server,bro
     candidates=(following_month(base,offset) for offset in range(1,25))
     ym=next((month for month in candidates if not get(api,'/api/m07/big',period=month)['selection']['fixed']),None)
     assert ym,'真实副本最近24个月均固定，首次导出未知状态未覆盖'
-    open_page(page,server,'big','月度会大表');choose_month(page,ym)
-    pending=[];downloads=[];history=[];export_url='**/api/m07/big/export?period='+ym;read_url='**/api/m07/big?period='+ym
-    page.route(export_url,lambda route:pending.append(route));page.route(read_url,lambda route:route.abort('failed'))
-    page.on('download',lambda download:downloads.append(download));page.on('request',lambda request:history.append(request) if request.url.endswith('/api/history/undo') else None)
-    page.get_by_role('button',name='导出文件…',exact=True).click();page.locator('.settlement-export-dialog').get_by_role('button',name='保存到本地',exact=True).click();assert len(pending)==1
+    open_page(page,server,'big','月度会大表')
+    choose_month(page,ym)
+    pending=[]
+    downloads=[]
+    history=[]
+    export_url='**/api/m07/big/export?period='+ym
+    read_url='**/api/m07/big?period='+ym
+    page.route(export_url,lambda route:pending.append(route))
+    page.route(read_url,lambda route:route.abort('failed'))
+    page.on('download',lambda download:downloads.append(download))
+    page.on('request',lambda request:history.append(request) if request.url.endswith('/api/history/undo') else None)
+    page.get_by_role('button',name='导出文件…',exact=True).click()
+    page.locator('.settlement-export-dialog').get_by_role('button',name='保存到本地',exact=True).click()
+    assert len(pending)==1
     page.evaluate("document.querySelector('a[href=\"/preview/projects\"]').click()")
-    expect(page.locator('#page-title')).to_have_text('项目档案');page.get_by_role('button',name='撤销',exact=True).click();assert not history
+    expect(page.locator('#page-title')).to_have_text('项目档案')
+    page.get_by_role('button',name='撤销',exact=True).click()
+    assert not history
     expect(page.locator('.history-tools')).to_contain_text('正在导出')
-    route=pending.pop();response=route.fetch();assert response.status==200;route.abort('failed')
+    route=pending.pop()
+    response=route.fetch()
+    assert response.status==200
+    route.abort('failed')
     assert get(api,'/api/m07/big',period=ym)['selection']=={'fixed':True,'source':ym}
-    page.get_by_role('link',name='月度会大表',exact=True).click();scope=page.locator('.big-month:not([hidden])')
-    expect(scope.get_by_role('alert').first).to_contain_text('待核实');expect(scope.get_by_role('button',name='选择项目与排序…',exact=True)).to_be_disabled();assert not downloads
-    page.unroute(export_url);page.unroute(read_url);scope.get_by_role('button',name='重读核对',exact=True).click();expect(scope.get_by_role('button',name='已核对，继续',exact=True)).to_be_enabled();scope.get_by_role('button',name='已核对，继续',exact=True).click()
-    expect(scope.get_by_role('button',name='选择项目与排序…',exact=True)).to_be_enabled();assert not history and not downloads
+    page.get_by_role('link',name='月度会大表',exact=True).click()
+    scope=page.locator('.big-month:not([hidden])')
+    expect(scope.get_by_role('alert').first).to_contain_text('待核实')
+    expect(scope.get_by_role('button',name='选择项目与排序…',exact=True)).to_be_disabled()
+    assert not downloads
+    page.unroute(export_url)
+    page.unroute(read_url)
+    scope.get_by_role('button',name='重读核对',exact=True).click()
+    expect(scope.get_by_role('button',name='已核对，保留输入继续',exact=True)).to_be_enabled()
+    scope.get_by_role('button',name='已核对，保留输入继续',exact=True).click()
+    expect(scope.get_by_role('button',name='选择项目与排序…',exact=True)).to_be_enabled()
+    assert not history
+    assert not downloads

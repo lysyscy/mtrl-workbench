@@ -3,9 +3,9 @@
 .process-filters>span{white-space:nowrap}
 .process-filters .business-project-picker{display:inline-flex;align-items:center;min-width:min(calc(180px * var(--fscale)),100%);max-width:min(calc(360px * var(--fscale)),100%)}
 .process-filters .ant-select{height:var(--control-h);min-height:var(--control-h)}
-.process-page .ant-btn,.process-source-dialog .ant-btn{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
+.process-source-dialog .ant-btn{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
 .process-grid .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
-.process-history{display:flex;align-items:center;gap:calc(8px * var(--fscale));flex-wrap:wrap;margin-inline-start:auto}
+.process-history{display:flex;align-items:center;gap:calc(8px * var(--fscale));flex-wrap:wrap}
 .process-history label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
 /* The month field is a native month input: left to its own intrinsic box it is a couple of pixels
    taller than the filter row's other controls, so the row grew when the tools appeared and pushed

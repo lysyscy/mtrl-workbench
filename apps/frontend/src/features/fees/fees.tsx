@@ -152,9 +152,9 @@ export function FeesPage({me,blocked,active}:{me:Identity|null;blocked:boolean;a
   return <section className="wb-surface fees-page page-shell page-shell--flow" data-page-layout="flow" aria-label="特殊费用">
     <div data-page-chrome className="wb-toolbar fee-filters"><label>年份<TimePicker label="费用年份" modes={['年']} value={year} onChange={setYear} disabled={paused} /></label>
       <label>项目<ProjectPicker projects={(projects.data??[]).filter(p=>p.warehouse_name&&p.project_type!=='shell')} selected={(projects.data??[]).filter(p=>p.warehouse_name===project).map(p=>p.id)} pick={ids=>{const next=projects.data?.find(p=>p.id===ids[0])?.warehouse_name;if(next)setProject(next);}} label="费用项目" disabled={paused||projects.isPending} /></label></div>
-    <div data-page-chrome className="wb-toolbar fee-toolbar"><div><Button disabled={disabled||busy||dirty||query.isFetching} onClick={()=>void add()}>增加手填项</Button></div><span className="muted">随逐月欠款台账导出，特殊费用月报表</span></div>
-    {(uncertain||error&&!dirty)&&<p role="alert" className="notice">{error||'核对刚才的操作结果后再继续。'}<Button disabled={busy||blocked} onClick={()=>void saves.reread()}>重读核对</Button></p>}
-    {uncertain&&<p className="notice" role="alert">核对刚才的操作结果后再继续。<Button disabled={!verified||busy} onClick={()=>saves.confirm()}>已核对，保留输入继续</Button></p>}
+    <div data-page-chrome className="wb-toolbar fee-toolbar"><span className="muted">随逐月欠款台账导出，特殊费用月报表</span><div className="wb-toolbar-actions"><Button htmlType="button" type="primary" disabled={disabled||busy||dirty||query.isFetching} onClick={()=>void add()}>增加手填项</Button></div></div>
+    {(uncertain||error&&!dirty)&&<p role="alert" className="notice">{error||'核对刚才的操作结果后再继续。'}<Button htmlType="button" disabled={busy||blocked} onClick={()=>void saves.reread()}>重读核对</Button></p>}
+    {uncertain&&<p className="notice" role="alert">核对刚才的操作结果后再继续。<Button htmlType="button" disabled={!verified||busy} onClick={()=>saves.confirm()}>已核对，保留输入继续</Button></p>}
     <MissingRowDrafts drafts={drafts} rowKeys={rowKeys} draftRowKey={draft => `item-${draft.itemId}`}
       label={draft => draft.label} disabled={blocked || busy || uncertain}
       cancel={(key, draft) => {

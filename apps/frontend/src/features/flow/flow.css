@@ -9,8 +9,8 @@
 .flow-card > h2 { padding: calc(10px * var(--fscale)) calc(16px * var(--fscale)); }
 .flow-card-head { justify-content: space-between; }
 .flow-card-head.payment-stat-head { justify-content: flex-start; }
-.payment-stat-head > div { display: flex; flex-wrap: wrap; gap: calc(6px * var(--fscale)); }
-.payment-stat-head .ant-btn[aria-pressed=true] { border-color: var(--pri); }
+.payment-stat-head .ant-segmented { min-inline-size: 0; border: 1px solid var(--bd3); border-radius: var(--radius-input); }
+.payment-stat-head .ant-segmented:has(:focus-visible) { outline: 2px solid var(--pri); outline-offset: 2px; }
 .flow-card-body { padding: calc(12px * var(--fscale)) calc(16px * var(--fscale)); }
 .flow-card-body > p { margin-block: 0; }
 

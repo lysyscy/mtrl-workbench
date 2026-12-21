@@ -99,12 +99,12 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
       <OilTotalExport disabled={disabled || workspaceLocked} active={active && !blocked} />
     </div>
     {!me && <p className="state">登录后可维护油卡档案。</p>}
-    {ledgerUncertain && tab !== 'ledger' && <p className="notice" role="alert">充值或收票结果待核实，请先核对后再继续编辑。<Button onClick={() => chooseTab('ledger')}>核对保存结果</Button></p>}
-    {linkageUncertain && tab !== 'linkage' && <p className="notice" role="alert">用油自定义额保存结果待核实，请先核对后再继续编辑。<Button onClick={() => chooseTab('linkage')}>核对保存结果</Button></p>}
-    {error && <p className="notice" role="alert">{error}<Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
-    {uncertain && <p className="notice" role="alert">核对刚才的档案变更后再继续。<Button disabled={!verified || blocked || busy} onClick={() => saves.confirm()}>已核对，保留输入继续</Button></p>}
+    {ledgerUncertain && tab !== 'ledger' && <p className="notice" role="alert">充值或收票结果待核实，请先核对后再继续编辑。<Button htmlType="button" onClick={() => chooseTab('ledger')}>核对保存结果</Button></p>}
+    {linkageUncertain && tab !== 'linkage' && <p className="notice" role="alert">用油自定义额保存结果待核实，请先核对后再继续编辑。<Button htmlType="button" onClick={() => chooseTab('linkage')}>核对保存结果</Button></p>}
+    {error && <p className="notice" role="alert">{error}<Button htmlType="button" disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
+    {uncertain && <p className="notice" role="alert">核对刚才的档案变更后再继续。<Button htmlType="button" disabled={!verified || blocked || busy} onClick={() => saves.confirm()}>已核对，保留输入继续</Button></p>}
     <ReadStatusLane phase={projectsWait ? 'reading' : readPhase(query)} announce="正在读取油卡档案及项目…">
-      {(query.isError || projects.isError) && <p className="notice" role="alert"><span className="read-failure-text">{data && '更新未成功，保留上次结果。'}{query.error?.message || projects.error?.message}</span><Button disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
+      {(query.isError || projects.isError) && <p className="notice" role="alert"><span className="read-failure-text">{data && '更新未成功，保留上次结果。'}{query.error?.message || projects.error?.message}</span><Button htmlType="button" disabled={blocked || busy} onClick={() => void saves.reread()}>重读核对</Button></p>}
     </ReadStatusLane>
     <div className="workspace-panels page-split-panels">
       {tab !== 'archives' && (!data || projectsWait) && <div className="oilcard-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={dependencyPhase === 'error'} /></div>}

@@ -4,7 +4,8 @@ from uuid import uuid4
 from playwright.sync_api import expect
 from live_data import get, open_page, grid_row
 from preview_select import pick_popup_option, pick_option
-from test_preview import server, browser_page  # noqa: F401
+from test_preview import browser_page as browser_page
+from test_preview import server as server
 
 
 def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api, disposable, projects):
@@ -17,12 +18,13 @@ def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api
 
     def lose_reply(route):
         response = route.fetch()
-        assert response.ok and response.json()['ok']
+        assert response.ok
+        assert response.json()['ok']
         writes.append(response.json()['item'])
         route.fulfill(response=response, body='{')
 
     open_page(page, server, 'oilcard', '油卡管理')
-    page.get_by_role('tab', name='发票明细', exact=False).click()
+    page.locator('.oilcard-activity-bar .ant-segmented-item').filter(has_text='发票明细').click()
     page.get_by_role('button', name='手动增行', exact=True).click()
     dialog = page.get_by_role('dialog', name='手动增行', exact=True)
     dialog.get_by_label('手工登记价税合计').fill('1.23')
@@ -38,7 +40,7 @@ def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api
     dialog.get_by_role('button', name='登记已开金额', exact=True).click()
     expect(dialog).not_to_be_visible()
     expect(page.get_by_role('button', name='手动增行', exact=True)).to_be_disabled()
-    page.get_by_role('tab', name='充值流水').click()
+    page.locator('.oilcard-activity-bar .ant-segmented-item').filter(has_text='充值流水').click()
     expect(page.get_by_role('button', name='新增充值', exact=True)).to_be_disabled()
     page.get_by_role('tab', name='账户与油卡', exact=True).click()
     expect(page.get_by_role('button', name='新增主卡', exact=True)).to_be_disabled()
@@ -47,7 +49,7 @@ def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api
     expect(archives_panel.locator('.oilcard-order-handle').first).to_have_attribute('aria-disabled', 'true')
     expect(archives_panel.get_by_role('button', name='调整顺序', exact=True)).to_have_count(0)
     page.get_by_role('button', name='核对保存结果', exact=True).click()
-    expect(page.get_by_role('tab', name='发票明细')).to_have_attribute('aria-selected', 'true')
+    expect(page.get_by_role('radiogroup', name='账务明细类型').get_by_role('radio', name='发票明细')).to_be_checked()
     confirm = page.get_by_role('button', name='已核对，保留输入继续', exact=True)
     expect(confirm).to_be_disabled()
     page.get_by_role('button', name='重读核对', exact=True).click()
@@ -57,7 +59,8 @@ def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api
     assert len(writes) == 1
     saved = writes[0]
     matches = [r for r in get(api, '/api/m13/invoices')['invoices'] if r['manual_request_id'] == saved['manual_request_id']]
-    assert len(matches) == 1 and matches[0]['amount'] == '1.23'
+    assert len(matches) == 1
+    assert matches[0]['amount'] == '1.23'
     row = grid_row(page, '.oilcard-grid-frame', saved['id'])
     row.get_by_role('button', name='修改', exact=True).click()
     edit = page.get_by_role('dialog', name='修改手工登记', exact=True)
@@ -67,14 +70,17 @@ def test_manual_invoice_lost_reply_and_same_row_number(server, browser_page, api
     expect(edit).not_to_be_visible()
     expect(page.get_by_role('button', name='手动增行', exact=True)).to_be_enabled()
     matches = [r for r in get(api, '/api/m13/invoices')['invoices'] if r['manual_request_id'] == saved['manual_request_id']]
-    assert len(matches) == 1 and matches[0]['id'] == saved['id'] and matches[0]['invoice_no'] == number
-    assert matches[0]['amount'] == '1.23' and matches[0]['remark'] == mark
+    assert len(matches) == 1
+    assert matches[0]['id'] == saved['id']
+    assert matches[0]['invoice_no'] == number
+    assert matches[0]['amount'] == '1.23'
+    assert matches[0]['remark'] == mark
 
 
 def test_recharge_date_has_separate_text_and_calendar_targets(server, browser_page, api, disposable):
     page, _ = browser_page
     open_page(page, server, 'oilcard', '油卡管理')
-    page.get_by_role('tab', name='充值流水').click()
+    page.locator('.oilcard-activity-bar .ant-segmented-item').filter(has_text='充值流水').click()
     grid = page.get_by_role('region', name='油卡充值台账', exact=True)
     expect(grid).to_have_attribute('data-layout-state', 'ready')
     entries = get(api, '/api/m13/ledger')['entries']

@@ -241,16 +241,18 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const readBodyClass = pageLayout === 'fill' ? 'process-read-body page-fill-stage read-reserve' : 'process-read-body';
   return <section className={`wb-surface process-page page-shell page-shell--${pageLayout}`} data-page-layout={pageLayout} aria-label="过程资料">
     <div data-page-chrome className="wb-toolbar process-toolbar process-filters"><span>项目</span><ProjectPicker label="过程资料项目" projects={candidates} selected={candidates.filter(p=>p.warehouse_name===warehouse).map(p=>p.id)} pick={ids=>{const p=candidates.find(p=>p.id===ids[0]);if(p?.warehouse_name){setWarehouse(p.warehouse_name);saves.clearFeedback();}}} disabled={paused||projects.isPending||projects.isError||query.isPending} />
-      <ProcessExport owner={me ? `${me.id}:${me.account}` : 'anonymous'} projects={candidates.filter(p=>p.id>0)} current={warehouse} tab={tab} paused={paused} reason={reason} />
-      {tab!==2&&matrix&&<div className="process-history"><label>增加历史月份 <Input type="month" aria-label="增加历史月份" max="2025-11" value={newMonth} onChange={e=>setNewMonth(e.target.value)} /></label><Button disabled={disabled||!/^\d{4}-(0[1-9]|1[0-2])$/.test(newMonth)||newMonth>'2025-11'||displayRows.some(row=>row.ym===newMonth)} onClick={()=>{setExtraMonths(current=>({...current,[warehouse]:[...(current[warehouse]??[]),newMonth]}));setNewMonth('');}}>增加月份</Button><span>填写金额后保存月份</span></div>}
+      <div className="wb-toolbar-actions">
+        {tab!==2&&matrix&&<div className="process-history"><label>增加历史月份 <Input type="month" aria-label="增加历史月份" max="2025-11" value={newMonth} onChange={e=>setNewMonth(e.target.value)} /></label><Button htmlType="button" disabled={disabled||!/^\d{4}-(0[1-9]|1[0-2])$/.test(newMonth)||newMonth>'2025-11'||displayRows.some(row=>row.ym===newMonth)} onClick={()=>{setExtraMonths(current=>({...current,[warehouse]:[...(current[warehouse]??[]),newMonth]}));setNewMonth('');}}>增加月份</Button><span>填写金额后保存月份</span></div>}
+        <ProcessExport owner={me ? `${me.id}:${me.account}` : 'anonymous'} projects={candidates.filter(p=>p.id>0)} current={warehouse} tab={tab} paused={paused} reason={reason} />
+      </div>
     </div>
     <div data-page-chrome className="wb-toolbar process-tabs"><Segmented aria-label="过程资料表" value={tab} options={tabLabels.map((label,value)=>({label:value===2?<span>{label}{matrix&&<span className="process-diff-count">{matrix.diffs.length}</span>}</span>:label,value}))} onChange={value=>setTab(Number(value))} disabled={paused} />{Object.values(drafts).some(draft=>draft.error)&&<span>有未保存的修改，请查看对应金额格。</span>}</div>
     <ReadStatusLane phase={readState} announce="正在读取过程资料…" className="process-read-status">
       {(readState==='error'||readState==='stale')&&<ReadFailure read={query}/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}
     </ReadStatusLane>
-    {uncertain&&<div className="notice" role="alert">{error||'保存结果待核实，请重新核对；输入已保留。'}<Button disabled={paused||busy||query.isFetching} onClick={()=>void reread()}>重新核对</Button></div>}
-    {uncertain&&<div className="notice process-uncertain" role="alert">{attempt.current&&<p>{name(attempt.current.warehouse)}，{attempt.current.ym} {matrixColumns.find(column=>column.field===attempt.current!.column)?.label}，本次输入：{attempt.current.value.trim()?displayAmount(attempt.current.value):'留空'}。</p>}<p>{query.isFetching?'正在重新核对…':verified?'已重读，请对照当前金额和本次输入核对结果。':'保存结果待核实，核对前暂停后续保存。'}</p><Button disabled={paused||!me||busy||!verified||query.isFetching||query.isError||projects.isError} onClick={confirmResult}>已核对，保留输入继续</Button></div>}
+    {uncertain&&<div className="notice" role="alert">{error||'保存结果待核实，请重读核对；输入已保留。'}<Button htmlType="button" disabled={paused||busy||query.isFetching} onClick={()=>void reread()}>重读核对</Button></div>}
+    {uncertain&&<div className="notice process-uncertain" role="alert">{attempt.current&&<p>{name(attempt.current.warehouse)}，{attempt.current.ym} {matrixColumns.find(column=>column.field===attempt.current!.column)?.label}，本次输入：{attempt.current.value.trim()?displayAmount(attempt.current.value):'留空'}。</p>}<p>{query.isFetching?'正在重新核对…':verified?'已重读，请对照当前金额和本次输入核对结果。':'保存结果待核实，核对前暂停后续保存。'}</p><Button htmlType="button" disabled={paused||!me||busy||!verified||query.isFetching||query.isError||projects.isError} onClick={confirmResult}>已核对，保留输入继续</Button></div>}
     <FirstReadRegion className={pageLayout === 'fill' ? 'page-fill-stage' : undefined} phase={query.data !== undefined ? 'content' : readState==='error' ? 'error' : 'pending'} canPublish={!query.data?.projects.length || Boolean(warehouse)} placeholder={<div className={readBodyClass}><ReadPlaceholder rows={6} quiet={readState==='error'} /></div>}>
     {matrix?<>
       {tab===2?<DifferenceGrid matrix={matrix} warehouse={warehouse} scale={scale} active={active} />:<>
@@ -264,9 +266,9 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
       <p>该项目本月已有机械明细。保存手填金额后，原明细保留。</p>
       {source&&<p>原金额 {source.draft.expected===null?'未录入':show(source.draft.expected)+' 元'} → 新金额 {source.draft.value.trim()?show(source.draft.value)+' 元':'留空'}</p>}
       {activation&&<p>原金额 {activation.amount===null?'未录入':show(activation.amount)+' 元'}</p>}
-      <div className="dialog-actions"><Button disabled={busy} onClick={closing.requestClose}>取消</Button>
-        {source?<Button type="primary" loading={busy} disabled={disabled} onClick={confirmSave}>确认保存</Button>
-          :<Button type="primary" disabled={disabled} onClick={()=>closeConfirmation(true)}>继续编辑</Button>}
+      <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>取消</Button>
+        {source?<Button htmlType="button" type="primary" loading={busy} disabled={disabled} onClick={confirmSave}>确认保存</Button>
+          :<Button htmlType="button" type="primary" disabled={disabled} onClick={()=>closeConfirmation(true)}>继续编辑</Button>}
       </div>
     </DialogContents></BusinessModal>}</DialogPresence>
   </section>;

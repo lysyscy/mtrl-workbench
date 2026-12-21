@@ -109,7 +109,7 @@ export function ContractEditor({ nextArchiveNo='1', inline=false, materialOnly=f
     </>}
     {error && <p className="notice" role="alert">{error}</p>}
 
-    </div><div className="dialog-actions"><Button disabled={busy||subBusy} onClick={closing.requestClose}>{saved||uncertain?'关闭':'取消'}</Button>{(error||saved||uncertain)&&<Button disabled={busy||blocked} onClick={()=>void reread()}>重读核对</Button>}{!saved&&!uncertain&&<Button htmlType="submit" className="primary" disabled={unavailable||Boolean(row&&!dirty)||!row&&!project.length}>{busy?'正在保存…':materialOnly?'保存材料名':'保存合同'}</Button>}</div>
+    </div><div className="dialog-actions"><Button htmlType="button" disabled={busy||subBusy} onClick={closing.requestClose}>{saved||uncertain?'关闭':'取消'}</Button>{(error||saved||uncertain)&&<Button htmlType="button" disabled={busy||blocked} onClick={()=>void reread()}>重读核对</Button>}{!saved&&!uncertain&&<Button htmlType="submit" type="primary" disabled={unavailable||Boolean(row&&!dirty)||!row&&!project.length}>{busy?'正在保存…':materialOnly?'保存材料名':'保存合同'}</Button>}</div>
   </form></DialogContents>;
   return inline&&!row?<div className={`contract-editor contract-inline-editor${closing.confirming?' contract-editor-discard':''}`}>{contents}</div>:<BusinessModal open layout={materialOnly?'compact':'scroll-body'} className={`project-dialog contract-work-dialog contract-editor${materialOnly?' contract-material-editor':''}${closing.confirming?' contract-editor-discard':''}`} titleId={titleId} requestClose={closing.requestClose}>{contents}</BusinessModal>;
 }

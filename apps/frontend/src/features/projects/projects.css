@@ -35,16 +35,9 @@
 
 .project-search .ant-input { min-inline-size: 0; }
 
-.project-tools :is(.ant-select, .ant-input, .ant-btn) {
+.project-tools :is(.ant-select, .ant-input) {
   height: var(--control-h);
   min-height: var(--control-h);
-}
-
-.project-tools .project-toolbar {
-  justify-content: flex-end;
-  column-gap: calc(8px * var(--fscale));
-  margin-inline-start: auto;
-  padding: 0;
 }
 
 :is(.project-tools, .project-maintenance-dialog)
@@ -143,11 +136,6 @@
 }
 
 .projects-page .project-read-status .ant-btn:focus-visible { outline-offset: -2px; }
-
-:is(.projects-page, .project-maintenance-dialog) .ant-btn:disabled {
-  background: var(--sf2);
-  color: var(--mut);
-}
 
 .project-cell-error {
   margin: calc(4px * var(--fscale)) 0;

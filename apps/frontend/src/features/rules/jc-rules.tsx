@@ -73,10 +73,10 @@ export function JcRules({ query, active, writable, selected, clearSelection, onP
   }
 
   return <div className="rules-block">
-    <div className="rules-head">
+    <div className="rules-head wb-toolbar">
       <h2>集采合同抓取剔除{rows && <span className="rules-count">（{rows.length} 条）</span>}</h2>
-      <div className="rules-head-tools">
-        <Button className="primary" disabled={!canWrite} onClick={() => open({ type: 'add', draft: blank })}>+ 新增剔除规则</Button>
+      <div className="rules-head-tools wb-toolbar-actions">
+        <Button htmlType="button" type="primary" disabled={!canWrite} onClick={() => open({ type: 'add', draft: blank })}>新增剔除规则</Button>
       </div>
     </div>
     <div className="rules-filter">
@@ -103,7 +103,7 @@ export function JcRules({ query, active, writable, selected, clearSelection, onP
           {field:'reason',headerName:'业务理由',valueFormatter:p=>p.value || '—'},
           {colId:'added',headerName:'操作人 / 加入时间',valueGetter:layoutCallback(p=>[p.data?.operator,p.data?.created_at].filter(Boolean).join(' · ') || '—')},
           {colId:'actions',headerName:'操作',cellRenderer:({data:row}:{data:JcRule})=>
-            <Button danger disabled={!canWrite} onClick={() => open({ type: 'delete', rule: row })}>删除</Button>},
+            <Button htmlType="button" danger disabled={!canWrite} onClick={() => open({ type: 'delete', rule: row })}>删除</Button>},
         ]}/>}
     </FirstReadRegion>
     <DialogPresence>{editor && <BusinessModal open={active} className="rules-dialog" titleId="jc-rule-title" requestClose={closing.requestClose}>
@@ -122,7 +122,7 @@ export function JcRules({ query, active, writable, selected, clearSelection, onP
           {error && <p className="notice" role="alert">{error}</p>}
           <div className="dialog-actions">
             <Button htmlType="button" disabled={busy} onClick={closing.requestClose}>取消</Button>
-            <Button htmlType="submit" className={draft ? 'primary' : 'danger'} disabled={!canWrite || !valid}>
+            <Button htmlType="submit" {...(draft ? { type: 'primary' as const } : { danger: true })} disabled={!canWrite || !valid}>
               {busy ? '正在保存…' : draft ? '新增' : '删除'}
             </Button>
           </div>

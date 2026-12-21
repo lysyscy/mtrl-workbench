@@ -5,21 +5,11 @@
 
 .users-block { padding: calc(16px * var(--fscale)); }
 
-.users-head, .users-head-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: calc(8px * var(--fscale));
-}
-
 .users-head {
+  padding: 0;
   justify-content: space-between;
   margin-block-end: calc(10px * var(--fscale));
 }
-
-.users-head-tools { min-inline-size: 0; }
-.users-head .ant-btn { height: var(--control-h); min-height: var(--control-h); }
-:is(.users-page, .users-dialog) .ant-btn:disabled { background: var(--sf2); color: var(--mut); }
 
 .users-page h2 {
   display: flex;
@@ -141,8 +131,6 @@
   padding-block-start: calc(12px * var(--fscale));
   border-block-start: 1px solid var(--bd);
 }
-
-.users-dialog .ant-btn.danger:not(:disabled) { border-color: var(--dg-d); }
 
 .users-warning {
   margin: 0;

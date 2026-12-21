@@ -1,19 +1,14 @@
 /* Mechanical report surfaces share the account theme and the standard grid geometry. */
 .mechanical-card{overflow:visible;font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .mechanical-card .card-head{flex-wrap:wrap}
-.mechanical-tabs,.mechanical-project-tools,.mechanical-project-entry{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale))}
 .mechanical-toolbar,.mechanical-edit-tools,.mechanical-summary-tools{border-bottom:1px solid var(--bd2)}
 .mechanical-rental-warning{margin:0;padding:calc(8px * var(--fscale)) calc(16px * var(--fscale));background:var(--wn-l);color:var(--wn-d);overflow-wrap:anywhere}
-.mechanical-toolbar .mechanical-tabs,.mechanical-toolbar .filters{padding:0;margin:0;border:0}
-.mechanical-toolbar .mechanical-project-entry{margin-left:auto}
+.mechanical-toolbar .filters{padding:0;margin:0;border:0}
 .mechanical-toolbar .business-project-picker{min-width:min(calc(180px * var(--fscale)),100%);max-width:min(calc(320px * var(--fscale)),100%)}
 .mechanical-toolbar .business-period-trigger{min-height:calc(32px * var(--fscale))}
 .mechanical-toolbar .business-time-picker .ant-picker{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale))}
 .mechanical-toolbar input[type=month]{width:10em}
-.mechanical-tabs button[aria-pressed=true]{background:var(--pri-l);color:var(--pri-d);border-color:var(--pri);font-weight:600}
-.mechanical-card .ant-btn:not(:where(.mechanical-detail-table .grid-width-tools *)),
-.mechanical-dialog .ant-btn:not(:where(.grid-width-tools *)){height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale));font-size:calc(12px * var(--fscale));padding-inline:calc(12px * var(--fscale))}
-.mechanical-card .ag-cell .ant-btn{height:calc(28px * var(--fscale));min-height:calc(28px * var(--fscale));padding-inline:calc(8px * var(--fscale))}
+.mechanical-card .ag-cell .ant-btn{height:var(--control-sm);min-height:var(--control-sm);padding-inline:calc(8px * var(--fscale))}
 .mechanical-boundary,.mechanical-feedback{margin:calc(12px * var(--fscale)) calc(16px * var(--fscale));color:var(--tx2);font-size:calc(12px * var(--fscale))}
 .mechanical-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale));overflow-wrap:anywhere}
 .mechanical-locate label,.mechanical-edit-tools label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
@@ -55,7 +50,7 @@
 .mechanical-dialog label>select{display:block;margin-block:.5em}
 .mechanical-dialog details{margin:calc(12px * var(--fscale)) 0;border:1px solid var(--bd2);border-radius:var(--radius-inner);padding:calc(12px * var(--fscale))}
 .mechanical-dialog summary{cursor:pointer;font-weight:500;line-height:1.6}
-@media(max-width:740px){.mechanical-toolbar .mechanical-project-entry{margin-left:0}.mechanical-toolbar .filters{max-width:100%}.mechanical-locate label{max-width:100%;flex-wrap:wrap}.business-modal .mechanical-dialog{padding:calc(16px * var(--fscale))}}
+@media(max-width:740px){.mechanical-toolbar .filters{max-width:100%}.mechanical-locate label{max-width:100%;flex-wrap:wrap}.business-modal .mechanical-dialog{padding:calc(16px * var(--fscale))}}
 
 .mechanical-work small,.mechanical-dialog small { display:block; color:var(--tx2); font-weight:400; white-space:normal; }
 .mechanical-reduction-fields { display:grid; gap:calc(8px * var(--fscale)); margin-top:calc(12px * var(--fscale)); }
@@ -64,7 +59,6 @@
 /* Keep the legacy work order while consuming the shared C theme. */
 .mechanical-month{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale))}
 .mechanical-month--inactive > span{color:var(--mut)}
-.mechanical-summary-tools .mechanical-project-tools,.mechanical-tools-spacer{margin-left:auto}
 .business-modal .mechanical-history-base-dialog{width:min(calc(560px * var(--fscale)),calc(100vw - 24px))}
 .mechanical-history-base-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:calc(12px * var(--fscale)) calc(16px * var(--fscale))}
 .mechanical-history-base-note{margin-top:calc(16px * var(--fscale))}
@@ -76,11 +70,11 @@
 .mechanical-card:has(>.first-read-region .mechanical-grid)>:not(.first-read-region){flex-shrink:0}
 
 .mechanical-work { padding: .8rem 1.1rem 1.15rem; font-variant-numeric: tabular-nums; container: recon-work / inline-size; }
-.recon-toolbar, .recon-toolbar-end, .recon-actions, .recon-inline, .recon-fields,
+.recon-toolbar, .recon-actions, .recon-inline, .recon-fields,
 .recon-entry-line, .recon-missing, .recon-clearing, .recon-adoption-filters { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .7rem; }
 .recon-toolbar { justify-content: space-between; padding: .25rem 0 .8rem; }
-.recon-toolbar .ant-segmented { background: var(--sf2); }
-.recon-toolbar .ant-segmented-item-selected { background: var(--pri-l); color: var(--pri-d); box-shadow: none; font-weight: 600; }
+:is(.mechanical-toolbar, .recon-toolbar) .ant-segmented { max-inline-size: 100%; overflow-x: auto; background: var(--sf2); }
+:is(.mechanical-toolbar, .recon-toolbar) .ant-segmented-item-selected { background: var(--pri-l); color: var(--pri-d); box-shadow: none; font-weight: 600; }
 .recon-mode-option { display: inline-flex; align-items: center; gap: .45rem; }
 .recon-mode-option .status-tag { min-width: 1.5em; text-align: center; line-height: 1.2; }
 .recon-shell { display: grid; grid-template-columns: clamp(18rem, 19%, 22rem) minmax(0, 1fr); border-top: 1px solid var(--bd2); min-height: min(51rem, 72dvh); }
@@ -167,7 +161,7 @@
 .detail-cell-edit:focus-visible { outline-offset: -2px; }
 
 .recon-actions { gap: .2rem .35rem; }
-:is(.mechanical-work, .mechanical-dialog) .ant-btn.ant-btn-sm:not(:where(.recon-project, .recon-disclose, .dialog-close-button, .grid-width-tools *)) { height: var(--control-sm); min-height: var(--control-sm); padding-inline: calc(8px * var(--fscale)); }
+:is(.mechanical-work, .mechanical-dialog) .ant-btn.ant-btn-sm:not(:where(.recon-toolbar *, .recon-project, .recon-disclose, .dialog-close-button, .grid-width-tools *)) { height: var(--control-sm); min-height: var(--control-sm); padding-inline: calc(8px * var(--fscale)); }
 .recon-warning, .recon-missing { padding: .55rem .7rem; background: var(--wn-l); color: var(--wn-d); border: 1px solid var(--wn-bd); border-radius: var(--radius-input); }
 .recon-missing { margin-block: .55rem; overflow-wrap: anywhere; }
 .recon-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .7rem; overflow-wrap: anywhere; }

@@ -5,6 +5,7 @@ import { DialogPresence } from '@/shared/ui/workspace-motion';
 import App from 'antd/es/app';
 import Input from 'antd/es/input';
 import Popover from 'antd/es/popover';
+import Segmented from 'antd/es/segmented';
 import Select from 'antd/es/select';
 import Tag from 'antd/es/tag';
 import Button from 'antd/es/button';
@@ -52,7 +53,7 @@ function Bars<Row extends PaymentBar>({ rows, choose, selected, renderRow }: {
     const value=cents(row.amount), width=Number((value<0n?-value:value)*10000n/max)/100;
     const content=[<span key="name" className="bar-name" title={choose ? row.label : undefined}>{row.label}</span>,<span key="track" className="bar-track" aria-hidden="true"><i style={{width:`${width}%`}} /></span>,<span key="amount" className="money">{money(row.amount)}</span>];
     if (renderRow) return renderRow(row, content);
-    return choose ? <Button htmlType="submit" key={row.key} className="flow-bar" aria-pressed={selected?.includes(row.key)??false} onClick={()=>choose(row.key)} title="筛选下方付款流水，再点一次取消">{content}</Button> : <div key={row.key} className="flow-bar">{content}</div>;
+    return choose ? <Button htmlType="button" key={row.key} className="flow-bar" aria-pressed={selected?.includes(row.key)??false} onClick={()=>choose(row.key)} title="筛选下方付款流水，再点一次取消">{content}</Button> : <div key={row.key} className="flow-bar">{content}</div>;
   })}</div>;
 }
 
@@ -160,7 +161,7 @@ export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuar
   const [params] = useSearchParams();
   const { message } = App.useApp();
   const [filter,setFilter]=useState(initial), [search,setSearch]=useState(''), [revoke,setRevoke]=useState<Flow|null>(null), [feedback,setFeedback]=useState(''), [error,setError]=useState(''), [exporting,setExporting]=useState(false);
-  const [gran,setGran]=useState('week'),[year,setYear]=useState(Number(currentMonth().slice(0,4))),[quarter,setQuarter]=useState(Math.ceil(Number(currentMonth().slice(5))/3)),[bucket,setBucket]=useState('');
+  const [gran,setGran]=useState<'week'|'month'>('week'),[year,setYear]=useState(Number(currentMonth().slice(0,4))),[quarter,setQuarter]=useState(Math.ceil(Number(currentMonth().slice(5))/3)),[bucket,setBucket]=useState('');
   const api=useRef<GridApi<Flow>|null>(null), gridRoot=useRef<HTMLDivElement>(null), flowSection=useRef<HTMLElement>(null), locatePending=useRef(false), searchComposing=useRef(false);
   const [publishingSearch, startSearch] = useTransition();
   const searchPending = publishingSearch || search !== filter.keyword;
@@ -222,7 +223,7 @@ export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuar
       wrapText:true,cellRenderer:(p:ICellRendererParams<Flow>)=>p.node.rowPinned?null:p.data?<span><Tag className={`status-tag ${p.data.status==='effective'?'status-positive':'status-neutral'}`}>{p.data.status_label}</Tag>{p.data.revoke_reason&&<span>（{p.data.revoke_reason}）</span>}</span>:''},
     {colId:'actions',headerName:'操作',sortable:false,
       ...contentColumn<Flow>('bounded', (row, measure, pinned) => !pinned && row.status==='effective' ? measure.buttons(['撤销']) : 0),
-      cellRenderer:(p:ICellRendererParams<Flow>)=>!p.node.rowPinned&&p.data?.status==='effective'?<Button htmlType="submit" className="danger" disabled={!current.current.writable} onClick={()=>{ if (current.current.writable) current.current.open(p.data!); }}>撤销</Button>:null},
+      cellRenderer:(p:ICellRendererParams<Flow>)=>!p.node.rowPinned&&p.data?.status==='effective'?<Button htmlType="button" className="danger" disabled={!current.current.writable} onClick={()=>{ if (current.current.writable) current.current.open(p.data!); }}>撤销</Button>:null},
   ]; return list; },[compareAmounts]);
   const measurement = useMemo(() => ({ textOnly: ['doc_no'],
     signature: (row: Flow, id: string, pinned: boolean) => JSON.stringify([pinned, flowColumnValue(row, id)]),
@@ -254,7 +255,7 @@ export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuar
   const statsPlaceheld=!stats.data;
   const flowsPlaceheld=flowsPhase==='idle'||flowsPhase==='reading'||flowsPhase==='error';
   return <div className="flow-workspace page-shell page-shell--fill" data-page-layout="fill">
-    <section className="wb-surface flow-card payment-stats" aria-labelledby="stats-title"><div className="flow-card-head payment-stat-head wb-toolbar"><h2 id="stats-title">付款统计</h2><div><Button htmlType="submit" aria-pressed={gran==='week'} onClick={()=>{setGran('week');setBucket('');}}>按周（周一至周日）</Button><Button htmlType="submit" aria-pressed={gran==='month'} onClick={()=>{setGran('month');setBucket('');}}>按月</Button></div></div><div className="flow-card-body">
+    <section className="wb-surface flow-card payment-stats" aria-labelledby="stats-title"><div className="flow-card-head payment-stat-head wb-toolbar"><h2 id="stats-title">付款统计</h2><Segmented<'week' | 'month'> aria-label="统计粒度" value={gran} onChange={next=>{setGran(next);setBucket('');}} options={[{value:'week',label:'按周（周一至周日）'},{value:'month',label:'按月'}]} /></div><div className="flow-card-body">
       <ReadStatusLane phase={statsPhase} announce="正在读取付款统计…" className="flow-read-status payment-stats-status">{(statsPhase==='error'||statsPhase==='stale')&&<ReadFailure read={stats} retained={statsPhase==='stale'?'统计更新失败，保留上次结果。':undefined}/>}</ReadStatusLane>
       {statsPlaceheld ? <div className="payment-stat-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={6} quiet={statsPhase==='error'}/></div> : stats.data && <div className="payment-stat-columns">
         <div className="payment-stat-projects">
@@ -275,11 +276,11 @@ export function FlowPage(props: ComponentProps<typeof LedgerPage> & { exportGuar
         </div>
       </div>}
     </div></section>
-    <section ref={flowSection} className="wb-surface flow-card flow-list page-fill-card" aria-labelledby="flows-title" aria-busy={searchPending}><div className="flow-card-head wb-toolbar"><h2 id="flows-title">付款流水（实际付款记录）</h2><Button htmlType="submit" disabled={!props.me||!enabled||searchPending||!rows.length||flows.isFetching||flows.isError||exporting||Boolean(guard)} title={guard||''} onClick={()=>void exportFlows()}>{exporting?'正在导出…':'导出 Excel'}</Button></div>
+    <section ref={flowSection} className="wb-surface flow-card flow-list page-fill-card" aria-labelledby="flows-title" aria-busy={searchPending}><div className="flow-card-head wb-toolbar"><h2 id="flows-title">付款流水（实际付款记录）</h2><div className="wb-toolbar-actions"><Button htmlType="button" type="primary" loading={exporting} disabled={!props.me||!enabled||searchPending||!rows.length||flows.isFetching||flows.isError||Boolean(guard)} title={guard||''} onClick={()=>void exportFlows()}>导出 Excel</Button></div></div>
       <div className="flow-toolbar wb-toolbar"><div className="time-picker-field"><span>付款时间</span><TimePicker singleEntry label="付款时间" value={filter.period} modes={['月','跨月','年','全部']} onChange={period=>setFilter(f=>({...f,period}))} /></div>
       <div className="time-picker-field flow-project-field"><span>付款项目</span><ProjectPicker projects={projects} selected={filter.projects} multiple emptyLabel="全部项目" pick={ids=>setFilter(f=>({...f,projects:ids}))} label="付款项目"/></div>
       <label>实际付款方式<Select aria-label="实际付款方式" value={filter.method} onChange={value=>setFilter(f=>({...f,method:value}))} options={[{value:'',label:'全部'},...['现汇','银行承兑','商业承兑','供应链','其他'].map(value=>({value,label:value}))]}/></label><label>状态<Select aria-label="流水状态" value={filter.status} onChange={value=>setFilter(f=>({...f,status:value}))} options={[{value:'',label:'全部'},{value:'effective',label:'生效'},{value:'revoked',label:'已撤销'}]}/></label>
-      <label className="flow-search-field">搜索<Input aria-label="流水关键词" allowClear placeholder="搜索各列内容" value={search} onChange={e=>{const value=e.target.value;setSearch(value);if(!searchComposing.current||!value)applyKeyword(value);}} onCompositionStart={()=>{searchComposing.current=true;}} onCompositionEnd={e=>{searchComposing.current=false;const value=e.currentTarget.value;setSearch(value);applyKeyword(value);}}/></label><Button htmlType="submit" onClick={()=>{setFilter(initial());setSearch('');}}>重置</Button><span>显示 {rows.length} 条</span>{filter.notice>0&&<Button htmlType="submit" onClick={()=>setFilter(f=>({...f,notice:0}))}>清除通知书定位</Button>}{filter.projects.includes(0)&&<span>待指定归属</span>}
+      <label className="flow-search-field">搜索<Input aria-label="流水关键词" allowClear placeholder="搜索各列内容" value={search} onChange={e=>{const value=e.target.value;setSearch(value);if(!searchComposing.current||!value)applyKeyword(value);}} onCompositionStart={()=>{searchComposing.current=true;}} onCompositionEnd={e=>{searchComposing.current=false;const value=e.currentTarget.value;setSearch(value);applyKeyword(value);}}/></label><Button htmlType="button" onClick={()=>{setFilter(initial());setSearch('');}}>重置</Button><span>显示 {rows.length} 条</span>{filter.notice>0&&<Button htmlType="button" onClick={()=>setFilter(f=>({...f,notice:0}))}>清除通知书定位</Button>}{filter.projects.includes(0)&&<span>待指定归属</span>}
       </div>
       <ReadStatusLane phase={flowsPhase} announce="正在读取付款流水…" className="flow-read-status flow-list-status">{(flowsPhase==='error'||flowsPhase==='stale')&&<ReadFailure read={flows} retained={flowsPhase==='stale'?'流水更新失败，保留上次结果。':undefined}/>}{projectQuery.isError&&<ReadFailure read={projectQuery} label="项目清单" retained="项目清单更新未成功，保留上次结果。"/>}</ReadStatusLane>{feedback&&<p role="status">{feedback}</p>}{error&&<p className="notice" role="alert">{error}</p>}{guard&&<p className="muted">{guard}</p>}
       {flowsPlaceheld ? <div className="flow-grid page-fill-stage flow-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={flowsPhase==='error'}/></div> : <PreparedGrid presentation={presentation} className="flow-grid page-fill-stage" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:25,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,defaultColDef:flowColumnDefaults,getRowId:p=>p.rowPinned?'flow-total':String(p.data.id),onGridReady:e=>{api.current=e.api;},overlayNoRowsTemplate:'当前筛选没有付款流水。'}} />}

@@ -105,8 +105,9 @@ export function ProjectSelectionOrder({ projects, selected, choose, move, disabl
   </>;
 }
 
-export function ProjectExport({ kind, owner, projects, project, defaultProjects, unavailable, run, message, valid, signal, paused, title, description, summary, success, exportFile, renderTrigger }: ExportScopeProps & {
+export function ProjectExport({ kind, owner, projects, project, defaultProjects, unavailable, run, message, valid, signal, paused, title, description, summary, success, exportFile, renderTrigger, triggerType = 'default' }: ExportScopeProps & {
   title: string; description: string; summary?: (count: number) => string; success?: string;
+  triggerType?: 'primary' | 'default';
   exportFile: (projects: Project[], signal?: AbortSignal) => Promise<{ blob: Blob; filename: string }>;
   renderTrigger?: (ref: RefObject<HTMLButtonElement | null>, open: () => void) => ReactNode;
 }) {
@@ -168,8 +169,9 @@ export function ProjectExport({ kind, owner, projects, project, defaultProjects,
     restore();
     setFeedback(''); setConfirm(false); setOpen(true);
   }
+  const triggerButton = <Button htmlType="button" type={triggerType} ref={trigger} className="ledger-export-toggle" aria-haspopup="dialog" disabled={Boolean(unavailable)} title={unavailable ? undefined : title} onClick={openDialog}>{title}…</Button>;
   return <>
-    {renderTrigger ? renderTrigger(trigger, openDialog) : <Button htmlType="submit" ref={trigger} className="ledger-export-toggle" aria-haspopup="dialog" aria-disabled={Boolean(unavailable)} title={unavailable || title} onClick={openDialog}>{title}…</Button>}
+    {renderTrigger ? renderTrigger(trigger, openDialog) : unavailable ? <span title={unavailable}>{triggerButton}</span> : triggerButton}
     {createPortal(<DialogPresence>{open && <BusinessModal open={open && !paused} layout="pane" className={`ledger-export-dialog${singleList ? ' ledger-project-export' : kind === 'contracts-print' ? ' contract-work-dialog' : ''}`} titleId={`${kind}-export-title`} requestClose={closing.requestClose}><DialogContents title={title} titleId={`${kind}-export-title`} closing={closing}>
       <p>{description}</p>
       <p className="muted">项目与顺序自动记在本机，关闭不撤销选择；清除浏览器数据或换设备需重选。</p>
@@ -190,7 +192,7 @@ export function ProjectExport({ kind, owner, projects, project, defaultProjects,
       </>}
       {(reason || feedback) && <p className="notice" role="alert">{reason || feedback}</p>}
       {busy && <p role="status">正在生成文件…</p>}
-      <div className="dialog-actions"><Button htmlType="submit" disabled={busy} onClick={closing.requestClose}>关闭</Button>{singleList ? <Button htmlType="submit" className="primary" disabled={Boolean(reason)||busy||!chosen.length} onClick={()=>void save()}>保存到本地</Button> : confirm ? <><Button htmlType="submit" disabled={busy} onClick={() => { setFeedback(''); setConfirm(false); }}>返回选择</Button><Button htmlType="submit" className="primary" disabled={Boolean(reason) || busy || !chosen.length} onClick={() => void save()}>保存到本地</Button></> : <Button htmlType="submit" className="primary" disabled={Boolean(reason) || !chosen.length} onClick={() => { setFeedback(''); setConfirm(true); }}>确认清单</Button>}</div>
+      <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>关闭</Button>{singleList ? <Button htmlType="button" type="primary" disabled={Boolean(reason)||busy||!chosen.length} onClick={()=>void save()}>保存到本地</Button> : confirm ? <><Button htmlType="button" disabled={busy} onClick={() => { setFeedback(''); setConfirm(false); }}>返回选择</Button><Button htmlType="button" type="primary" disabled={Boolean(reason) || busy || !chosen.length} onClick={() => void save()}>保存到本地</Button></> : <Button htmlType="button" type="primary" disabled={Boolean(reason) || !chosen.length} onClick={() => { setFeedback(''); setConfirm(true); }}>确认清单</Button>}</div>
     </DialogContents></BusinessModal>}</DialogPresence>, document.body)}
   </>;
 }

@@ -30,9 +30,9 @@ export function SettlementExport({ url, scope, disabled, paused, children, metho
       lock.current = false; setBusy(false);
     }
   }
-  return <><Button ref={trigger} type="primary" disabled={disabled || paused} onClick={() => { setError(''); setOpen(true); }}>导出文件…</Button>
+  return <><Button htmlType="button" ref={trigger} type="primary" disabled={disabled || paused} onClick={() => { setError(''); setOpen(true); }}>导出文件…</Button>
     <DialogPresence>{open && <BusinessModal open={!paused} layout="scroll-body" requestClose={closing.requestClose} titleId="settlement-export-title" className="settlement-export-dialog"><DialogContents title={`导出，${scope}`} titleId="settlement-export-title" closing={closing}
-      footer={<div className="dialog-actions"><Button disabled={busy} onClick={closing.requestClose}>取消</Button><Button type="primary" disabled={disabled || paused} loading={busy} onClick={() => void download()}>保存到本地</Button></div>}>
+      footer={<div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>取消</Button><Button htmlType="button" type="primary" disabled={disabled || paused} loading={busy} onClick={() => void download()}>保存到本地</Button></div>}>
       {children}{error && <p className="notice" role="alert">{error}</p>}
     </DialogContents></BusinessModal>}</DialogPresence>
   </>;

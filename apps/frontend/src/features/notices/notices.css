@@ -11,8 +11,7 @@
 }
 .notice-selection b { color: var(--tx); font-weight: 600; font-variant-numeric: tabular-nums; }
 .notice-selection > span { white-space: nowrap; }
-.notice-selection, .notice-selection-actions, .notice-batch, .notice-batch-group,
-.notice-toolbar, .notice-filter-search, .notice-filter-buttons {
+.notice-batch, .notice-batch-group, .notice-filter-search, .notice-filter-buttons {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -20,7 +19,6 @@
   min-inline-size: 0;
 }
 .notice-batch { column-gap: calc(16px * var(--fscale)); }
-.notice-toolbar, .notice-selection-actions { margin-inline-start: auto; }
 .notice-tools { background: var(--sf2); }
 .notice-filters :is(label, .time-picker-field, .notice-project) {
   display: inline-flex;
@@ -177,8 +175,6 @@
 
 /* Notice-specific hierarchy uses the shared account appearance. */
 .workspace .notices-page .notice-card{border-width:.5px;box-shadow:none}
-.workspace .notices-page :is(.ant-btn,.row-button){border-width:.5px;box-shadow:none;transform:none}
-.workspace .notices-page :is(.ant-btn,.row-button):hover{transform:none}
 .workspace .notices-page :is(.ant-input-affix-wrapper,.ant-select,.business-period-trigger){border-width:.5px;border-radius:var(--radius-input);box-shadow:none}
 .workspace .notices-page :is(.ant-input-affix-wrapper,.ant-select):focus-within{border-color:var(--pri)}
 .notice-filters :is(.ant-input-affix-wrapper, .ant-select):has(:focus-visible),

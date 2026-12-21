@@ -327,12 +327,12 @@ export function DetailWorkbench({ scale, groups, recovery, category, ym, keyword
     <div className="recon-shell">
       <aside aria-label="项目队列"><DetailProjectQueue {...queueProps} /></aside>
       <div className="recon-main">
-        <Button className="recon-choose" onClick={() => setSwitchOpen(true)}>切换项目（{visible.length}）</Button>
+        <Button htmlType="button" className="recon-choose" onClick={() => setSwitchOpen(true)}>切换项目（{visible.length}）</Button>
         {project ? <section className="recon-desk" aria-label={project.name + ' 明细工作台'}>
           <header className="recon-header">
             <div className="recon-header-top">
               <div className="recon-header-title"><h2>{project.name}</h2><span className="status-tag status-neutral">{project.rows.length} 条明细</span>{statusSignals(project)}</div>
-              <Button type="primary" className="detail-add" disabled={!canEdit} onMouseDown={event => event.preventDefault()} onClick={add}>增行</Button>
+              <Button htmlType="button" type="primary" className="detail-add" disabled={!canEdit} onMouseDown={event => event.preventDefault()} onClick={add}>增行</Button>
             </div>
             <div className="recon-header-equation">
               <div className="recon-equation">

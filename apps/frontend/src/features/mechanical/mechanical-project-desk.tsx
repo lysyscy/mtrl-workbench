@@ -122,7 +122,7 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
             : recentTime ? `${r.fetched_at ? '最近取数' : '最近检查'} ${workTime(recentTime)}` : '尚未取数'}</span>
         </div>
         <div className="recon-actions">
-          {!notice && canInitialize && <Button type={needsInitialize ? 'primary' : 'default'} disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
+          {!notice && canInitialize && <Button htmlType="button" type={needsInitialize ? 'primary' : 'default'} disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
         </div>
       </div>
       {r.relation === 'notice' && action ? <>
@@ -157,10 +157,9 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       {report && r.left === null && r.recorded_total !== null && <>
         <span>已录入报表 {money(r.recorded_total)}{shortMonths ? `，共 ${months.length} 个月（${months[0]}–${months.at(-1)}）`
           : months.length > 0 && `（${months.join('、')}）`}</span>
-        {months.length > 4 && <Button size="small" aria-expanded={allMonths} onClick={() => setAllMonths(value => !value)}>{allMonths ? '收起月份' : '展开月份'}</Button>}
+        {months.length > 4 && <Button htmlType="button" size="small" aria-expanded={allMonths} onClick={() => setAllMonths(value => !value)}>{allMonths ? '收起月份' : '展开月份'}</Button>}
       </>}
       {report && r.right === null && r.i8_usage !== null && <span>已采用i8 {money(r.i8_usage)}</span>}
-      {needsInitialize && <Button size="small" disabled={disabled} onClick={initialize}>补齐累计起点</Button>}
       {needsI8 && <span>请用右上角「抓取 i8」取得并核对数据。</span>}
     </div>}
     {r.needs_clearing_review && <p role="status" className="recon-warning">原始差额已变化，请复核下方历史待补平记录。</p>}

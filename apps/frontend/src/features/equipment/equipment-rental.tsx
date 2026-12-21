@@ -634,9 +634,11 @@ export function Rental({ target, scale, goToDistribution }: {
     select: selectProject, canReorder, move: moveProject,
   };
 
+  const confirmationVisible = Boolean(data?.confirmation_available && data.line_count > 0 && writable);
+
   return (
     <div className="equipment-sheet">
-      <div data-page-chrome className="equipment-toolbar">
+      <div data-page-chrome className="equipment-toolbar wb-toolbar">
         <DateField
           month
           clearable={false}
@@ -649,31 +651,34 @@ export function Rental({ target, scale, goToDistribution }: {
         <Checkbox checked={only} onChange={e => { finishEditing(); setOnly(e.target.checked); }}>
           仅看待定项 ({data?.pending_count ?? '…'})
         </Checkbox>
-        {data?.confirmation_available && data.line_count > 0 && <>
-          {data.status === 'confirmed' && <span role="status">
+        {data?.confirmation_available && data.line_count > 0 && data.status === 'confirmed' && (
+          <span role="status">
             已确认{data.confirmed_by && ' · ' + data.confirmed_by}
             {data.confirmed_at && ' · ' + dayjs(data.confirmed_at).format('MM-DD HH:mm')}
-          </span>}
-          {writable && (data.status === 'confirmed'
-            ? <Button disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('unconfirm'); }}>取消确认</Button>
-            : <Button type="primary" disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('confirm'); }}>确认本月租赁费</Button>)}
-        </>}
-        <Button
-          className="equipment-toolbar-actions"
-          disabled={!data || action.busy || savingCells}
-          onClick={() => {
-            finishEditing();
-            void action.run(async () => {
-              try {
-                await exportEquipment('rental', month);
-              } finally {
-                await invalidateRentalConsumers(client);
-              }
-            }, false);
-          }}
-        >
-          导出租赁 Excel
-        </Button>
+          </span>
+        )}
+        <div className="equipment-actions wb-toolbar-actions">
+          <Button
+            htmlType="button"
+            type={confirmationVisible ? 'default' : 'primary'}
+            disabled={!data || action.busy || savingCells}
+            onClick={() => {
+              finishEditing();
+              void action.run(async () => {
+                try {
+                  await exportEquipment('rental', month);
+                } finally {
+                  await invalidateRentalConsumers(client);
+                }
+              }, false);
+            }}
+          >
+            导出租赁 Excel
+          </Button>
+          {confirmationVisible && (data!.status === 'confirmed'
+            ? <Button htmlType="button" danger disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('unconfirm'); }}>取消确认</Button>
+            : <Button htmlType="button" type="primary" disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('confirm'); }}>确认本月租赁费</Button>)}
+        </div>
       </div>
       <LoadState query={query} />
       {!confirmation && action.error && <p role="alert">{action.error}</p>}
