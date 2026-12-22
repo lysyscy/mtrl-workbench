@@ -61,8 +61,15 @@ def test_resolve_batch_validation_rejects_empty_and_duplicates(client: TestClien
     assert dup.status_code == 422
 
 
+def _open_month(client: TestClient, month: str):
+    resp = client.post(f"/api/m16/rental/{month}/open")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
 def test_resolve_batch_merges_transfers_and_rolls_back_atomically(client: TestClient):
     month = "2026-12"
+    _open_month(client, "2026-11")
     created = _create_equipment(
         client,
         name="批量裁决测试输送机",
@@ -85,6 +92,8 @@ def test_resolve_batch_merges_transfers_and_rolls_back_atomically(client: TestCl
     )
     assert res_nov.status_code == 200
     assert res_nov.json()["resolved_count"] == 1
+    assert client.post("/api/m16/rental/2026-11/confirm").status_code == 200
+    _open_month(client, month)
 
     transfer = client.post(
         "/api/m16/transfers",
@@ -141,6 +150,7 @@ def test_resolve_batch_merges_transfers_and_rolls_back_atomically(client: TestCl
 
 
 def test_stop_rental_line_syncs_equipment_in_rental_to_no(client: TestClient):
+    _open_month(client, "2026-12")
     created = _create_equipment(
         client,
         name="停租同步测试焊机",

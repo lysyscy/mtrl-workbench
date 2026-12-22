@@ -93,7 +93,8 @@ def test_rental_month_values_agree_across_reports_and_exports(client, monkeypatc
                               'pending_count': 1, 'pending_by_warehouse': {wh: 1},
                               'unlinked_positive': [{'name': '外部位置', 'amount': '6.79', 'line_count': 2}]}
         else:
-            assert not alerts['pending_count'] and not alerts['unlinked_positive']
+            assert not alerts['pending_count']
+            assert not alerts['unlinked_positive']
         assert screens['effective_values'][wh][ym]['mech_0'] == monthly
         assert cell_amount(screens['mech'][wh][ym][0]) == cell_amount(monthly)
         assert screens['mech_0_source'][wh][ym] == source
@@ -125,11 +126,13 @@ def test_live_rental_edits_transfer_and_undo_are_read_immediately(client):
     a, b = '调拨甲', '调拨乙'
     with session_scope() as s:
         a_id, b_id = project(s, a).id, project(s, b).id
-    created = add(client, purchase_project_id=a_id, purchase_price='100.00', quantity=2)
+    request(client, 'POST', '/rental/2026-11/open')
+    created = add(client, purchase_project_id=a_id, purchase_price='100.00', quantity=2, target_month='2026-11')
     equipment_id = created['equipment'][0]['id']
     line = created['rental_line_ids'][0]
     resolve(client, line, 'this_month')
-    assert request(client, 'GET', '/rental?month=2026-12')['status'] == 'draft'
+    request(client, 'POST', '/rental/2026-11/confirm')
+    assert request(client, 'POST', '/rental/2026-12/open')['status'] == 'draft'
     request(client, 'POST', '/rental/2026-12/confirm')
 
     def values(ym, warehouse):
@@ -139,17 +142,31 @@ def test_live_rental_edits_transfer_and_undo_are_read_immediately(client):
 
     before = client.get('/api/m06/mech-screen').json()['effective_signatures'][a]['2026-11']
     assert values('2026-12', a) == ('10.00', '20.00')
+    # Confirmed months reject direct line edits until explicitly unlocked.
+    request(client, 'PATCH', f'/rental/lines/{line}', {'custom_unit_price': '12.34'}, status=409)
+    request(client, 'POST', '/rental/2026-11/unconfirm')
+    request(client, 'POST', '/rental/2026-12/unconfirm')
     request(client, 'PATCH', f'/rental/lines/{line}', {'custom_unit_price': '12.34'})
+    request(client, 'POST', '/rental/2026-11/confirm')
+    request(client, 'POST', '/rental/2026-12/confirm')
     assert values('2026-11', a) == ('24.68', '24.68')
     assert values('2026-12', a) == ('24.68', '49.36')
     assert client.get('/api/m06/mech-screen').json()['effective_signatures'][a]['2026-11'] == before
+    request(client, 'POST', '/rental/2026-11/unconfirm')
+    request(client, 'POST', '/rental/2026-12/unconfirm')
     result = request(client, 'POST', '/transfers', {'equipment_ids': [equipment_id], 'to_project_id': b_id,
                                                     'transfer_date': '2026-11-24'})
-    assert values('2026-11', a) == ('24.68', '24.68')
     resolve(client, result['rental_line_ids'][0], 'to_project')
+    request(client, 'POST', '/rental/2026-11/confirm')
+    request(client, 'POST', '/rental/2026-12/confirm')
     assert values('2026-12', a) == ('12.34', '24.68')
     assert values('2026-12', b) == ('12.34', '24.68')
+    request(client, 'DELETE', f"/transfers/{result['transfers'][0]['id']}", status=409)
+    request(client, 'POST', '/rental/2026-11/unconfirm')
+    request(client, 'POST', '/rental/2026-12/unconfirm')
     request(client, 'DELETE', f"/transfers/{result['transfers'][0]['id']}")
+    request(client, 'POST', '/rental/2026-11/confirm')
+    request(client, 'POST', '/rental/2026-12/confirm')
     assert values('2026-12', a) == ('24.68', '49.36')
     assert values('2026-12', b) == (None, '0.00')
 
@@ -169,7 +186,8 @@ def test_write_guards_month_project_removal_and_warehouse_promotion(client):
         repository.save_mech(s, ym='2026-11', warehouse=wh, values={'mech_1': '1.00'})
     for path in ('/api/m06/mech-cell', '/api/m06/workbench/internal-save'):
         response = client.post(path, json={'warehouse': wh, 'ym': '2026-11', 'values': {'mech_0': '2', 'mech_1': '99'}})
-        assert not response.json().get('ok') and '只读' in response.text
+        assert not response.json().get('ok')
+        assert '只读' in response.text
     assert client.post('/api/m06/mech-cell', json={
         'warehouse': wh, 'ym': '2026-11', 'values': {'mech_2': '2', 'mech_3': '3', 'mech_4': '4', 'mech_5': '5'}
     }).json()['ok']
@@ -189,7 +207,9 @@ def test_write_guards_month_project_removal_and_warehouse_promotion(client):
             assert any(group['table'] == table and group['count'] for group in result['groups'])
             with pytest.raises(MustReportError, match='不能删除'):
                 deletion.delete_project(s, key)
-        projects.promote_placeholder(s, s.get(Project, pid), '新仓库键')
+        proj = s.get(Project, pid)
+        assert proj is not None
+        projects.promote_placeholder(s, proj, '新仓库键')
         assert workbench.effective(s, '新仓库键', '2026-10')['values']['mech_0'] == '8.00'
         assert workbench.effective(s, '新仓库键', '2026-11')['values']['mech_0'] == '0.00'
         assert workbench.cumulative(s, '新仓库键', '2026-11')['company'] == '8.00'
@@ -223,10 +243,12 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
         s.add(RentalMonth(month=ym))
     request(client, 'POST', f'/rental/{ym}/confirm', status=409)
     november = request(client, 'GET', '/rental?month=2026-11')
-    assert november['status'] == 'confirmed' and november['confirmed_at']
+    assert not november['month_exists']
     assert not november['confirmation_available']
 
     with session_scope() as s:
+        s.add(RentalMonth(month='2026-11', status='confirmed'))
+        s.flush()
         rental(s, '2026-11', wh, '9.99', project_id=pid)
         line = rental(s, ym, wh, '20.11', project_id=pid, pending='transfer_attribution')
         rental(s, ym, wh, '3.22', project_id=pid, category='周转材料')
@@ -240,9 +262,13 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
     assert ym not in page('2026-11')['months']
     assert company_row(page('2026-11'))[13] == '9.99'
     draft = request(client, 'GET', f'/rental?month={ym}')
-    assert draft['status'] == 'draft' and draft['confirmed_at'] is None and draft['confirmed_by'] is None
-    assert draft['confirmation_available'] and draft['line_count'] == 4
-    assert draft['linked_project_count'] == 2 and draft['pending_count'] == 1
+    assert draft['status'] == 'draft'
+    assert draft['confirmed_at'] is None
+    assert draft['confirmed_by'] is None
+    assert draft['confirmation_available']
+    assert draft['line_count'] == 4
+    assert draft['linked_project_count'] == 2
+    assert draft['pending_count'] == 1
     assert draft['grand_total'] == '37.88'
     assert draft['unlinked_positive'] == [{'name': '外部库位', 'amount': '6.78', 'line_count': 1}]
     with session_scope() as s:
@@ -251,7 +277,8 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
     signature = next(item['signature'] for item in page(ym)['effective'] if item['warehouse'] == empty_wh)
     removed = client.post('/api/m06/workbench/empty-month-remove',
                           json={'warehouse': empty_wh, 'ym': ym, 'confirmed': True, 'effective_signature': signature})
-    assert removed.status_code == 200 and removed.json()['removed'], removed.text
+    assert removed.status_code == 200, removed.text
+    assert removed.json()['removed'], removed.text
     assert empty_wh not in matrix()
 
     def check_reports(monthly, cumulative, source):
@@ -260,7 +287,8 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
         values = company_row(data)
         assert (values[13], values[8]) == (monthly, cumulative)
         alerts = data['company_rental_alerts']
-        assert alerts['rental_confirmed'] is confirmed and alerts['has_draft_rental'] is not confirmed
+        assert alerts['rental_confirmed'] is confirmed
+        assert alerts['has_draft_rental'] is not confirmed
         assert alerts['pending_count'] == int(confirmed)
         assert alerts['unlinked_positive'] == (draft['unlinked_positive'] if confirmed else [])
         assert (empty_wh in matrix()) is confirmed
@@ -272,7 +300,8 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
             assert row['mech_0_source'] == source
             assert cell_amount(row['mech_0']) == cell_amount(monthly)
             response = client.get('/api/m06/export', params={'ym': ym, 'projects': wh, 'tab': tab})
-            assert response.status_code == 200 and 'spreadsheet' in response.headers['content-type']
+            assert response.status_code == 200
+            assert 'spreadsheet' in response.headers['content-type']
             book = load_workbook(BytesIO(response.content), data_only=True)
             cells = next(cells for cells in book['汇总表'].iter_rows() if cells[1].value == ym)
             assert cell_amount(cells[12].value) == cell_amount(monthly)
@@ -290,7 +319,8 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
 
     check_reports(None, '9.99', 'unconfirmed')
     confirmed = request(client, 'POST', f'/rental/{ym}/confirm')
-    assert confirmed['status'] == 'confirmed' and confirmed['confirmed_by'] == 'equipment-test'
+    assert confirmed['status'] == 'confirmed'
+    assert confirmed['confirmed_by'] == 'equipment-test'
     assert datetime.fromisoformat(confirmed['confirmed_at'])
     assert request(client, 'POST', f'/rental/{ym}/confirm') == confirmed
     readback = request(client, 'GET', f'/rental?month={ym}')
@@ -300,20 +330,30 @@ def test_rental_month_confirmation_controls_api_and_workbooks(client, monkeypatc
                           json={'warehouse': empty_wh, 'ym': ym, 'confirmed': True})
     assert '核定记录或设备租赁明细' in guarded.text
 
-    request(client, 'PATCH', f'/rental/lines/{line_id}', {'custom_unit_price': '12.34', 'quantity': '2'})
-    check_reports('27.90', '37.89', 'equipment')
+    request(client, 'PATCH', f'/rental/lines/{line_id}', {'custom_unit_price': '12.34', 'quantity': '2'}, status=409)
     cancelled = request(client, 'POST', f'/rental/{ym}/unconfirm')
     assert cancelled == {'month': ym, 'status': 'draft', 'confirmed_at': None, 'confirmed_by': None}
     assert request(client, 'POST', f'/rental/{ym}/unconfirm') == cancelled
+    request(client, 'PATCH', f'/rental/lines/{line_id}', {'custom_unit_price': '12.34', 'quantity': '2'})
+    request(client, 'POST', f'/rental/{ym}/confirm')
+    check_reports('27.90', '37.89', 'equipment')
+    cancelled = request(client, 'POST', f'/rental/{ym}/unconfirm')
     readback = request(client, 'GET', f'/rental?month={ym}')
     assert {field: readback[field] for field in cancelled} == cancelled
     assert readback['line_count'] == draft['line_count']
     check_reports(None, '9.99', 'unconfirmed')
 
 
-def test_confirmation_requires_login_and_rejects_historical_months(client):
-    for action in ('confirm', 'unconfirm'):
-        request(client, 'POST', f'/rental/2026-11/{action}', status=409)
+def test_confirmation_requires_login_and_supports_unlocking_historical_months(client):
+    request(client, 'POST', '/rental/2026-11/confirm', status=409)
+    with session_scope() as s:
+        s.add(RentalMonth(month='2026-11', status='confirmed'))
+        s.flush()
+        rental(s, '2026-11', '历史解锁仓', '10.00')
+    unlocked = request(client, 'POST', '/rental/2026-11/unconfirm')
+    assert unlocked['status'] == 'draft'
+    relocked = request(client, 'POST', '/rental/2026-11/confirm')
+    assert relocked['status'] == 'confirmed'
     client.cookies.delete(session.COOKIE_NAME)
     for action in ('confirm', 'unconfirm'):
         request(client, 'POST', f'/rental/2026-12/{action}', status=401)
@@ -333,8 +373,8 @@ def test_confirmation_migration_preserves_metadata_and_leaves_future_months_draf
     assert db.exec_driver_sql("""
         SELECT month, status, confirmed_at, confirmed_by FROM m16_rental_months ORDER BY month
     """).all() == [
-        ('2026-10', 'confirmed', datetime(2026, 10, 31, 18), '原确认人'),
-        ('2026-11', 'confirmed', datetime(2026, 11, 30, 12), None),
+        ('2026-10', 'confirmed', datetime.fromisoformat('2026-10-31 18:00:00'), '原确认人'),
+        ('2026-11', 'confirmed', datetime.fromisoformat('2026-11-30 12:00:00'), None),
         ('2026-12', 'draft', None, None),
     ]
 
@@ -377,7 +417,8 @@ def test_backfill_cli_dry_run_apply_retry_and_conflict(tmp_path):
         conflict.write_text(json.dumps([dict(entries[0], amount='999999.99'),
                                         dict(entries[0], ym='2020-01')]), encoding='utf-8')
         result = run('--apply', input_file=conflict)
-        assert result.returncode == 1 and '金额冲突' in result.stderr
+        assert result.returncode == 1
+        assert '金额冲突' in result.stderr
         with session_scope() as s:
             saved = {(row.project_id, row.ym): row.amount for row in s.scalars(select(ProcCompanyRentalHistory))}
             assert saved == {(entry['project_id'], entry['ym']): Decimal(entry['amount']) for entry in entries}

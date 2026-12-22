@@ -12,8 +12,8 @@ from app.core.errors import DataConflictError
 from app.mod01_projects.models import Project
 from app.mod16_equipment import rental, service
 from app.mod16_equipment.common import product
-from app.mod16_equipment.models import EquipmentItem, EquipmentTransfer, InventoryItem
-from app.mod16_equipment.schemas import EquipmentCreate, EquipmentPatch, Transfer
+from app.mod16_equipment.models import EquipmentItem, EquipmentTransfer, InventoryItem, RentalLine, RentalMonth
+from app.mod16_equipment.schemas import EquipmentCreate, EquipmentPatch, Scrap, Transfer
 
 from tests.test_equipment_ledger import (
     SAVE_PATH,
@@ -132,7 +132,8 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
         expected[moving] = moving_project
         lines = [line for group in actual["projects"] for line in group["lines"]]
         members = [(key, line["project_id"]) for line in lines for key in line["equipment_ids"]]
-        assert len(members) == units and dict(members) == expected
+        assert len(members) == units
+        assert dict(members) == expected
         assert all(line["quantity"] == len(line["equipment_ids"]) for line in lines)
         assert all(cents(line["amount"]) == len(line["equipment_ids"]) * price_cents for line in lines)
         assert actual["pending_count"] == 0
@@ -145,6 +146,7 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
             session.add_all(locations)
             session.flush()
             origin, destination = [project.id for project in locations]
+            rental.open_month(session, december)
             created = service.create(session, EquipmentCreate(
                 name="性质设备", spec="原规格", unit="台", purchase_date=date(2025, 12, 2),
                 quantity=units, purchase_project_id=origin, target_month=december,
@@ -154,7 +156,8 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
             moving = keys[split_index % units]
             line_id, = created["rental_line_ids"]
             resolved = rental.resolve(session, line_id, "this_month")
-            assert resolved["equipment_ids"] == sorted(keys) and resolved["equipment_id"] is None
+            assert resolved["equipment_ids"] == sorted(keys)
+            assert resolved["equipment_id"] is None
             service.update(session, moving, EquipmentPatch(spec="更正规格").model_dump(exclude_unset=True))
         with session_scope() as session:
             check_inventory(session)
@@ -162,7 +165,13 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
             latest = create_transfer(session, origin, day + 1, "to_project")
             check_rent(session, december, origin)
             if open_next_early:
+                rental.set_confirmation(session, december, status="confirmed", operator="prop-test")
+                rental.open_month(session, january)
                 check_rent(session, january, origin)
+                # Confirmed month blocks deleting its transfer until explicitly unlocked.
+                with pytest.raises(DataConflictError):
+                    service.delete_transfer(session, latest)
+                rental.set_confirmation(session, december, status="draft", operator="prop-test")
         with session_scope() as session:
             with pytest.raises(DataConflictError):
                 service.delete_transfer(session, older)
@@ -170,6 +179,7 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
             assert service.delete_transfer(session, latest)["reverted_project_id"] == destination
         with session_scope() as session:
             item = session.get(EquipmentItem, moving)
+            assert item is not None
             assert item.current_project_id == destination
             remaining, = list(session.scalars(select(EquipmentTransfer)))
             assert (remaining.id, remaining.from_project_id, remaining.to_project_id, remaining.quantity) == (
@@ -177,5 +187,105 @@ def test_equipment_split_transfer_undo_and_rental_follow_the_ledger(
             )
             check_inventory(session)
             check_rent(session, december, origin if charge_at_origin else destination)
+            rental.set_confirmation(session, december, status="confirmed", operator="prop-test")
+            if not open_next_early:
+                rental.open_month(session, january)
             check_rent(session, january, destination)
+            rental.set_confirmation(session, january, status="confirmed", operator="prop-test")
+            rental.open_month(session, february)
             check_rent(session, february, destination)
+
+
+@db_examples
+@given(
+    old_month=st.sampled_from(["2026-04", "2026-05", "2026-10"]),
+    future_month=st.sampled_from(["2027-01", "2027-02"]),
+    history_event_month=st.sampled_from(["2026-08", "2026-11"]),
+    do_scrap=st.booleans(),
+)
+def test_confirmed_months_and_empty_history_are_immutable(
+    rollback_db, old_month, future_month, history_event_month, do_scrap,
+):
+    """Confirmed months never change under reads, backdated purchases, historical transfers/scraps, or direct edits."""
+
+    def snapshot_confirmed(session):
+        rows = session.scalars(select(RentalLine).where(RentalLine.month == "2026-11").order_by(RentalLine.id)).all()
+        return [(r.id, r.project_id, r.name, r.quantity, r.unit_price, r.amount, r.billing_status, r.pending_action_type)
+                for r in rows]
+
+    with example_savepoint(rollback_db):
+        with session_scope() as session:
+            p1 = Project(warehouse_name="封账仓甲", name_full="封账仓甲", disp="封账仓甲")
+            p2 = Project(warehouse_name="封账仓乙", name_full="封账仓乙", disp="封账仓乙")
+            session.add_all([p1, p2])
+            session.flush()
+            rental.open_month(session, "2026-11")
+            base = service.create(session, EquipmentCreate(
+                name="基准设备", spec="A1", unit="台", purchase_date=date(2026, 11, 5),
+                quantity=1, purchase_project_id=p1.id, target_month="2026-11",
+                purchase_price=Decimal("20000.00"),
+            ))
+            base_eq_id = base["equipment"][0]["id"]
+            base_line_id = base["rental_line_ids"][0]
+            rental.resolve(session, base_line_id, "this_month")
+            rental.set_confirmation(session, "2026-11", status="confirmed", operator="tester")
+            rental.open_month(session, "2026-12")
+            before_snapshot = snapshot_confirmed(session)
+            before_months = list(session.scalars(select(RentalMonth.month).order_by(RentalMonth.month)))
+            assert before_months == ["2026-11", "2026-12"]
+
+        with session_scope() as session:
+            # 1) Pure read of historical or future empty months must never create months or lines.
+            old_view = rental.stored_view(session, old_month)
+            assert not old_view["month_exists"]
+            assert not old_view["can_open"]
+            assert old_view["line_count"] == 0
+            future_view = rental.stored_view(session, future_month)
+            assert not future_view["month_exists"]
+            assert not future_view["can_open"]
+            assert future_view["line_count"] == 0
+            # 2) Direct edit on confirmed month is rejected.
+            with pytest.raises(DataConflictError):
+                rental.patch(session, base_line_id, {"custom_unit_price": Decimal("999.00")})
+            # 3) Backdated purchase defaults to open draft month (2026-12) and starts normal directly.
+            backdated = service.create(session, EquipmentCreate(
+                name="补录小客车", spec="YQZ", unit="台",
+                purchase_date=date.fromisoformat(old_month + "-22"),
+                quantity=1, purchase_project_id=p1.id,
+                purchase_price=Decimal("100000.00"),
+            ))
+            back_line = session.get(RentalLine, backdated["rental_line_ids"][0])
+            assert back_line is not None
+            assert back_line.month == "2026-12"
+            assert back_line.billing_status == "normal"
+            assert back_line.pending_action_type == "none"
+            assert back_line.amount == Decimal("5000.00")
+            # 4) Historical transfer or scrap never touches 2026-11 or creates empty history months,
+            #    and applies directly to open draft month 2026-12 without pending action.
+            event_date = date.fromisoformat(history_event_month + "-15")
+            if do_scrap:
+                res = service.scrap(session, Scrap(equipment_id=base_eq_id, scrap_date=event_date, reason="历史报废"))
+                assert res["rental_line_ids"] == []
+                dec_lines = [line for line in rental.rental_lines(session, "2026-12")
+                             if base_eq_id in [m.equipment_id for m in line.members]]
+                assert dec_lines
+                assert dec_lines[0].billing_status == "stopped"
+                assert dec_lines[0].pending_action_type == "none"
+            else:
+                res = service.transfer(session, Transfer(equipment_ids=[base_eq_id], to_project_id=p2.id, transfer_date=event_date))
+                assert res["rental_line_ids"] == []
+                dec_lines = [line for line in rental.rental_lines(session, "2026-12")
+                             if base_eq_id in [m.equipment_id for m in line.members]]
+                assert dec_lines
+                assert dec_lines[0].project_id == p2.id
+                assert dec_lines[0].pending_action_type == "none"
+            # 5) Unopened future transfer is rejected.
+            with pytest.raises(DataConflictError):
+                service.transfer(session, Transfer(
+                    equipment_ids=[backdated["equipment"][0]["id"]],
+                    to_project_id=p2.id,
+                    transfer_date=date.fromisoformat(future_month + "-10"),
+                ))
+
+            assert snapshot_confirmed(session) == before_snapshot
+            assert list(session.scalars(select(RentalMonth.month).order_by(RentalMonth.month))) == ["2026-11", "2026-12"]

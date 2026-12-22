@@ -241,6 +241,13 @@ const rentalConfirmation = schema.object({
 });
 const monthly = schema.object({
   ...rentalConfirmation.entries,
+  month_exists: schema.boolean(),
+  can_open: schema.boolean(),
+  open_blocked_reason: nullableText,
+  earliest_month: nullableText,
+  latest_month: nullableText,
+  open_draft_month: nullableText,
+  draft_months: schema.array(text),
   confirmation_available: schema.boolean(),
   line_count: count,
   linked_project_count: count,
@@ -402,6 +409,7 @@ export const equipmentApi = {
     );
   },
   rental: (month: string, project?: string) => get(monthly, '/rental', { month, project }),
+  openRental: (month: string) => write(monthly, '/rental/' + encodeURIComponent(month) + '/open', 'POST', {}),
   confirmRental: (month: string, action: 'confirm' | 'unconfirm') =>
     write(rentalConfirmation, '/rental/' + encodeURIComponent(month) + '/' + action, 'POST', {}),
   patchLine: (id: number, v: RentPatch) => write(rentalLine, '/rental/lines/' + id, 'PATCH', v),

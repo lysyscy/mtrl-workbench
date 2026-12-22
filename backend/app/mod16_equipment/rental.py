@@ -2,7 +2,7 @@
 import json
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -123,24 +123,81 @@ def carry_month(db: Session, prior: str, month: str) -> None:
     db.flush()
 
 
+def next_month(ym: str) -> str:
+    year, num = map(int, ym.split("-"))
+    return f"{year + 1}-01" if num == 12 else f"{year:04d}-{num + 1:02d}"
+
+
+def month_bounds(db: Session) -> tuple[str | None, str | None, RentalMonth | None]:
+    earliest = db.scalar(select(func.min(RentalMonth.month)))
+    latest_row = db.scalar(select(RentalMonth).order_by(RentalMonth.month.desc()).limit(1))
+    return earliest, (latest_row.month if latest_row else None), latest_row
+
+
+def draft_months(db: Session) -> list[str]:
+    return list(db.scalars(select(RentalMonth.month).where(RentalMonth.status == "draft").order_by(RentalMonth.month)))
+
+
+def open_draft_month(db: Session) -> str | None:
+    return db.scalar(select(RentalMonth.month).where(RentalMonth.status == "draft").order_by(RentalMonth.month.desc()).limit(1))
+
+
+def require_draft_month(db: Session, month: str) -> RentalMonth:
+    row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
+    if row is None:
+        raise DataConflictError(f"{month} 租赁表尚未生成，请先开启 {month} 租赁表")
+    if row.status != "draft":
+        raise DataConflictError(f"{month} 租赁表已确认锁定，请先取消确认后再修改")
+    return row
+
+
+def classify_event_month(db: Session, month: str) -> Literal["draft", "historical", "unopened"]:
+    row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
+    if row is not None:
+        return "draft" if row.status == "draft" else "historical"
+    earliest, latest, _ = month_bounds(db)
+    if earliest is not None and month < earliest:
+        return "historical"
+    if latest is not None and month < latest:
+        return "historical"
+    return "unopened"
+
+
+def _open_eligibility(db: Session, month: str, row: RentalMonth | None = None) -> tuple[bool, str | None]:
+    if row is not None:
+        return False, None
+    earliest, latest, latest_row = month_bounds(db)
+    if latest_row is None:
+        return True, None
+    if earliest is not None and month < earliest:
+        return False, f"{month} 早于台账起始月 {earliest}，不能开启历史空月"
+    assert latest is not None
+    expected = next_month(latest)
+    if month != expected:
+        return False, f"请按月顺序开启租赁表，当前只能开启 {expected}"
+    if latest_row.status != "confirmed":
+        return False, f"请先确认 {latest} 租赁费后再开启 {month}"
+    return True, None
+
+
 def has_lines(db, month):
     return db.scalar(select(RentalLine.id).where(RentalLine.month == month).limit(1)) is not None
 
 
-def month_row(db, month):
+def open_month(db: Session, month: str) -> dict:
     row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
-    if row is None:
-        legacy = month < RENTAL_CONFIRMATION_CUTOFF
-        row = RentalMonth(month=month, status='confirmed' if legacy else 'draft',
-                          confirmed_at=now_cn().replace(tzinfo=None) if legacy else None)
-        db.add(row)
-        db.flush()
-    elif has_lines(db, month):
-        return row
-    prior = db.scalar(select(func.max(RentalMonth.month)).where(RentalMonth.month < month))
-    if prior:
-        carry_month(db, prior, month)
-    return row
+    if row is not None:
+        raise DataConflictError(f"{month} 租赁表已存在")
+    can_open, reason = _open_eligibility(db, month, row)
+    if not can_open:
+        raise DataConflictError(reason or f"不能开启 {month} 租赁表")
+    _, latest, _ = month_bounds(db)
+    row = RentalMonth(month=month, status="draft")
+    db.add(row)
+    db.flush()
+    if latest is not None:
+        carry_month(db, latest, month)
+    return stored_view(db, month)
 
 
 def rental_lines(db: Session, month: str) -> list[RentalLine]:
@@ -252,7 +309,14 @@ def route_later(db: Session, item_id: int, month: str, project: ProjectRef, *, o
 
 def remove_transfer(db: Session, transfer: EquipmentTransfer, reverted: ProjectRef):
     if transfer.rental_month is None:
+        for ym in draft_months(db):
+            line = members.for_equipment(db, transfer.equipment_id, ym)
+            if line is not None and line.billing_status != "stopped" and not same_position(line, reverted):
+                separated = members.split(db, line, [transfer.equipment_id])
+                move(db, separated, reverted)
+                merge_compatible(db, separated)
         return
+    require_draft_month(db, transfer.rental_month)
     line = members.for_equipment(db, transfer.equipment_id, transfer.rental_month)
     if line is None:
         return
@@ -298,7 +362,9 @@ def new_line(db: Session, items: list[EquipmentItem], month: str, kind: str,
 
 
 def continue_purchase(db: Session, line: RentalLine, items: list[EquipmentItem]) -> None:
-    following = db.scalars(select(RentalMonth.month).where(RentalMonth.month > line.month).order_by(RentalMonth.month))
+    following = db.scalars(select(RentalMonth.month).where(
+        RentalMonth.month > line.month, RentalMonth.status == "draft",
+    ).order_by(RentalMonth.month))
     ids = {item.id for item in items}
     if len(ids) == 1:
         item = items[0]
@@ -329,9 +395,51 @@ def add_purchase_month(db: Session, old: RentalLine, month: str, items: list[Equ
     return line
 
 
+def start_purchase(db: Session, items: list[EquipmentItem], month: str,
+                   custom_price: Decimal | None = None, *, pending: bool = True) -> RentalLine:
+    if pending:
+        start = date.fromisoformat(month + "-01")
+        following = (start.replace(day=28) + timedelta(days=4)).strftime("%Y-%m")
+        return action(db, items, month, "new_purchase_start", {
+            "purchase_date": items[0].purchase_date, "this_month": month, "next_month": following,
+        }, custom_price)
+    require_draft_month(db, month)
+    item = items[0]
+    line = members.for_equipment(db, item.id, month) if len(items) == 1 else None
+    if line is None:
+        line = new_line(db, items, month, "direct", ProjectRef.from_row(item, "current_project"), custom_price)
+    elif line.billing_status == "stopped":
+        line = members.split(db, line, [item.id])
+        line.billing_status = "normal"
+        state = meta(line)
+        state.pop("stop_next", None)
+        state.pop("suspended_billing", None)
+        line.pending_meta_json = encoded(state) if state else None
+    recalculate(line)
+    continue_purchase(db, line, items)
+    db.flush()
+    return line
+
+
+def apply_historical_transfer(db: Session, item: EquipmentItem, destination: ProjectRef) -> None:
+    for ym in draft_months(db):
+        line = members.for_equipment(db, item.id, ym)
+        if line is not None and line.billing_status != "stopped" and not same_position(line, destination):
+            separated = members.split(db, line, [item.id])
+            move(db, separated, destination)
+            merge_compatible(db, separated)
+
+
+def apply_historical_scrap(db: Session, item: EquipmentItem) -> None:
+    for ym in draft_months(db):
+        line = members.for_equipment(db, item.id, ym)
+        if line is not None and line.billing_status != "stopped":
+            stop(members.split(db, line, [item.id]), suspend=False)
+
+
 def action(db: Session, items: list[EquipmentItem], month: str, kind: str, details: dict,
            custom_price: Decimal | None = None, *, project: ProjectRef | None = None) -> RentalLine:
-    month_row(db, month)
+    require_draft_month(db, month)
     item = items[0]
     line = members.for_equipment(db, item.id, month) if len(items) == 1 else None
     if line is None:
@@ -364,7 +472,6 @@ def line_record(line: RentalLine, projects):
 
 
 def view(db, month, project=None):
-    month_row(db, month)
     return stored_view(db, month, project)
 
 
@@ -375,8 +482,6 @@ def confirmation_state(row: RentalMonth | None, month: str):
 
 def set_confirmation(db, month: str, *, status: RentalStatus, operator: str):
     """Set the publication state under the caller's equipment ledger lock."""
-    if month < RENTAL_CONFIRMATION_CUTOFF:
-        raise DataConflictError('2026-12 以前的租赁费已按历史口径发布。')
     row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
     if status == 'confirmed' and (row is None or not has_lines(db, month)):
         raise DataConflictError('本月没有租赁明细，不能确认。')
@@ -390,6 +495,9 @@ def set_confirmation(db, month: str, *, status: RentalStatus, operator: str):
 
 def stored_view(db, month, project=None):
     row = db.scalar(select(RentalMonth).where(RentalMonth.month == month))
+    can_open, open_blocked_reason = _open_eligibility(db, month, row)
+    earliest, latest, _ = month_bounds(db)
+    drafts = draft_months(db)
     archive = project_index(db)
     groups = {}
     linked_projects: set[int] = set()
@@ -418,7 +526,14 @@ def stored_view(db, month, project=None):
                 for name, amounts in sorted(unlinked_amounts.items())
                 if (amount := total(amounts)) is not None and amount > 0]
     return confirmation_state(row, month) | {
-        'confirmation_available': month >= RENTAL_CONFIRMATION_CUTOFF and line_count > 0,
+        'month_exists': row is not None,
+        'can_open': can_open,
+        'open_blocked_reason': open_blocked_reason,
+        'earliest_month': earliest,
+        'latest_month': latest,
+        'open_draft_month': drafts[-1] if drafts else None,
+        'draft_months': drafts,
+        'confirmation_available': row is not None and line_count > 0,
         'line_count': line_count,
         'linked_project_count': len(linked_projects),
         'pending_count': pending,
@@ -470,23 +585,30 @@ def load_company_rental_facts(db, *, since: str, through: str | None = None) -> 
     return CompanyRentalFacts(confirmed, drafts, groups)
 
 
-def equipment_lines(db: Session, equipment_id: int, month: str, *, include_current=False) -> list[RentalLine]:
+def equipment_lines(db: Session, equipment_id: int, month: str, *, include_current=False, draft_only=True) -> list[RentalLine]:
     cutoff = RentalLine.month >= month if include_current else RentalLine.month > month
-    return list(db.scalars(members.lines_for([equipment_id]).where(cutoff)
-                           .order_by(RentalLine.month, RentalLine.id)))
+    stmt = members.lines_for([equipment_id]).where(cutoff)
+    if draft_only:
+        stmt = stmt.join(RentalMonth, RentalMonth.month == RentalLine.month).where(RentalMonth.status == "draft")
+    return list(db.scalars(stmt.order_by(RentalLine.month, RentalLine.id)))
 
 
-def later_lines(db: Session, line: RentalLine):
+def later_lines(db: Session, line: RentalLine, *, draft_only=True):
     ids = set(members.equipment_ids(line))
     if ids:
-        for other in db.scalars(members.lines_for(ids).where(RentalLine.month > line.month)
-                                .order_by(RentalLine.month, RentalLine.id)).all():
+        stmt = members.lines_for(ids).where(RentalLine.month > line.month)
+        if draft_only:
+            stmt = stmt.join(RentalMonth, RentalMonth.month == RentalLine.month).where(RentalMonth.status == "draft")
+        for other in db.scalars(stmt.order_by(RentalLine.month, RentalLine.id)).all():
             yield other, ids.intersection(members.equipment_ids(other))
     elif line.source_row is not None:
-        candidates = db.scalars(select(RentalLine).where(
+        stmt = select(RentalLine).where(
             ~RentalLine.members.any(), RentalLine.month > line.month, RentalLine.source_row == line.source_row,
             RentalLine.name == line.name, RentalLine.spec == line.spec, RentalLine.unit == line.unit,
-        ).order_by(RentalLine.month, RentalLine.id))
+        )
+        if draft_only:
+            stmt = stmt.join(RentalMonth, RentalMonth.month == RentalLine.month).where(RentalMonth.status == "draft")
+        candidates = db.scalars(stmt.order_by(RentalLine.month, RentalLine.id))
         project = ProjectRef.from_row(line, "project").key()
         for other in candidates:
             if ProjectRef.from_row(other, "project").key() == project:
@@ -545,6 +667,7 @@ def can_charge(line: RentalLine) -> bool:
 
 def patch(db, key, changes):
     line = require(db, RentalLine, key)
+    require_draft_month(db, line.month)
     if "quantity" in changes and line.members and line_category(line, line.members[0].equipment.item_category) != "周转材料":
         raise DataConflictError("大型工机具的租赁数量由关联的分布设备台数决定，请在设备分布中调整。")
     if changes.get("billing_status") == "normal" and not can_charge(line):
@@ -577,6 +700,7 @@ def resolve_batch(db, items):
 
 def resolve(db, key, choice):
     line = require(db, RentalLine, key)
+    require_draft_month(db, line.month)
     data = meta(line)
     kind = line.pending_action_type
     following = {k: data[k] for k in ("next_project", "next_transfer_id", "stop_next", "overrides",
@@ -620,7 +744,7 @@ def resolve(db, key, choice):
 
 
 def matching_project_lines(db, request: Reorder | RentalProjectAdjustment):
-    month_row(db, request.month)
+    require_draft_month(db, request.month)
     archive = project_index(db)
     lines, keys = [], set()
     for line in rental_lines(db, request.month):
@@ -671,7 +795,7 @@ def reorder(db, request: Reorder):
 
 
 def reorder_projects(db, request):
-    month_row(db, request.month)
+    require_draft_month(db, request.month)
     ranks = {project.project_id if project.project_id is not None else project.project_name: order
              for order, project in enumerate(request.projects)}
     lines = db.scalars(select(RentalLine).where(RentalLine.month == request.month)).all()

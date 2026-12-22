@@ -1,6 +1,6 @@
 import { I8BindingStatus, useI8Binding } from '@/shared/i8/i8-fetch';
 import type { RetryScope, RetryReceipt } from './equipment-ui';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ReadGrid } from '@/shared/grid/business-grid';
 import Button from 'antd/es/button';
 import Form from 'antd/es/form';
@@ -290,15 +290,26 @@ function EquipmentForm({ state, close, done }: Props) {
   const [dirty, setDirty] = useState(false),
     action = useLedgerAction(),
     { writable } = useAccess();
+  const currentMonth = today().slice(0, 7);
+  const rentalMeta = useLedgerQuery(['rental-meta', currentMonth], () => api.rental(currentMonth), !item);
+  const draftMonths = rentalMeta.data?.draft_months ?? [];
   const name = Form.useWatch('name', form),
     date = Form.useWatch('purchase_date', form),
-    qty = Form.useWatch('quantity', form);
+    qty = Form.useWatch('quantity', form),
+    inRental = Form.useWatch('in_rental', form),
+    targetMonth = Form.useWatch('target_month', form);
+  useEffect(() => {
+    const fallback = rentalMeta.data?.open_draft_month;
+    if (!item && fallback && !form.getFieldValue('target_month')) {
+      form.setFieldValue('target_month', fallback);
+    }
+  }, [form, item, rentalMeta.data?.open_draft_month]);
   const preview = { name: name?.trim(), purchase_date: date, quantity: String(qty), item_category: category };
   const validPreview = !item && !!preview.name && !!date && Number(qty) > 0;
   const codes = useLedgerQuery(['codes', preview], () => api.preview(preview), validPreview);
   const [unknownCodes, setUnknownCodes] = useState<string[] | null>(null);
   const sync = useSavedEquipmentSync('equipment');
-  async function save({ purchase, ...values }: EquipmentFormValues) {
+  async function save({ purchase, target_month, ...values }: EquipmentFormValues) {
     if (!writable) return;
     if (item) {
       const changes: EquipmentPatch = {};
@@ -312,14 +323,17 @@ function EquipmentForm({ state, close, done }: Props) {
       done('设备资料已保存。');
     } else if (validPreview && codes.data && !unknownCodes) {
       try {
+        const effectiveTarget = values.in_rental === 'yes' ? target_month : undefined;
         const result = await api.create({
           ...values,
+          ...(effectiveTarget ? { target_month: effectiveTarget } : {}),
           purchase_project_id: purchase.id,
           purchase_project_custom: purchase.custom?.trim() || null,
           item_category: category,
           expected_codes: codes.data.codes,
         });
         await action.refresh();
+        const directStart = Boolean(effectiveTarget && values.purchase_date && values.purchase_date.slice(0, 7) < effectiveTarget);
         done(
           '分布新增 ' +
             result.equipment.length +
@@ -327,7 +341,8 @@ function EquipmentForm({ state, close, done }: Props) {
             result.codes.join('、') +
             '。盘点账面' +
             (result.inventory_item ? '已生成' : '未生成') +
-            '；租赁带入待定 ' +
+            '；' +
+            (directStart ? '租赁已直接计租 ' : '租赁带入待定 ') +
             result.rental_line_ids.length +
             ' 条；i8 ' +
             await sync.receipt(result) +
@@ -401,6 +416,26 @@ function EquipmentForm({ state, close, done }: Props) {
             <Form.Item name="in_rental" label="列租赁表">
               <Select options={options(flagLabels)} />
             </Form.Item>
+            {!item && inRental === 'yes' && (
+              <Form.Item
+                name="target_month"
+                label="起租月份"
+                rules={required}
+                extra={
+                  rentalMeta.data && draftMonths.length === 0
+                    ? '当前无开放的草稿租赁月，请先在租赁表开启或取消确认对应月份。'
+                    : date && targetMonth && date.slice(0, 7) < targetMonth
+                      ? '购买日期早于起租月，将直接从所选起租月按正常计租生效，不回溯历史月。'
+                      : undefined
+                }
+              >
+                <Select
+                  loading={rentalMeta.isPending}
+                  placeholder={draftMonths.length ? '选择开放的草稿月份' : '暂无开放草稿月份'}
+                  options={draftMonths.map(ym => ({ value: ym, label: ym }))}
+                />
+              </Form.Item>
+            )}
             <Form.Item name="status" label="当前状态">
               <Select options={options(statusLabels).filter((x) => x.value !== 'scrapped')} />
             </Form.Item>

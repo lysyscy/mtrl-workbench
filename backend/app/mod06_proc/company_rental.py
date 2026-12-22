@@ -42,6 +42,8 @@ class CompanyRentalProjection:
     draft_months: set[str] = field(default_factory=set)
 
     def source(self, warehouse: str, ym: str) -> CompanyRentalSource:
+        if ym >= COMPANY_RENTAL_CUTOFF and ym in self.draft_months:
+            return 'unconfirmed'
         if ym >= equipment.RENTAL_CONFIRMATION_CUTOFF and ym not in self.opened_months:
             return 'unconfirmed'
         if warehouse not in self.warehouses:

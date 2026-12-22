@@ -477,8 +477,10 @@ export function Rental({ target, scale, goToDistribution }: {
     },
   });
   const savingCells = useIsMutating({ mutationKey: ['equipment-rental-edit', month] }) > 0;
-  const locked = !writable || query.isError || action.busy;
-  const canConfirm = !locked && !savingCells && !query.isFetching && data?.month === month;
+  const baseLocked = !writable || query.isError || action.busy;
+  const monthLocked = Boolean(data?.month_exists && data.status === 'confirmed');
+  const locked = baseLocked || monthLocked;
+  const canConfirm = !baseLocked && !savingCells && !query.isFetching && data?.month === month;
   const canReorder = !locked && !savingCells && (data?.projects.length ?? 0) > 1;
 
   function updateCells(next: RentalCellStates) {
@@ -666,7 +668,7 @@ export function Rental({ target, scale, goToDistribution }: {
         </Checkbox>
         {data?.confirmation_available && data.line_count > 0 && data.status === 'confirmed' && (
           <span role="status">
-            已确认{data.confirmed_by && ' · ' + data.confirmed_by}
+            已确认锁定{data.confirmed_by && ' · ' + data.confirmed_by}
             {data.confirmed_at && ' · ' + dayjs(data.confirmed_at).format('MM-DD HH:mm')}
           </span>
         )}
@@ -674,7 +676,7 @@ export function Rental({ target, scale, goToDistribution }: {
           <Button
             htmlType="button"
             type={confirmationVisible ? 'default' : 'primary'}
-            disabled={!data || action.busy || savingCells}
+            disabled={!data || !data.month_exists || action.busy || savingCells}
             onClick={() => {
               finishEditing();
               void action.run(async () => {
@@ -689,7 +691,7 @@ export function Rental({ target, scale, goToDistribution }: {
             导出租赁 Excel
           </Button>
           {confirmationVisible && (data!.status === 'confirmed'
-            ? <Button htmlType="button" danger disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('unconfirm'); }}>取消确认</Button>
+            ? <Button htmlType="button" danger disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('unconfirm'); }}>取消确认（解锁）</Button>
             : <Button htmlType="button" type="primary" disabled={!canConfirm} onClick={() => { finishEditing(); setConfirmation('confirm'); }}>确认本月租赁费</Button>)}
         </div>
       </div>
@@ -703,7 +705,18 @@ export function Rental({ target, scale, goToDistribution }: {
         })} />}
       <RentalAdjustmentDialogs adjustment={adjustment} close={() => setAdjustment(null)} />
       {jumpNotice && <div className="equipment-receipt" role="status">{jumpNotice}</div>}
-      {data && <div className="equipment-rental-work">
+      {data && !data.month_exists && <div className="equipment-project-empty" role="status">
+        <p>{month} 租赁表尚未生成。</p>
+        {data.can_open && writable ? (
+          <Button type="primary" loading={action.busy} disabled={action.busy}
+            onClick={() => void action.run(async () => { await api.openRental(month); })}>
+            生成 {month} 租赁表
+          </Button>
+        ) : (
+          <p>{data.open_blocked_reason ?? '该月份暂无租赁数据。'}</p>
+        )}
+      </div>}
+      {data && data.month_exists && <div className="equipment-rental-work">
         <div className="equipment-rental-shell">
           <aside aria-label="项目队列"><RentalProjectQueue {...queueProps} /></aside>
           <div className="equipment-rental-main" role="region" aria-label="月租赁明细">
@@ -712,7 +725,7 @@ export function Rental({ target, scale, goToDistribution }: {
             </Button>
             {project ? <ProjectGrid key={month + ':' + project.key} project={project} month={month} only={only} scale={scale}
               actions={actions} adjustingLine={adjustment?.kind === 'line'} finishEditing={finishEditing}
-              adjustments={writable && project.group.lines.length > 0 && <ProjectAdjustmentMenu project={project} month={month}
+              adjustments={writable && !monthLocked && project.group.lines.length > 0 && <ProjectAdjustmentMenu project={project} month={month}
                 disabled={actions.locked || project.savingCount > 0} edit={next => { finishEditing(); setAdjustment(next); }}
                 save={request => { void actions.act(() => api.adjustProject(request)); }} />}
               jump={enabled && target && jump?.target === target && jump.projectKey === project.key ? jump : null}
@@ -725,7 +738,7 @@ export function Rental({ target, scale, goToDistribution }: {
         close={() => setQueueOpen(false)}>
         <RentalProjectQueue {...queueProps} />
       </LedgerModal>}
-      {data && <div className="equipment-total">
+      {data && data.month_exists && <div className="equipment-total">
         <span>本月总计　{formatMoney(data.grand_total)} 元</span>
         <small>{data.projects.length} 个项目 · {data.line_count} 条 · 零合计项目保留在列表，打印导出时跳过。</small>
       </div>}

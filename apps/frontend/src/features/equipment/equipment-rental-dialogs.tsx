@@ -214,7 +214,7 @@ export function RentalConfirmationDialog({ confirmation, data, busy, canConfirm,
           <li key={name}>{name} · {formatMoney(amount)} 元 · {line_count} 条</li>
         )}</ul>
       </>}
-    </> : <p>取消确认后，过程资料和机械费报表的本月租赁费会留空，累计会扣除本月金额。</p>}
+    </> : <p>取消确认后，本月将解锁为草稿态以便修改；修改期间过程资料和机械费报表的本月租赁费会留空，重新确认后恢复计入。</p>}
     {error && <p role="alert">{error}</p>}
   </LedgerModal>;
 }

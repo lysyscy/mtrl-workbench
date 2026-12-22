@@ -8,7 +8,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Request, Response
 from fastapi.encoders import jsonable_encoder
-from pydantic_core import to_json
 
 from app import export_registry as EXP
 from app.core.config import get_settings, i8_base_of
@@ -183,20 +182,12 @@ def retry(request: S.Retry, session_mode: str = MODE_BROWSER, device_id: str = "
 @router.get("/rental")
 def monthly(request: Request, month: S.Month, project: str | None = None):
     with session_scope() as db:
-        ledger_lock(db)
-        if rental.has_lines(db, month):
-            return report_response(request, db, lambda: rental.stored_view(db, month, project), scope=(month, project))
-        return Response(to_json(month_snapshot(db, month, project)), media_type="application/json")
+        return report_response(request, db, lambda: rental.stored_view(db, month, project), scope=(month, project))
 
 
-def month_snapshot(db, month, project=None):
-    if current_name():
-        return rental.view(db, month, project)
-    # Guests may view the projected carry-forward without creating a saved month.
-    with db.begin_nested() as preview:
-        result = rental.view(db, month, project)
-        preview.rollback()
-    return result
+@router.post("/rental/{month}/open")
+def open_rental_month(month: S.Month):
+    return call(rental.open_month, month, write=True)
 
 
 def publish_rental_month(month: str, status: rental.RentalStatus):
@@ -272,8 +263,7 @@ def export_distribution():
 @router.get("/export/rental")
 def export_rental(month: S.Month):
     with session_scope() as db:
-        ledger_lock(db)
-        snapshot = month_snapshot(db, month)
+        snapshot = rental.stored_view(db, month)
     return download(EXP.get("equipment_rental_xlsx")(snapshot), month + "分公司租赁费")
 
 

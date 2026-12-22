@@ -1,6 +1,6 @@
 """设备、盘点以及调拨报废联动。一个业务动作使用同一事务。"""
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select, update as update_rows
@@ -166,10 +166,8 @@ def asset_row(db, item, qty, *, counted, diff_qty=None):
 
 
 def start_rental(db, items, month, custom=None):
-    start = date.fromisoformat(month + "-01")
-    following = (start.replace(day=28) + timedelta(days=4)).strftime("%Y-%m")
-    return rental.action(db, items, month, "new_purchase_start", {
-        "purchase_date": items[0].purchase_date, "this_month": month, "next_month": following}, custom)
+    purchase_month = items[0].purchase_date.strftime("%Y-%m") if items[0].purchase_date else month
+    return rental.start_purchase(db, items, month, custom, pending=purchase_month >= month)
 
 
 def create(db, req):
@@ -178,6 +176,10 @@ def create(db, req):
     allocated = codes(db, req)
     if req.expected_codes is not None and req.expected_codes != allocated:
         raise DataConflictError("编号已被占用或录入内容已变化，请刷新编号预览", detail="expected_codes")
+    target_month = None
+    if req.in_rental == "yes":
+        target_month = req.target_month or rental.open_draft_month(db) or date.today().strftime("%Y-%m")
+        rental.require_draft_month(db, target_month)
     inv = asset_row(db, req, req.quantity, counted=req.quantity) if req.asset_scope == "current_asset" else None
     data = req.model_dump(exclude={"quantity", "custom_unit_price", "target_month", "expected_codes"})
     data.update(purchase.fields("purchase_project"))
@@ -193,7 +195,8 @@ def create(db, req):
         items.append(item)
     db.flush()
     if req.in_rental == "yes":
-        line = start_rental(db, items, req.target_month or req.purchase_date.strftime("%Y-%m"), req.custom_unit_price)
+        assert target_month is not None
+        line = start_rental(db, items, target_month, req.custom_unit_price)
         lines.append(line.id)
     return {"codes": allocated, "equipment": [equipment_record(item, projects, inv) for item in items],
             "inventory_item": record(inv),
@@ -220,7 +223,8 @@ def update(db, key, changes):
     require_single_units([item])
     old_flag, old_scope = item.in_rental, item.asset_scope
     projects = project_index(db)
-    month = date.today().strftime("%Y-%m")
+    drafts = rental.draft_months(db)
+    month = drafts[0] if drafts else date.today().strftime("%Y-%m")
     dual_fields = {"purchase_project_id", "purchase_project_custom"} & changes.keys()
     previous = ProjectRef.from_row(item, "purchase_project")
     if dual_fields:
@@ -240,7 +244,9 @@ def update(db, key, changes):
         origin = ProjectRef.from_row(item, "current_project")
         for field, value in purchase.fields("current_project").items():
             setattr(item, field, value)
-        rental.correct_location(db, key, month, origin, purchase)
+        if item.in_rental == "yes":
+            rental.require_draft_month(db, month)
+            rental.correct_location(db, key, month, origin, purchase)
     item.updated_by = current_operator()
     if "purchase_date" in changes:
         item.purchase_date_text = None
@@ -265,6 +271,7 @@ def update(db, key, changes):
     elif not linked and item.asset_scope == "current_asset" and item.source_lists_inventory is None:
         item.inventory_item_id = asset_row(db, item, item.quantity, counted=item.quantity).id
     if old_flag != item.in_rental:
+        rental.require_draft_month(db, month)
         if item.in_rental != "yes":
             rental.stop_lines(db, item.id, month, include_current=True)
         elif not rental.has_active_line(db, item.id, month):
@@ -428,28 +435,32 @@ def transfer(db, req):
             raise DataConflictError("调拨日期早于该设备已有调拨，请核对日期")
         if origin.key() == destination.key() and origin_label == destination.display(projects):
             raise DataConflictError("调入项目与设备当前项目相同")
-        if item.in_rental == "yes":
-            rental.month_row(db, month)
+        rental_mode = rental.classify_event_month(db, month) if item.in_rental == "yes" else None
+        if rental_mode == "unopened":
+            raise DataConflictError(f"{month} 租赁表尚未生成，请先开启 {month} 租赁表后再登记调拨")
         for field, value in destination.fields("current_project").items():
             setattr(item, field, value)
         item.updated_by = current_operator()
         same_system_project = origin.id is not None and origin.id == destination.id
         sync = i8_scope(item) and not same_system_project
+        in_draft = rental_mode == "draft"
         row = EquipmentTransfer(i8_sync_status="pending" if sync else "not_applicable",
                                 i8_sync_message=UNAVAILABLE if sync else None,
                                 equipment_id=item.id, item_category=item.item_category,
                                 **origin.fields("from_project"), **destination.fields("to_project"),
                                 transfer_date=req.transfer_date, quantity=item.quantity,
-                                remark=req.remark, rental_month=month if item.in_rental == "yes" else None,
-                                rental_attribution="pending" if item.in_rental == "yes" else "not_applicable")
+                                remark=req.remark, rental_month=month if in_draft else None,
+                                rental_attribution="pending" if in_draft else "not_applicable")
         db.add(row)
         db.flush()
-        if item.in_rental == "yes":
+        if in_draft:
             lines.append(rental.action(db, [item], month, "transfer_attribution", {
                 "transfer_id": row.id, "from_project": origin_label, "to_project": destination.display(projects),
                 "transfer_date": req.transfer_date,
                 "suggested_side": "from_project" if req.transfer_date.day >= 25 else "to_project"},
                 project=origin).id)
+        elif rental_mode == "historical":
+            rental.apply_historical_transfer(db, item, destination)
         records.append(row)
     return {"equipment_ids": req.equipment_ids, "transfers": [distribution_record(r, projects) for r in records],
             "rental_line_ids": lines}
@@ -490,21 +501,25 @@ def scrap(db, req):
     lines, records = [], []
     for item in active_batch(db, ids):
         month = req.scrap_date.strftime("%Y-%m")
-        if item.in_rental == "yes":
-            rental.month_row(db, month)
+        rental_mode = rental.classify_event_month(db, month) if item.in_rental == "yes" else None
+        if rental_mode == "unopened":
+            raise DataConflictError(f"{month} 租赁表尚未生成，请先开启 {month} 租赁表后再登记报废")
+        in_draft = rental_mode == "draft"
         item.status, item.scrap_date, item.scrap_reason = "scrapped", req.scrap_date, req.reason
         item.updated_by = current_operator()
         row = EquipmentScrap(equipment_id=item.id, item_category=item.item_category, scrap_date=req.scrap_date,
                              **ProjectRef.from_row(item, "current_project").fields("original_project"),
                              quantity=item.quantity, purchase_price=item.purchase_price,
-                             reason=req.reason, rental_stop_status="pending" if item.in_rental == "yes" else "not_applicable")
+                             reason=req.reason, rental_stop_status="pending" if in_draft else "not_applicable")
         db.add(row)
         db.flush()
         if item.inventory_item_id:
             deduct(require(db, InventoryItem, item.inventory_item_id), item.quantity)
-        if item.in_rental == "yes":
+        if in_draft:
             lines.append(rental.action(db, [item], month, "scrap_stop",
                                       {"scrap_id": row.id, "scrap_date": req.scrap_date}).id)
+        elif rental_mode == "historical":
+            rental.apply_historical_scrap(db, item)
         records.append(distribution_record(row, projects))
     return {"equipment_ids": ids, "scraps": records, "rental_line_ids": lines}
 
