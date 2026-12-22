@@ -6,7 +6,7 @@ List active, disabled, and soft-deleted accounts (`/api/m15/users`), enforce adm
 
 ## How to get to it (user POV)
 
-Open **用户管理** at `/preview/users`. Admins can use **+ 新增账号**, **转让管理员**, and per-row **改密** / **看密码** / **停用** / **启用** / **删除** / **恢复**; ordinary users can only change their own password and i8 binding on their own row. Account appearance preferences (**外观与字号**) live in the top-right account menu.
+Open **用户管理** at `/preview/users`. Admins can use **新增账号**, **转让管理员**, and per-row **改密** / **看密码** / **停用** / **启用** / **删除** / **恢复**; ordinary users can only change their own password and i8 binding on their own row. Account appearance preferences (**外观与字号**) live in the top-right account menu.
 
 ## Driving it with Playwright/pytest
 

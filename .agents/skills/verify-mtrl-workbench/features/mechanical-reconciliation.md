@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Review prioritized reconciliation queues across **报表核对**, **i8 内部核对**, and **通知书核对**; record/revoke cross-month offsets (`跨月抵消`), quick no-further-fill items (`不再补平`), pending clues (`待核实`), notice manual matches / partial offsets (`确认已对平` / `确认部分抵消`), cumulative opening entries (`补齐累计起点`), and document ignores (`忽略此单差额`) without losing drilldown; export the three-sheet workbook; and edit rental-company internal rent while keeping engineering-company internal rent read-only.
+Review prioritized reconciliation queues across **报表核对**, **i8 内部核对**, and **通知书核对**; record/revoke cross-month offsets (`跨月抵消`), quick no-further-fill items (`不再补平`), pending clues (`待核实`), notice manual matches / partial offsets / supplier-typo suggestions (`确认已对平` / `确认部分抵消` / `疑似笔误` + `确认对平`), cumulative opening entries (`补齐累计起点`), and document ignores (`忽略此单差额`) without losing drilldown; export the three-sheet workbook; and edit rental-company internal rent while keeping engineering-company internal rent read-only.
 
 ## How to get to it (user POV)
 
@@ -15,4 +15,3 @@ Run `apps/frontend/tests/test_mechanical_reports.py::test_reconciliation_queue_a
 ## Gotchas
 
 `test_report_month_offset_quick_exception_and_cent_residuals` depends on specific project/month fixtures (such as 兰考金不换、内蒙宜化项目、龙源纸业项目、广东茂名项目), whereas `test_reconciliation_queue_and_desk_geometry` dynamically selects the first queued project with at least two unmatched months. Live i8 fetch (`抓取 i8 → 抓取 i8，变更项目核对 → 确认所选项目`) is blocked in ordinary disposable `/preview` and has no end-to-end browser node yet.
-

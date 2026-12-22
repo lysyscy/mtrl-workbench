@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_i8_session.py::test_i8_records_first_read_failure_
 
 ## Gotchas
 
-Ordinary disposable `/preview` runs with `i8_enabled=false` and blocks external i8 network calls; browser tests verify session/relay/retry UI state via mocked routes or local readback without touching the real i8 server. Without the **工作台 i8 会话桥** browser extension installed, **连接浏览器会话** remains disabled and shows the extension warning banner.
+Ordinary disposable `/preview` runs with `i8_enabled=false` and blocks external i8 network calls; browser tests verify session/relay/retry UI state via mocked routes or local readback without touching the real i8 server. In **工作台直连** (`http`) mode, the browser-relay status, **连接浏览器会话** button, and extension warning banner are hidden; when switched to **浏览器已有会话** (`browser`) without the **工作台 i8 会话桥** browser extension installed, **连接浏览器会话** remains disabled and shows the extension warning banner.

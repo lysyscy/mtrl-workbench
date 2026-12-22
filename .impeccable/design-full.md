@@ -114,7 +114,7 @@ components:
 - 主题角色共用，状态含义不随主题改变。
 - 普通表面平稳，浮层通过层叠、边界和必要阴影表达前后关系。
 
-本文件最初于2026-10-29从当时规范、React共享源码及8000实例的首页和通知书页提取。2026-11-07同步动效，2026-11-26根据当前源码补记共享布局及浏览器扩展授权页。它是设计上下文入口；交互和页面例外由[前端设计规范](docs/guides/frontend-design.md)持有，业务规则回[需求](docs/requirements.md)，产品定位见[PRODUCT.md](PRODUCT.md)。变量引用用于消费既有主人，未建立另一套运行时色值表；非文本对比度与新页面字段组织按用户2026-11-07确认的规范维护。
+本文件最初于2026-10-29从当时规范、React共享源码及8000实例的首页和通知书页提取。2026-11-07同步动效，2026-11-26根据当前源码补记共享布局及浏览器扩展授权页。它是设计上下文入口；交互和页面例外由[前端设计规范](../docs/guides/frontend-design.md)持有，业务规则回[需求](../docs/requirements.md)，产品定位见[PRODUCT.md](../PRODUCT.md)。变量引用用于消费既有主人，未建立另一套运行时色值表；非文本对比度与新页面字段组织按用户2026-11-07确认的规范维护。
 
 ## Colors
 
@@ -132,7 +132,7 @@ components:
 
 成功、警告、危险、信息使用各自深色文字和相应软底/边界。状态标签与类别标签分别取角色；完成、待处理、错误、撤销及业务类别都有完整文字。合计依靠位置、字重和底色突出，金额正负本身不触发红绿异常色。
 
-**The 单一主题来源 Rule.** 色值由[主题主人](backend/app/core/ui_theme.py)维护，[React主题消费](backend/app/mod03_notice/theme_react.py)同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。
+**The 单一主题来源 Rule.** 色值由[主题主人](../backend/app/core/ui_theme.py)维护，[React主题消费](../backend/app/mod03_notice/theme_react.py)同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。
 
 **The 语义稳定 Rule.** 成功、警告、危险、信息和类别各自使用专用角色。重要状态同时通过文字、位置或形状表达。
 
@@ -150,7 +150,7 @@ components:
 - **Control:** 紧凑按钮、日期和选择控件的文字；表格内原生数字编辑器可沿正文大小，不强制全站一刀切。
 - **Totals:** 沿对应正文大小使用600字重，并与金额列对齐。
 
-`--fscale` 有 1、1.12、1.25、1.4 四档，由[账号偏好](backend/app/mod15_user/domain.py)提供。未设置按 1.0×。1080P 日常验收用 1.0×，2K 日常验收用 1.12×。文字、控件和网格几何随应用字号一起缩放。
+`--fscale` 有 1、1.12、1.25、1.4 四档，由[账号偏好](../backend/app/mod15_user/domain.py)提供。未设置按 1.0×。1080P 日常验收用 1.0×，2K 日常验收用 1.12×。文字、控件和网格几何随应用字号一起缩放。
 
 **The 完整数值 Rule.** 不借字号、排版或省略改变金额精度、单位和业务口径；自动布局保护完整金额/合计及指定标识，用户主动手调列宽的例外按原规范执行。
 
@@ -158,17 +158,17 @@ components:
 
 桌面以侧栏导航和业务工作区组成。侧栏与正文分别滚动；页头、范围筛选、批量操作和表区按任务组织。分组节奏沿前置间距令牌，实际控件内部另有更小间隔，不把三档节奏强加到所有内部尺寸。
 
-常规控件用 `--control-h`（32px × `--fscale`），网格及行内紧凑控件用 `--control-sm`（28px × `--fscale`）。两者在[共享控件样式](apps/frontend/src/shared/ui/ui.css)定义。数据行基准 36px，表头 34px，随应用字号缩放。`.wb-toolbar` 让标签在控件左侧对齐，常规桌面使用紧凑单行，较窄或较大字号时自然换行。
+常规控件用 `--control-h`（32px × `--fscale`），网格及行内紧凑控件用 `--control-sm`（28px × `--fscale`）。两者在[共享控件样式](../apps/frontend/src/shared/ui/ui.css)定义。数据行基准 36px，表头 34px，随应用字号缩放。`.wb-toolbar` 让标签在控件左侧对齐，常规桌面使用紧凑单行，较窄或较大字号时自然换行。
 
-既有字段、列序及完整内容要求见[前端设计规范](docs/guides/frontend-design.md#阅读与操作)。新页面可提出主表与详情的组织方案，具体字段安排须逐页确认；不据此改变现有表格。
+既有字段、列序及完整内容要求见[前端设计规范](../docs/guides/frontend-design.md#阅读与操作)。新页面可提出主表与详情的组织方案，具体字段安排须逐页确认；不据此改变现有表格。
 
-业务数据表统一使用AG Grid Community，表单和常规交互控件复用Ant Design。自动列宽使用既有原生内容拟宽/flex，编辑和保存读回期间不重新排宽；账号手调偏好沿既有存储和恢复规则。通知书、集采台账及机械费的单行显示有明确适用范围，不推广成全站禁止换行；长文本截断提示与手调列宽的适用范围见[前端设计规范](docs/guides/frontend-design.md#密集表格单行)。
+业务数据表统一使用AG Grid Community，表单和常规交互控件复用Ant Design。自动列宽使用既有原生内容拟宽/flex，编辑和保存读回期间不重新排宽；账号手调偏好沿既有存储和恢复规则。通知书、集采台账及机械费的单行显示有明确适用范围，不推广成全站禁止换行；长文本截断提示与手调列宽的适用范围见[前端设计规范](../docs/guides/frontend-design.md#密集表格单行)。
 
-页面根节点配对声明 `data-page-layout` 和 `page-shell--*`。`flow` 让报表、概览和配置页面自然增高。`fill` 把剩余高度留给主工作表，首读占位与表格共用表区。`split` 把剩余高度分给活动页签内的分栏，各表在所属栏内滚动。内容区宽度不超过 780px 时，已接入的分栏在 `.page-split-panels` 内改为上下排列。内容较少的 `flow` 区块可通过 `.wb-flow-width` 限宽 1520px，密集数据表使用可用空间。矮窗由页面承接外层滚动。实现见[共享页面布局](apps/frontend/src/app/page-layout.css)。
+页面根节点配对声明 `data-page-layout` 和 `page-shell--*`。`flow` 让报表、概览和配置页面自然增高。`fill` 把剩余高度留给主工作表，首读占位与表格共用表区。`split` 把剩余高度分给活动页签内的分栏，各表在所属栏内滚动。内容区宽度不超过 780px 时，已接入的分栏在 `.page-split-panels` 内改为上下排列。内容较少的 `flow` 区块可通过 `.wb-flow-width` 限宽 1520px，密集数据表使用可用空间。矮窗由页面承接外层滚动。实现见[共享页面布局](../apps/frontend/src/app/page-layout.css)。
 
 页面和弹窗的限高表格复用 `BoundedGrid`。短表随末行结束，合计紧跟。长表在 AG Grid 内部滚动，表头及固定合计留在本表可见位置。列少的容器按内容收敛，列多的工作区充分使用宽度。完整金额、选择和动作的可达性优先。
 
-900px 及以下的外观面板使用覆盖式。桌面四档验收见[前端设计规范](docs/guides/frontend-design.md#浏览器支持用户2026-11-12确认)。
+900px 及以下的外观面板使用覆盖式。桌面四档验收见[前端设计规范](../docs/guides/frontend-design.md#浏览器支持用户2026-11-12确认)。
 
 ## Elevation & Depth
 
@@ -187,17 +187,17 @@ components:
 
 ## Shapes
 
-输入和按钮用 6px 圆角（`--r`），卡片和弹窗用 8px 圆角（`--r2`）。`.wb-surface` 使用 `1px solid var(--bd)`，留出焦点描边空间。`.wb-native-table` 使用 `--bd` 分隔表格，列头在 `thead` 内粘顶，正文行头随表体滚动。共享原生控件使用 `--bd3` 标示边界，键盘焦点为 2px 主色描边。各处以实际相邻颜色核验[非文本对比度](docs/guides/frontend-design.md#视觉基础)。
+输入和按钮用 6px 圆角（`--r`），卡片和弹窗用 8px 圆角（`--r2`）。`.wb-surface` 使用 `1px solid var(--bd)`，留出焦点描边空间。`.wb-native-table` 使用 `--bd` 分隔表格，列头在 `thead` 内粘顶，正文行头随表体滚动。共享原生控件使用 `--bd3` 标示边界，键盘焦点为 2px 主色描边。各处以实际相邻颜色核验[非文本对比度](../docs/guides/frontend-design.md#视觉基础)。
 
 ## Components
 
 ### Motion
 
-页面切换已由仅标题短反馈改为保活工作区的短距离纵向接续，方向沿导航顺序；侧栏选中背景移动，工作区标签横向接续并移动下划线。共同弹簧由[workspace-motion.tsx](apps/frontend/src/shared/ui/workspace-motion.tsx)持有，保持原节点和业务上下文；旧内容退出时立即停止交互，操作不等待动画。
+页面切换已由仅标题短反馈改为保活工作区的短距离纵向接续，方向沿导航顺序；侧栏选中背景移动，工作区标签横向接续并移动下划线。共同弹簧由[workspace-motion.tsx](../apps/frontend/src/shared/ui/workspace-motion.tsx)持有，保持原节点和业务上下文；旧内容退出时立即停止交互，操作不等待动画。
 
-业务弹窗保Ant Design的遮罩、关闭和焦点机制，由BusinessModal提供轻缩放与纵向进入、更快退出，条件挂载通过DialogPresence接续；原生details使用尺寸展开，不支持时即时开合。普通颜色反馈约130ms、组件状态约240ms、浮层进入320ms/退出180ms、展开280ms；曲线归[ui-theme.css](apps/frontend/src/app/ui-theme.css)，组件令牌归[ui-provider.tsx](apps/frontend/src/app/ui-provider.tsx)。这些是当前实现的提取值，侧车扩展同步展示，不新增运行时令牌。
+业务弹窗保Ant Design的遮罩、关闭和焦点机制，由BusinessModal提供轻缩放与纵向进入、更快退出，条件挂载通过DialogPresence接续；原生details使用尺寸展开，不支持时即时开合。普通颜色反馈约130ms、组件状态约240ms、浮层进入320ms/退出180ms、展开280ms；曲线归[ui-theme.css](../apps/frontend/src/app/ui-theme.css)，组件令牌归[ui-provider.tsx](../apps/frontend/src/app/ui-provider.tsx)。这些是当前实现的提取值，侧车扩展同步展示，不新增运行时令牌。
 
-普通筛选、排序、刷新和保存不重播整表或逐行入场，网格内控件即时更新；库存局部反馈和项目拖拽沿既有处理。减少动态效果关闭空间运动并保退出收尾，运行中切换不重建账号树、弹窗或草稿。完整交互约束与选型依据见[动效与连续操作](docs/guides/frontend-design.md#动效与连续操作)。
+普通筛选、排序、刷新和保存不重播整表或逐行入场，网格内控件即时更新；库存局部反馈和项目拖拽沿既有处理。减少动态效果关闭空间运动并保退出收尾，运行中切换不重建账号树、弹窗或草稿。完整交互约束与选型依据见[动效与连续操作](../docs/guides/frontend-design.md#动效与连续操作)。
 
 ### Buttons
 
@@ -221,7 +221,7 @@ components:
 
 ### Business Dialogs
 
-`BusinessModal` 与 `DialogContents` 共用弹窗外框。`compact` 用于短表单和轻确认，随内容收高。`scroll-body` 固定标题和底部操作，中段承担纵向滚动。`pane` 把高度留给单表或多表工作窗，弹窗主体上限为 88dvh，短内容自然收高。矮窗和最大字号下按[弹窗布局约束](docs/guides/frontend-design.md#共享控件与页面状态)保留外层滚动兜底。共用壳负责尺寸与滚动，业务界面继续持有关闭确认和保存状态。
+`BusinessModal` 与 `DialogContents` 共用弹窗外框。`compact` 用于短表单和轻确认，随内容收高。`scroll-body` 固定标题和底部操作，中段承担纵向滚动。`pane` 把高度留给单表或多表工作窗，弹窗主体上限为 88dvh，短内容自然收高。矮窗和最大字号下按[弹窗布局约束](../docs/guides/frontend-design.md#共享控件与页面状态)保留外层滚动兜底。共用壳负责尺寸与滚动，业务界面继续持有关闭确认和保存状态。
 
 ### Business Grid
 
@@ -229,7 +229,7 @@ components:
 
 ### i8 会话桥
 
-[i8 接入](apps/frontend/src/features/i8/i8.tsx)沿工作台主题显示取数方式、连接状态及连接操作。需要授予站点权限时，入口打开 MV3 扩展的[授权页](apps/browser-extension/permission.html)。该页使用浏览器默认排版和按钮，展示具体站点、授权动作及状态反馈，实际权限由浏览器确认。短暂中断期间，工作台显示连接恢复状态，已发出的抓取可在执行记录核对。扩展工作方式见[会话桥说明](apps/browser-extension/README.md)。
+[i8 接入](../apps/frontend/src/features/i8/i8.tsx)沿工作台主题显示取数方式、连接状态及连接操作。需要授予站点权限时，入口打开 MV3 扩展的[授权页](../apps/browser-extension/permission.html)。该页使用浏览器默认排版和按钮，展示具体站点、授权动作及状态反馈，实际权限由浏览器确认。短暂中断期间，工作台显示连接恢复状态，已发出的抓取可在执行记录核对。扩展工作方式见[会话桥说明](../apps/browser-extension/README.md)。
 
 ## Do's and Don'ts
 

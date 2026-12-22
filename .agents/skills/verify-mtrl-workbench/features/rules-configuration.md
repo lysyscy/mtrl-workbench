@@ -6,7 +6,7 @@ Manage fetch-exclusion rules across two business tabs—**付款通知书** (`/a
 
 ## How to get to it (user POV)
 
-Open **规则配置** at `/preview/rules`. Switch between **付款通知书** and **集采台账**, use **搜索全部规则** to locate a rule across both tabs, or click **+ 增加规则**, **编辑**, and **删除** in the active tab.
+Open **规则配置** at `/preview/rules`. Switch between **付款通知书** and **集采台账**, use **搜索全部规则** to locate a rule across both tabs, or click **增加规则**, **编辑**, and **删除** in **付款通知书** (**新增剔除规则** and **删除** in **集采台账**).
 
 ## Driving it with Playwright/pytest
 
