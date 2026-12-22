@@ -560,11 +560,19 @@ def patch(db, key, changes):
     if changes.get("billing_status") == "stopped":
         stop(line)
         stop_following(db, line)
+        for member in line.members:
+            if member.equipment.in_rental != "no":
+                member.equipment.in_rental = "no"
     for name, value in changes.items():
         setattr(line, name, value)
     recalculate(line)
     db.flush()
     return line_record(line, project_index(db))
+
+
+def resolve_batch(db, items):
+    results = [resolve(db, item.line_id, item.choice) for item in items]
+    return {"resolved_count": len(items), "lines": results}
 
 
 def resolve(db, key, choice):

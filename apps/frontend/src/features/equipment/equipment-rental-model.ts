@@ -1,5 +1,47 @@
 import Decimal from 'decimal.js';
-import type { RentGroup, RentalLine } from './equipment-api';
+import type { Choice, Pending, RentGroup, RentalLine } from './equipment-api';
+
+export type PendingMeta = {
+  from_project: string | null; to_project: string | null; transfer_date: string | null;
+  suggested_side: 'from_project' | 'to_project' | null; purchase_date: string | null; scrap_date: string | null; queue: unknown[];
+};
+export type PendingGroup = { key: string; kind: Exclude<Pending, 'none'>; name: string; spec: string | null; lines: RentalLine[]; suggestedChoice: Choice | null; hasQueue: boolean; summary: string };
+
+export function parsePendingMeta(line: Pick<RentalLine, 'pending_meta_json'>): PendingMeta {
+  let value: Record<string, unknown> = {};
+  try { const parsed = line.pending_meta_json ? JSON.parse(line.pending_meta_json) : {}; if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) value = parsed as Record<string, unknown>; } catch { value = {}; }
+  const text = (key: string) => typeof value[key] === 'string' ? value[key] as string : null;
+  const suggested = value.suggested_side === 'from_project' || value.suggested_side === 'to_project' ? value.suggested_side : null;
+  return { from_project: text('from_project'), to_project: text('to_project'), transfer_date: text('transfer_date'), suggested_side: suggested, purchase_date: text('purchase_date'), scrap_date: text('scrap_date'), queue: Array.isArray(value.queue) ? value.queue : [] };
+}
+export function suggestedPendingChoice(line: Pick<RentalLine, 'pending_action_type' | 'pending_meta_json'>): Choice | null {
+  if (line.pending_action_type !== 'transfer_attribution') return null;
+  const side = parsePendingMeta(line).suggested_side;
+  return side;
+}
+export function groupPendingRentalLines(lines: RentalLine[]): PendingGroup[] {
+  const groups = new Map<string, PendingGroup>();
+  for (const line of lines) {
+    if (line.pending_action_type === 'none') continue;
+    const meta = parsePendingMeta(line);
+    const kind = line.pending_action_type;
+    const parts = kind === 'transfer_attribution' ? [kind, line.name, line.spec ?? '', meta.from_project ?? '', meta.to_project ?? '', meta.transfer_date ?? '', meta.suggested_side ?? '']
+      : kind === 'new_purchase_start' ? [kind, line.name, line.spec ?? '', meta.purchase_date ?? ''] : [kind, line.name, line.spec ?? '', meta.scrap_date ?? ''];
+    const key = parts.join('|');
+    let group = groups.get(key);
+    if (!group) {
+      const summary = kind === 'transfer_attribution' ? `${meta.from_project ?? '未知项目'} → ${meta.to_project ?? '未知项目'} · ${meta.transfer_date ?? '日期未明'}`
+        : kind === 'new_purchase_start' ? `购入 ${meta.purchase_date ?? '日期未明'}` : `报废 ${meta.scrap_date ?? '日期未明'}`;
+      group = { key, kind, name: line.name, spec: line.spec, lines: [], suggestedChoice: suggestedPendingChoice(line), hasQueue: false, summary };
+      groups.set(key, group);
+    }
+    group.lines.push(line); group.hasQueue ||= meta.queue.length > 0;
+  }
+  return [...groups.values()];
+}
+export function suggestedPendingBatch(lines: RentalLine[]) {
+  return lines.flatMap(line => { const choice = suggestedPendingChoice(line); return choice ? [{ line_id: line.id, choice }] : []; });
+}
 
 export type RentalEditableField = 'quantity' | 'custom_unit_price' | 'distribution_note';
 export type RentalInlineField = 'distribution_note';

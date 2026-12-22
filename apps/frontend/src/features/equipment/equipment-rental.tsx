@@ -4,7 +4,7 @@ import type { FocusEvent, ReactNode } from 'react';
 import Button from 'antd/es/button';
 import Checkbox from 'antd/es/checkbox';
 import Input from 'antd/es/input';
-import Select from 'antd/es/select';
+import Dropdown from 'antd/es/dropdown';
 import dayjs from 'dayjs';
 import type { ColDef, GridApi, GridReadyEvent, ICellRendererParams } from 'ag-grid-community';
 import { BusinessGrid } from '@/shared/grid/business-grid';
@@ -20,7 +20,7 @@ import type { QueueProps } from './equipment-rental-queue';
 import {
   activeRentalProject, canEditRentalQuantity, cellErrorMessage, findEquipmentRentalLine, reconcileCellStates,
   reconcileEditingRow, rentalCellKey, rentalGroupKey, rentalProject, rentalQueue, reorderRentalProjects,
-  rentalEquipmentIds, visibleRentalLines,
+  rentalEquipmentIds, visibleRentalLines, parsePendingMeta, groupPendingRentalLines, suggestedPendingBatch, suggestedPendingChoice,
 } from './equipment-rental-model';
 import type {
   RentalBucket, RentalCellStates, RentalCellState, RentalInlineField, RentalEditField, RentalEditingRow,
@@ -31,12 +31,12 @@ import { contentColumn } from '@/shared/grid/grid-content-widths';
 import { EllipsisText } from '@/shared/grid/grid-text';
 import {
   DateField, formatNum, formatMoney, invalidateRentalConsumers, LedgerModal,
-  LoadState, options, rowId, useAccess, useLedgerAction, useLedgerQuery,
+  LoadState, rowId, useAccess, useLedgerAction, useLedgerQuery,
 } from './equipment-ui';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 
-const billing = { normal: '正常计租', skip_month: '仅本月不收', stopped: '从本月起停收', blank: '留空' };
-const billingOptions = options(billing);
+const billing = { normal: '正常计租', skip_month: '本月不计租', stopped: '从租赁表删除', blank: '暂不计租' };
+const regularBilling: readonly Billing[] = ['normal', 'skip_month', 'blank'];
 const choices: Record<Exclude<Pending, 'none'>, [Choice, string][]> = {
   transfer_attribution: [['from_project', '归调出'], ['to_project', '归调入']],
   new_purchase_start: [['this_month', '当月起收'], ['next_month', '次月起收']],
@@ -53,8 +53,6 @@ type RentalActions = {
   change: (row: RentalLine, field: RentalInlineField, draft: string) => void;
   saveCell: (row: RentalLine, field: RentalInlineField) => void;
   cancelCell: (lineId: number, field: RentalInlineField) => void;
-  selectOpen: (open: boolean) => void;
-  changeBilling: (row: RentalLine, value: Billing) => void;
   adjustLine: (row: RentalLine) => void;
   act: (fn: () => Promise<unknown>) => Promise<void>;
   goToDistribution: (ids: readonly number[]) => void;
@@ -145,26 +143,51 @@ function Decision({ data: row, node, api: grid }: Cell) {
   const actions = useContext(RentalContext);
   if (node.rowPinned || !row || !actions) return null;
   const pending = row.pending_action_type;
-  const meta = pending === 'transfer_attribution' ? JSON.parse(row.pending_meta_json || '{}') : null;
+  const meta = parsePendingMeta(row);
   const label = row.name + ' 本月计租';
-  return <div className="equipment-billing">
-    {meta && <span className="equipment-transfer-note">
-      {meta.from_project} → {meta.to_project} · {meta.transfer_date}（25 日起建议归调出，此前归调入）
-    </span>}
-    {pending !== 'none' && <div className="equipment-actions">
-      {choices[pending].map(([value, text]) => <Button key={value} size="small" disabled={actions.locked}
-        onClick={() => void actions.act(() => api.resolve(row.id, value))}>{text}</Button>)}
-    </div>}
-    {actions.locked || !grid ? <span>{billing[row.billing_status]}</span>
-      : actions.editing?.lineId === row.id
-        ? <div data-editor-field="billing" className="equipment-billing-editor">
-          <Select size="small" aria-label={label} value={row.billing_status} options={billingOptions} popupMatchSelectWidth={false}
-            onOpenChange={actions.selectOpen} onChange={(value: Billing) => actions.changeBilling(row, value)} />
-          <Button size="small" onMouseDown={event => event.preventDefault()}
-            onClick={() => actions.adjustLine(row)}>{canEditRentalQuantity(row) ? '调数量/单价' : '调单价'}</Button>
-        </div>
-        : <button type="button" className="equipment-cell-edit" aria-label={'编辑' + label}
-          onClick={() => actions.start(row, 'billing')}>{billing[row.billing_status]}</button>}
+  const status = pending === 'none' ? billing[row.billing_status] : `待定·${pending === 'transfer_attribution' ? '调拨' : pending === 'new_purchase_start' ? '新购起收' : '报废停收'}${meta.queue.length ? ` +${meta.queue.length}` : ''}`;
+  const menu = [
+    ...(pending === 'none' ? [] : [
+      {
+        key: 'pending',
+        label: <span className="equipment-dropdown-note">{pending === 'transfer_attribution' ? `${meta.from_project ?? '未知'} → ${meta.to_project ?? '未知'} · ${meta.transfer_date ?? '日期未明'}` : pending === 'new_purchase_start' ? `购入 ${meta.purchase_date ?? '日期未明'}` : `报废 ${meta.scrap_date ?? '日期未明'}`}</span>,
+        disabled: true,
+      },
+      ...choices[pending].map(([value, text]) => ({ key: value, label: text + (suggestedPendingChoice(row) === value ? '（建议）' : '') })),
+      { type: 'divider' as const },
+    ]),
+    ...regularBilling.map(value => ({ key: value, label: billing[value], disabled: value === row.billing_status })),
+    { type: 'divider' as const },
+    { key: 'stopped', label: billing.stopped, danger: true, disabled: row.billing_status === 'stopped' },
+  ];
+  const onClick = ({ key }: { key: string }) => {
+    if (key in billing) void actions.act(() => api.patchLine(row.id, { billing_status: key as Billing }));
+    else void actions.act(() => api.resolve(row.id, key as Choice));
+  };
+  const tag = <span className={'equipment-status-tag equipment-status-' + (pending === 'none' ? row.billing_status : 'pending')} aria-label={label}>{status}</span>;
+  return actions.locked || !grid ? tag : <Dropdown trigger={['click']} menu={{ items: menu, onClick }}><button type="button" className="equipment-cell-edit equipment-status-trigger">{tag}</button></Dropdown>;
+}
+
+function RentalPendingBand({ project, actions }: { project: RentalProject; actions: RentalActions }) {
+  const [expanded, setExpanded] = useState(true);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const groups = useMemo(() => groupPendingRentalLines(project.group.lines), [project.group.lines]);
+  useEffect(() => { setExpanded(true); setOpenGroups({}); }, [project.key]);
+  const suggested = suggestedPendingBatch(project.group.lines);
+  const resolve = (items: { line_id: number; choice: Choice }[]) => {
+    const [single] = items;
+    void actions.act(() => (items.length === 1 && single ? api.resolve(single.line_id, single.choice) : api.resolveBatch(items)));
+  };
+  return <div className="equipment-pending-band">
+    <div className="equipment-pending-bar"><strong>{project.pendingCount} 项待定（{groups.length} 组）</strong><Button size="small" type="link" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '展开处理'}</Button>{suggested.length > 0 && !actions.locked && <Button type="primary" size="small" onClick={() => resolve(suggested)}>{suggested.length === project.pendingCount ? '按建议一键处理' : '按建议处理调拨'}（{suggested.length} 项）</Button>}</div>
+    {expanded && <div className="equipment-pending-groups">{groups.map(group => {
+      const groupOpen = Boolean(openGroups[group.key]);
+      return <div className="equipment-pending-group" key={group.key}>
+        <span className="equipment-pending-summary"><b>{group.kind === 'transfer_attribution' ? '调拨' : group.kind === 'new_purchase_start' ? '新购起收' : '报废停收'}</b> {group.lines.length} 台 · {group.name}{group.spec ? ` · ${group.spec}` : ''} · {group.summary}{group.hasQueue && <em>含串行待办</em>}{group.lines.length > 1 && <Button size="small" type="link" aria-expanded={groupOpen} onClick={() => setOpenGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}>{groupOpen ? '收起逐台' : '展开逐台'}</Button>}</span>
+        {choices[group.kind].map(([choice, text]) => <Button key={choice} size="small" disabled={actions.locked} type={group.suggestedChoice === choice ? 'primary' : 'default'} onClick={() => resolve(group.lines.map(line => ({ line_id: line.id, choice })))}>{text}{group.suggestedChoice === choice ? '（建议）' : ''}</Button>)}
+        {groupOpen && <div className="equipment-pending-sublist">{group.lines.map((line, index) => <div className="equipment-pending-subitem" key={line.id}><span>#{index + 1} · {line.name}{line.spec ? ` ${line.spec}` : ''} · 单价 {formatMoney(line.unit_price)}</span><span className="equipment-actions">{choices[group.kind].map(([choice, text]) => <Button key={choice} size="small" disabled={actions.locked} onClick={() => resolve([{ line_id: line.id, choice }])}>{text}</Button>)}</span></div>)}</div>}
+      </div>;
+    })}</div>}
   </div>;
 }
 
@@ -176,6 +199,14 @@ function EquipmentName({ data, node, api: grid }: Cell) {
   const title = ids.length === 1 ? '定位到设备分布' : `定位到设备分布（${ids.length} 台）`;
   return <button type="button" className="equipment-row-link" title={title}
     onClick={() => actions.goToDistribution(ids)}><EllipsisText text={data.name} /></button>;
+}
+function NumericCell({ data, node, api: grid, value, field }: Cell & { field: 'quantity' | 'unit_price' }) {
+  const actions = useContext(RentalContext);
+  const text = field === 'quantity' ? formatNum(value) : formatMoney(value);
+  if (node.rowPinned || !data) return text;
+  const writable = Boolean(grid && actions && !actions.locked);
+  const editable = field === 'unit_price' || canEditRentalQuantity(data);
+  return writable && editable ? <button type="button" className="equipment-cell-edit equipment-cell-edit-num" aria-label={`调整 ${data.name} ${field === 'quantity' ? '数量与单价' : '单价'}`} onClick={() => actions?.adjustLine(data)}>{text}</button> : text;
 }
 
 const rentalColumns: ColDef<RentalLine>[] = [
@@ -197,13 +228,13 @@ const rentalColumns: ColDef<RentalLine>[] = [
   },
   { field: 'unit', headerName: '单位', ...contentColumn<RentalLine>('bounded') },
   {
-    field: 'quantity', headerName: '数量', cellClass: 'money',
+    field: 'quantity', headerName: '数量', cellClass: 'money', cellRenderer: (p: Cell) => <NumericCell {...p} field="quantity" />,
     valueFormatter: ({ value, node }) => node?.rowPinned ? '' : formatNum(value),
     ...contentColumn<RentalLine>('bounded', (row, measure, pinned) => pinned ? 0 : measure.text(formatNum(row.quantity), { tabular: true }) + measure.px(12),
       measure => measure.px(49)),
   },
   {
-    field: 'unit_price', headerName: '租赁单价(元)', cellClass: 'money',
+    field: 'unit_price', headerName: '租赁单价(元)', cellClass: 'money', cellRenderer: (p: Cell) => <NumericCell {...p} field="unit_price" />,
     valueFormatter: ({ value, node }) => node?.rowPinned ? '' : formatMoney(value),
     ...contentColumn<RentalLine>('bounded', (row, measure, pinned) => pinned ? 0 : measure.text(formatMoney(row.unit_price), { tabular: true }) + measure.px(12),
       measure => measure.px(82)),
@@ -219,16 +250,16 @@ const rentalColumns: ColDef<RentalLine>[] = [
     ...contentColumn<RentalLine>('demand', (row, measure, pinned) => pinned ? 0 : measure.text(row.distribution_note), measure => measure.px(72)),
   },
   {
-    colId: 'billing', headerName: '本月计租', autoHeight: true, cellRenderer: Decision,
+    colId: 'billing', headerName: '本月计租', cellRenderer: Decision,
     ...contentColumn<RentalLine>('bounded', undefined, measure => Math.max(
-      measure.text(billing.stopped) + measure.px(32) + measure.buttons(['调数量/单价']),
+      measure.text('待定·新购起收 +99') + measure.px(16),
       measure.buttons(['当月起收', '次月起收']), measure.px(168),
     )),
   },
 ];
 
 type RentalJump = { target: RentalTarget; projectKey: string; lineId: number | null };
-function ProjectGrid({ project, month, only, scale, actions, adjustments, adjustingLine, finishEditing, selectOpen, jump, located, clearJump }: {
+function ProjectGrid({ project, month, only, scale, actions, adjustments, adjustingLine, finishEditing, jump, located, clearJump }: {
   project: RentalProject;
   month: string;
   only: boolean;
@@ -237,7 +268,6 @@ function ProjectGrid({ project, month, only, scale, actions, adjustments, adjust
   adjustments: ReactNode;
   adjustingLine: boolean;
   finishEditing: () => void;
-  selectOpen: React.RefObject<boolean>;
   jump: RentalJump | null;
   located: (target: RentalTarget) => void;
   clearJump: (target: RentalTarget) => void;
@@ -270,7 +300,6 @@ function ProjectGrid({ project, month, only, scale, actions, adjustments, adjust
   const measurement = useMemo(() => ({
     fixedHeight: ['name', 'spec'],
     signature(row: RentalLine, column: string) {
-      if (column === 'billing') return JSON.stringify([row.pending_action_type, row.pending_meta_json, row.billing_status]);
       return column === 'distribution_note' ? cellErrorMessage(actions.cells[rentalCellKey(row.id, column)]) ?? '' : '';
     },
   }), [actions.cells]);
@@ -305,7 +334,6 @@ function ProjectGrid({ project, month, only, scale, actions, adjustments, adjust
     });
     updateHeightRef.current();
   }, []);
-  useEffect(() => () => { selectOpen.current = false; }, [selectOpen]);
 
   useEffect(() => {
     const section = root.current;
@@ -363,7 +391,7 @@ function ProjectGrid({ project, month, only, scale, actions, adjustments, adjust
     const editing = actions.editing;
     if (adjustingLine || !editing || !(event.target instanceof Element) || !event.target.closest(rowSelector(editing.lineId))) return;
     const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
-    if (next?.closest(rowSelector(editing.lineId)) || next?.closest('.ant-select-dropdown') || selectOpen.current) return;
+    if (next?.closest(rowSelector(editing.lineId)) || next?.closest('.ant-select-dropdown')) return;
     finishEditing();
   }
 
@@ -379,6 +407,7 @@ function ProjectGrid({ project, month, only, scale, actions, adjustments, adjust
         <span className="equipment-project-unit">金额单位：元</span>
       </div>
     </header>
+    {project.pendingCount > 0 && <RentalPendingBand project={project} actions={actions} />}
     {rows.length ? <div className="equipment-project-grid" style={{ flexBasis: naturalHeight || headerHeight + rowHeight * (rows.length + totals.length) + 2 }}>
       <RentalContext.Provider value={actions}>
         <BusinessGrid
@@ -423,7 +452,6 @@ export function Rental({ target, scale, goToDistribution }: {
   const cells = useRef(cellStates);
   const monthEpoch = useRef(0);
   const [editingRow, setEditingRow] = useState<RentalEditingRow | null>(null);
-  const selectOpen = useRef(false);
   const resolved = useRef<RentalTarget | null>(null);
   const client = useQueryClient();
   const query = useLedgerQuery(['rental', month], async () => {
@@ -464,7 +492,6 @@ export function Rental({ target, scale, goToDistribution }: {
     setEditingRow(previous => reconcileEditingRow(previous, data.projects));
   }, [data]);
   useEffect(() => {
-    if (!editingRow || locked) selectOpen.current = false;
   }, [editingRow, locked]);
   useEffect(() => {
     if (!target) {
@@ -519,7 +546,6 @@ export function Rental({ target, scale, goToDistribution }: {
     const row = project?.group.lines.find(line => line.id === editingRow?.lineId);
     if (row) saveCell(row, 'distribution_note', false);
     setEditingRow(null);
-    selectOpen.current = false;
   }
   const actions: RentalActions = {
     locked, editing: editingRow?.projectKey === projectKey ? editingRow : null, cells: cellStates,
@@ -536,19 +562,6 @@ export function Rental({ target, scale, goToDistribution }: {
     saveCell,
     cancelCell(lineId, field) {
       setCell(rentalCellKey(lineId, field), null);
-    },
-    selectOpen(open) {
-      selectOpen.current = open;
-      if (open || !editingRow) return;
-      requestAnimationFrame(() => {
-        const focus = document.activeElement;
-        if (adjustingLineRef.current || selectOpen.current || focus?.closest(rowSelector(editingRow.lineId)) || focus?.closest('.ant-select-dropdown')) return;
-        setEditingRow(current => current === editingRow ? null : current);
-      });
-    },
-    changeBilling(row, value) {
-      if (value !== row.billing_status) void actions.act(() => api.patchLine(row.id, { billing_status: value }));
-      else finishEditing();
     },
     adjustLine(row) {
       adjustingLineRef.current = true;
@@ -698,7 +711,7 @@ export function Rental({ target, scale, goToDistribution }: {
               切换项目（{queue.length}）
             </Button>
             {project ? <ProjectGrid key={month + ':' + project.key} project={project} month={month} only={only} scale={scale}
-              actions={actions} adjustingLine={adjustment?.kind === 'line'} finishEditing={finishEditing} selectOpen={selectOpen}
+              actions={actions} adjustingLine={adjustment?.kind === 'line'} finishEditing={finishEditing}
               adjustments={writable && project.group.lines.length > 0 && <ProjectAdjustmentMenu project={project} month={month}
                 disabled={actions.locked || project.savingCount > 0} edit={next => { finishEditing(); setAdjustment(next); }}
                 save={request => { void actions.act(() => api.adjustProject(request)); }} />}

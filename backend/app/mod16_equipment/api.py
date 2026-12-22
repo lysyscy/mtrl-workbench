@@ -224,6 +224,12 @@ def edit_line(id: int, request: S.RentPatch):
     return call(rental.patch, id, request.model_dump(exclude_unset=True), write=True)
 
 
+
+@router.post("/rental/lines/resolve-batch")
+def resolve_batch(request: S.ResolveBatch):
+    return call(rental.resolve_batch, request.items, write=True)
+
+
 @router.post("/rental/lines/{id}/resolve")
 def resolve(id: int, request: S.Resolve):
     return call(rental.resolve, id, request.choice, write=True)

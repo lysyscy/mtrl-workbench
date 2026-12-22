@@ -6371,6 +6371,52 @@
         "title": "Resolve",
         "type": "object"
       },
+      "ResolveBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResolveBatchItem"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ResolveBatch",
+        "type": "object"
+      },
+      "ResolveBatchItem": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "enum": [
+              "this_month",
+              "next_month",
+              "from_project",
+              "to_project",
+              "stop_this_month",
+              "charge_this_month"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "line_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Line Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line_id",
+          "choice"
+        ],
+        "title": "ResolveBatchItem",
+        "type": "object"
+      },
       "Retry": {
         "additionalProperties": false,
         "properties": {
@@ -16945,6 +16991,45 @@
           }
         },
         "summary": "Monthly",
+        "tags": [
+          "设备台账"
+        ]
+      }
+    },
+    "/api/m16/rental/lines/resolve-batch": {
+      "post": {
+        "operationId": "resolve_batch_api_m16_rental_lines_resolve_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Batch",
         "tags": [
           "设备台账"
         ]

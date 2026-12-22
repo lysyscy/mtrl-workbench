@@ -407,6 +407,8 @@ export const equipmentApi = {
   patchLine: (id: number, v: RentPatch) => write(rentalLine, '/rental/lines/' + id, 'PATCH', v),
   resolve: (id: number, choice: Choice) =>
     write(rentalLine, '/rental/lines/' + id + '/resolve', 'POST', { choice }),
+  resolveBatch: (items: { line_id: number; choice: Choice }[]) =>
+    write(schema.object({ resolved_count: count, lines: schema.array(rentalLine) }), '/rental/lines/resolve-batch', 'POST', { items }),
   adjustProject: (request: RentalProjectAdjustment) =>
     write(schema.object({ ...rentalProject.entries, month: text, updated_count: schema.number() }),
       '/rental/project-adjustment', 'POST', request),

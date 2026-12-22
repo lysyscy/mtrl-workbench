@@ -136,7 +136,7 @@ function ProjectAdjustmentDialog({ adjustment, close }: { adjustment: ProjectAdj
         onClick={() => save({ ...target, action: kind })}>确认本月不计租</Button>
     </>}>
     <p>{group.project_name} · {month}</p>
-    <p>将 {normalCount} 条正常计租明细改为「仅本月不收」，次月自动恢复正常计租。</p>
+    <p>将 {normalCount} 条正常计租明细改为「本月不计租」，次月自动恢复正常计租。</p>
     {action.error && <p role="alert">{action.error}</p>}
   </LedgerModal>;
 

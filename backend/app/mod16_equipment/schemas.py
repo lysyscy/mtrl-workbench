@@ -164,6 +164,23 @@ class Resolve(Input):
                     "stop_this_month", "charge_this_month"]
 
 
+class ResolveBatchItem(Input):
+    line_id: Annotated[int, Field(gt=0)]
+    choice: Literal["this_month", "next_month", "from_project", "to_project",
+                    "stop_this_month", "charge_this_month"]
+
+
+class ResolveBatch(Input):
+    items: Annotated[list[ResolveBatchItem], Field(min_length=1)]
+
+    @field_validator("items")
+    @classmethod
+    def unique_line_ids(cls, items: list[ResolveBatchItem]) -> list[ResolveBatchItem]:
+        if len({item.line_id for item in items}) != len(items):
+            raise ValueError("待确认行不能重复")
+        return items
+
+
 class MonthInput(Input):
     month: Month
 

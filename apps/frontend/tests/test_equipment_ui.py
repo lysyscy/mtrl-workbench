@@ -373,24 +373,17 @@ def test_equipment_rental_validates_cancels_and_saves_on_blur(server, browser_pa
     note_entry = button(selected, '编辑' + line['name'] + ' 分布')
     numeric_cells = selected.locator('[col-id="quantity"], [col-id="unit_price"]')
     expect(numeric_cells).to_have_count(2, timeout=30000)
-    expect(numeric_cells.locator('button, input, select')).to_have_count(0)
+    expect(numeric_cells.locator('button')).to_have_count(2 if quantity_editable else 1)
     expect(grid(page, '月租赁明细').locator('.business-grid :is(input, select)')).to_have_count(0)
-    button(selected, '编辑' + line['name'] + ' 本月计租').click()
-    expect(numeric_cells.locator('button, input, select')).to_have_count(0)
-    billing_select = selected.locator('.equipment-billing-editor .ant-select')
-    adjust = button(selected, '调数量/单价' if quantity_editable else '调单价')
-    expect(billing_select).to_be_in_viewport(ratio=1)
+    adjust = selected.locator('[col-id="quantity"] button' if quantity_editable else '[col-id="unit_price"] button')
+    expect(adjust).to_have_count(1)
     expect(adjust).to_be_in_viewport(ratio=1)
     bounds = selected.bounding_box()
-    select_bounds = billing_select.bounding_box()
     button_bounds = adjust.bounding_box()
-    assert bounds and select_bounds and button_bounds
-    for control in (select_bounds, button_bounds):
-        assert bounds['y'] <= control['y'] and control['y'] + control['height'] <= bounds['y'] + bounds['height']
-    assert select_bounds['x'] + select_bounds['width'] <= button_bounds['x']
-    combobox = selected.get_by_role('combobox', name=line['name'] + ' 本月计租', exact=True)
-    billing_select.click()
-    expect(combobox).to_have_attribute('aria-expanded', 'true')
+    assert bounds is not None
+    assert button_bounds is not None
+    assert bounds['y'] <= button_bounds['y']
+    assert button_bounds['y'] + button_bounds['height'] <= bounds['y'] + bounds['height']
     adjust.click()
     dialog = page.get_by_role('dialog', name='调整单行数量与单价' if quantity_editable else '调整单行单价', exact=True)
     quantity = dialog.get_by_label('数量', exact=True)
@@ -449,7 +442,7 @@ def test_turnover_rental_quantity_remains_editable(server, browser_page, api):
     select_rental_project_for_write(page, group)
     selected = rental_rows(page, line['id'])
     button(selected, '编辑' + line['name'] + ' 本月计租').click()
-    button(selected, '调数量/单价').click()
+    selected.locator('[col-id="quantity"] button').click()
     dialog = page.get_by_role('dialog', name='调整单行数量与单价', exact=True)
     expect(dialog.get_by_label('数量', exact=True)).to_be_editable()
 
@@ -536,7 +529,8 @@ def test_equipment_project_discount_and_restore_exact_subtotal(server, browser_p
 
         with page.expect_response(is_project_adjustment) as restored:
             monthly_menu(page, '恢复原价')
-        assert restored.value.ok and restored.value.request.post_data_json == restore
+        assert restored.value.ok
+        assert restored.value.request.post_data_json == restore
         expect(summary).to_have_text(f"{Decimal(project['subtotal']):,.2f} 元")
         assert rental_values(read_rental_project(api, month, project)) == before
     finally:
@@ -584,7 +578,8 @@ def test_equipment_project_skip_and_restore_this_month(server, browser_page, api
 
         with page.expect_response(is_project_adjustment) as restored:
             monthly_menu(page, '恢复本月计租')
-        assert restored.value.ok and restored.value.request.post_data_json == restore
+        assert restored.value.ok
+        assert restored.value.request.post_data_json == restore
         expect(summary).to_have_text(f"{Decimal(project['subtotal']):,.2f} 元")
         assert current_values() == before
     finally:

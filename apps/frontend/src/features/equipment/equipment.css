@@ -492,36 +492,28 @@
   color: var(--tx2);
 }
 .equipment-billing {
-  display: grid;
-  justify-items: start;
-  gap: 0.3em;
-  inline-size: 100%;
-  line-height: 1.4;
-  padding-block: 0;
-}
-.equipment-billing:has(.equipment-actions) {
-  padding-block: 0.3em;
-}
-.equipment-transfer-note {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.equipment-billing-editor {
   display: flex;
   align-items: center;
-  gap: 0.4em;
   inline-size: 100%;
+  min-block-size: var(--control-sm);
 }
-.equipment-billing-editor .ant-select {
-  flex: 1;
-  min-inline-size: 0;
-  height: var(--control-sm);
-}
-.equipment-billing-editor > .ant-btn {
-  flex: none;
-  height: var(--control-sm);
-  min-height: var(--control-sm);
-}
+.equipment-status-tag { display: inline-flex; align-items: center; min-block-size: var(--control-sm); padding: 0 0.45em; border: 1px solid var(--bd); border-radius: 3px; background: var(--sf2); white-space: nowrap; }
+.equipment-status-normal { color: var(--ok-d); border-color: var(--ok-bd); background: var(--ok-l); }
+.equipment-status-skip_month { color: var(--bl-d); border-color: var(--bl-bd); background: var(--bl-l); }
+.equipment-status-stopped { color: var(--dg-d); border-color: var(--dg-bd); background: var(--dg-l); }
+.equipment-status-pending { color: var(--wn-d); border-color: var(--wn-bd); background: var(--wn-l); }
+.equipment-status-trigger { min-block-size: var(--control-sm); cursor: pointer; }
+.equipment-cell-edit-num { text-align: end; cursor: pointer; }
+.equipment-pending-band { border-block: 1px solid var(--wn-bd); background: var(--wn-l); }
+.equipment-pending-bar, .equipment-pending-group { display: flex; align-items: center; gap: 0.55em; min-block-size: 2.1rem; padding: 0.25rem 0.75rem; }
+.equipment-pending-groups { border-block-start: 1px solid var(--wn-bd); background: var(--sf); }
+.equipment-pending-group { flex-wrap: wrap; border-block-end: 1px solid var(--bd2); }
+.equipment-pending-group:last-child { border-block-end: 0; }
+.equipment-pending-summary { flex: 1 1 22rem; }
+.equipment-pending-summary b { color: var(--pri); }
+.equipment-pending-summary em { margin-inline-start: 0.5em; color: var(--wn-d); font-style: normal; }
+.equipment-pending-sublist { flex: 1 0 100%; display: grid; gap: 0.25rem; padding-block-start: 0.35rem; margin-block-start: 0.25rem; border-block-start: 1px dashed var(--bd2); }
+.equipment-pending-subitem { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.92em; color: var(--tx2); }
 .equipment-adjustment-body,
 .equipment-adjustment-body label {
   display: grid;

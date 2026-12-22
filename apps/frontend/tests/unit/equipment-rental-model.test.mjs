@@ -5,6 +5,7 @@ import {
   previewDiscountedSubtotal, projectAdjustmentSummary, reconcileCellStates, rentalEquipmentIds,
   reconcileEditingRow, rentalCellKey, rentalGroupKey, rentalProject, rentalQueue, reorderRentalProjects,
   validateDiscountRate, validateRentalDraft, visibleRentalLines,
+  parsePendingMeta, suggestedPendingChoice, groupPendingRentalLines, suggestedPendingBatch,
 } from '../../src/features/equipment/equipment-rental-model.ts';
 
 const line = (id, pending_action_type = 'none') => ({ id, pending_action_type });
@@ -15,6 +16,15 @@ const cell = (lineId, status, projectKey = 'id:1', error) => (
     : { projectKey, lineId, field: 'distribution_note', draft: '二区', status }
 );
 const draftKey = id => rentalCellKey(id, 'distribution_note');
+test('pending metadata is safely parsed and grouped with queue state', () => {
+  const base = { id: 1, name: '吊车', spec: '25t', pending_action_type: 'transfer_attribution', pending_meta_json: JSON.stringify({ from_project: '甲', to_project: '乙', transfer_date: '2026-12-11', suggested_side: 'to_project', queue: [1] }) };
+  assert.equal(parsePendingMeta(base).queue.length, 1);
+  assert.equal(suggestedPendingChoice(base), 'to_project');
+  assert.equal(suggestedPendingChoice({ ...base, pending_action_type: 'new_purchase_start' }), null);
+  const groups = groupPendingRentalLines([base, { ...base, id: 2 }]);
+  assert.equal(groups.length, 1); assert.equal(groups[0].lines.length, 2); assert.equal(groups[0].hasQueue, true); assert.deepEqual(suggestedPendingBatch(groups[0].lines), [{ line_id: 1, choice: 'to_project' }, { line_id: 2, choice: 'to_project' }]);
+  assert.equal(parsePendingMeta({ pending_meta_json: '{bad' }).queue.length, 0);
+});
 
 test('every physical unit finds its shared rental row and only linked equipment has a fixed quantity', () => {
   const equipment = { id: 1, equipment_id: null, equipment_ids: [10, 11, 12], category_label: '大型工机具' };
