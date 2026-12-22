@@ -15,7 +15,7 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 | 前端 | `pnpm --dir apps/frontend lint`、`pnpm --dir apps/frontend typecheck`、`pnpm --dir apps/frontend test:unit` |
 | 暂存检查 | `uv run --directory backend --locked prek run` |
 
-需数据库时用 `tools/dev/backend_verify.py` 隔离运行。React 交付预览固定用 8065，先核在用资源和目标 schema，再用 `tools/dev/frontend_preview.py --print-command` 生成启动命令。
+需数据库时用 `tools/dev/backend_verify.py` 隔离运行。**前端或界面改动交付用户验看时，默认直接完成 `--list` → `--prepare-build` → `tools/dev/frontend_preview.py --print-command`（固定 8065，占口先 `--stop --port 8065`）并附上单行启动命令，无需等用户追问**（详见[预览指南](docs/guides/frontend-preview.md)）。
 
 ## 项目约束
 
