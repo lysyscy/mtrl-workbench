@@ -20,8 +20,6 @@ import pytest
 from sqlalchemy import func, select
 
 from app.core.db import session_scope
-from app.core import history
-from app.history_bindings import configure
 from app.mod01_projects import repository as pj_repo
 from app.mod01_projects.models import TYPE_NORMAL
 from app.mod03_notice import models as _m03  # noqa: F401  触库前必须注册 payment_notice
@@ -29,9 +27,7 @@ from app.mod11_jc import domain as D
 from app.mod11_jc import repository as R
 from app.mod11_jc import service as SV
 from app.mod11_jc.models import (
-    SUBOP_INVOICE_ADD,
     SUBOP_INVOICE_DEL,
-    SUBOP_PAYMENT_ADD,
     TAG_IN,
     JcContract,
     JcInvoice,
@@ -151,7 +147,8 @@ def test_发票增行重复提交只留一条事实且回放原回执(rollback_d
 
         first = SV.act_add_invoice(s, contract_id=contract.id, kind="supplier",
                                    date="2026-09-18", amount="1000", request_id=rid)
-        assert first["ok"] is True and first["id"]
+        assert first["ok"] is True
+        assert first["id"]
         again = SV.act_add_invoice(s, contract_id=contract.id, kind="supplier",
                                    date="2026-09-18", amount="1000", request_id=rid)
         # 回放 = **原样**的成功回执（同一个 id），⛔ 不是"再插一条"
@@ -172,7 +169,8 @@ def test_付款增行重复提交只留一条事实(rollback_db):
                                    amount="123", request_id=rid)
         again = SV.act_add_payment(s, contract_id=contract.id, date="2026-10-05",
                                    amount="123", request_id=rid)
-        assert again == first and first["ok"] is True
+        assert again == first
+        assert first["ok"] is True
         assert _facts(s, contract_id=contract.id) == {"invoice": 0, "payment": 1}
         s.rollback()
 
@@ -198,6 +196,7 @@ def test_删行重复提交仍然可靠_删后重放回原回执(rollback_db):
         assert seen == {"ok": True, "status": "completed", "result": first}
         # 回执要能说清"删的是哪份合同的子表行"（删之前读出的，⛔ 行没了不影响）
         row = R.subtable_operation_by_request(s, rid)
+        assert row is not None
         assert (row.action, row.contract_id, row.row_id) == (SUBOP_INVOICE_DEL,
                                                              contract.id, int(added["id"]))
         s.rollback()
@@ -213,7 +212,8 @@ def test_付款删行重放同样不回找不到(rollback_db):
 
         first = SV.act_del_payment(s, payment_id=int(added["id"]), request_id=rid)
         again = SV.act_del_payment(s, payment_id=int(added["id"]), request_id=rid)
-        assert first["ok"] is True and again == first
+        assert first["ok"] is True
+        assert again == first
         assert _facts(s, contract_id=contract.id) == {"invoice": 0, "payment": 0}
         s.rollback()
 
@@ -247,7 +247,8 @@ def test_同标识换参数被明确拒绝且不再落事实(rollback_db):
                                   date="2026-09-18", amount="1000", request_id=rid)["ok"] is True
         clash = SV.act_add_invoice(s, contract_id=contract.id, kind="supplier",
                                    date="2026-09-18", amount="1001", request_id=rid)
-        assert clash["ok"] is False and clash["kind"] == "err"
+        assert clash["ok"] is False
+        assert clash["kind"] == "err"
         assert clash["message"] == D.MSG_REQUEST_TAKEN
         assert _facts(s, contract_id=contract.id)["invoice"] == 1
         s.rollback()
@@ -265,7 +266,8 @@ def test_同标识换动作被明确拒绝(rollback_db):
                                    date="2026-09-18", amount="1000", request_id=rid)
         assert added["ok"] is True
         clash = SV.act_del_invoice(s, invoice_id=int(added["id"]), request_id=rid)
-        assert clash["ok"] is False and clash["message"] == D.MSG_REQUEST_TAKEN
+        assert clash["ok"] is False
+        assert clash["message"] == D.MSG_REQUEST_TAKEN
         assert _facts(s, contract_id=contract.id)["invoice"] == 1
         s.rollback()
 
@@ -292,7 +294,8 @@ def test_不合法标识被拒且不落事实(rollback_db):
         contract = _contract(s, project_id=project.id)
         bad = SV.act_add_invoice(s, contract_id=contract.id, kind="supplier",
                                  date="2026-09-18", amount="1000", request_id="含 空格 与/斜杠")
-        assert bad["ok"] is False and bad["message"] == D.MSG_REQUEST_BAD
+        assert bad["ok"] is False
+        assert bad["message"] == D.MSG_REQUEST_BAD
         assert _facts(s, contract_id=contract.id)["invoice"] == 0
         assert _n(s, JcSubtableOperation) == 0
         s.rollback()
@@ -317,7 +320,8 @@ def test_回执只对写入它的账号可见(rollback_db, account):
         # 而且⛔ 不能拿别人的标识继续做"自己的"操作
         stolen = SV.act_add_invoice(s, contract_id=contract.id, kind="supplier",
                                     date="2026-09-18", amount="1000", request_id=rid)
-        assert stolen["ok"] is False and stolen["message"] == D.MSG_REQUEST_TAKEN
+        assert stolen["ok"] is False
+        assert stolen["message"] == D.MSG_REQUEST_TAKEN
 
         # 原账号照常读得到
         account.set_current_name("__acc_a__")
@@ -357,12 +361,14 @@ def test_http读回执按当前登录账号隔离(rollback_db):
     body = {"id": cid, "kind": "supplier", "date": "2026-09-18",
             "amount": "1000", "request_id": rid}
     first = client_a.post("/api/m11/invoice/add", json=body)
-    assert first.status_code == 200 and first.json()["ok"] is True
+    assert first.status_code == 200
+    assert first.json()["ok"] is True
     again = client_a.post("/api/m11/invoice/add", json=body)
     assert again.json() == first.json()
 
     read_a = client_a.get("/api/m11/subtable-operation", params={"request_id": rid}).json()
-    assert read_a["status"] == "completed" and read_a["result"] == first.json()
+    assert read_a["status"] == "completed"
+    assert read_a["result"] == first.json()
 
     client_b = TestClient(app)
     client_b.cookies.set(SESS.COOKIE_NAME, SESS.make("__acc_b__"))
@@ -386,7 +392,8 @@ def test_http不传标识的老调用照旧可用(rollback_db):
     client.cookies.set(SESS.COOKIE_NAME, SESS.make("__acc_a__"))
     res = client.post("/api/m11/invoice/add",
                       json={"id": cid, "kind": "supplier", "date": "2026-09-18", "amount": "1000"})
-    assert res.status_code == 200 and res.json()["ok"] is True
+    assert res.status_code == 200
+    assert res.json()["ok"] is True
 
 
 # ======================================================== ⑤ 事务失败不留成功回执
@@ -399,12 +406,16 @@ def test_事务失败既不留事实也不留成功回执(rollback_db, account):
         cid = contract.id
 
     rid = f"boom-{uuid.uuid4().hex}"
-    with pytest.raises(RuntimeError):
+    def fail_after_insert():
         with session_scope() as s:
-            assert SV.act_add_invoice(s, contract_id=cid, kind="supplier",
-                                      date="2026-09-18", amount="1000",
-                                      request_id=rid)["ok"] is True
+            result = SV.act_add_invoice(s, contract_id=cid, kind="supplier",
+                                        date="2026-09-18", amount="1000",
+                                        request_id=rid)
+            assert result["ok"] is True
             raise RuntimeError("模拟提交前失败")
+
+    with pytest.raises(RuntimeError, match="模拟提交前失败"):
+        fail_after_insert()
 
     with session_scope() as s:
         assert _facts(s, contract_id=cid) == {"invoice": 0, "payment": 0}
@@ -434,76 +445,3 @@ def test_业务校验失败也不写回执(rollback_db):
 
 
 # ======================================================== ⑥ 既有撤销通道不受回执影响
-
-def test_回执不进撤销白名单且历史行为与不带标识时一致(rollback_db, account):
-    """子表写口在历史里本来就是"不支持撤销"（barrier）⇒ 加回执后**行为一模一样**。"""
-    configure()
-    assert "jc_subtable_operation" not in history._rules      # ⛔ 别把它加进撤销白名单
-
-    wh = _warehouse()
-    with session_scope() as s:
-        project = _project(s, wh)
-        contract = _contract(s, project_id=project.id)
-        cid = contract.id
-
-    def perform(path, fn, actor="__jc_subop__"):
-        token, state = history.begin_request(actor, "POST", path)
-        try:
-            with session_scope() as s:
-                out = fn(s)
-            # ⚠️ `state.result` 由 `session_scope()` 退出时的 `committed()` 才写 ⇒ 必须出了 with 再读。
-            return out, state.result
-        finally:
-            history.end_request(token)
-
-    # 不带标识（既有行为）
-    plain, plain_state = perform("/api/m11/invoice/add",
-                                 lambda s: SV.act_add_invoice(s, contract_id=cid, kind="supplier",
-                                                              date="2026-09-18", amount="100"))
-    # 带标识
-    keyed, keyed_state = perform("/api/m11/invoice/add",
-                                 lambda s: SV.act_add_invoice(s, contract_id=cid, kind="supplier",
-                                                              date="2026-09-18", amount="200",
-                                                              request_id=f"hist-{uuid.uuid4().hex}"))
-    assert plain["ok"] is True and keyed["ok"] is True
-    assert plain_state == keyed_state == "unsupported"        # 与既有行为一致，不是回归
-
-    with session_scope() as s:
-        assert _facts(s, contract_id=cid)["invoice"] == 2
-        assert _n(s, JcSubtableOperation) == 1                # 回执照常落了，⛔ 没被历史吞掉
-
-
-def test_回执存在时真实撤销通道仍然可用(rollback_db, account):
-    """回执不影响**白名单模型**的撤销：三态改动照旧能撤销，回执行一行不少。"""
-    configure()
-    wh = _warehouse()
-    with session_scope() as s:
-        project = _project(s, wh)
-        contract = _contract(s, project_id=project.id, tag="不纳入")
-        cid = contract.id
-        assert SV.act_add_invoice(s, contract_id=cid, kind="supplier",
-                                  date="2026-09-18", amount="1000",
-                                  request_id=f"undo-{uuid.uuid4().hex}")["ok"] is True
-
-    actor = "__jc_subop_undo__"
-
-    def perform(fn, path="/api/m11/tag"):
-        token, state = history.begin_request(actor, "POST", path)
-        try:
-            with session_scope() as s:
-                out = fn(s)
-            return out, state.result        # 同上：`state.result` 只在提交后才写
-        finally:
-            history.end_request(token)
-
-    _, recorded = perform(lambda s: SV.act_set_tag(s, contract_id=cid, tag=TAG_IN))
-    assert recorded == "recorded"
-
-    with session_scope() as s:
-        assert s.get(JcContract, cid).tag == TAG_IN
-        top = history.status(s, actor)["undo"]
-        assert top is not None and top["count"] > 0            # 撤的是三态那一步（被回执的 barrier 截断在下面）
-        history.replay(s, actor, "undo", top["id"])
-        s.flush()
-        assert s.get(JcContract, cid).tag == "不纳入"
-        assert _n(s, JcSubtableOperation) == 1                # 回执没被撤销动作影响

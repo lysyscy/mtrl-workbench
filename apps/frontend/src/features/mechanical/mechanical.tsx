@@ -17,7 +17,6 @@ import type { ChangeDetailRows } from './mechanical-detail-model';
 import { useCellSaveQueue } from '@/shared/api/use-cell-save';
 import { TimePicker } from '@/shared/ui/time-picker';
 import { currentMonth } from '@/shared/api/business-time';
-import { useHistoryGuard } from '@/shared/history/history';
 import { MechanicalWork } from './mechanical-work';
 import { BusinessModal } from '@/shared/ui/business-modal';
 import { DiscardConfirmation } from '@/shared/ui/dialog-close';
@@ -141,7 +140,7 @@ function MechanicalExport({ owner, month, projects, defaults, unavailable, pause
     summary={count => `已选 ${count} 个项目，按以下顺序导出。`} success="机械费台账已导出。"
     exportFile={chosen => requestFile(`/api/m06/workbench/export?${new URLSearchParams({ ym: month, projects: JSON.stringify(chosen.map(item => item.warehouse_name!)) })}`, request.current!.signal)} />;
 }
-export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuard }: { me: Identity | null; blocked: boolean; exportGuard: string; active: boolean; onHistoryGuard: (reason: string) => void }) {
+export function MechanicalPage({ me, blocked, exportGuard, active }: { me: Identity | null; blocked: boolean; exportGuard: string; active: boolean }) {
   const {message: toast} = App.useApp();
   const client = useQueryClient();
   const [month, setMonth] = useState(()=>{const [year,month]=currentMonth().split('-');return new Date(Date.UTC(Number(year),Number(month)-2,15)).toISOString().slice(0,7);}); const [ids, setIds] = useState<number[] | null>(null);
@@ -224,7 +223,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     validate:draft=>isInternalDraft(draft)&&internalAmount(draft.value)===null?'内租须填写非负金额，最多两位小数。':'',
     saved:()=>'',stopOnRejection:true,recoverInterrupted:true,
     describe:draft=>`${draft.warehouse}，${draft.ym}${isInternalDraft(draft)?'，租赁公司内租 ':' '}`,
-  },{key:'mechanical-details',label:'机械费'});
+  });
   const writing=operating||saves.busy;
   const writable = Boolean(me) && active && !blocked && !operating && !needsRead && !saves.uncertain && Boolean(currentData) && !currentRead.isError && !projects.isError;
   const category: Category = tab === 'monthly' ? 'monthly' : 'zero';
@@ -285,7 +284,6 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
     await client.invalidateQueries({refetchType:'none'});
     await client.cancelQueries({queryKey:['mechanical-state',readMonth],exact:true});
     const data=await client.fetchQuery({queryKey:['mechanical-state',readMonth],staleTime:0,queryFn:async({signal})=>readWorkbenchPage(await requestJson('/api/m06/workbench/page?ym='+encodeURIComponent(readMonth),{signal}),readMonth)});
-    await client.invalidateQueries({queryKey:['history',me?`${me.id}:${me.account}`:'anonymous'],exact:true},{throwOnError:true});
     return data;
   }
   async function refresh() {
@@ -294,7 +292,6 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
         await client.invalidateQueries({refetchType:'none'});
         const result = await reconciliation.refetch({throwOnError:true});
         if (!result.data) throw new Error();
-        await client.invalidateQueries({queryKey:['history',me ? `${me.id}:${me.account}` : 'anonymous'],exact:true},{throwOnError:true});
       } else {
         await readMonth(month);
         await client.invalidateQueries({queryKey:['mechanical-reconciliation']}, {throwOnError:true});
@@ -398,12 +395,6 @@ export function MechanicalPage({ me, blocked, exportGuard, active, onHistoryGuar
   const settingsFeedback=(message||needsRead)&&<p className="notice" role="alert">{message||'设置操作结果待核实，请重新读取核对；输入已保留。'}{needsRead&&<Button disabled={writing||state.isFetching||blocked} onClick={()=>void rereadSettings()}>重新读取</Button>}</p>;
   const exportUnavailable = !me ? '登录后可导出。' : exportGuard || (blocked ? '账号待核实，请稍候。' : writing ? '机械费正在保存，请稍候。' : needsRead||saves.uncertain ? '机械费操作结果待核实，请先重新读取。' : Object.keys(saves.drafts).length ? '请先处理机械费未保存输入。' : projects.isError || state.isError ? '项目或月份读取失败，请先重新读取。' : projects.isFetching || state.isFetching ? '正在核对项目和月份，请稍候。' : !ym ? '请选择报表月份。' : '');
   function exportControl(triggerType: 'primary' | 'default' = 'default'){const owner=me ? `${me.id}:${me.account}` : 'anonymous';return <MechanicalExport key={owner} owner={owner} month={ym} projects={candidates} defaults={selected} unavailable={exportUnavailable} paused={blocked||!active} triggerType={triggerType} message={text=>{void toast.success(text);}}/>;}
-  const historyGuard = writing ? '机械费正在保存，请稍候。' : needsRead||saves.uncertain ? '机械费操作结果待核实，请返回重新读取。' : Object.keys(saves.drafts).length || settingsDirty ? '机械费有未保存输入，请先处理。' : '';
-  const workHistoryGuard = tab === 'work' && workDirty ? '核对工作台有未保存输入，请先处理。' : '';
-  useHistoryGuard('mechanical', () => historyGuard);
-  useHistoryGuard('mechanical-work-draft', action => action === 'history' && !active ? '' : workHistoryGuard);
-  useEffect(() => { onHistoryGuard(historyGuard || workHistoryGuard); }, [onHistoryGuard, historyGuard, workHistoryGuard]);
-  useEffect(() => () => onHistoryGuard(''), [onHistoryGuard]);
   const error = projects.error || currentRead.error;
   const monthRead = readPhase(currentRead);
   const readBody = <ReadPlaceholder rows={6} quiet={monthRead==='error'} />;

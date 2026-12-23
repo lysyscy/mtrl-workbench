@@ -1,12 +1,11 @@
 """Expire newly deleted ordinary invoices after their undo record is pruned."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.db import session_scope
-from app.core.history import OperationHistory
 from .models import (OilContinuationSource, OilDeliveryBatch, OilDeliveryItem, OilDeliveryLink,
                      OilInvoice, OilInvoiceAllocation, OilInvoiceNumber, OilInvoiceOriginal, OilInvoiceRetirement)
 from .service import _lock
@@ -25,26 +24,23 @@ def protected_invoice(session, invoice_id):
     )
 
 
-def record_deletion(session, operation):
-    if operation.label != '删除油卡本地发票登记':
+def record_deletion(session, invoice):
+    if (invoice.kind != 'normal' or invoice.status == 'voided' or not invoice.deleted
+            or protected_invoice(session, invoice.id)):
         return
-    for change in operation.changes:
-        before, after = change['before'], change['after']
-        if (change['table'] == OilInvoice.__tablename__ and before and after and not before['deleted']
-                and after['deleted'] and after['kind'] == 'normal' and after['status'] != 'voided'
-                and not protected_invoice(session, change['id'])):
-            record = insert(OilInvoiceRetirement).values(invoice_id=change['id'], operation_id=operation.id)
-            session.execute(record.on_conflict_do_update(
-                index_elements=[OilInvoiceRetirement.invoice_id], set_={'operation_id': operation.id},
-            ))
+    record = insert(OilInvoiceRetirement).values(invoice_id=invoice.id, deleted_at=datetime.now())
+    session.execute(record.on_conflict_do_update(
+        index_elements=[OilInvoiceRetirement.invoice_id], set_={'deleted_at': datetime.now()},
+    ))
 
 
 def purge_expired():
+    cutoff = datetime.now() - timedelta(days=30)
     with session_scope() as session:
         session.connection().exec_driver_sql("SET LOCAL statement_timeout = '10s'")
-        ready = select(OilInvoiceRetirement).where(~select(OperationHistory.id).where(
-            OperationHistory.id == OilInvoiceRetirement.operation_id,
-        ).exists()).order_by(OilInvoiceRetirement.invoice_id).limit(100)
+        ready = select(OilInvoiceRetirement).where(
+            OilInvoiceRetirement.deleted_at <= cutoff,
+        ).order_by(OilInvoiceRetirement.invoice_id).limit(100)
         if not session.scalar(select(ready.exists())):
             return
         _lock(session)

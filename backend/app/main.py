@@ -174,7 +174,8 @@ def _install_auth_gate(app: FastAPI) -> None:
 def _install_request_id(app: FastAPI) -> None:
     @app.middleware("http")
     async def request_id(request: Request, call_next):
-        rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        from app.core.audit import request_id_context
+        rid = request.headers.get("X-Request-ID") or request_id_context.get() or uuid.uuid4().hex[:12]
         with get_logger().contextualize(request_id=rid):
             response = await call_next(request)
         response.headers["X-Request-ID"] = rid
@@ -206,6 +207,7 @@ def _install_error_handlers(app: FastAPI) -> None:
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     from app.mod03_notice.print_batch_store import prune_expired
     from app.mod13_oilcard.invoice_retirement import purge_expired
+    from app.core.audit import purge_expired_audit_logs
 
     stopping = asyncio.Event()
 
@@ -218,6 +220,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
                 pass
             try:
                 await asyncio.to_thread(purge_expired)
+                await asyncio.to_thread(purge_expired_audit_logs)
             except Exception as error:
                 get_logger().error('油卡已删发票清理失败，将继续重试：{}', type(error).__name__)
             try:
@@ -294,13 +297,12 @@ def create_app() -> FastAPI:
     # ⚠️ add 顺序 = CORS → request_id → 白名单（运行期执行顺序相反，见模块 docstring）
     _install_cors(app)
     _install_request_id(app)
+    from app.core.audit import install_audit_context
+    install_audit_context(app)
     _install_session(app)
     _install_auth_gate(app)          # ⭐ §1.5.1「未登录 ⇒ 写动作一律拒」（2026-09-25 用户裁定 A）
     _install_ip_allowlist(app)
     _install_error_handlers(app)
-    from app.history_api import install as install_history
-    install_history(app)
-
     app.include_router(home_router)
     app.include_router(mod01_router)
     app.include_router(mod02_router)

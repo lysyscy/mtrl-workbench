@@ -13,7 +13,6 @@ import { BusinessModal } from '@/shared/ui/business-modal';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
 import { contractHistoryDate } from './contracts-api';
 import type { ContractRow } from './contracts-api';
-import { useHistoryGuard } from '@/shared/history/history';
 import { money } from '@/shared/api/api';
 import { live, readNotices } from '@/features/notices/public';
 import { draftProblem, loadSubtables } from './contract-subtables-api';
@@ -69,7 +68,7 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
   contractId: number; historyDate: string; workspace: ContractSubtableWorkspace;
   writable: boolean; paused: boolean; onlyKind?: SubtableKind; summaryRow?: ContractRow; contracts?: ContractRow[];
 }) {
-  const root = useRef<HTMLDivElement>(null), guard = useId();
+  const root = useRef<HTMLDivElement>(null);
   const [referencing, setReferencing] = useState(false);
   const focused = useRef<SubtableView['focus']>(null);
   const reveal = useRef<Partial<Record<SubtableKind, (id: number) => void>>>({});
@@ -82,7 +81,7 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
   const state = workspace.view(contractId);
   const query = useQuery({ queryKey: ['contract-subtables', contractId], enabled: !paused, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: false, retry: (count, failure) => count < 1 && !(failure instanceof ApiError && failure.status >= 400 && failure.status < 500), retryDelay: 500, queryFn: ({ signal }) => loadSubtables(contractId, signal) });
   useEffect(() => { if (!paused) void workspace.activate(contractId, historyDate); }, [workspace, contractId, historyDate, paused]);
-  useHistoryGuard(guard, () => paused ? '' : state?.busy ? '合同子表正在保存，请稍候。' : state?.uncertain ? '合同子表保存结果待确认，正在自动核对，可刷新页面恢复。' : state?.dirty ? '合同子表有未保存输入，请先处理。' : '');
+
 
   useEffect(() => {
     const focus = state?.focus;
@@ -201,7 +200,7 @@ export function ContractSubtableDialog({ row, kind, contracts, workspace, paused
   row: ContractRow; kind: SubtableKind; contracts: ContractRow[]; workspace: ContractSubtableWorkspace; paused: boolean; writable: boolean; close: () => void;
 }) {
   const state = workspace.view(row.id), historyDate = contractHistoryDate(row.remark), titleId = useId();
-  const closing = useDialogClose({ busy: Boolean(state?.busy), dirty: Boolean(state && draftDirty(state.drafts[kind])), active: !paused, close: () => {
+  const closing = useDialogClose({ busy: Boolean(state?.busy), dirty: Boolean(state && draftDirty(state.drafts[kind])), close: () => {
     workspace.discard(row.id, kind);
     close();
   } });
@@ -218,7 +217,7 @@ function ContractPaymentReference({ contractId, contracts, paused, writable, wor
   const state = workspace.view(contractId);
   const [selected, setSelected] = useState<number | undefined>(), [saved, setSaved] = useState(false), [error, setError] = useState('');
   const lock = useRef(false), titleId = useId();
-  const closing = useDialogClose({ busy: Boolean(state?.busy), dirty: !saved && selected !== undefined, close, active: !paused });
+  const closing = useDialogClose({ busy: Boolean(state?.busy), dirty: !saved && selected !== undefined, close});
   const query = useQuery({ queryKey: ['contract-payment-candidates', contractId], enabled: !paused, staleTime: 0, refetchOnMount: 'always', retry: false, queryFn: async ({ signal }) => readNotices(await requestJson('/api/m03/notice-list?period=', { signal })) });
   const used = new Set(contracts.flatMap(row => row.notice_ids));
   const candidates = (query.data ?? []).filter(row => live(row) && row.category === 'jc' && !used.has(row.notice_id));

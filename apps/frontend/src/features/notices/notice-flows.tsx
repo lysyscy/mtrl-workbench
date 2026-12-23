@@ -14,7 +14,7 @@ import type { NoticeRow } from './notices-api';
 type FlowGridRow = Pick<Flow, 'flow_no' | 'amount'> & Partial<Flow>;
 
 export function NoticeFlows({ notice, scale, blocked, close }: { notice: NoticeRow; scale: number; blocked: boolean; close: () => void }) {
-  const closing = useDialogClose({ busy: false, dirty: false, close, active: !blocked });
+  const closing = useDialogClose({ busy: false, dirty: false, close});
   const query = useQuery({ queryKey: ['notice-flows', notice.notice_id], enabled: !blocked, refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => loadFlows(signal, notice.notice_id) });
   const rows = query.data ?? [];

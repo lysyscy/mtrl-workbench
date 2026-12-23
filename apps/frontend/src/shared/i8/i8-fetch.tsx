@@ -8,7 +8,6 @@ import type { SessionChoice } from './i8-browser-relay';
 import { I8ConnectionWaitStatus, useI8ActionWait, useI8Session } from './i8-session';
 import { readI8KickConfirmation, readRecords, recordSource, revokeI8KickToken } from './i8-api';
 import type { sourceNames } from './i8-api';
-import { useHistoryGuard } from '@/shared/history/history';
 
 interface FetchRequest<T> {
   path: string;
@@ -78,7 +77,7 @@ export function useI8FetchAction({source, me, paused, refresh, enabled = true, s
   const kickRef = useRef<KickConfirmation | null>(null), kickGeneration = useRef(0);
   const [kickConfirmation, setKickConfirmation] = useState<KickConfirmation | null>(null);
   const [revocationNotice, setRevocationNotice] = useState('');
-  useHistoryGuard(`i8-fetch-${source ?? 'monthly'}`, () => busy || refreshing ? 'i8 抓取正在处理，请稍候。' : pending ? 'i8 抓取结果待核实，请先核对。' : '');
+
   useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
   const config = useI8Binding(me, enabled && !paused);
   const browserBlocked = session.mode === SESSION_MODE_BROWSER && !session.connected;

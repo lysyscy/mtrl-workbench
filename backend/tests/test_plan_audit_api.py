@@ -22,7 +22,7 @@ from app.mod15_user.models import UserAccount
 def client(monkeypatch):
     engine = create_engine('sqlite:///:memory:', connect_args={'check_same_thread': False},
                            poolclass=StaticPool)
-    UserAccount.__table__.create(engine)
+    UserAccount.__table__.create(engine)  # ty: ignore[missing-attribute]
     with Session(engine) as s:
         s.add_all([UserAccount(account='active', name='测试', status='在用'),
                    UserAccount(account='disabled', status='已停用'),
@@ -117,39 +117,3 @@ def test_method_endpoint_binds_approved_bytes_and_current_system(client, monkeyp
         'preview_json': raw, 'approved_sha256': sha256(raw.encode()).hexdigest()})
     assert response.status_code == 409
     assert '快照不符' in response.json()['detail']
-
-
-def test_successful_method_endpoint_uses_atomic_update_and_returns_bound_receipt(client, monkeypatch):
-    calls = []
-
-    class Conn:
-        def exec_driver_sql(self, sql):
-            calls.append(sql)
-
-    conn = Conn()
-    @contextmanager
-    def scope():
-        yield SimpleNamespace(connection=lambda:conn)
-
-    monkeypatch.setattr(API, 'session_scope', scope)
-    monkeypatch.setattr(API, 'active_account', lambda *args:object())
-    monkeypatch.setattr(API.history, 'lock_actor', lambda session,actor:calls.append(('lock',actor)))
-    monkeypatch.setattr(API.history, 'record_barrier', lambda session,actor,label:calls.append(('barrier',actor)))
-    monkeypatch.setattr(API, 'get_engine', lambda:SimpleNamespace(dialect=SimpleNamespace(name='postgresql')))
-    monkeypatch.setattr(API.DATA, 'database_fingerprint', lambda _: 'b'*64)
-    def apply(connection,p):
-        assert connection is conn
-        calls.append(p['changes'])
-    monkeypatch.setattr(API, 'apply_changes', apply)
-    client.cookies.set(SESS.COOKIE_NAME, SESS.make('active'))
-    raw = json.dumps(preview(), ensure_ascii=False)
-    digest = sha256(raw.encode()).hexdigest()
-    response = client.post('/api/m03/plan-audit/methods', json={'preview_json': raw, 'approved_sha256': digest})
-    assert response.status_code == 200
-    assert response.json() == dict(status='committed', count=1, preview_sha256=digest, source_sha256='a'*64)
-    assert response.headers['Cache-Control'] == 'no-store'
-    assert response.headers['X-Operation-History'] == 'unsupported'
-    assert len(calls) == 5
-    assert calls[0] == ('lock','active')
-    assert calls[-2] == preview()['changes']
-    assert calls[-1] == ('barrier','active')

@@ -55,7 +55,7 @@ export function NoticeDeleteDialog({ row, blocked, close, refresh, announce }: {
   });
   const data = query.data;
   const unavailable = blocked || busy || readback !== null || query.isFetching || query.isError || !data;
-  const closing = useDialogClose({ busy: busy || readback !== null, dirty: false, close, active: !blocked });
+  const closing = useDialogClose({ busy: busy || readback !== null, dirty: false, close});
 
   async function isStillListed() {
     const latest = await refresh();

@@ -62,12 +62,12 @@ React 过程资料通过 `/api/m06/mech-cell` 逐格保存。原金额与签名�
 
 过程资料历史材料的手填值以项目、月份和列独立保存，读表与导出在有效历史快照之上逐格应用；保存核对原显示值并串行化，同月库存存在时拒绝写入。项目删除关联检查与操作历史包含该载体。
 
-## 安全操作历史
+## 数据库行级变更审计（黑匣子）
 
-core/history 在业务 session_scope 内观察变更，history_bindings 装配允许模型/字段，与业务同事务保存 operation_history。历史值留服务端；按在用账号事务锁串行写/撤销，核预期历史头、锁定目标/关联、完整值及 PostgreSQL xmin，整批通过才改。可信恢复凭原事务版本和完整值续接，遇实际行修改/版本断点停止；只在同账号、同方向、最近 barrier 后作用。旧条目缺凭据仍可安全单步，不推断跨动作续接、不批改生产历史。
+全站已拆除旧的在线全局撤销／重做（`operation_history`、`HistoryControls`、`useHistoryGuard`）。业务数据变更留痕统一由 PostgreSQL 行级触发器 `audit_row_change()` 写入 `audit_log`（记录 `txid`、`table_name`、`row_pk`、`action`、`actor`、`request_id`、`route`、`before_data`、`after_data`、`created_at`）。
 
-同事务中的父记录也属于完整变更集合时，由该变更的完整值和版本验证，不再重复当作不变外部依赖；全部锁定校验后按外键依赖先删子后删父、先恢复父再恢复子。既存子行曾改挂到本事务新父时，先核目标依赖有效并恢复其引用，再删除该父；同事务失败整体回滚。外部依赖、原有字段规则及版本断点保护保持。费用新模型不猜测重放旧 `fee_manual_item` 历史；旧表与历史保留，结构不适用的撤销明确拒绝。
-
-拟付款方式的账号锁、更新、barrier 和旧 redo 失效同事务；结构/规则变更不能猜测重放。deleted 与业务 voided 含义不同。现有 history_api、测试隔离和 rollback_db 继续保护真实撤销。
-
-操作历史状态接口只读下一步摘要。确认框按方向和预期操作 ID 另读详情，服务端在当前账号的历史头上按业务字段白名单生成展示值。内部快照、版本、关联校验数据及原件技术标识留在服务端。读取详情不取得写入资格，确认仍沿既有事务重核历史头和相关记录版本。
+- **上下文注入**：HTTP 中间件 `app.core.audit.install_audit_context` 解析当前登录账号、请求 ID 与路由；`session_scope()` 在每个事务开头通过 `set_config('app.actor' / 'app.request_id' / 'app.route', ..., true)` 注入事务级上下文，非 HTTP 脚本与后台任务默认记录为 `system`。
+- **覆盖与排除边界**：所有核心业务与配置表挂载 `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` 触发器；`UPDATE` 时若 `OLD IS NOT DISTINCT FROM NEW` 自动跳过。`AUDIT_EXCLUDED_TABLES` 显式排除二进制原件表（`oil_invoice_original`）、含凭据/令牌表（`user_account`、`oil_delivery_link`）、可从 i8 重拉的大批量明细表（`inv_detail`、`setl_detail`）及纯日志/任务回执表。新增 ORM 表须由 `tests/test_audit_log.py` 校验显式归类。
+- **保留与清理**：`audit_log` 默认保留 180 天，由后台定期维护任务调用 `purge_expired_audit_logs(180)` 分批清理。
+- **油卡本地删除宽限**：`oil_invoice_retirement` 改为记录 `deleted_at`，普通发票本地删除后保留 30 天宽限期再由后台任务物理清理（含红票或历史接续引用的发票继续永久保护）。
+- **事后精准恢复**：发生批量误操作时，按 [数据库备份与恢复边界](../guides/database-backup.md#事后按审计日志精准回滚runbook) 基于 `audit_log` 只读核对后执行事务性回滚。

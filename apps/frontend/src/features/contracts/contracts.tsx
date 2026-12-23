@@ -21,7 +21,6 @@ import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCh
 import { GridWidthContext, useGridWidthColumns, useGridWidths } from '@/shared/grid/grid-widths';
 import { useRetainedGridColumns } from '@/shared/grid/grid-layout';
 import { EnumTag } from '@/shared/ui/enum-tag';
-import { useHistoryGuard } from '@/shared/history/history';
 import { contractApprovalStatuses, contractMoneyKeys, nextArchiveNumbers, contractWrite, readContracts, contractHistoryDate, contractRemarkText, historyContractRemark } from './contracts-api';
 import { contractColumnWidth, contractTotalSamples, isContractAmount } from './contract-column-widths';
 import type { ContractRow } from './contracts-api';
@@ -185,7 +184,7 @@ function ContractPaymentMethod({data: row, node, control}: ContractInlineCell) {
 }
 function ContractRemarkEditor({ row, initial, busy, disabled, paused, error, save, close }: { row:ContractRow;initial:string;busy:boolean;disabled:boolean;paused:boolean;error:string;save:(value:string)=>Promise<boolean>;close:()=>void }) {
   const [text,setText]=useState(initial);
-  const closing=useDialogClose({busy,dirty:text!==initial,close,active:!paused});
+  const closing=useDialogClose({busy,dirty:text!==initial,close});
   const date=contractHistoryDate(row.remark),maxLength=255-(date?historyContractRemark(date,'').length:0);
   return <BusinessModal open={!paused} className="contract-work-dialog contract-remark-editor" titleId="contract-remark-title" requestClose={closing.requestClose}><DialogContents title="编辑合同备注" titleId="contract-remark-title" closing={closing}>
     <p className="muted">{row.contract_no||row.material}{date?`，历史核对截至 ${date}`:''}</p>
@@ -255,12 +254,11 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     if (!visibleIds.has(id)) hidden++;
   }
   const unavailable=blocked||!active||!me||busy||uncertain||query.isPending||query.isError||query.isFetching||!projects.data||projects.isError;
-  useHistoryGuard('contracts',()=>busy||lock.current||subtables.summary.busy?'集采合同正在处理，请稍候。':uncertain||subtables.summary.uncertain?'合同操作结果待核实，请先重读。':subtables.summary.dirty?'合同子表有未保存输入，请先处理。':Object.keys(inlineDraftRef.current).length?'合同收发登记有未保存输入，请先处理。':'');
+
   useEffect(()=>{setPicked(old=>{const next=new Set([...old].filter(id=>rowIds.has(id)));return next.size===old.size?old:next;});},[rowIds]);
   useEffect(()=>{if(!active)return;const id=Number(params.get('contract'));if(id>0&&query.data){const row=query.data.rows.find(row=>row.id===id);pendingFocus.current=id;if(row){setEditorId(null);setFilters({...initialFilters(),tag:''});setSearch('');grid.current?.ensureNodeVisible(node=>node.data?.id===id,'middle');}else {setEditorId(null);setError('合同已不在列表中，请重读核对。');}}},[params.get('contract'),active,Boolean(query.data)]);
   async function refresh(){
     await client.invalidateQueries({refetchType:'none'});
-    if(me)void client.invalidateQueries({queryKey:['history',`${me.id}:${me.account}`],exact:true});
     await client.cancelQueries({queryKey:['contracts'],exact:true});
     await client.fetchQuery({queryKey:['contracts'],staleTime:0,queryFn:async({signal})=>readContracts(await requestJson('/api/m11/list',{signal}))});
   }

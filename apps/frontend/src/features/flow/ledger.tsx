@@ -1,7 +1,6 @@
 import { layoutCallback } from '@/shared/grid/grid-layout-callback';
 import Button from 'antd/es/button';
 import App from 'antd/es/app';
-import { readHistory, useHistoryState } from '@/shared/history/history';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ProjectPicker } from '@/shared/ui/ledger-controls';
@@ -170,13 +169,12 @@ function Side({ active, scale, side, scope, actions, grids, writable, busy, add,
 }
 export function LedgerPage({ me, blocked, project, setProject, active, onExportGuard }: { me: Identity | null; blocked: boolean; active: boolean; project: number; setProject: (project: number) => void; onExportGuard: (reason: string) => void }) {
   const client = useQueryClient();
-  const { busy: historyBusy, uncertain: historyUncertain } = useHistoryState();
   const end = '';
   const [focusRecord, setFocusRecord] = useState<number | null>(null);
   const [, render] = useState(0); const [controlBusy, setControlBusy] = useState(false);
   const owner = me ? `${me.id}:${me.account}` : 'anonymous';
   const scope = useMemo<Scope>(() => ({ key: `${owner}:${project}:${end}`, owner, project, end }), [owner, project, end]);
-  const current = useRef({ scope, blocked, me, active, historyBusy, historyUncertain }); current.current = { scope, blocked, me, active, historyBusy, historyUncertain };
+  const current = useRef({ scope, blocked, me, active }); current.current = { scope, blocked, me, active };
   const lifetime = useRef<AbortController | null>(null);
   const grids = useRef<SideGrids>({});
   const mounted = useRef(true); const edits = useRef(new Map<string, Edit>()); const messages = useRef(new Map<string, { text: string; reload: boolean }>());
@@ -233,7 +231,6 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
     if (!current.current.blocked) {
       await client.invalidateQueries({ queryKey: ['ledger', s.owner, s.project], refetchType: 'none' });
       await client.invalidateQueries({ queryKey: ['debt'] }, { throwOnError: true });
-      await client.fetchQuery({ queryKey: ['history', s.owner], queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })), staleTime: 0 });
       changed();
     }
     return full;
@@ -257,7 +254,7 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
     let task: Task | undefined;
     try {
       while (edit.queue.length) {
-        if (!mounted.current || current.current.blocked || current.current.historyBusy || current.current.historyUncertain || !current.current.me) { clearQueue(edit); return; }
+        if (!mounted.current || current.current.blocked || !current.current.me) { clearQueue(edit); return; }
         task = edit.queue.shift(); if (!task) break;
         if (edit.locked || messages.current.get(edit.scope.key)?.reload) { reject(edit, task, '先重新加载，核对前一次保存。', true); break; }
         if (same(task.field, edit.base[task.field], task.text)) {
@@ -303,8 +300,7 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
   }
   function hasDrafts(s: Scope) { return [...edits.current.values()].some(edit => edit.scope.key === s.key && Object.keys(edit.drafts).length > 0); }
   async function control(s: Scope, action: () => Promise<void>, allowDrafts = false, exportProjects?: number[]): Promise<string | null> {
-    if (current.current.historyBusy || current.current.historyUncertain) return '全局操作正在处理或结果待核实，请在顶栏重读核对。';
-    if (acting.current || current.current.blocked || current.current.historyBusy || current.current.historyUncertain || !current.current.me) return '账号待核实或操作正在进行，请稍后重试。';
+    if (acting.current || current.current.blocked || !current.current.me) return '账号待核实或操作正在进行，请稍后重试。';
     acting.current = true; setControlBusy(true);
     try {
       await Promise.all(jobs.current);
@@ -338,7 +334,7 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
     changed();
   }
   actions.current = {
-    writable: () => Boolean(current.current.me) && !current.current.blocked && !current.current.historyBusy && !current.current.historyUncertain,
+    writable: () => Boolean(current.current.me) && !current.current.blocked,
     busy: () => acting.current,
     value: (s, row, field) => state(s, row).drafts[field]?.text ?? row[field],
     draft: (s, row, field, text, base) => {
@@ -382,7 +378,7 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
       const draft = edit.drafts[field];
       return draft?.error ? [{ edit, field, draft }] : [];
     }));
-  const exportUnavailable = historyBusy || historyUncertain ? '全局操作正在处理或结果待核实，请在顶栏重读核对。' : !me ? '登录后可导出。' : blocked ? '正在核实账号，暂不能导出。' : controlBusy ? '正在处理操作，请稍候。' : receipt?.reload ? '操作结果待核实，请先重新加载核对。' : query.isError ? '台账读取失败，请先重新加载。' : projects.isError ? '项目读取失败，请先重试。' : projects.isPending ? '正在读取项目…' : '';
+  const exportUnavailable = !me ? '登录后可导出。' : blocked ? '正在核实账号，暂不能导出。' : controlBusy ? '正在处理操作，请稍候。' : receipt?.reload ? '操作结果待核实，请先重新加载核对。' : query.isError ? '台账读取失败，请先重新加载。' : projects.isError ? '项目读取失败，请先重试。' : projects.isPending ? '正在读取项目…' : '';
   const status = <div className="ledger-status">
     {receipt?.text && <span role="alert" aria-label="保存回执">{receipt.text}</span>}
     {(receipt?.reload) && !query.isError && <Button htmlType="button" disabled={blocked || controlBusy} onClick={() => void reload()}>重新加载</Button>}
@@ -416,7 +412,7 @@ export function LedgerPage({ me, blocked, project, setProject, active, onExportG
         <div ref={content} className="ledger-content" style={!shown && retainedHeight.current ? {height:retainedHeight.current,minHeight:retainedHeight.current} : undefined} aria-busy={!shown && !query.isError && project > 0}>
         {!shown && <div className="ledger-placeholder" aria-hidden="true"><span/><span/></div>}
         {project === 0 ? <p className="state">请选择项目查看台账。</p> : query.isError ? <p className="notice" role="alert">{shown ? '页面数据未能刷新，保留上次结果。' : ''}{query.error.message}<Button htmlType="button" disabled={blocked || controlBusy} onClick={() => void reload()}>重新加载</Button></p> : !shown ? <p className="state" role="status">正在读取台账…</p> : null}
-        {shown && <div ref={body} className="ledger-sides" onPointerDownCapture={() => { pointerDown.current = true; }} onPointerCancelCapture={() => { pointerDown.current = false; requestAnimationFrame(publish); }} onClickCapture={() => { pointerDown.current = false; requestAnimationFrame(publish); }} onBlurCapture={() => requestAnimationFrame(publish)}>{shown.sides.map(side => <Side active={active && !blocked} scale={Number(me?.ui_scale_css) || 1} key={`${scope.key}:${side.category}`} side={side} scope={scope} actions={actions} grids={grids.current} writable={Boolean(me) && !blocked && !historyBusy && !historyUncertain} busy={controlBusy} add={() => void add()} focusRecord={focusRecord} focused={() => setFocusRecord(null)} />)}</div>}
+        {shown && <div ref={body} className="ledger-sides" onPointerDownCapture={() => { pointerDown.current = true; }} onPointerCancelCapture={() => { pointerDown.current = false; requestAnimationFrame(publish); }} onClickCapture={() => { pointerDown.current = false; requestAnimationFrame(publish); }} onBlurCapture={() => requestAnimationFrame(publish)}>{shown.sides.map(side => <Side active={active && !blocked} scale={Number(me?.ui_scale_css) || 1} key={`${scope.key}:${side.category}`} side={side} scope={scope} actions={actions} grids={grids.current} writable={Boolean(me) && !blocked} busy={controlBusy} add={() => void add()} focusRecord={focusRecord} focused={() => setFocusRecord(null)} />)}</div>}
         </div>
       </div>
     </section>

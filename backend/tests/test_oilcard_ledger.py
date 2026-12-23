@@ -1,7 +1,6 @@
 """从真实业务API检查统一金额、历史归属、关联退款和安全撤销。"""
 from uuid import uuid4
 
-from app.core import session as SESS
 from app.core.db import session_scope
 from app.core.money import to_money
 from app.mod13_oilcard.models import OilEntry, OilOpeningBalance
@@ -12,7 +11,6 @@ def entry(client, account, amount, **values):
     response = client.post('/api/m13/ledger/entries', json={'request_id': str(uuid4()),
         'account_id': account['id'], 'project_id': account['project_id'], 'amount': amount, **values})
     assert response.status_code == 200, response.text
-    assert response.headers.get('X-Operation-History') == 'recorded'
     return response.json()['item']
 
 
@@ -64,9 +62,12 @@ def test_unified_money_dates_and_adjustments(scene):
     first = entry(client, account, '¥ 10,000.00', date_text='2026-10-31', remark='充值备注')
     added = entry(client, account, '200', kind='adjustment', date_text='原始数据', remark='调整增加')
     zero = entry(client, account, '0', kind='adjustment', date_text='')
-    assert first['amount'] == '10000.00' and first['entry_date'] == '2026-10-31'
-    assert added['date_text'] == '原始数据' and added['entry_date'] is None
-    assert zero['amount'] == '0.00' and zero['entry_date'] is None
+    assert first['amount'] == '10000.00'
+    assert first['entry_date'] == '2026-10-31'
+    assert added['date_text'] == '原始数据'
+    assert added['entry_date'] is None
+    assert zero['amount'] == '0.00'
+    assert zero['entry_date'] is None
     assert ledger(client)['total_amount'] == '10200.00'
     reconciliation = summary(client)
     assert reconciliation['total_amount'] == '10200.00'
@@ -115,41 +116,15 @@ def test_current_archive_changes_do_not_reassign_old_accounting(scene):
     assert (first['project_id'], first['card_id']) == (project, card['id'])
     assert summary(client)['total_amount'] == '170.00'
     allocation = next(row for row in summary(client)['rows'] if row['account_id'] == account['id'] and not row['current'])
-    assert allocation['project_id'] == project and allocation['total_amount'] == '150.00'
+    assert allocation['project_id'] == project
+    assert allocation['total_amount'] == '150.00'
     entry(client, moved, '30')
     assert summary(client)['total_amount'] == '200.00'
     # 明确改项目/账户时只改所选记录，不改同卡另一账户和旧明细。
     reassigned = update(client, first, project_id=other, account_id=moved['id'])
-    assert reassigned['card_id'] == next_card['id'] and reassigned['project_id'] == other
+    assert reassigned['card_id'] == next_card['id']
+    assert reassigned['project_id'] == other
     assert next(row for row in ledger(client)['entries'] if row['account_id'] == same_card['id'])['amount'] == '20.00'
-
-
-def test_historical_refund_and_correction_undo_redo_are_real_transactions(scene):
-    client, (project, _) = scene
-    account = create(client, 'accounts', project_id=project, name='退款账户')
-    original = entry(client, account, '1000')
-    refund = saved_refund(client, original, '-125.50', date_text='退回待核日期', remark='实际退款')
-    assert refund['amount'] == '-125.50' and refund['related_entry_id'] == original['id']
-    assert ledger(client)['entries'] == [original, refund]
-    assert summary(client)['total_amount'] == '874.50'
-    result = client.post(f"/api/m13/ledger/entries/{refund['id']}/delete", json={'version': refund['version']})
-    assert result.status_code == 200
-    assert summary(client)['total_amount'] == '1000.00'
-    operation = client.get('/api/history/status').json()['undo']
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert summary(client)['total_amount'] == '874.50'
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
-    assert summary(client)['total_amount'] == '1000.00'
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    changed = update(client, original, amount='1100')
-    assert summary(client)['total_amount'] == '974.50'
-    operation = client.get('/api/history/status').json()['undo']
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert summary(client)['total_amount'] == '874.50'
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
-    assert ledger(client)['entries'][0] == changed
-    # 退款保固定类型及原记录，不能经普通下拉变成另一类账。
-    assert client.put(f"/api/m13/ledger/entries/{refund['id']}", json={**entry_fields(refund), 'kind': 'adjustment'}).status_code == 400
 
 
 def test_only_confirmed_openings_enter_full_history_once_without_made_up_dates(scene):
@@ -172,26 +147,3 @@ def test_only_confirmed_openings_enter_full_history_once_without_made_up_dates(s
         result = summary(client)
         assert result['total_amount'] == '1050.00'
         assert result['rows'][0]['opening_amount'] == '1000.00'
-
-
-def test_delete_recharge_preserves_identity_and_redo_checks_new_refunds(scene):
-    client, (project, _) = scene
-    account = create(client, 'accounts', project_id=project, name='核对删除')
-    payload = {'request_id': str(uuid4()), 'project_id': project, 'account_id': account['id'], 'amount': '100', 'date_text': '2026-11-01'}
-    row = client.post('/api/m13/ledger/entries', json=payload).json()['item']
-    path = f"/api/m13/ledger/entries/{row['id']}/delete"
-    response = client.post(path, json={'version': row['version']})
-    assert response.json() == {'ok': True, 'ids': [row['id']]}
-    assert response.headers['X-Operation-History'] == 'recorded'
-    assert ledger(client)['entries'] == [] and summary(client)['total_amount'] == '0.00'
-    assert client.post('/api/m13/ledger/entries', json=payload).status_code == 400
-    operation = client.get('/api/history/status').json()['undo']
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert ledger(client)['entries'] == [row]
-    client.cookies.set(SESS.COOKIE_NAME, SESS.make('__oilcard_other_actor__'))
-    refund = saved_refund(client, row, '-10')
-    assert ledger(client)['entries'] == [row, refund]
-    assert client.post(path, json={'version': row['version']}).status_code == 400
-    client.cookies.set(SESS.COOKIE_NAME, SESS.make('__oilcard_actor__'))
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).status_code == 409
-    assert summary(client)['total_amount'] == '90.00'

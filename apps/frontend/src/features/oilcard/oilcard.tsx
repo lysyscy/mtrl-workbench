@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, readProjects, requestJson } from '@/shared/api/api';
 import type { Identity } from '@/shared/api/api';
-import { readHistory } from '@/shared/history/history';
 import { PageActivity } from '@/shared/ui/page-activity';
 import { useCellSaveQueue } from '@/shared/api/use-cell-save';
 import { getOilArchives, oilArchiveKey as archiveKey, oilArchiveOrder, saveOilArchiveOrder } from './oilcard-api';
@@ -36,7 +35,7 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
   const saves = useCellSaveQueue<never, OilArchives>({
     enabled: active && !blocked && Boolean(me), canWrite: !disabled && !query.isFetching,
     read: reload, write: async (command: never) => command, acknowledge: () => undefined, saved: () => '',
-  }, { key: 'oilcard-archives', label: '油卡档案' });
+  });
   const { busy, uncertain, verified, error } = saves;
   const writeDisabled = disabled || uncertain || query.isFetching;
   const scale = Number(me?.ui_scale_css) || 1;
@@ -46,8 +45,6 @@ export function OilCardPage({ me, blocked, active }: { me: Identity | null; bloc
     await client.cancelQueries({ queryKey: archiveKey, exact: true });
     const result = await client.fetchQuery({ queryKey: archiveKey, staleTime: 0, queryFn: ({ signal }) => getOilArchives(signal) });
     await projects.refetch({ throwOnError: true });
-    if (me) await client.fetchQuery({ queryKey: ['history', `${me.id}:${me.account}`], staleTime: 0,
-      queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })) });
     void client.refetchQueries({ type: 'active', stale: true, predicate: query =>
       query.queryKey[0] === 'oilcard-assignments' || query.queryKey[0] === 'oilcard-card-custody' || query.queryKey[0] === 'oilcard-reconciliation' });
     return result;

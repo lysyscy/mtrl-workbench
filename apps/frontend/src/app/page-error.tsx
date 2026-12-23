@@ -1,16 +1,9 @@
 import Button from 'antd/es/button';
-import { Component, useState } from 'react';
+import { Component } from 'react';
 import type { ReactNode } from 'react';
-import { useReloadProtection } from '@/shared/history/history';
 
 export function WorkspaceReloadButton({ children }: { children: ReactNode }) {
-  const protection = useReloadProtection(), [reason, setReason] = useState('');
-  function reload() {
-    const blocked = protection();
-    if (blocked) { setReason(blocked); return; }
-    window.location.reload();
-  }
-  return <><Button onClick={reload}>{children}</Button>{reason && <span role="status">{reason}</span>}</>;
+  return <Button onClick={() => window.location.reload()}>{children}</Button>;
 }
 
 function PageFailure({ title }: { title: string }) {

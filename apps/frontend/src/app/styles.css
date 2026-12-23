@@ -28,7 +28,6 @@
 @import '../shared/grid/grid-single-line.css';
 @import '../shared/grid/grid-value-filter.css';
 @import '../shared/ui/business-modal.css';
-@import '../shared/history/history-details.css';
 @import './ui-theme.css';
 
 .read-mode-cell {

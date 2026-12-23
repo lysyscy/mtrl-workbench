@@ -113,7 +113,6 @@ test('split panes stack when the content container reaches 780px', () => {
 test('native table markup opts into sticky column headers', () => {
   const tableCounts = new Map([
     ['features/equipment/equipment-dialogs.tsx', 1],
-    ['shared/history/history-details.tsx', 1],
     ['features/mechanical/mechanical-months.tsx', 3],
     ['features/mechanical/mechanical-project-desk.tsx', 1],
     ['features/oilcard/oilcard-receive-detail.tsx', 2],

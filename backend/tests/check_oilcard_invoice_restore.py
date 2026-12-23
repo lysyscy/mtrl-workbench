@@ -30,16 +30,16 @@ def test_custom_dump_restore_recovers_original_and_accounting(monkeypatch, tmp_p
         assert connection.scalar(text('SELECT current_schema()')) == schema
         version = connection.scalar(text('SHOW server_version_num'))
     env = os.environ.copy()
-    env.update(PGHOST=url.host, PGPORT=str(url.port or 5432), PGUSER=url.username,
-               PGPASSWORD=url.password or '', PGDATABASE=url.database)
+    env.update(PGHOST=url.host or '', PGPORT=str(url.port or 5432), PGUSER=url.username or '',
+               PGPASSWORD=url.password or '', PGDATABASE=url.database or '')
     executable_version = subprocess.run([str(pg_bin / 'pg_dump.exe'), '--version'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
     assert str(int(version) // 10000) in executable_version
-    from app import history_api
     monkeypatch.setattr(SESS, 'secret', lambda: b'oilcard-restore-isolated-only')
-    monkeypatch.setattr(history_api, 'active_account', lambda s, identity: object())
     with session_scope() as session:
         project = Project(project_type='normal', name_full='原件恢复合成项目', warehouse_name='__oilcard_restore__', disp='恢复测试')
-        session.add(project); session.flush(); project_id = project.id
+        session.add(project)
+        session.flush()
+        project_id = project.id
     def cleanup():
         # Own rows only; do not leave a committed example for later tests.
         with engine.begin() as connection:
@@ -87,7 +87,9 @@ def test_custom_dump_restore_recovers_original_and_accounting(monkeypatch, tmp_p
         run('pg_dump.exe', '--no-password', '--format=custom', '--no-owner', '--no-privileges',
             '--schema', schema, '--table', schema + '.oil_invoice*', '--table', schema + '.oil_delivery*', '--file', str(archive))
         toc = run('pg_restore.exe', '--list', str(archive))
-        assert 'TABLE DATA' in toc and 'oil_invoice_original' in toc and archive.stat().st_size > 0
+        assert 'TABLE DATA' in toc
+        assert 'oil_invoice_original' in toc
+        assert archive.stat().st_size > 0
         # This drill restores data into the migrated, constrained schema. A full
         # archive normally adds FK constraints after data; retain that complete
         # archive and explicitly order its data entries for this existing-schema

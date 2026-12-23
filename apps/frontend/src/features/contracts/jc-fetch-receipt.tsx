@@ -155,7 +155,7 @@ export function JcFetchReceipt({ active, close, runId }: {
     queryFn: async ({ signal }) => readReceipt(await requestJson(
       `${jcRulesPath}/receipt?run_id=${runId}`, { signal })),
   });
-  const closing = useDialogClose({ busy: false, dirty: false, close, active });
+  const closing = useDialogClose({ busy: false, dirty: false, close });
   const data = query.data;
   return <BusinessModal open={active} layout="scroll-body" className="rules-dialog jc-receipt-dialog" titleId="jc-receipt-title" requestClose={closing.requestClose}>
     <DialogContents title="集采抓取明细" titleId="jc-receipt-title" closing={closing}

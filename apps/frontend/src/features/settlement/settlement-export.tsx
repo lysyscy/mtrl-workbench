@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { requestFile, saveBlob } from '@/shared/api/api';
 import { BusinessModal } from '@/shared/ui/business-modal';
-import { useHistoryGuard } from '@/shared/history/history';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
 
 export function SettlementExport({ url, scope, disabled, paused, children, method = 'GET', onSettled }: { url: string; scope: string; disabled: boolean; paused: boolean; children: ReactNode; method?: 'GET' | 'POST'; onSettled?: () => Promise<boolean> }) {
@@ -12,9 +11,9 @@ export function SettlementExport({ url, scope, disabled, paused, children, metho
   const trigger = useRef<HTMLButtonElement>(null), request = useRef<AbortController | null>(null), lock = useRef(false);
   const state = useRef({ url, paused, disabled }); state.current = { url, paused, disabled };
   const close = () => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); };
-  const closing = useDialogClose({ busy, dirty: false, close, active: !paused });
+  const closing = useDialogClose({ busy, dirty: false, close});
   useEffect(() => { if (method === 'GET') request.current?.abort(); setOpen(false); setError(''); }, [url, paused, method]);
-  useHistoryGuard(`export:${url}`, () => method === 'POST' && lock.current ? '大表文件正在导出，请稍候。' : '');
+
   useEffect(() => () => request.current?.abort(), []);
   async function download() {
     if (lock.current || disabled || paused) return;

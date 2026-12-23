@@ -20,7 +20,6 @@ import { readReceipt, readReceiptRows } from './jc-fetch-receipt-data';
 import type { ReceiptRow } from './jc-fetch-receipt-data';
 import { jcRulesPath } from '@/features/rules/public';
 import { ReadFailure } from '@/shared/ui/read-region';
-import { useHistoryGuard } from '@/shared/history/history';
 
 interface ToolProps { me:Identity|null;blocked:boolean;close:()=>void;refresh:()=>Promise<void> }
 
@@ -48,7 +47,7 @@ export function ContractFetch({ me, blocked, close, refresh, initialSince }: Too
   const ruleLock = useRef(false);
   const action = useI8FetchAction({ me, paused: blocked, refresh, source: 'contracts', scopeKey: JSON.stringify([all, since]) });
   const closing = useDialogClose({ busy: action.busy || action.refreshing || saving, dirty: !action.sent && (since !== defaultSince || all),
-    beforeRequestClose: action.cancelWaiting, close: () => { void action.cancelKick(); close(); }, active: !blocked });
+    beforeRequestClose: action.cancelWaiting, close: () => { void action.cancelKick(); close(); }});
   const { read: pendingRead, omit } = useContractOwnershipPending(result?.id ?? 0, !blocked && Boolean(result?.unsettled.length));
   const pending = useMemo(() => pendingRead.data ? readReceiptRows(pendingRead.data, false) : fallbackPending,
     [pendingRead.data, fallbackPending]);
@@ -56,7 +55,7 @@ export function ContractFetch({ me, blocked, close, refresh, initialSince }: Too
   useEffect(() => {
     if (rule && !ruleRow) setRule(null);
   }, [rule, ruleRow]);
-  useHistoryGuard('jc-fetch-rule', () => ruleLock.current ? '集采剔除规则正在保存，请稍候。' : '');
+
 
   async function run() {
     await action.run({
@@ -172,7 +171,7 @@ function PartySaveCell({data:party}:{data:Party}) {
 export function ContractSettings({me,blocked,close,refresh}:ToolProps) {
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[feedback,setFeedback]=useState(''),[unknown,setUnknown]=useState(false);
   const [drafts,setDrafts]=useState<Record<string,string>>({});
-  const lock=useRef(false),closing=useDialogClose({busy,dirty:Boolean(Object.keys(drafts).length),close,active:!blocked});
+  const lock=useRef(false),closing=useDialogClose({busy,dirty:Boolean(Object.keys(drafts).length),close});
   const query=useQuery({queryKey:['contract-settings','party'],enabled:!blocked,staleTime:0,refetchOnMount:'always',queryFn:async({signal}):Promise<Settings>=>{
     const value=await requestJson('/api/m11/party-kinds',{signal});
     if(!record(value)||!Array.isArray(value.items))throw new ApiError('清单读取不完整，请重读。');

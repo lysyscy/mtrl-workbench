@@ -2132,7 +2132,5 @@ def test_equipment_writes_follow_global_history_barrier(client):
     request(client, "POST", f"/rental/{date.today():%Y-%m}/open")
     preview = client.post(ROOT + "/equipment/preview", json={k: BASE[k] for k in ("name", "purchase_date")})
     assert preview.status_code == 200
-    assert "X-Operation-History" not in preview.headers
     created = client.post(ROOT + "/equipment", json=BASE)
     assert created.status_code == 200
-    assert created.headers["X-Operation-History"] == "unsupported"

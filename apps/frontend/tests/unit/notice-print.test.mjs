@@ -51,7 +51,6 @@ registerHooks({
     if (specifier === 'antd/es/app') return data('export default {useApp: () => ({message: {info() {}, error() {}, success() {}}})};');
     if (specifier.startsWith('antd/es/')) return data(placeholder);
     if (specifier === '@tanstack/react-query') return data('export const useQueryClient = () => ({});');
-    if (local === './history' || local === './history-guard') return data('export const useHistoryGuard = () => {}; export const readHistory = () => {};');
     if (local === './use-amount-comparator') return data('export const useAmountComparator = () => undefined;');
     if (local === './grid-search') return data('export const useGridSearch = () => ({applied: "", pending: false, input: {value: ""}, reset() {}}); export const searchWithinRows = rows => () => rows;');
     if (local === './grid-text') return data('export const completeColumnWidth = () => 40; export const EllipsisText = "ellipsis";');

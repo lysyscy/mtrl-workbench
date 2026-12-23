@@ -92,11 +92,10 @@ export function FeesPage({me,blocked,active}:{me:Identity|null;blocked:boolean;a
     read:reload,write:async(d,signal)=>{await feeWrite(`item/${d.field==='name'?'rename':'amount'}`,{project,item_id:d.itemId,ym:d.ym,value:d.value},signal);},
     acknowledge:(current,submitted)=>current.value===submitted.value?undefined:current,
     saved:()=>'',
-  },{key:`fees:${year}:${project}`,label:'特殊费用'});
+  });
   async function reload() {
     await client.invalidateQueries({refetchType:'none'});
     await client.cancelQueries({queryKey,exact:true});
-    if(me)void client.invalidateQueries({queryKey:['history',`${me.id}:${me.account}`],exact:true});
     return client.fetchQuery({queryKey,staleTime:0,queryFn:({signal})=>getFeeYear(year,project,signal)});
   }
   const {drafts,busy,uncertain,verified,error}=saves,dirty=Object.keys(drafts).length>0;

@@ -51,7 +51,7 @@ export function ContractEditor({ nextArchiveNo='1', inline=false, materialOnly=f
   const keys=materialOnly?(['material_name'] as const):editableContractKeys;
   const dirty = !saved && (row ? baseline !== null && keys.some(k => fields[k] !== baseline[k]) : Boolean(history || cutoff || project.length || date!==initialDate.current || supplier || amount!=='0.00' || trade || tradeAmount || keys.some(k=>fields[k]!==emptyFields()[k])));
   const substate=row&&!materialOnly?subtables.view(row.id):undefined, subdirty=Boolean(substate?.dirty), subBusy=Boolean(substate?.busy);
-  const closing = useDialogClose({ busy:busy||subBusy,dirty:dirty||subdirty,close:()=>{if(row&&!materialOnly)subtables.discard(row.id);close();},active:!blocked });
+  const closing = useDialogClose({ busy:busy||subBusy,dirty:dirty||subdirty,close:()=>{if(row&&!materialOnly)subtables.discard(row.id);close();}});
   const unavailable = blocked || !me || subBusy || Boolean(substate?.uncertain) || busy || saved || uncertain || Boolean(row && (!baseline || detail.isPending || detail.isError));
   function change(key: keyof ContractFields,value:string) { setFields(old=>({...old,[key]:value})); }
   async function save() {

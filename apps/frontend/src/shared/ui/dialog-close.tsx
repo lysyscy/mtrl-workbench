@@ -1,17 +1,11 @@
 import Button from 'antd/es/button';
-import { useContext, useId, useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { BusinessModalTitle } from './business-modal';
-import { useHistoryGuard } from '@/shared/history/history-guard';
 import type { ComponentProps, MouseEvent, ReactNode, SyntheticEvent } from 'react';
 
-export function useDialogClose({ busy, dirty, close, beforeRequestClose, active = true, open = true }: {
-  busy: boolean; dirty: boolean; close: () => void; beforeRequestClose?: () => void; active?: boolean; open?: boolean;
+export function useDialogClose({ busy, dirty, close, beforeRequestClose }: {
+  busy: boolean; dirty: boolean; close: () => void; beforeRequestClose?: () => void;
 }) {
-  const id = useId();
-  useHistoryGuard(id, action => {
-    if (!open || (action === 'history' && !active)) return '';
-    return busy ? '正在处理操作，请稍候。' : dirty ? '有未保存输入，请先处理。' : '';
-  });
   const [confirming, setConfirming] = useState(false);
   const previousFocus = useRef<HTMLElement | null>(null);
   function requestClose() {

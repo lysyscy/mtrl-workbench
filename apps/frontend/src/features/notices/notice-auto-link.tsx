@@ -37,7 +37,7 @@ export function AutoLinkDialog({ ids, blocked, close, refresh, announce, openMan
   const kick = useI8KickConfirmation(scopeKey);
   const kickMessageId = useId();
   const closing = useDialogClose({
-    busy, dirty: choices.size > 0, active: !blocked,
+    busy, dirty: choices.size > 0,
     close: () => {
       const noticeId = manualNotice.current;
       manualNotice.current = null;

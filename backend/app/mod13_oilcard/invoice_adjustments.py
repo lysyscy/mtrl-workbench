@@ -264,6 +264,8 @@ def delete(session, key, values):
             OilInvoice.status == 'registered', OilInvoice.deleted.is_(False)).limit(1)):
         raise MustReportError('这张原票仍有关联的有效红票，请先逐张删除关联红票，再删除原票；本次未修改数据。')
     row.deleted = True
+    from .invoice_retirement import record_deletion
+    record_deletion(session, row)
     _touch(row)
     _parent_touch(session, (row.related_invoice_id,))
     session.flush()

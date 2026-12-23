@@ -362,7 +362,7 @@ export function MechanicalDialog({ title, close, busy, dirty = false, paused = f
   children: React.ReactNode | ((requestClose: () => boolean) => React.ReactNode);
 }) {
   const titleId = useId();
-  const closing = useDialogClose({ busy, dirty, close, active: !paused });
+  const closing = useDialogClose({ busy, dirty, close});
   const body = typeof children === 'function' ? children(closing.requestClose) : children;
   const actions = typeof footer === 'function' ? footer(closing.requestClose) : footer;
   if (layout === 'pane') {

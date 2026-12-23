@@ -10,7 +10,7 @@ export function NoticePaste({ blocked, close, read, apply, process }: { blocked:
   const lock = useRef(false), alive = useRef(true), paused = useRef(blocked);
   paused.current = blocked;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const closing = useDialogClose({ active: !blocked, busy, dirty: !report && raw !== '', close });
+  const closing = useDialogClose({ busy, dirty: !report && raw !== '', close });
   async function match() {
     if (blocked || lock.current) return;
     if (!raw.trim()) { setError('请先粘贴单据号。'); return; }

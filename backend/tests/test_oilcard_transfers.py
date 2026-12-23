@@ -6,7 +6,6 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import event
 
-from app.core import session as SESS
 from app.core.money import to_money
 from app.mod13_oilcard.models import OilEntry
 from tests.test_oilcard_archives import create, scene as scene
@@ -30,7 +29,6 @@ def payload(source, target, **values):
 def transfer(client, values):
     result = client.post('/api/m13/ledger/transfers', json=values)
     assert result.status_code == 200, result.text
-    assert result.headers.get('X-Operation-History') == 'recorded'
     return result.json()['items']
 
 
@@ -73,65 +71,18 @@ def test_either_side_date_amount_change_together_attribution_and_notes_only_chan
     assert out['entry_date'] == incoming['entry_date'] == '2026-10-31'
     update(client, out, amount='-250.50')
     out, incoming = pair(client, out['transfer_id'])
-    assert out['amount'] == '-250.50' and incoming['amount'] == '250.50'
+    assert out['amount'] == '-250.50'
+    assert incoming['amount'] == '250.50'
     assert out['version'] == incoming['version']
     before_in = incoming.copy()
     update(client, out, account_id=extra['id'], project_id=extra['project_id'], remark='仅改转出')
     out, incoming = pair(client, out['transfer_id'])
-    assert out['account_id'] == extra['id'] and out['remark'] == '仅改转出'
+    assert out['account_id'] == extra['id']
+    assert out['remark'] == '仅改转出'
     assert {key: incoming[key] for key in incoming if key != 'version'} == {key: before_in[key] for key in before_in if key != 'version'}
     assert incoming['remark'] == '转入备注'
     assert ledger(client)['total_amount'] == '5000.00'
     assert next(row for row in ledger(client)['entries'] if row['id'] == original['id']) == original
-
-
-def test_global_history_replays_both_and_stale_or_other_actor_conflicts_never_touch_one_side(scene):
-    client, (project, other) = scene
-    source, target, _ = setup(client, project, other)
-    out, incoming = transfer(client, payload(source, target))
-    operation = client.get('/api/history/status').json()['undo']
-    assert operation['count'] == 2
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert not ledger(client)['entries']
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
-    out, incoming = pair(client, out['transfer_id'])
-    stale = incoming.copy()
-    update(client, out, amount='-750')
-    changed = pair(client, out['transfer_id'])
-    fields = {key: stale[key] for key in ('kind', 'project_id', 'account_id', 'amount', 'date_text', 'remark', 'version')}
-    assert client.put(f"/api/m13/ledger/entries/{stale['id']}", json={**fields, 'amount': '600'}).status_code == 409
-    assert pair(client, out['transfer_id']) == changed
-    operation = client.get('/api/history/status').json()['undo']
-    assert operation['count'] == 2
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert [row['amount'] for row in pair(client, out['transfer_id'])] == ['-1000.00', '1000.00']
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
-    out, incoming = pair(client, out['transfer_id'])
-    expected = client.get('/api/history/status').json()['undo']['id']
-    client.cookies.set(SESS.COOKIE_NAME, SESS.make('__other_transfer_actor__'))
-    update(client, incoming, remark='另一账号的后续更正')
-    current = pair(client, out['transfer_id'])
-    client.cookies.set(SESS.COOKIE_NAME, SESS.make('__oilcard_actor__'))
-    assert client.post('/api/history/undo', json={'operation_id': expected}).status_code == 409
-    assert pair(client, out['transfer_id']) == current
-
-
-def test_delete_from_incoming_side_removes_both_and_undo_restores_pair(scene):
-    client, (project, other) = scene
-    source, target, _ = setup(client, project, other)
-    values = payload(source, target, date_text='2026-11-01')
-    out, incoming = transfer(client, values)
-    deleted = client.post(f"/api/m13/ledger/entries/{incoming['id']}/delete", json={'version': incoming['version']})
-    assert deleted.json() == {'ok': True, 'ids': [out['id'], incoming['id']]}
-    assert not ledger(client)['entries']
-    assert all(row['recharge_amount'] == '0.00' for row in summary(client)['rows'])
-    assert client.post('/api/m13/ledger/transfers', json=values).status_code == 400
-    operation = client.get('/api/history/status').json()['undo']
-    assert operation['count'] == 2
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert pair(client, out['transfer_id']) == [out, incoming]
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
-    assert not ledger(client)['entries']
 
 
 def test_invalid_sides_fixed_types_and_database_failure_leave_no_partial_transfer(scene):

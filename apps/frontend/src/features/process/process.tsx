@@ -141,14 +141,13 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
     recoverInterrupted:true,
     describe:draft=>`${name(draft.warehouse)}，${draft.ym} ${matrixColumnByField.get(draft.column)?.label??draft.column} `,
     saved:()=>'',
-  },{key:'process',label:'过程资料'});
+  });
   const {drafts,busy,uncertain,verified,error}=saves;
   const name=(key:string)=>candidates.find(p=>p.warehouse_name===key)?.disp??'项目';
   const detailSource=(ym:string,column:string)=>query.data?.sources[warehouse]?.[ym]?.[column]?.mode==='detail';
   async function reload(){
     await client.cancelQueries({queryKey:['process'],exact:true});
     await client.invalidateQueries({refetchType:'none'});
-    if(me)void client.invalidateQueries({queryKey:['history',`${me.id}:${me.account}`],exact:true});
     return client.fetchQuery({queryKey:['process'],staleTime:0,queryFn:({signal})=>getProcess(signal)});
   }
   function change(ym:string,column:string,value:string){
@@ -221,7 +220,7 @@ export function ProcessPage({me,blocked,active}:{me:Identity|null;blocked:boolea
   const editingDisabled=blocked||!active||!me||query.isError||projects.isError;
   const disabled=editingDisabled||uncertain;
   const paused=blocked||!active;
-  const closing=useDialogClose({busy,dirty:false,close:closeConfirmation,open:Boolean(confirmation),active});
+  const closing=useDialogClose({busy,dirty:false,close:closeConfirmation});
   const matrix=query.data?.matrices[warehouse],kind=tab===0?'raw':'adjusted',scale=Number(me?.ui_scale_css??1);
   const displayRows=useMemo(()=>{
     const rows=matrix?.[kind]??[];

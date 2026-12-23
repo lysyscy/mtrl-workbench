@@ -49,7 +49,9 @@ def test_receipt_actual_pdf_reconciliation_repeat_and_original(scene):
     assert summary(client)['rows'][0]['invoiced_amount'] == '3000.00'
     assert summary(client)['rows'][0]['difference_amount'] == '7200.00'
     same = receive(client, content)
-    assert same['item'] == row and same['original'] == original and same['receipt_status'] == 'duplicate'
+    assert same['item'] == row
+    assert same['original'] == original
+    assert same['receipt_status'] == 'duplicate'
     duplicate = receive(client, invoice_pdf(variant='重复输入合成测试'))
     assert duplicate['original']['outcome'] == 'duplicate'
     assert duplicate['original']['id'] != original['id']
@@ -130,12 +132,14 @@ def test_primary_card_receipt_requires_unique_active_account(
     row = result['item']
     assert result['original']['recognized']['card_no'] == row['card_no'] == primary_number
     if auto_register:
-        assert row['status'] == 'registered' and result['receipt_status'] == 'success'
+        assert row['status'] == 'registered'
+        assert result['receipt_status'] == 'success'
         allocation, = row['allocations']
         assert (allocation['card_id'], allocation['account_id'], allocation['project_id'], allocation['amount']) == (
             card['id'], linked[0]['id'], project, '3000.00')
         again = receive(client, content)
-        assert again['item'] == row and again['receipt_status'] == 'duplicate'
+        assert again['item'] == row
+        assert again['receipt_status'] == 'duplicate'
         assert invoices(client)['total_amount'] == '3000.00'
     else:
         assert row['status'] == result['receipt_status'] == 'pending'
@@ -175,7 +179,8 @@ def test_uncertain_card_or_layout_never_guesses_account(scene, scenario):
     if scenario == 'unreliable':
         options['subtotal'] = '2600.00'
     row = receive(client, invoice_pdf(**options))['item']
-    assert row['status'] == 'pending' and row['reason']
+    assert row['status'] == 'pending'
+    assert row['reason']
     assert not row['allocations']
     assert invoices(client)['total_amount'] == '0.00'
     assert summary(client)['invoiced_amount'] == '0.00'
@@ -221,31 +226,6 @@ def test_same_four_facts_but_other_visible_content_changes_is_conflict(scene, ch
     assert len(conflict['item']['originals']) == 3
 
 
-def test_note_safe_undo_version_and_all_saved_export(scene):
-    client, (project, _) = scene
-    setup_account(client, project)
-    first = receive(client, invoice_pdf())['item']
-    pending = receive(client, invoice_pdf(number='20261031000000000002', card='12345'))['item']
-    result = client.put(f"/api/m13/invoices/{first['id']}/remark", json={'version': first['version'], 'remark': '发票独立备注'})
-    assert result.status_code == 200, result.text
-    assert result.headers['X-Operation-History'] == 'recorded'
-    assert client.put(f"/api/m13/invoices/{first['id']}/remark", json={'version': first['version'], 'remark': '覆盖'}).status_code == 409
-    operation = client.get('/api/history/status').json()['undo']
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    assert invoices(client)['invoices'][0]['remark'] == ''
-    assert client.get(f"/api/m13/invoices/originals/{first['originals'][0]['id']}").content == invoice_pdf()
-    assert client.post('/api/history/redo', json={'operation_id': operation['id']}).json()['ok']
-    assert invoices(client)['invoices'][0]['remark'] == '发票独立备注'
-    exported = client.get('/api/m13/export')
-    assert exported.status_code == 200
-    sheet = load_workbook(BytesIO(exported.content))['发票台账']
-    assert sheet.max_row == 4
-    assert sheet['C2'].value == NUMBER and sheet['C2'].data_type == 's'
-    assert sheet['H2'].value == '发票独立备注'
-    assert sheet['C3'].value == pending['invoice_no']
-    assert sheet['G3'].value == 0 and sheet['G4'].value == 3000
-
-
 def saved_continuation(session, targets=(), *, note=''):
     source_id = str(uuid4())
     manifest = {'source_id': source_id, 'rows': [
@@ -263,7 +243,9 @@ def test_historical_continuation_audit_note_stays_out_of_invoice_read_and_export
     invoice = receive(client, invoice_pdf())['item']
     note = '历史接续核定说明'
     with session_scope() as session:
-        session.get(OilInvoice, invoice['id']).change_note = note
+        inv = session.get(OilInvoice, invoice['id'])
+        assert inv is not None
+        inv.change_note = note
         saved_continuation(session, [{'id': invoice['id'], 'kind': 'invoice', 'snapshot': {'change_note': note}}], note=note)
 
     def exported_note():
@@ -272,10 +254,13 @@ def test_historical_continuation_audit_note_stays_out_of_invoice_read_and_export
         return load_workbook(BytesIO(response.content), data_only=True)['发票台账']['L2'].value
 
     read = invoices(client)
-    assert len(read['invoices']) == 1 and read['total_amount'] == '3000.00'
-    assert read['invoices'][0]['change_note'] == '' and exported_note() is None
+    assert len(read['invoices']) == 1
+    assert read['total_amount'] == '3000.00'
+    assert read['invoices'][0]['change_note'] == ''
+    assert exported_note() is None
     with session_scope() as session:
         row = session.get(OilInvoice, invoice['id'])
+        assert row is not None
         assert row.change_note == note
         row.change_note = '更正票面归属'
     assert invoices(client)['invoices'][0]['change_note'] == '更正票面归属'
@@ -299,11 +284,14 @@ def test_historical_continuation_reference_prevents_retirement_and_reregistratio
     assert summary(client)['invoiced_amount'] == '0.00'
     with session_scope() as session:
         assert session.get(OilInvoiceRetirement, invoice['id']) is None
-        assert session.get(OilInvoice, invoice['id']).deleted
+        inv = session.get(OilInvoice, invoice['id'])
+        assert inv is not None
+        assert inv.deleted
     assert client.get(f"/api/m13/invoices/originals/{original['id']}").content == content
     replayed = receive(client, content)
     assert replayed['receipt_status'] == 'deleted'
-    assert replayed['item']['id'] == invoice['id'] and replayed['original']['id'] == original['id']
+    assert replayed['item']['id'] == invoice['id']
+    assert replayed['original']['id'] == original['id']
     assert invoices(client) == {'invoices': [], 'total_amount': '0.00'}
 
 
@@ -319,7 +307,8 @@ def test_historical_manual_invoice_and_boundary_transfer_keep_original_facts(sce
     assert response.status_code == 200, response.text
     data = invoices(client)
     invoice = data['invoices'][0]
-    assert invoice['invoice_no'] is invoice['invoice_date'] is None and not invoice['originals']
+    assert invoice['invoice_no'] is invoice['invoice_date'] is None
+    assert not invoice['originals']
     assert (invoice['manual_date_text'], invoice['manual_cutoff_ym'], invoice['change_note']) == ('原始数据', '2025-12', '')
     assert data['total_amount'] == '23.45'
     totals = summary(client)['rows'][0]
@@ -343,7 +332,8 @@ def test_invalid_and_unreadable_pdf_keep_boundaries(scene):
     assert not invoices(client)['invoices']
     broken = b'%PDF-1.7\nmalformed synthetic PDF'
     row = receive(client, broken)['item']
-    assert row['status'] == 'pending' and row['amount'] is None
+    assert row['status'] == 'pending'
+    assert row['amount'] is None
     assert client.get(f"/api/m13/invoices/originals/{row['originals'][0]['id']}").content == broken
 
 
@@ -353,7 +343,9 @@ def test_registered_allocation_mismatch_refuses_partial_money(scene):
     row = receive(client, invoice_pdf())['item']
     with session_scope() as session:
         allocation = session.scalar(select(OilInvoiceAllocation).where(OilInvoiceAllocation.invoice_id == row['id']))
-        allocation.amount = '2999.00'
+        assert allocation is not None
+        from decimal import Decimal
+        allocation.amount = Decimal('2999.00')
     assert client.get('/api/m13/invoices').status_code == 400
     assert client.get('/api/m13/reconciliation').status_code == 400
 

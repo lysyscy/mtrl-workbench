@@ -254,11 +254,10 @@ class OilInvoiceNumber(Base):
 
 
 class OilInvoiceRetirement(Base):
-    """Ordinary invoice deletions eligible for cleanup when their undo step expires."""
+    """Ordinary invoice deletions eligible for cleanup after a grace period."""
     __tablename__ = 'oil_invoice_retirement'
-    # Undo can briefly remove the underlying row before redo restores its ID.
     invoice_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    operation_id: Mapped[int] = mapped_column(Integer)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now())
 
 
 class OilDeliveryLink(Base):

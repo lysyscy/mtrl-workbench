@@ -13,7 +13,6 @@ import { TimePicker } from '@/shared/ui/time-picker';
 import { BusinessModal } from '@/shared/ui/business-modal';
 import { DialogPresence } from '@/shared/ui/workspace-motion';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
-import { useReloadProtection } from '@/shared/history/history';
 import { useCellSaveQueue } from '@/shared/api/use-cell-save';
 import { money } from '@/shared/api/api';
 import { SettlementExport } from '@/features/settlement/public';
@@ -81,8 +80,8 @@ export function BigPage(props: Props) {
     update();
     return () => viewport.removeEventListener('change', update);
   }, []);
-  const protectedWork = useReloadProtection();
   const [work] = useState<MonthWork>(() => ({ editing: new Set(), exports: new Set() }));
+  const protectedWork = () => work.exports.size > 0;
   const projects = useQuery({queryKey:['projects','all'],enabled:props.active && !props.blocked,queryFn:async({signal}) => readProjects(await requestJson('/api/m01/projects?status=all&keyword=',{signal}))});
   function choose(value: string) {
     const keepExports = Boolean(protectedWork());
@@ -113,7 +112,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
     validate:draft=>query.data?.rows.some(row=>row.warehouse===draft.warehouse)?'':'项目已不在大表中，请取消此项或重新选题。',
     acknowledge:(current,submitted)=>current.revision===submitted.revision?undefined:{...current,original:submitted.value},
     saved:()=>'',
-  },{key:`big:${ym}`,label:'大表',pending:picking});
+  });
   const {drafts,busy,uncertain,verified,error}=saves;
   const dirty = Object.keys(drafts).length > 0;
   const retain = picking || dirty || busy || uncertain;
@@ -133,7 +132,6 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
   async function reload() {
     await client.invalidateQueries({refetchType:'none'});
     await client.cancelQueries({queryKey,exact:true});
-    if(me)void client.invalidateQueries({queryKey:['history',`${me.id}:${me.account}`],exact:true});
     return client.fetchQuery({queryKey,staleTime:0,queryFn:({signal}) => getBig(ym,signal)});
   }
   async function selection(selected: string[]) {
@@ -259,7 +257,7 @@ function ProjectOrder({data,projects,busy,disabled,paused,save,close}:{data:BigD
   const [order,setOrder]=useState(()=>[...data.selected,...data.candidates.map(c=>c.warehouse).filter(wh=>!data.selected.includes(wh))]);
   const ordered=order.flatMap(wh=>available.filter(p=>p.warehouse_name===wh));
   const dirty=selected.join('\0')!==data.selected.join('\0');
-  const closing=useDialogClose({busy,dirty,close,active:!paused});
+  const closing=useDialogClose({busy,dirty,close});
   function move(index:number,offset:number) {const next=[...order];[next[index],next[index+offset]]=[next[index+offset]!,next[index]!];setOrder(next);setSelected(next.filter(wh=>selected.includes(wh)));}
   const missing=data.candidates.some(c=>!available.some(p=>p.warehouse_name===c.warehouse));
   return <BusinessModal open={!paused} layout="pane" requestClose={closing.requestClose} titleId="big-order-title" className="big-order-dialog"><DialogContents title={`${data.month}，选择项目与排序`} titleId="big-order-title" closing={closing}>

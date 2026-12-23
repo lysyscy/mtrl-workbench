@@ -7,7 +7,6 @@ import Button from 'antd/es/button';
 import Dropdown from 'antd/es/dropdown';
 import { UiProvider } from './ui-provider';
 import { AppearancePreferences } from './appearance-preferences';
-import { HistoryControls, HistoryScope, HistoryGate } from '@/shared/history/history';
 import { lazy, memo, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from 'react-router';
@@ -26,7 +25,6 @@ type WorkspacePageProps = {
   me: Identity | null; blocked: boolean; active: boolean;
   project: number; setProject: (project: number) => void;
   onExportGuard: (guard: string) => void; exportGuard: string;
-  onHistoryGuard: (guard: string) => void;
 };
 
 let readyHome: ComponentType<WorkspacePageProps> | undefined;
@@ -136,8 +134,6 @@ function AccountWorkspace({ me, blocked, obscured, onLogout, onPreferencesSaved 
     return () => query.removeEventListener('change', update);
   }, []);
   const [ledgerExportGuard, setLedgerExportGuard] = useState('');
-  const [mechanicalHistoryGuard, setMechanicalHistoryGuard] = useState('');
-  const historyGuard = ledgerExportGuard || mechanicalHistoryGuard;
   const [ledgerProject, setLedgerProject] = useState(0);
   const page = useLocation().pathname;
   const [navigation, setNavigation] = useState({ page, direction: 1 });
@@ -157,7 +153,7 @@ function AccountWorkspace({ me, blocked, obscured, onLogout, onPreferencesSaved 
       window.location.assign(loginUrl());
     } catch (error) { setLogoutError(error instanceof Error ? error.message : '退出失败，请重试。'); setBusy(false); }
   }
-  return <MotionAccess.Provider value={!blocked && !obscured}><QueryClientProvider client={client}><GridWidthOwner value={me ? `${me.id}:${me.account}` : 'anonymous'}><HistoryScope workspaceGuard={historyGuard}><I8SessionProvider blocked={blocked} owner={me ? `${me.id}:${me.account}` : 'anonymous'}><NoticeFetchJobs account={me?.account ?? ''} paused={blocked}>
+  return <MotionAccess.Provider value={!blocked && !obscured}><QueryClientProvider client={client}><GridWidthOwner value={me ? `${me.id}:${me.account}` : 'anonymous'}><I8SessionProvider blocked={blocked} owner={me ? `${me.id}:${me.account}` : 'anonymous'}><NoticeFetchJobs account={me?.account ?? ''} paused={blocked}>
     <div className="workspace shell" data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'} hidden={obscured} inert={blocked}>
     <a className="skip" href="#content" inert={appearanceOpen && compactAppearance}>跳到内容</a>
     <Sidebar collapsed={sidebarCollapsed} inert={appearanceOpen && compactAppearance}
@@ -169,18 +165,18 @@ function AccountWorkspace({ me, blocked, obscured, onLogout, onPreferencesSaved 
           {appBase === '/preview' && sidebarCollapsed && <span className="topbar-preview-label">独立预览</span>}
           <div id="ledger-status" />
         </div>
-        <div className="account-area"><HistoryControls me={me} blocked={blocked || busy} guard={historyGuard} /><span hidden={Boolean(me)}>未登录，只读</span>{me ? <AccountMenu me={me} busy={busy} logout={() => void logout()} appearance={() => setAppearanceOpen(true)} /> : <a href={loginUrl()}>登录</a>}</div>
+        <div className="account-area"><span hidden={Boolean(me)}>未登录，只读</span>{me ? <AccountMenu me={me} busy={busy} logout={() => void logout()} appearance={() => setAppearanceOpen(true)} /> : <a href={loginUrl()}>登录</a>}</div>
       </header>
-      <main id="content" tabIndex={-1}><HistoryGate>{logoutError && <Notice message={logoutError} />}<Routes>{pages.map(entry => <Route key={entry.path} path={entry.path} element={null} />)}<Route path="*" element={<div className="page-view"><section className="wb-surface page-shell page-shell--flow" data-page-layout="flow" aria-labelledby="not-found-title"><h2 id="not-found-title">没有找到这个页面</h2><NavLink to="/">返回首页</NavLink></section></div>} /></Routes>
+      <main id="content" tabIndex={-1}>{logoutError && <Notice message={logoutError} />}<Routes>{pages.map(entry => <Route key={entry.path} path={entry.path} element={null} />)}<Route path="*" element={<div className="page-view"><section className="wb-surface page-shell page-shell--flow" data-page-layout="flow" aria-labelledby="not-found-title"><h2 id="not-found-title">没有找到这个页面</h2><NavLink to="/">返回首页</NavLink></section></div>} /></Routes>
         {pages.map(entry => {
           const active = page === entry.path;
           if (!active && !visited.has(entry.path)) return null;
           const Page = entry.component;
-          return <PageErrorBoundary key={entry.path} active={active} title={entry.title}><PageSurface active={active} direction={navigation.direction} position={Math.sign(pages.indexOf(entry) - pages.findIndex(item => item.path === page))} title={entry.title}><Suspense fallback={<p role="status" data-page-loading>{entry.loading}</p>}><Page me={me} blocked={blocked || !active} active={active} project={entry.path === '/debt' ? ledgerProject : 0} setProject={setLedgerProject} onExportGuard={setLedgerExportGuard} exportGuard={ledgerExportGuard} onHistoryGuard={setMechanicalHistoryGuard} /></Suspense></PageSurface></PageErrorBoundary>;
-        })}</HistoryGate></main>
+          return <PageErrorBoundary key={entry.path} active={active} title={entry.title}><PageSurface active={active} direction={navigation.direction} position={Math.sign(pages.indexOf(entry) - pages.findIndex(item => item.path === page))} title={entry.title}><Suspense fallback={<p role="status" data-page-loading>{entry.loading}</p>}><Page me={me} blocked={blocked || !active} active={active} project={entry.path === '/debt' ? ledgerProject : 0} setProject={setLedgerProject} onExportGuard={setLedgerExportGuard} exportGuard={ledgerExportGuard} /></Suspense></PageSurface></PageErrorBoundary>;
+        })}</main>
     </div>
     <DialogPresence>{appearanceOpen && me && !blocked && <AppearancePreferences compact={compactAppearance} close={() => setAppearanceOpen(false)} saved={onPreferencesSaved} />}</DialogPresence>
-  </div></NoticeFetchJobs></I8SessionProvider></HistoryScope></GridWidthOwner></QueryClientProvider></MotionAccess.Provider>;
+  </div></NoticeFetchJobs></I8SessionProvider></GridWidthOwner></QueryClientProvider></MotionAccess.Provider>;
 }
 
 function preserveIdentity(current: Identity | null, incoming: Identity | null) {

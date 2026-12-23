@@ -4,12 +4,11 @@ import Select from 'antd/es/select';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ColGroupDef, GridApi, ICellRendererParams } from 'ag-grid-community';
-import { ApiError, cents, decimal, money, projectLabel, requestJson } from '@/shared/api/api';
+import { ApiError, cents, decimal, money, projectLabel } from '@/shared/api/api';
 import type { Identity, Project } from '@/shared/api/api';
 import { createDomCellRenderer, syncNativeButton } from '@/shared/grid/grid-cell-dom';
 import { BusinessGrid } from '@/shared/grid/business-grid';
 import { contentWidth, fullTextWidth } from '@/shared/grid/grid';
-import { readHistory } from '@/shared/history/history';
 import { reportMonth } from '@/shared/ui/ledger-controls';
 import { TimePicker } from '@/shared/ui/time-picker';
 import { useCellSaveQueue } from '@/shared/api/use-cell-save';
@@ -94,13 +93,12 @@ export function OilLinkageSheet({ me, projects, accounts, active, blocked, scale
         remark: draft.field === 'remark' ? draft.value : row.remark }, signal);
     }, acknowledge: (present, submitted) => { if (present.value === submitted.value) return undefined; const row = current.current?.rows.find(row => row.project_id === submitted.projectId); return row ? { ...present, original: valueOf(row, submitted.field) } : present; },
     saved: () => '', validate: draft => { if (!['custom_amount', 'big_amount'].includes(draft.field) || !draft.value.trim()) return ''; try { cents(draft.value); return ''; } catch { return '请填写有效金额，允许正数、负数和零。'; } },
-  }, { key: 'oilcard-linkage', label: '用油联动' });
+  });
   async function reload() {
     await client.invalidateQueries({ refetchType: 'none' });
     await client.cancelQueries({ queryKey, exact: true });
     const result = await client.fetchQuery({ queryKey, staleTime: 0, queryFn: ({ signal }) => getOilLinkage(ym, signal) });
     current.current = result;
-    if (me) await client.fetchQuery({ queryKey: ['history', `${me.id}:${me.account}`], staleTime: 0, queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })) });
     return result;
   }
   const { drafts, busy, uncertain, verified, error } = saves, dirty = Object.keys(drafts).length > 0;

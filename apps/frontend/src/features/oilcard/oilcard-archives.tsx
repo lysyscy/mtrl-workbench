@@ -202,7 +202,7 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
     return () => window.clearTimeout(timer);
   }, [receipt]);
   const closing = useDialogClose({
-    busy, active, open: editor !== null,
+    busy,
     dirty: editor !== null && JSON.stringify(editor.draft) !== JSON.stringify(initialTaskDraft(editor.task)),
     close() {
       setEditor(null);

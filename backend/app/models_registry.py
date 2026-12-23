@@ -8,7 +8,8 @@
 """
 
 # --- 随阶段登记（未启用时保持注释）---
-from app.core.history import OperationHistory as _operation_history
+from app.core import audit as _audit
+from app.core.audit import AuditLog as _audit_log
 from app.mod01_projects import models as _m01
 from app.mod02_i8 import models as _m02
 from app.mod03_notice import models as _m03
@@ -33,7 +34,10 @@ from app.mod15_user import models as _m15
 
 from app.mod16_equipment import models as _equipment
 
-del (_operation_history, _m01, _m02, _m03, _m04, _m05, _m06, _mechanical_workbench,
+del (_audit_log, _m01, _m02, _m03, _m04, _m05, _m06, _mechanical_workbench,
      _m07, _m08, _m09, _m11, _oilcard, _m14, _m15, _equipment)
 
 __all__: list[str] = []
+
+_audit.refresh_audit_tables()
+del _audit

@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { ColDef, FilterChangedEvent, GridApi, ICellRendererParams, IHeaderParams } from 'ag-grid-community';
-import { ApiError, cents, decimal, money, projectLabel, requestFile, requestJson, saveBlob } from '@/shared/api/api';
+import { ApiError, cents, decimal, money, projectLabel, requestFile, saveBlob } from '@/shared/api/api';
 import type { Identity, Project } from '@/shared/api/api';
 import { BusinessGrid } from '@/shared/grid/business-grid';
 import { contentWidth, fixedWidth } from '@/shared/grid/grid';
@@ -17,7 +17,6 @@ import { valueFilterColumn } from '@/shared/grid/grid-value-filter';
 import type { ValueFilterOptions } from '@/shared/grid/grid-value-filter';
 import { valueFilterPasses } from '@/shared/grid/grid-value-filter-model';
 import type { ValueFilterModel } from '@/shared/grid/grid-value-filter-model';
-import { readHistory } from '@/shared/history/history';
 import type { OilArchives } from './oilcard-api';
 import { getOilReconciliation } from './oilcard-ledger-api';
 import { getOilArchives } from './oilcard-api';
@@ -155,7 +154,7 @@ export function OilInvoiceSheet({ me, archives, projects, active, visible, block
     },
     acknowledge: (present, submitted) => present.value === submitted.value && present.project_id === submitted.project_id && present.account_id === submitted.account_id ? undefined : { ...present, original: submitted.field === 'remark' ? submitted.value : `${submitted.project_id}:${submitted.account_id}` },
     saved: () => '',
-  }, { key: 'oilcard-invoices', label: '油卡发票', pending: preparing || Boolean(dialog) || receiveOpen || Boolean(pdfOpen) });
+  });
   async function reload(reconcile = true) {
     await client.invalidateQueries({ refetchType: 'none' });
     await client.cancelQueries({ queryKey: ['oilcard-invoices'], exact: true });
@@ -171,7 +170,6 @@ export function OilInvoiceSheet({ me, archives, projects, active, visible, block
       reportUpload(index, received.received ? message || original?.resolution || received.message || '原件已接收。' : '本次原件尚未登记，可再次收票。', invoice);
     }
     if (reconcile) await client.fetchQuery({ queryKey: ['oilcard-reconciliation'], staleTime: 0, queryFn: ({ signal }) => getOilReconciliation(signal) });
-    if (me) { const queryKey = ['history', `${me.id}:${me.account}`]; await client.cancelQueries({ queryKey, exact: true }); await client.fetchQuery({ queryKey, staleTime: 0, queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })) }); }
     return data;
   }
   async function reloadAttribution() {

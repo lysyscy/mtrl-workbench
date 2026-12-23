@@ -5,7 +5,6 @@ These proofs cover the models; test_invariant_counterexamples drives the real en
 """
 import z3 as z
 
-from app.core.history import UNDO_STEPS
 
 
 def prove(premises, claim):
@@ -194,33 +193,3 @@ def test_history_undo_redo_restores_state_and_respects_version():
     witness = counterexample([before != after, live == after, applied, version != expected],
                              replay(live, applied, True, True)[0] == live)
     assert witness.eval(version != expected)
-
-
-def test_history_barrier_and_window_eviction():
-    """The window counts applied and undone operations for one actor. IDs may have gaps."""
-    ids = z.IntVector('op', UNDO_STEPS + 1)
-    barrier = z.Int('latest_barrier')
-    applied = z.BoolVector('applied', len(ids))
-    premises = [ids[0] > 0, barrier >= 0, *[a < b for a, b in zip(ids[:-1], ids[1:], strict=True)]]
-
-    def top(undo, *, keep_evicted=False, check_barrier=True):
-        pairs = list(zip(ids, applied, strict=True))
-        candidates = pairs if keep_evicted else pairs[1:]
-        selected = z.IntVal(0)
-        for op, state in candidates if undo else reversed(candidates):
-            eligible = z.And(state == undo, op > barrier if check_barrier else True)
-            selected = z.If(eligible, op, selected)
-        return selected
-
-    for undo in (True, False):
-        selected = top(undo)
-        eligible = [z.And(state == undo, op > barrier) for op, state in zip(ids[1:], applied[1:], strict=True)]
-        prove(premises, z.And((selected != 0) == z.Or(*eligible),
-                              z.Or(selected == 0, z.And(selected > barrier, selected > ids[0])),
-                              *[z.Implies(ok, selected >= op if undo else selected <= op)
-                                for op, ok in zip(ids[1:], eligible, strict=True)]))
-    witness = counterexample([*premises, barrier >= ids[-1]], top(True, check_barrier=False) == 0)
-    assert witness.eval(top(True, check_barrier=False)).as_long() > 0
-    witness = counterexample([*premises, barrier == 0, applied[0], *[z.Not(x) for x in applied[1:]]],
-                             top(True, keep_evicted=True) == 0)
-    assert witness.eval(top(True, keep_evicted=True)) == witness.eval(ids[0])

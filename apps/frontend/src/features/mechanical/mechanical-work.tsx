@@ -5,7 +5,6 @@ import type { Identity } from '@/shared/api/api';
 import { BoundedGrid } from '@/shared/grid/bounded-grid';
 import { numberColumnWidth } from '@/shared/grid/grid';
 import { layoutCallback } from '@/shared/grid/grid-layout-callback';
-import { useHistoryGuard } from '@/shared/history/history';
 import { I8FetchActions, I8FetchStatus, useI8FetchAction } from '@/shared/i8/i8-fetch';
 import { historyInitialization, internalAmount, mechanicalMoney as money, readI8Preview, readWorkResult, reconciliationModes } from './mechanical-api';
 import type { HistoryBase, HistoryBaseDraft, I8Preview, ReconciliationMode, ReconciliationState } from './mechanical-api';
@@ -61,7 +60,7 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
   const blocked = busy || working || fetchAction.busy;
   const fetchBlocked = !writable || blocked || fetchAction.unavailable;
   function closeFetch() { fetchAction.cancelWaiting(); fetchAction.cancelKick(); setDialog(null); }
-  useHistoryGuard('mechanical-history-base', () => working ? '机械费正在保存，请稍候。' : historyDirty ? '请先处理累计起点未保存的修改。' : '');
+
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   function updateDraft(key: string, draft?: string) {
     setDrafts(previous => {

@@ -3,7 +3,6 @@ import App from 'antd/es/app';
 import Input from 'antd/es/input';
 import Select from 'antd/es/select';
 import Tag from 'antd/es/tag';
-import { useHistoryGuard } from '@/shared/history/history';
 import Button from 'antd/es/button';
 import { BusinessModal } from '@/shared/ui/business-modal';
 import { DialogPresence } from '@/shared/ui/workspace-motion';
@@ -141,9 +140,9 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
   const cellValue = (p: ArchiveProject, key: string) => key === 'project_type' ? typeNames[p.project_type] : key === 'status' ? (p.status === 'active' ? '在建' : '归档') : key === 'parent' ? all.find(item => item.id === p.parent_shell_id)?.name_full ?? '' : key === 'keywords' ? p.match_keywords.join('、') : String(p[key as keyof ArchiveProject] ?? '');
   if (sort) rows.sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || compareProjectText(cellValue(a, sort.key), cellValue(b, sort.key)) * (sort.descending ? -1 : 1));
   useEffect(()=>{if(!sort&&gridApi.current&&!gridApi.current.isDestroyed())gridApi.current.applyColumnState({defaultState:{sort:null}});},[sort]);
-  useHistoryGuard('projects', () => busy || lock.current || inlineSaving > 0 ? '项目档案正在保存，请稍候。' : Object.values(drafts).some(draft => draft.uncertain) ? '项目保存结果待核实，请先重读核对。' : Object.keys(drafts).length ? '请先保存或取消项目格内的修改。' : '');
+
   async function refresh() {
-    await Promise.all([client.invalidateQueries({ queryKey: ['projects'] }), client.invalidateQueries({ queryKey: ['project-archive'] }), client.invalidateQueries({ queryKey: ['project-promote-pending'] }), client.invalidateQueries({ queryKey: ['project-archive-pending'] }), client.invalidateQueries({ queryKey: ['project-trails'] }), client.invalidateQueries({ queryKey: ['i8-records'] }), client.invalidateQueries({ queryKey: ['history'] })]);
+    await Promise.all([client.invalidateQueries({ queryKey: ['projects'] }), client.invalidateQueries({ queryKey: ['project-archive'] }), client.invalidateQueries({ queryKey: ['project-promote-pending'] }), client.invalidateQueries({ queryKey: ['project-archive-pending'] }), client.invalidateQueries({ queryKey: ['project-trails'] }), client.invalidateQueries({ queryKey: ['i8-records'] })]);
   }
   async function run(action: () => Promise<unknown>, success: string): Promise<boolean> {
     if (blocked || !me || lock.current) return false;
@@ -184,7 +183,7 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
       const normalize = (value: string) => field === 'match_keywords' ? [...new Set(value.split('|').map(item => item.trim()).filter(Boolean))].join(' | ') : value.trim();
       const actual = field === 'match_keywords' ? saved.match_keywords.join(' | ') : saved[field];
       changeDraft(project.id, field, normalize(actual) === normalize(draft.value) ? null : { ...draft, pending: false, uncertain: false, error: `已重读核对，当前值为「${actual || '空'}」。本次输入已保留，可继续保存或按 Esc 放弃。` });
-      void client.invalidateQueries({ queryKey: ['projects'] }); void client.invalidateQueries({ queryKey: ['project-trails'] }); void client.invalidateQueries({ queryKey: ['history'] });
+      void client.invalidateQueries({ queryKey: ['projects'] }); void client.invalidateQueries({ queryKey: ['project-trails'] });
     } catch (failure) {
       changeDraft(project.id, field, { ...draft, pending: false, error: `保存结果待核实，输入已保留。${messageOf(failure)}` });
     } finally { if (mounted.current) setInlineSaving(count => count - 1); }

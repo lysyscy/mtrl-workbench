@@ -27,7 +27,7 @@ export function InventoryAdjust({row,adjustment,properties,me,paused,close,reloa
   try {calculated=calculateInventory(values,basis,baseline.values);} catch(e) {problem=e instanceof Error?e.message:'请输入有效数值。';}
   if(!remark.trim()) problem||='调整备注必填。';
   const dirty=JSON.stringify(calculated??values)!==JSON.stringify(baseline.values)||remark!==baseline.remark;
-  const closing=useDialogClose({busy,dirty,close,active:!paused});
+  const closing=useDialogClose({busy,dirty,close});
   const disabled=busy||unknown||!me||missing;
   function readActual(data:Inventory) {
     const {row:source, adjustment:saved}=inventoryAdjustment(data, row.id);

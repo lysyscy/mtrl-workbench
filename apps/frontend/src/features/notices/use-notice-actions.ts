@@ -7,7 +7,6 @@ import type { GridApi } from 'ag-grid-community';
 import { ApiError, confirmWrite, decodeBase64, record, requestJson, saveBlob, uncertainWrite } from '@/shared/api/api';
 import type { Identity, Project } from '@/shared/api/api';
 import { resetNoticeTodos } from '@/shared/api/notice-todos';
-import { readHistory } from '@/shared/history/history';
 import { timeRange } from '@/shared/ui/time-picker';
 import { body, cents, decimal, noticePrintRows, receipt, submitNoticeAction } from './notices-api';
 import type { NoticeRow } from './notices-api';
@@ -180,11 +179,6 @@ export function useNoticeActions({
     await client.cancelQueries({ queryKey: ['notices'], exact: true });
     const data = await client.fetchQuery({ ...noticeListQuery, staleTime: 0 });
     if (targetScope === 'ownership') await projects.refetch({ throwOnError: true });
-    if (me) {
-      const queryKey = ['history', `${me.id}:${me.account}`];
-      await client.cancelQueries({ queryKey, exact: true });
-      await client.fetchQuery({ queryKey, staleTime: 0, queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })) });
-    }
     return data;
   }
 

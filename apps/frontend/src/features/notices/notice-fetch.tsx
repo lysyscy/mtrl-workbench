@@ -18,7 +18,7 @@ export function NoticeFetch({ me, blocked, close }: { me: Identity | null; block
   const action = useI8FetchAction({ me, paused: blocked, source: 'notices', scopeKey: period });
   const closing = useDialogClose({
     busy: action.busy || checking, dirty: false,
-    beforeRequestClose: action.cancelWaiting, close: () => { void action.cancelKick(); close(); }, active: !blocked,
+    beforeRequestClose: action.cancelWaiting, close: () => { void action.cancelKick(); close(); },
   });
   const validPeriod = isNoticeFetchPeriod(period);
 

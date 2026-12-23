@@ -11,7 +11,6 @@ import { BusinessModal } from '@/shared/ui/business-modal';
 import { BoundedGrid } from '@/shared/grid/bounded-grid';
 import { contentColumn } from '@/shared/grid/grid-content-widths';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
-import { useHistoryGuard } from '@/shared/history/history';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from '@/shared/ui/read-region';
 import { countNewRuleMatches } from './rule-add-recovery';
 import { JcRules } from './jc-rules';
@@ -183,9 +182,7 @@ function ExclusionRules({ query, writable, blocked, scale, selected, onPublished
     else setForm(null);
   } });
   const deleteClosing = useDialogClose({ busy: deleteBusy, dirty: false, close: () => setDeleting(null) });
-  useHistoryGuard('exclusion-rules', () => lock.current ? '剔除规则正在处理，请稍候。'
-    : recoveryRef.current?.state === 'unknown' ? '剔除规则新增结果待核对，请返回规则配置处理。'
-    : recoveryRef.current ? '剔除规则已新增，请返回规则配置重新读取。' : '');
+
   const readState = readPhase(query, data !== undefined && data.rules.length === 0);
   const placeheld = data === undefined;
   const writeDisabled = !writable || busy || deleteBusy || addition !== null;

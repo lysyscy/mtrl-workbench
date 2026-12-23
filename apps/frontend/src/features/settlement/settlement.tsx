@@ -19,7 +19,6 @@ import { balanced, getExtract, getSettlement, kinds, saveBalance, settlementTota
 import type { AnnualRow, ExtractKind, SettlementRow } from './settlement-api';
 import { SettlementExport } from './settlement-export';
 import { I8ReportFetch, useReportFetchPending } from '@/shared/i8/i8-report-fetch';
-import { useHistoryGuard } from '@/shared/history/history';
 import { PreparedGrid, useGridPresentation } from '@/shared/grid/grid-presentation';
 import { ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from '@/shared/ui/read-region';
 const settlementRowId = (row: SettlementRow) => row.id;
@@ -56,7 +55,7 @@ function Monthly({ me, blocked, active }: Props) {
   const [fetchMonth, setFetchMonth] = useState<string | null>(null);
   const client = useQueryClient(), paused = blocked || !active;
   const pending = useReportFetchPending('settlement', me?.account ?? '');
-  useHistoryGuard('settlement-fetch-pending', () => pending.month ? '收发结存抓取正在处理或结果待核实，请先核对执行记录。' : '');
+
   async function refresh() {
     await client.invalidateQueries({refetchType: 'none'});
     await client.cancelQueries({queryKey: ['settlement', ym], exact: true});
@@ -117,12 +116,11 @@ function Extract({ me, blocked, active }: Props) {
     read:reload,write:(draft,signal)=>saveBalance(draft.kind,draft.warehouse,draft.value,signal),
     acknowledge:(current,submitted)=>current.value===submitted.value?undefined:current,
     saved:()=>'',
-  },{key:'extract-balances',label:'历史结余'});
+  });
   const {drafts,busy,uncertain,verified,error}=saves;
   async function reload() {
     await client.invalidateQueries({refetchType:'none'});
     await client.cancelQueries({queryKey,exact:true});
-    if(me)void client.invalidateQueries({queryKey:['history',`${me.id}:${me.account}`],exact:true});
     return client.fetchQuery({queryKey,staleTime:0,queryFn:({signal}) => getExtract(year,status,signal)});
   }
   const save=saves.save;

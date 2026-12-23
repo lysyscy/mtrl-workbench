@@ -20,7 +20,6 @@ import type { Field, InventoryRow } from './inventory-api';
 import { InventoryAdjust } from './inventory-adjust';
 import { I8ReportFetch, useReportFetchPending } from '@/shared/i8/i8-report-fetch';
 import { SettlementExport } from '@/features/settlement/public';
-import { readHistory, useHistoryGuard } from '@/shared/history/history';
 import { PreparedGrid, useGridPresentation } from '@/shared/grid/grid-presentation';
 import { valueFilterColumn } from '@/shared/grid/grid-value-filter';
 import { compareFilterValues, normalizeDateFilterValue } from '@/shared/grid/grid-value-filter-model';
@@ -78,7 +77,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const [editing,setEditing] = useState<InventoryRow|null>(null), [fetchMonth,setFetchMonth] = useState<string|null>(null);
   const [pending,setPending] = useState<InventoryRow|null>(null);
   const {month:fetchPending, update:updateFetchPending, error:storageError} = useReportFetchPending('inventory', me?.account ?? '');
-  useHistoryGuard('inventory-pending',() => pending ? '库存调整正在处理或结果待核实，请先重读核对。' : fetchPending ? '库存抓取正在处理或结果待核实，请先核对执行记录。' : '');
+
   const requestPeriod = target !== null || period === '全部' ? '' : period;
   const listQuery = inventoryQuery(requestPeriod), editQuery = inventoryQuery(requestPeriod, editing);
   const query = useQuery({...listQuery, enabled:active && !blocked});
@@ -97,7 +96,6 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const scale = Number(me?.ui_scale_css ?? 1), paused = blocked || !active;
   async function reload(row?: InventoryRow) {
     const data = await reloadInventory(client, requestPeriod, row);
-    if(me){const queryKey=['history',`${me.id}:${me.account}`];await client.cancelQueries({queryKey,exact:true});await client.fetchQuery({queryKey,staleTime:0,queryFn:async({signal})=>readHistory(await requestJson('/api/history/status',{signal}))});}
     return data;
   }
   const grid = useRef<GridApi<InventoryGridRow> | null>(null);

@@ -24,7 +24,6 @@
 .business-modal.business-modal--scroll-body .dialog-footer,
 .business-modal.business-modal--scroll-body .dialog-frame>.dialog-actions,
 .business-modal.business-modal--scroll-body .dialog-form>.dialog-actions,
-.business-modal.business-modal--scroll-body .dialog-frame>.history-details-footer{flex:none}
 .business-modal.business-modal--scroll-body .dialog-close-heading{margin-bottom:calc(12px * var(--fscale))}
 .business-modal.business-modal--scroll-body .dialog-body{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--bd3) var(--sf2);padding-right:2px}
 .business-modal.business-modal--scroll-body :is(.dialog-footer,.dialog-frame>.dialog-actions,.dialog-form>.dialog-actions){margin-top:calc(12px * var(--fscale));padding-top:calc(12px * var(--fscale));border-top:.5px solid var(--bd)}
@@ -176,11 +175,4 @@
 /* Decision-only prompts always shrink back to the compact 420px frame, including within large workflows. */
 .business-modal .ant-modal-container .ant-modal-body:has(.dialog-discard,.contract-decision){height:auto;max-height:84dvh;overflow:auto;display:block}
 .business-modal .ant-modal-container .ant-modal-body>div:has(>.dialog-discard,>.contract-decision),
-.business-modal .ant-modal-container .ant-modal-body>.history-confirm-dialog:not(.history-details-dialog){width:min(calc(420px * var(--fscale)),calc(100vw - 24px));height:auto;min-width:0;max-width:calc(100vw - 24px);min-height:0;max-height:none;padding:calc(20px * var(--fscale)) calc(24px * var(--fscale));display:block;overflow:visible;font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .business-modal .ant-modal-container .dialog-discard,.business-modal .ant-modal-container .contract-decision{max-width:none;padding:0}
-.business-modal .ant-modal-container :is(.dialog-discard,.contract-decision,.history-confirm-dialog:not(.history-details-dialog)) h2{margin:0 0 .75rem;font-size:calc(18px * var(--fscale));font-weight:600;line-height:1.4;outline:0}
-.business-modal .ant-modal-container :is(.dialog-discard,.contract-decision,.history-confirm-dialog:not(.history-details-dialog)) p{margin:0 0 1rem;line-height:1.5;overflow-wrap:anywhere}
-.business-modal .ant-modal-container :is(.dialog-discard,.contract-decision,.history-confirm-dialog:not(.history-details-dialog)) .dialog-actions{margin:0;padding-top:0;padding-bottom:0;border-top:0;gap:.5rem;justify-content:flex-end}
-
-.business-modal .history-confirm-dialog{line-height:1.55}
-.business-modal.business-modal--scroll-body .ant-modal-container .ant-modal-body>.history-details-dialog{display:flex;flex-direction:column;max-height:88dvh;overflow:hidden;padding:calc(20px * var(--fscale)) calc(24px * var(--fscale)) calc(16px * var(--fscale));font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}

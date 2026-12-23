@@ -19,7 +19,6 @@ export function useContractSubtables(accountId: number | undefined, enabled: boo
     lookup: readSubtableOperation,
     refresh: async id => {
       await client.invalidateQueries({ refetchType: 'none' });
-      void client.invalidateQueries({ predicate: query => query.queryKey[0] === 'history' && query.isActive() });
       await Promise.all([
         client.cancelQueries({ queryKey: ['contract-subtables', id], exact: true }),
         client.cancelQueries({ queryKey: ['contracts'], exact: true }),

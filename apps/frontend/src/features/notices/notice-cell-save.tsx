@@ -27,7 +27,7 @@ export function useNoticeCellSaves({ rows, enabled, canWrite, read }: {
     },
     acknowledge: (current, submitted) => { attempt.current = null; return current.revision === submitted.revision ? undefined : current; },
     saved: () => '',
-  }, { key: 'notice-cells', label: '通知书金额' });
+  });
   const { save, update, drafts, uncertain, busy, error } = saves;
   const cells = useMemo(() => ({
     drafts, disabled: !enabled || !canWrite, busy, uncertain, error, save, update,

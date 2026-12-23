@@ -76,7 +76,7 @@ export function I8FetchReceiptDialog({ source, runId, active, close }: {
       return readFetchReceipt(record(value) ? value.receipt : null, source);
     },
   });
-  const closing = useDialogClose({ busy: false, dirty: false, close, active });
+  const closing = useDialogClose({ busy: false, dirty: false, close });
   return <BusinessModal open={active} layout="scroll-body" className="rules-dialog jc-receipt-dialog" titleId="i8-receipt-title" requestClose={closing.requestClose}>
     <DialogContents title={`${titles[source]}抓取明细`} titleId="i8-receipt-title" closing={closing}
       footer={<div className="dialog-actions"><Button onClick={closing.requestClose}>关闭</Button></div>}>

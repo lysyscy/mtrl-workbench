@@ -6,7 +6,6 @@ import { confirmWrite, record, requestJson, uncertainWrite } from '@/shared/api/
 import { BusinessModal } from '@/shared/ui/business-modal';
 import { BoundedGrid } from '@/shared/grid/bounded-grid';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
-import { useHistoryGuard } from '@/shared/history/history';
 import { jcCondition, jcRuleKinds, jcRulesPath } from './jc-rule-data';
 import type { JcRule, JcRuleKind } from './jc-rule-data';
 import { body } from '@/shared/api/api';
@@ -30,8 +29,8 @@ export function JcRules({ query, active, writable, selected, clearSelection, onP
   const lock = useRef(false);
   const draft = editor?.type === 'add' ? editor.draft : null;
   const dirty = !!draft && (draft.kind !== blank.kind || !!(draft.name_full || draft.contract_no || draft.bill_name_keyword || draft.reason));
-  const closing = useDialogClose({ busy, dirty, close: () => setEditor(null), active });
-  useHistoryGuard('jc-ignore', () => lock.current ? '集采剔除规则正在保存，请稍候。' : '');
+  const closing = useDialogClose({ busy, dirty, close: () => setEditor(null) });
+
   const rows = query.data;
   const visible = (rows ?? []).filter(row => selected !== null || !filter || row.kind === filter);
   const readState = readPhase(query, rows?.length === 0);

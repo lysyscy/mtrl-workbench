@@ -1,6 +1,5 @@
 import * as v from 'valibot';
 import { Link } from 'react-router';
-import { useHistoryGuard } from '@/shared/history/history';
 import Button from 'antd/es/button';
 import Radio from 'antd/es/radio';
 import { Virtuoso } from 'react-virtuoso';
@@ -93,7 +92,7 @@ export function ContractDialog({ row, blocked, close, refresh, announce }: Props
     if (chosen && chosen.supplier !== value.trim()) setSelected(null);
   }
   function goStep(value: number) { setStep(value); }
-  useHistoryGuard('contract', () => saved ? '关联结果待核实，请先重读核对。' : busy || lock.current ? '合同关联正在保存，请稍候。' : dirty ? '供应商与合同关联有未保存选择，请先处理。' : '');
+
   const modifying = Boolean(data?.current_contract_id), unavailable = blocked || busy || saved || query.isFetching || !data;
   useEffect(() => {
     if (decision === 'unlink') decisionTitle.current?.focus();

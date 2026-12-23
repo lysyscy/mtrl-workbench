@@ -40,20 +40,6 @@ html{--control-h:calc(32px * var(--fscale));--control-sm:calc(28px * var(--fscal
 .ant-btn{font-variant-numeric:tabular-nums}
 .ant-btn.dialog-close-button{width:2rem;height:2rem;min-height:0;padding:.35rem}
 .ant-btn.dialog-close-button svg{width:1.1rem;height:1.1rem;fill:none;stroke:currentColor;stroke-width:1.8}
-.history-tools{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}.history-tools [role=alert]{max-width:24em}
-.history-direction-icon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.history-gate{display:contents}
-
 /* Control widths belong to the caller; dropdowns retain AntD keyboard behavior. */
 .projects-page .filters .ant-select,.flow-toolbar .ant-select,.notice-filters .ant-select,.i8-record-tools .ant-select{min-width:8em}
 .projects-page .filters .ant-select{min-width:7em}
@@ -67,9 +53,6 @@ html{--control-h:calc(32px * var(--fscale));--control-sm:calc(28px * var(--fscal
 .business-date-picker{font-size:calc(12px * var(--fscale))}
 .business-date-picker .ant-picker-input>input{min-width:0;font-size:inherit}
 .ant-tag.status-tag{margin-inline-end:0}
-
-.history-confirm-dialog h2{font-size:calc(18px * var(--fscale));margin:0}
-.history-confirm-dialog p{margin-block:calc(12px * var(--fscale))}
 
 /* Shared layout defaults precede page-specific layout in styles.css. */
 /* Compact whole-page tables: preserve font size, controls and natural multi-line rows. */

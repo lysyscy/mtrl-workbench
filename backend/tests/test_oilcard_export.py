@@ -26,7 +26,8 @@ def test_full_workbook_keeps_all_saved_rows_original_dates_and_text_card_numbers
     entry(client, second, '-20', kind='adjustment', date_text='')
     refund = saved_refund(client, recharge, '-125.50', date_text='退款待核', remark='实际退款')
     result = client.get('/api/m13/export?kind=adjustment&project_id=0')
-    assert result.status_code == 200 and result.headers['X-Export-Filename'].endswith('.xlsx')
+    assert result.status_code == 200
+    assert result.headers['X-Export-Filename'].endswith('.xlsx')
     assert 'attachment' in result.headers['Content-Disposition']
     sheet = load_workbook(BytesIO(result.content), data_only=False)['充值台账']
     rows = list(sheet.values)
@@ -34,25 +35,14 @@ def test_full_workbook_keeps_all_saved_rows_original_dates_and_text_card_numbers
     assert rows[0] == ('记录编号', '日期', '类型', '项目', '用卡账户', '实体卡号', '金额', '备注', '关联原充值', '转账关联编号')
     assert [row[1] for row in rows[1:-1]] == ['原始数据', '2026-10-31', None, '退款待核']
     assert [to_money(row[6]) for row in rows[1:-1]] == [to_money('10000'), to_money('200'), to_money('-20'), to_money('-125.50')]
-    assert rows[1][5] == '0001234567890123456789' and sheet['F2'].data_type == 's'
-    assert rows[1][7] == '=保留原文' and sheet['H2'].data_type == 's'
-    assert rows[4][0] == refund['id'] and rows[4][8] == recharge['id']
-    assert rows[-1][0] == '合计' and to_money(rows[-1][6]) == to_money('10054.50')
-
-
-def test_undo_removed_entry_is_not_exported_and_decimals_match_authority(scene):
-    client, (project, _) = scene
-    account = create(client, 'accounts', project_id=project, name='金额核对')
-    entry(client, account, '0.10')
-    entry(client, account, '0.20')
-    removed = entry(client, account, '50')
-    operation = client.get('/api/history/status').json()['undo']
-    assert client.post('/api/history/undo', json={'operation_id': operation['id']}).json()['ok']
-    total = load_workbook(BytesIO(client.get('/api/m13/export').content), data_only=True)
-    rows = list(total['充值台账'].values)
-    assert len(rows) == 4 and removed['id'] not in [row[0] for row in rows[1:-1]]
-    assert to_money(rows[-1][6]) == to_money('0.30')
-    assert to_money(list(total['核对汇总'].values)[-1][11]) == to_money('0.30')
+    assert rows[1][5] == '0001234567890123456789'
+    assert sheet['F2'].data_type == 's'
+    assert rows[1][7] == '=保留原文'
+    assert sheet['H2'].data_type == 's'
+    assert rows[4][0] == refund['id']
+    assert rows[4][8] == recharge['id']
+    assert rows[-1][0] == '合计'
+    assert to_money(rows[-1][6]) == to_money('10054.50')
 
 
 def _rows(sheet, *, total=True):
@@ -111,7 +101,8 @@ def test_total_workbook_full_history_openings_invoice_states_and_split_amounts(s
     summary_rows = _rows(workbook['核对汇总'])
     historical = next(row for row in summary_rows if row['账户编号'] == first['id'] and row['归属'] == '历史归属')
     assert (historical['核算项目'], historical['实体卡号'], historical['主卡号']) == ('甲', CARD, primary['card_no'])
-    assert historical['账户状态'] == '归档' and historical['主卡备注'] == '=主卡独立备注'
+    assert historical['账户状态'] == '归档'
+    assert historical['主卡备注'] == '=主卡独立备注'
     assert historical['账户备注'] == '账户原备注'
     assert to_money(historical['已确认期初']) == to_money('500')
     assert to_money(historical['充值发生额']) == to_money('10050')
@@ -123,26 +114,32 @@ def test_total_workbook_full_history_openings_invoice_states_and_split_amounts(s
     recharge_rows = _rows(workbook['充值台账'])
     assert len(recharge_rows) == 5
     assert next(row for row in recharge_rows if row['记录编号'] == recharge['id'])['日期'] == '原始数据'
-    assert workbook['充值台账']['H2'].value == '=充值原备注' and workbook['充值台账']['H2'].data_type == 's'
+    assert workbook['充值台账']['H2'].value == '=充值原备注'
+    assert workbook['充值台账']['H2'].data_type == 's'
     assert [to_money(row['金额']) for row in recharge_rows[-2:]] == [to_money('-150'), to_money('150')]
     assert to_money(list(workbook['充值台账'].values)[-1][6]) == to_money('10180')
     invoice_rows = _rows(workbook['发票台账'])
     assert len(invoice_rows) == 4
     original_row = next(row for row in invoice_rows if row['记录编号'] == original['id'])
-    assert original_row['发票号'] == NUMBER and to_money(original_row['价税合计']) == to_money('10000')
-    assert to_money(original_row['已登记金额']) == to_money('10000') and original_row['原件份数'] == 2
+    assert original_row['发票号'] == NUMBER
+    assert to_money(original_row['价税合计']) == to_money('10000')
+    assert to_money(original_row['已登记金额']) == to_money('10000')
+    assert original_row['原件份数'] == 2
     assert next(row for row in invoice_rows if row['记录编号'] == pending['id'])['状态'] == '待确认'
     assert next(row for row in invoice_rows if row['记录编号'] == voided['id'])['状态'] == '作废'
     assert sorted((row['票据关系'], str(to_money(row['已登记金额']))) for row in invoice_rows) == [
         ('作废', '0.00'), ('普通发票', '0.00'), ('普通发票', '10000.00'), ('红冲', '-1000.00')]
-    assert workbook['发票台账']['C3'].value == '00000000000000000002' and workbook['发票台账']['C3'].data_type == 's'
+    assert workbook['发票台账']['C3'].value == '00000000000000000002'
+    assert workbook['发票台账']['C3'].data_type == 's'
     parts = [row for row in _rows(workbook['发票分配']) if row['发票记录编号'] == original['id']]
     assert [(row['核算项目'], to_money(row['分配金额'])) for row in parts] == [('甲', to_money('6000')), ('乙', to_money('4000'))]
     assert to_money(list(workbook['发票分配'].values)[-1][-1]) == to_money('9000')
     account_rows = _rows(workbook['用卡账户'], total=False)
-    assert len(account_rows) == 2 and all(row['状态'] == '归档' for row in account_rows)
+    assert len(account_rows) == 2
+    assert all(row['状态'] == '归档' for row in account_rows)
     assert next(row for row in account_rows if row['账户编号'] == first['id'])['当前实体卡号'] == replacement['card_no']
-    assert workbook['实体油卡']['B2'].value == primary['card_no'] and workbook['实体油卡']['B2'].data_type == 's'
+    assert workbook['实体油卡']['B2'].value == primary['card_no']
+    assert workbook['实体油卡']['B2'].data_type == 's'
     openings = _rows(workbook['期初核对'])
     assert [(row['原日期标记'], row['截至月份'], row['确认状态'], to_money(row['已确认计入金额'])) for row in openings] == [
         ('原始数据', '2025-12', '已确认', to_money('500')), ('早期日期不明', None, '待确认', to_money('0'))]
@@ -180,16 +177,20 @@ def test_historical_allocations_originals_and_linkage_export_totals(scene, tmp_p
     assert response.status_code == 200, response.text
     with session_scope() as session:
         original = session.get(OilInvoiceOriginal, original_id)
+        assert original is not None
         original.outcome = 'duplicate'
         original.reason = '历史人工补档，原已记金额保持。'
 
     read = invoices(client)
-    assert read['total_amount'] == '10000.00' and len(read['invoices']) == 1
+    assert read['total_amount'] == '10000.00'
+    assert len(read['invoices']) == 1
     assert [a['amount'] for a in read['invoices'][0]['allocations']] == ['6000.00', '4000.00']
     assert client.get(f'/api/m13/invoices/originals/{original_id}').content == content
     uploaded = receive(client, content)
-    assert uploaded['original']['id'] == original_id and uploaded['item']['id'] == invoice_id
-    assert uploaded['receipt_status'] == 'duplicate' and receive(client, content) == uploaded
+    assert uploaded['original']['id'] == original_id
+    assert uploaded['item']['id'] == invoice_id
+    assert uploaded['receipt_status'] == 'duplicate'
+    assert receive(client, content) == uploaded
     assert invoices(client) == read
     totals = summary(client)
     assert (totals['total_amount'], totals['invoiced_amount'], totals['difference_amount']) == ('15670.00', '10000.00', '5670.00')
@@ -221,7 +222,8 @@ def test_historical_allocations_originals_and_linkage_export_totals(scene, tmp_p
     assert response.status_code == 200, response.text
     workbook = load_workbook(BytesIO(response.content), data_only=True)
     sheet = workbook['发票台账']
-    assert sheet.max_row == 3 and sheet['G3'].value == 10000
+    assert sheet.max_row == 3
+    assert sheet['G3'].value == 10000
     assert [row['分配金额'] for row in _rows(workbook['发票分配'])] == [6000, 4000]
 
 

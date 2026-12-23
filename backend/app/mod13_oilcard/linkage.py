@@ -2,9 +2,7 @@
 from sqlalchemy.orm import Session
 
 from app.core.errors import MustReportError
-from app.core.history import record_barrier
 from app.core.identity import current_operator
-from app.core.session import current_name
 from app.mod09_fee import service as fees
 from app.mod07_setl import service as big
 from . import reporting
@@ -23,7 +21,6 @@ def enable_fee(session, *, project_id, fee_item_id, reviewed_items, converted_cu
     # A rejected conversion must not leave a binding or a subset of custom amounts
     # behind, even when a caller handles the rejection inside its own transaction.
     with session.begin_nested():
-        record_barrier(session, str(current_name() or current_operator()), '启用已核对的特殊费用用油联动')
         _lock(session)
         state = fees.bind_oil_linkage(session, project_id=project_id, fee_item_id=fee_item_id,
             reviewed_items=reviewed_items, converted_customs=converted_customs, source_note=source_note)
@@ -42,7 +39,6 @@ def enable_empty_fee(session, *, project_id):
 
 def enable_big(session, *, project_id, reviewed_rows, converted_customs, source_note):
     with session.begin_nested():
-        record_barrier(session, str(current_name() or current_operator()), '启用已核对的大表用油联动')
         _lock(session)
         state = big.bind_big_oil(session, project_id=project_id, reviewed_rows=reviewed_rows,
             converted_customs=converted_customs, source_note=source_note)

@@ -15,3 +15,23 @@
 恢复先创建隔离空库，用匹配 pg_restore；核各表行数、内容摘要、序列和相关业务读取后才考虑替换目标。目录/SHA 核对只证明归档可读及字节一致，不能代替完整恢复。pg_dump 不含集群角色、NSSM、机器环境、.env、会话及应用私有恢复材料；换机必须分别准备它们，单份 dump 不能代表整机恢复包。
 
 调整任务/恢复/真实库替换须当前相应授权。停止新增备份任务时先禁用计划任务，再按实际范围处理 ACL/注册，历史备份与数据库不随任务退出。操作前核路径与所有权，保留已有业务恢复点。
+
+## 事后按审计日志精准回滚（Runbook）
+
+日常误操作或批量写错时，优先使用 PostgreSQL `audit_log`（保留 180 天）做只读定位与精准事务回滚，避免整库回退覆盖同日正常业务数据。任何真实库写入均须先获明确授权。
+
+1. **只读定位事故事务**：按时间窗口、账号、路由或表名查询 `audit_log`，锁定目标 `txid` 或 `request_id`：
+   ```sql
+   SELECT txid, min(created_at) AS at, actor, route, table_name, action, count(*)
+   FROM audit_log
+   WHERE created_at >= now() - interval '24 hours'
+   GROUP BY txid, actor, route, table_name, action
+   ORDER BY at DESC;
+   ```
+2. **检查后续冲突（必做）**：对目标 `txid` 涉及的每组 `(table_name, row_pk)`，查询其后是否已有更新的 `audit_log` 记录；若存在后续正常写入，须逐行比对字段差异，不能盲目整行覆盖。
+3. **核对外键与派生影响**：
+   - `INSERT` 逆操作为 `DELETE`（先删子表、后删父表）；
+   - `DELETE` 逆操作为按 `before_data` 恢复 `INSERT`（先恢复父表、后恢复子表）；
+   - `UPDATE` 逆操作为按 `before_data` 仅还原被误改的列；
+   - 若涉及外部副作用（如 i8 同步、导出文件），须同步评估是否需业务侧补处理。
+4. **先演练/只读预览，再经确认执行**：向用户展示受影响表、行数、关键字段改前/改后对比及待执行 SQL；获批后在单个显式 `BEGIN; ... COMMIT;` 事务中执行（回滚本身也会自动记入 `audit_log`），随后立即复核业务行数、金额汇总与页面读取。

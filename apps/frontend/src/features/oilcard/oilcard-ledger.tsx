@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { ColDef, GridApi, ICellRendererParams } from 'ag-grid-community';
-import { ApiError, cents, decimal, money, projectLabel, requestJson } from '@/shared/api/api';
+import { ApiError, cents, decimal, money, projectLabel } from '@/shared/api/api';
 import type { Identity, Project } from '@/shared/api/api';
 import { createDomCellRenderer, syncNativeButton } from '@/shared/grid/grid-cell-dom';
 import { BusinessGrid } from '@/shared/grid/business-grid';
@@ -16,7 +16,6 @@ import { valueFilterColumn } from '@/shared/grid/grid-value-filter';
 import type { ValueFilterOptions } from '@/shared/grid/grid-value-filter';
 import { valueFilterPasses } from '@/shared/grid/grid-value-filter-model';
 import type { ValueFilterModel } from '@/shared/grid/grid-value-filter-model';
-import { readHistory } from '@/shared/history/history';
 import { randomUUID } from '@/shared/api/random-id';
 import { OilDateText as DateText } from './oilcard-date';
 import { OilTransferDialog } from './oilcard-transfer';
@@ -183,7 +182,7 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
       return saved ? rebaseOilEntryDraft(present, saved) : present;
     },
     saved: () => '', validate: draft => !draft.project_id || !draft.account_id ? '请配套选择项目和用卡账户。' : !draft.amount.trim() ? '请填写金额。' : '',
-  }, { key: 'oilcard-ledger', label: '油卡充值' });
+  });
   async function reload() {
     await client.invalidateQueries({ refetchType: 'none' });
     void refreshOilArchiveAvailability(client);
@@ -191,7 +190,6 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
     const result = await client.fetchQuery({ queryKey: ['oilcard-ledger'], staleTime: 0, queryFn: ({ signal }) => getOilLedger(signal) });
     current.current = result;
     await client.fetchQuery({ queryKey: ['oilcard-reconciliation'], staleTime: 0, queryFn: ({ signal }) => getOilReconciliation(signal) });
-    if (me) await client.fetchQuery({ queryKey: ['history', `${me.id}:${me.account}`], staleTime: 0, queryFn: async ({ signal }) => readHistory(await requestJson('/api/history/status', { signal })) });
     const written = ownPairWrite.current; ownPairWrite.current = null;
     if (written) {
       const pair = result.entries.filter(row => row.transfer_id === written.transferId);

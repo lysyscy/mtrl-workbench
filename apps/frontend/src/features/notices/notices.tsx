@@ -12,7 +12,6 @@ import { useAmountComparator } from '@/shared/api/use-amount-comparator';
 import { gridTheme } from '@/shared/grid/grid';
 import { PreparedGrid, useGridPresentation } from '@/shared/grid/grid-presentation';
 import { searchWithinRows, useGridSearch } from '@/shared/grid/grid-search';
-import { useHistoryGuard } from '@/shared/history/history';
 import { EnumTag } from '@/shared/ui/enum-tag';
 import { OwnershipPending } from '@/shared/ui/ownership';
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from '@/shared/ui/read-region';
@@ -241,7 +240,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
   const unavailable = draftUncertain || blocked || !active || !me || busy || cellSaves.busy || cellSaves.uncertain || cellDirty || query.isPending || query.isError || query.isFetching;
   const readState = readPhase(query, query.data !== undefined && rows.length === 0);
   const placeheld = readState === 'idle' || readState === 'reading' || readState === 'error';
-  useHistoryGuard('notices', () => busy || lock.current ? '付款通知书正在处理，请稍候。' : draftRef.current ? '付款通知书有未保存输入，请先处理。' : '');
+
   const actionsUnavailable = unavailable || searchBusy;
   const batchUnavailable = actionsUnavailable || !picked.size || hidden > 0;
   const hiddenHint = searchKey(searchInput.value) ? '清空搜索或调整筛选查看，也可清空勾选' : '调整筛选查看，或清空勾选';

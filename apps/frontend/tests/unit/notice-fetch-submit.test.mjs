@@ -79,9 +79,6 @@ registerHooks({
       return stub("export const BusinessModalTitle = {}; export function BusinessModal(p) { return { type: 'wrapper', props: p }; }");
     }
     if (specifier === 'motion/react') return stub('export const useIsPresent = () => true;');
-    if (local === './history' || local === './history-guard') {
-      return stub('export function useHistoryGuard() {}');
-    }
     if (local === './read-region') {
       return stub('export function ReadFailure() {}');
     }
