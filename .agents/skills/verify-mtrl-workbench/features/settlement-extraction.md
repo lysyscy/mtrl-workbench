@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_settlement.py::test_real_settlement_row_amounts_an
 
 ## Gotchas
 
-The `2025-11及之前` editable balance column only renders when the selected extraction year is `<= 2025`; export stays disabled while balance edits are dirty, saving, or awaiting **重读核对** after an uncertain write. External i8 fetch in **抓取 i8…** is blocked in ordinary disposable `/preview`.
+The `2025-11及之前` editable balance column only renders when the selected extraction year is `<= 2025` (persisted globally per `kind × warehouse`); recovering from an uncertain balance write requires clicking **重读核对** followed by **已核对，保留输入继续**, and export stays disabled while loading/errored or while balance edits are dirty, saving, or uncertain. In ordinary disposable `/preview`, the **抓取 i8…** button and dialog remain enabled (only submitting `POST /api/m07/fetch` returns `403`).

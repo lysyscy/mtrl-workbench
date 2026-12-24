@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_ledger_layout.py::test_flow_search_keeps_workspace
 
 ## Gotchas
 
-`/preview/ledger` (`FlowPage`) and `/preview/debt` (`DebtPage`) both live in `apps/frontend/src/features/flow/flow.tsx`, but they are independent routes and navigating to `/preview/ledger?notice=<id>` does not load debt-ledger queries. **导出 Excel** and **撤销** require an authenticated session and are disabled while a search transition or export guard is active.
+`/preview/ledger` (`FlowPage`) and `/preview/debt` (`DebtPage`) both live in `apps/frontend/src/features/flow/flow.tsx`, but they are independent routes and navigating to `/preview/ledger?notice=<id>` does not load debt-ledger queries (`FlowPage` fetches all months once via `GET /api/m05/flows?year_month=` and filters client-side). **导出 Excel** and **撤销** require an authenticated session and are disabled while fetching, errored, inactive/blocked, or while a search transition or export guard is active (**导出 Excel** is also disabled when no rows are visible).

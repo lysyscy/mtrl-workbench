@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_big.py::test_real_carried_override_clear_preserves
 
 ## Gotchas
 
-Seven of the eight tests in `apps/frontend/tests/test_big.py` (all except `test_real_month_rows_and_totals_match_api`) mutate the disposable preview schema and require `disposable`. Clearing a manual override restores the carried-forward value and its cross-month badge after reload; oil-card linkage values follow the project's linkage settings and legacy-amount guard.
+Seven of the eight test functions in `apps/frontend/tests/test_big.py` (8 of 9 collected parametrized cases; all except `test_real_month_rows_and_totals_match_api`) require `disposable`. The `oil` (**工程用油**) column is read-only on `/preview/big` (unlinked projects show `待接续核对`, and `POST /api/m07/big/cell` rejects writes to `oil`); oil-card linkage values follow the project's linkage settings and legacy-amount guard. Clearing a manual override restores the carried-forward value and its cross-month badge after reload.

@@ -6,7 +6,7 @@ Review annual special-fee rows with read-only automatic (`安全文明施工费�
 
 ## How to get to it (user POV)
 
-Open **特殊费用** at `/preview/fees` and choose the target project and year. Click or focus-and-Enter a manual monthly cell to edit (Enter or blur saves, Esc cancels), add a manual item, or rename an item (applies across years for the project).
+Open **特殊费用** at `/preview/fees` and choose the target project and year. Click or focus-and-Enter a manual monthly cell to edit (Enter or blur saves, Esc cancels), click **增加手填项** (immediately creates `新项`/`新项N`), or rename an item inline (applies across years for the project).
 
 ## Driving it with Playwright/pytest
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_fees.py::test_actual_annual_record_ids_and_readonl
 
 ## Gotchas
 
-Write nodes require `disposable` and a project/year with editable manual fee records. Only one cell editor is active at a time; automatic rows, linked oil-card rows, prior-year columns, and cumulative totals remain read-only. Monthly export (`特殊费用月报表`) is downloaded from `/preview/debt` via `apps/frontend/tests/test_export_dialogs.py::test_real_ledger_export_scope_is_independent_and_downloads`, while `apps/frontend/tests/test_fee_items.py::test_item_months_export_and_history` checks the `/api/m05/ledger/export` API payload and history directly.
+Both read-only `test_actual_annual_record_ids_and_readonly_totals` and write nodes require a project with manual fee records in the current or previous year; write nodes also require `disposable`. Only one cell editor is active at a time; automatic rows, linked oil-card rows, prior-year columns, and cumulative totals remain read-only. Monthly export (`特殊费用月报表`) is downloaded from `/preview/debt` via `apps/frontend/tests/test_export_dialogs.py::test_real_ledger_export_scope_is_independent_and_downloads`, while `apps/frontend/tests/test_fee_items.py::test_item_months_export` checks `/api/m09/fee/item/*`, `/api/m09/fee/year`, and the `/api/m05/ledger/export` workbook sheet directly.

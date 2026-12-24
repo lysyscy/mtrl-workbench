@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Configure the active i8 server address (`/api/m14/settings`), switch between **工作台直连** (`http`) and **浏览器已有会话** (`browser`) fetch modes via the shared `I8SessionProvider` and browser relay extension, inspect recent fetch/sync/print/PDF run summaries by source, filter execution history (`/api/m02/fetch/records`), and open per-run receipt modals (`I8FetchReceiptDialog` / `JcFetchReceipt`).
+Configure the active i8 server address (`/api/m14/settings`), switch between **浏览器已有会话** (`browser`, default per account in `sessionStorage`) and **工作台直连** (`http`) fetch modes via the shared `I8SessionProvider` and browser relay extension, inspect recent fetch/sync run summaries by source (`notices`, `settlement`, `inventory`, `contracts`, `warehouses`, `common-projects`), filter execution history (`/api/m02/fetch/records`, including `print` and `export_pdf` runs), and open per-run receipt modals (`I8FetchReceiptDialog` / `JcFetchReceipt`, shown for `notices`/`settlement`/`inventory`/`contracts`).
 
 ## How to get to it (user POV)
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_i8_session.py::test_i8_records_first_read_failure_
 
 ## Gotchas
 
-Ordinary disposable `/preview` runs with `i8_enabled=false` and blocks external i8 network calls; browser tests verify session/relay/retry UI state via mocked routes or local readback without touching the real i8 server. In **工作台直连** (`http`) mode, the browser-relay status, **连接浏览器会话** button, and extension warning banner are hidden; when switched to **浏览器已有会话** (`browser`) without the **工作台 i8 会话桥** browser extension installed, **连接浏览器会话** remains disabled and shows the extension warning banner.
+Ordinary disposable `/preview` runs with `i8_enabled=false`, omits `run_record`/`app_setting`/`app_setting_log` tables, and returns `403` for all `/api/m02/*` routes except `GET`/`HEAD` on `/api/m02/config`, `/api/m02/fetch/records`, and `/api/m02/browser/state`; browser tests verify session/relay/retry UI state via mocked routes or local readback without touching the real i8 server. Fetch mode defaults to **浏览器已有会话** (`browser`), where without the **工作台 i8 会话桥** browser extension installed, **连接浏览器会话** remains disabled and shows the extension warning banner; switching to **工作台直连** (`http`) hides the relay status, connect button, and extension warning banner.

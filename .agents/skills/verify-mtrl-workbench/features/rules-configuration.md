@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Manage fetch-exclusion rules across two business tabs—**付款通知书** (`/api/m14/rules`) and **集采台账** (`/api/m14/jc-ignore`)—search across both rule sets with jump-to-row highlighting, create/edit/delete rules with anonymous write protection, and recover from uncertain rule-creation replies without duplicate resubmission.
+Manage fetch-exclusion rules across two business tabs—**付款通知书** (`/api/m14/rules`: create, edit, delete, and locked no-resubmit recovery for uncertain rule-creation replies) and **集采台账** (`/api/m14/jc-ignore`: filter by **条件类型**, create with server-side dedupe, and delete)—and search across both rule sets with jump-to-row highlighting and anonymous write protection.
 
 ## How to get to it (user POV)
 
@@ -14,4 +14,4 @@ Run `apps/frontend/tests/test_rules.py::test_actual_rules_and_anonymous_write_pr
 
 ## Gotchas
 
-Rule edits and deletions apply only to future first-time fetches and never recompute exclusion flags on existing notices. Deleting the last notice-exclusion rule falls back to factory defaults (**出厂默认**). Write tests in `apps/frontend/tests/test_rules.py` mutate the disposable preview schema and require `disposable`.
+Rule edits and deletions apply only to future first-time fetches and never recompute exclusion flags on existing notices. While pure-read fetch pipelines (`effective_rules()`) fall back to factory defaults when the table is empty, deleting the last notice-exclusion rule in `/preview/rules` immediately refetches `GET /api/m14/rules`, which runs `ensure_seeded()` and re-seeds `DEFAULT_RULES` as **系统配置** rather than displaying **出厂默认**. Write tests in `apps/frontend/tests/test_rules.py` mutate the disposable preview schema and require `disposable`.
