@@ -1,3 +1,4 @@
+import type { ProjectValue } from './equipment-distribution-model';
 import { I8BindingStatus, useI8Binding } from '@/shared/i8/i8-fetch';
 import type { RetryScope, RetryReceipt } from './equipment-ui';
 import { useEffect, useRef, useState } from 'react';
@@ -14,7 +15,7 @@ import { ApiError, uncertainWrite } from '@/shared/api/api';
 import type { Project } from '@/shared/api/api';
 import { ProjectPicker } from '@/shared/ui/ledger-controls';
 import { equipmentApi as api } from './equipment-api';
-import type { Create, EquipmentItem, EquipmentLocation, EquipmentPatch, ItemCategory, LocationValues, SyncResults, TransferRow } from './equipment-api';
+import type { Create, EquipmentItem, EquipmentLocation, ItemCategory, LocationValues, SyncResults, TransferRow } from './equipment-api';
 import { I8ConnectionWaitStatus, useI8ActionWait, useI8Session } from '@/shared/i8/i8-session';
 import {
   DateField,
@@ -40,7 +41,7 @@ import {
 export type DialogState =
   | { kind: 'create'; category: ItemCategory }
   | { kind: 'transfer'; items: EquipmentItem[] }
-  | { kind: 'edit' | 'scrap'; item: EquipmentItem }
+  | { kind: 'scrap'; item: EquipmentItem }
   | { kind: 'delete-transfer'; transfer: TransferRow }
   | { kind: 'retry-sync' }
   | { kind: 'locations' }
@@ -53,17 +54,18 @@ type Props = {
 const required = [{ required: true, message: '请填写此项' }];
 const today = () => dayjs().format('YYYY-MM-DD');
 
-type ProjectValue = { id: number | null; custom: string | null };
+export type { ProjectValue };
 const emptyProject: ProjectValue = { id: null, custom: null };
-const hasProject = (value?: ProjectValue) => value?.id != null || !!value?.custom?.trim();
+export const hasProject = (value?: ProjectValue) => value?.id != null || !!value?.custom?.trim();
 const projectRequired = {
   validator: (_rule: unknown, value?: ProjectValue) =>
     hasProject(value) ? Promise.resolve() : Promise.reject(new Error('请选择系统项目或非系统项目')),
 };
 
-function SystemProjectField({
+function SystemProjectField({ id,
   label, value, onChange, projects, disabled, emptyLabel = '选择系统项目',
 }: {
+  id?: string;
   label: string;
   value?: number | null;
   onChange?: (value: number | null) => void;
@@ -71,15 +73,16 @@ function SystemProjectField({
   disabled: boolean;
   emptyLabel?: string;
 }) {
-  return <ProjectPicker projects={projects} selected={value == null ? [] : [value]}
+  return <ProjectPicker {...(id ? { id } : {})} projects={projects} selected={value == null ? [] : [value]}
     label={label} emptyLabel={emptyLabel} allowClear disabled={disabled}
     pick={ids => onChange?.(ids[0] ?? null)} />;
 }
 
-function ProjectDualField({
-  id, label, value = emptyProject, onChange, busy,
+export function ProjectDualField({
+  id, label, showSubLabels = false, value = emptyProject, onChange, busy,
 }: {
   id?: string;
+  showSubLabels?: boolean;
   label: string;
   value?: ProjectValue;
   onChange?: (value: ProjectValue) => void;
@@ -95,9 +98,11 @@ function ProjectDualField({
   return (
     <>
       <div className="equipment-project-field">
-        <SystemProjectField label={label + '系统项目'} value={value.id}
+        {showSubLabels && <label htmlFor={id + '-system'}>系统项目（核算归属）</label>}
+        <SystemProjectField {...(showSubLabels ? { id: id + '-system' } : {})} label={label + '系统项目'} value={value.id}
           projects={projects.data?.items ?? []} disabled={busy || projects.isPending}
           onChange={projectId => onChange?.({ ...value, id: projectId })} />
+        {showSubLabels && <label htmlFor={id}>非系统项目（实际地点，可选）</label>}
         <Select
           {...(id ? { id } : {})}
           aria-label={label + '非系统项目'}
@@ -267,31 +272,17 @@ function useSavedEquipmentSync(kind: 'equipment' | 'transfers') {
   return { waiting, cancelWaiting, receipt };
 }
 
-function EquipmentForm({ state, close, done }: Props) {
-  const item = state.kind === 'edit' ? state.item : null,
-    category = state.kind === 'create' ? state.category : item!.item_category;
+function EquipmentForm({ category, close, done }: Omit<Props, 'state'> & { category: ItemCategory }) {
   const [form] = Form.useForm<EquipmentFormValues>();
   const initial = {
-    name: item?.name,
-    spec: item?.spec,
-    unit: item ? item.unit : '台',
-    quantity: '1',
-    purchase_date: item ? item.purchase_date : today(),
-    purchase: item ? {
-      id: item.purchase_project_id,
-      custom: item.purchase_project_custom ?? (item.purchase_project_id === null ? item.purchase_project : null),
-    } : emptyProject,
-    purchase_price: item?.purchase_price,
-    asset_scope: item?.asset_scope ?? 'current_asset',
-    in_rental: item?.in_rental ?? 'yes',
-    status: item?.status ?? 'in_use',
-    remark: item?.remark,
+    unit: '台', quantity: '1', purchase_date: today(), purchase: emptyProject,
+    asset_scope: 'current_asset', in_rental: 'yes', status: 'in_use',
   };
   const [dirty, setDirty] = useState(false),
     action = useLedgerAction(),
     { writable } = useAccess();
   const currentMonth = today().slice(0, 7);
-  const rentalMeta = useLedgerQuery(['rental-meta', currentMonth], () => api.rental(currentMonth), !item);
+  const rentalMeta = useLedgerQuery(['rental-meta', currentMonth], () => api.rental(currentMonth));
   const draftMonths = rentalMeta.data?.draft_months ?? [];
   const name = Form.useWatch('name', form),
     date = Form.useWatch('purchase_date', form),
@@ -300,28 +291,18 @@ function EquipmentForm({ state, close, done }: Props) {
     targetMonth = Form.useWatch('target_month', form);
   useEffect(() => {
     const fallback = rentalMeta.data?.open_draft_month;
-    if (!item && fallback && !form.getFieldValue('target_month')) {
+    if (fallback && !form.getFieldValue('target_month')) {
       form.setFieldValue('target_month', fallback);
     }
-  }, [form, item, rentalMeta.data?.open_draft_month]);
+  }, [form, rentalMeta.data?.open_draft_month]);
   const preview = { name: name?.trim(), purchase_date: date, quantity: String(qty), item_category: category };
-  const validPreview = !item && !!preview.name && !!date && Number(qty) > 0;
+  const validPreview = !!preview.name && !!date && Number(qty) > 0;
   const codes = useLedgerQuery(['codes', preview], () => api.preview(preview), validPreview);
   const [unknownCodes, setUnknownCodes] = useState<string[] | null>(null);
   const sync = useSavedEquipmentSync('equipment');
   async function save({ purchase, target_month, ...values }: EquipmentFormValues) {
     if (!writable) return;
-    if (item) {
-      const changes: EquipmentPatch = {};
-      for (const [k, v] of Object.entries(values))
-        if (v !== initial[k as keyof typeof initial]) Object.assign(changes, { [k]: v ?? null });
-      if (purchase.id !== initial.purchase.id || purchase.custom?.trim() !== initial.purchase.custom?.trim()) {
-        changes.purchase_project_id = purchase.id;
-        changes.purchase_project_custom = purchase.custom?.trim() || null;
-      }
-      if (Object.keys(changes).length) await api.update(item.id, changes);
-      done('设备资料已保存。');
-    } else if (validPreview && codes.data && !unknownCodes) {
+    if (validPreview && codes.data && !unknownCodes) {
       try {
         const effectiveTarget = values.in_rental === 'yes' ? target_month : undefined;
         const result = await api.create({
@@ -364,7 +345,7 @@ function EquipmentForm({ state, close, done }: Props) {
   return (
     <LedgerModal
       layout="scroll-body"
-      title={item ? '编辑设备资料' : category === 'equipment' ? '新增设备' : '新增周转材料'}
+      title={category === 'equipment' ? '新增设备' : '新增周转材料'}
       busy={action.busy}
       dirty={dirty}
       close={close}
@@ -390,21 +371,19 @@ function EquipmentForm({ state, close, done }: Props) {
             <Form.Item name="unit" label="单位">
               <Input />
             </Form.Item>
-            {!item && (
-              <Form.Item name="quantity" label="数量" rules={required}>
-                <InputNumber
-                  stringMode
-                  {...decimalField}
-                  min={category === 'equipment' ? '1' : '0.0001'}
-                  precision={category === 'equipment' ? 0 : 4}
-                />
-              </Form.Item>
-            )}
-            <Form.Item name="purchase_date" label="购买日期" rules={item ? [] : required}>
+            <Form.Item name="quantity" label="数量" rules={required}>
+              <InputNumber
+                stringMode
+                {...decimalField}
+                min={category === 'equipment' ? '1' : '0.0001'}
+                precision={category === 'equipment' ? 0 : 4}
+              />
+            </Form.Item>
+            <Form.Item name="purchase_date" label="购买日期" rules={required}>
               <DateField label="购买日期" />
             </Form.Item>
             <Form.Item className="equipment-project-form-item" name="purchase" label="购买项目"
-              rules={!item || hasProject(initial.purchase) ? [projectRequired] : []}>
+              rules={[projectRequired]}>
               <ProjectDualField label="购买项目" busy={!writable || action.busy} />
             </Form.Item>
             <Form.Item name="purchase_price" label="购买价格">
@@ -416,7 +395,7 @@ function EquipmentForm({ state, close, done }: Props) {
             <Form.Item name="in_rental" label="列租赁表">
               <Select options={options(flagLabels)} />
             </Form.Item>
-            {!item && inRental === 'yes' && (
+            {inRental === 'yes' && (
               <Form.Item
                 name="target_month"
                 label="起租月份"
@@ -460,7 +439,7 @@ function EquipmentForm({ state, close, done }: Props) {
             disabled={
               !writable ||
               !!unknownCodes ||
-              (item ? !dirty : !validPreview || !codes.data || codes.isFetching || codes.isError)
+              !validPreview || !codes.data || codes.isFetching || codes.isError
             }
           >
             保存
@@ -716,6 +695,6 @@ export function EquipmentDialog(props: Props) {
   if (state.kind === 'locations') return <LocationDialog close={props.close} />;
   if (state.kind === 'sync') return <SyncDetails id={state.id} close={props.close} />;
   if (state.kind === 'delete-transfer') return <DeleteTransferDialog {...props} transfer={state.transfer} />;
-  if (state.kind === 'edit' || state.kind === 'create') return <EquipmentForm {...props} />;
+  if (state.kind === 'create') return <EquipmentForm category={state.category} close={props.close} done={props.done} />;
   return <MovementForm {...props} />;
 }

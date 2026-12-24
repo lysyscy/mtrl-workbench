@@ -24,7 +24,7 @@
   flex: 1;
   min-height: 0;
 }
-.equipment-sheet > :not(.equipment-grid-slot, .equipment-rental-work) {
+.equipment-sheet > :not(.equipment-grid-slot, .equipment-rental-work, .equipment-dist-work) {
   flex-shrink: 0;
 }
 .equipment-workspace-bar > .ant-segmented {
@@ -592,4 +592,157 @@
 .equipment-page [role='alert'],
 .equipment-dialog [role='alert'] {
   color: var(--status-danger-fg);
+}
+.equipment-dist-work {
+  container: equipment-dist / inline-size;
+  flex: 1;
+  min-height: 0;
+  font-size: calc(var(--font-ui-size, 13.5) * 1px * var(--fscale));
+}
+.equipment-dist-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: clamp(13.5em, 17%, 18.5em) minmax(0, 1fr) clamp(19em, 23.5%, 23em);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  color: var(--tx);
+}
+.equipment-dist-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.equipment-dist-rail {
+  background: var(--sf2);
+  border-inline-end: 1px solid var(--bd2);
+}
+.equipment-dist-nav {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  gap: .35em;
+  padding: .75em;
+}
+.equipment-dialog .equipment-dist-nav { height: min(60dvh, 38em); }
+.equipment-dist-nav h2 {
+  font-size: 1em;
+  border-top: 1px solid var(--bd);
+  margin: .5em 0 0;
+  padding: .8em .5em .35em;
+}
+.equipment-dist-projects { overflow-y: auto; }
+.equipment-dist-choice {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  width: 100%;
+  padding: .55em .45em;
+  text-align: left;
+  font: inherit;
+  color: var(--tx);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: .4em;
+  cursor: pointer;
+}
+.equipment-dist-choice > :first-child,
+.equipment-dist-switch strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-inline-end: auto;
+}
+.equipment-dist-choice:hover { background: var(--sf); border-color: var(--bd); }
+.equipment-dist-choice[aria-current="true"] {
+  background: var(--pri-l);
+  border-color: var(--pri-bd);
+  font-weight: 600;
+}
+.equipment-dist-inspector {
+  min-width: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  background: var(--sf);
+  border-inline-start: 1px solid var(--bd);
+}
+.equipment-dist-inspector > * { padding: .9em 1em; }
+.equipment-dist-inspector > * + * { border-top: 1px solid var(--bd2); }
+.equipment-dist-inspector > header { display: grid; gap: .35em; }
+.equipment-dist-code-row { display: flex; align-items: center; gap: .4em; flex-wrap: wrap; }
+.equipment-dist-inspector header strong { font-size: 1.15em; margin-inline-end: auto; }
+.equipment-dist-inspector code { font-variant-numeric: tabular-nums; color: var(--tx2); }
+.equipment-dist-inspector header .equipment-actions:last-child { margin-top: .25em; }
+.equipment-dist-inspector footer { background: var(--sf2); }
+.equipment-dist-inspector p { margin: .45em 0; }
+.equipment-dist-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .7em;
+}
+.equipment-dist-field { display: grid; align-content: start; gap: .3em; grid-template-columns: minmax(0, 1fr); }
+.equipment-dist-field > :is(.ant-picker, .ant-select),
+.equipment-dist-field .equipment-project-field > * { width: 100%; min-width: 0; }
+.equipment-dist-purchase, .equipment-dist-remark { grid-column: 1 / -1; }
+.equipment-dist-field [role="alert"] { color: var(--status-danger-fg); }
+.equipment-dist-field label {
+  font-size: calc(12px * var(--fscale));
+  font-weight: 500;
+  color: var(--tx2);
+}
+.equipment-dist-field .equipment-project-field { grid-template-columns: minmax(0, 1fr); }
+.equipment-dist-field .business-project-picker,
+.equipment-dist-field .business-project-picker .ant-select { width: 100% !important; }
+.equipment-dist-purchase_price input { text-align: right; font-variant-numeric: tabular-nums; }
+.equipment-dist-hint { grid-column: 1 / -1; }
+.equipment-dist-hint, .equipment-dist-tl-date { color: var(--tx2); }
+.equipment-dist-event { display: flex; flex-wrap: wrap; gap: .5em; }
+.equipment-dist-empty { text-align: center; padding-block: 3em; }
+.equipment-dist-inspector .equipment-dist-close { margin-inline-start: auto; }
+/* Column settings sit over the pinned actions header. */
+.equipment-dist-main .equipment-distribution-grid.grid-has-col-settings .ag-header-row .ag-header-cell[col-id="sync"]:last-child {
+  padding-inline-end: 4px;
+}
+.equipment-distribution-grid .equipment-inspected-row {
+  box-shadow: inset 0 1px var(--pri-bd), inset 0 -1px var(--pri-bd);
+}
+.equipment-distribution-grid .equipment-inspected-row [col-id="code"] {
+  font-weight: 600;
+  background: var(--pri-l);
+}
+.equipment-distribution-grid .equipment-row-actions button.grid-native-button.ant-btn-sm { padding-inline: .25em; }
+.equipment-dist-search, .equipment-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75em;
+  align-items: center;
+  padding: .45em .75em;
+  border-bottom: 1px solid var(--bd2);
+}
+.equipment-dist-search > .ant-input-affix-wrapper { flex: 1 1 14em; max-width: 30em; }
+.equipment-bulk-bar { background: var(--sf2); }
+.equipment-bulk-bar .ant-btn-primary { margin-inline-start: auto; }
+.equipment-dist-backdrop { position: absolute; inset: 0; z-index: 3; background: var(--mask); }
+.equipment-dist-search .equipment-dist-reset,
+.equipment-dist-switch, .equipment-dist-inspector .equipment-dist-close { display: none; }
+@container equipment-dist (width <= max(980px, 56rem)) {
+  .equipment-dist-shell { grid-template-columns: clamp(13.5em, 17%, 18.5em) minmax(0, 1fr); }
+  .equipment-dist-inspector {
+    display: none;
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(100%, 25em);
+    z-index: 4;
+    box-shadow: var(--shadow-pop);
+  }
+  .equipment-dist-search .equipment-dist-reset { display: inline-flex; }
+  .equipment-dist-inspector[data-open="true"] { display: block; }
+  .equipment-dist-inspector .equipment-dist-close { display: inline-flex; }
+}
+@container equipment-dist (width <= max(900px, 52rem)) {
+  .equipment-dist-shell { grid-template-columns: minmax(0, 1fr); }
+  .equipment-dist-rail { display: none; }
+  .equipment-dist-switch { display: flex; gap: .6em; align-items: center; min-width: 0; max-width: 50%; }
 }

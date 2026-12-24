@@ -14,8 +14,8 @@ import { projectLabel, saveBlob } from '@/shared/api/api';
 import { DialogContents, useDialogClose } from './dialog-close';
 import { projectPickerProjects } from '@/shared/api/project-picker-order';
 
-export function ProjectPicker({ projects: allProjects, selected, pick, multiple = false, label, disabled = false, initiallyOpen = false, emptyLabel = '请选择项目', allowClear = false }: {
-  projects: Project[]; selected: number[]; pick: (ids: number[]) => void; multiple?: boolean; label: string; disabled?: boolean; initiallyOpen?: boolean; emptyLabel?: string; allowClear?: boolean;
+export function ProjectPicker({ id, projects: allProjects, selected, pick, multiple = false, label, disabled = false, initiallyOpen = false, emptyLabel = '请选择项目', allowClear = false }: {
+  id?: string; projects: Project[]; selected: number[]; pick: (ids: number[]) => void; multiple?: boolean; label: string; disabled?: boolean; initiallyOpen?: boolean; emptyLabel?: string; allowClear?: boolean;
 }) {
   const { token } = theme.useToken();
   const projects = projectPickerProjects(allProjects, multiple);
@@ -54,7 +54,7 @@ export function ProjectPicker({ projects: allProjects, selected, pick, multiple 
       if (first) { event.preventDefault(); event.stopPropagation(); first.focus(); }
     }}
     onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); changeOpen(false); focusInput(); } }}>
-    <Select aria-label={label} value={multiple ? selected : selected[0] ?? null} {...(multiple ? { mode: 'multiple' as const } : {})}
+    <Select {...(id ? { id } : {})} aria-label={label} value={multiple ? selected : selected[0] ?? null} {...(multiple ? { mode: 'multiple' as const } : {})}
       placeholder={emptyLabel} disabled={disabled} allowClear={allowClear} open={open && !disabled} onOpenChange={changeOpen}
       showSearch={{ optionFilterProp: 'label', searchValue: search, onSearch: setSearch }}
       options={options} fieldNames={{ groupLabel: 'groupLabel' }} maxTagCount={0} maxTagPlaceholder={() => summary}

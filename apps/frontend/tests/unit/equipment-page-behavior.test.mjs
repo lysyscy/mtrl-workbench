@@ -19,6 +19,7 @@ const { decimalField, decimalInput, formatMoney, formatNum, issue, moneyField, p
 
 test('R02 and R18: money keeps exact cents across numeric(18,2) and rounds half up', () => {
   for (const value of [null, undefined, '']) assert.equal(formatMoney(value), '—');
+  assert.equal(formatMoney('0'), '0.00');
   assert.equal(formatMoney('1234.5'), '1,234.50');
   assert.equal(formatMoney('1.005'), '1.01');
   assert.equal(formatMoney('9999999999999999.99'), '9,999,999,999,999,999.99');

@@ -1,3 +1,4 @@
+import { issue } from './equipment-distribution-model';
 import type { Identity } from '@/shared/api/api';
 import { layoutCallback } from '@/shared/grid/grid-layout-callback';
 import { createContext, useContext, useRef, useState } from 'react';
@@ -33,7 +34,7 @@ export const syncLabels = {
 export const options = (labels: Record<string, string>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
 export const rowId = (row: { id: number }) => String(row.id);
-export const issue = (status: SyncStatus) => ['pending', 'conflict', 'failed'].includes(status);
+export { issue };
 export function SyncTag({ status, showNormal = false }: { status: SyncStatus; showNormal?: boolean }) {
   if (!showNormal && !issue(status)) return null;
   const tone = status === 'pending' ? 'status-pending' : issue(status) ? 'status-negative' : 'status-neutral';
@@ -230,12 +231,14 @@ export function LoadState({
   return query.isPending ? <p role="status">正在读取…</p> : null;
 }
 export function DateField({
+  id,
   value,
   onChange,
   month = false,
   clearable = true,
   label,
 }: {
+  id?: string;
   value?: string | null;
   onChange?: (v: string | null) => void;
   month?: boolean;
@@ -245,6 +248,7 @@ export function DateField({
   const format = month ? 'YYYY-MM' : 'YYYY-MM-DD';
   return (
     <DatePicker
+      {...(id ? { id } : {})}
       aria-label={label}
       picker={month ? 'month' : 'date'}
       format={format}

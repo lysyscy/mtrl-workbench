@@ -103,7 +103,7 @@ def test_equipment_tabs_and_fixed_workbook_downloads(server, browser_page):
         expect(tab(page, name)).to_be_visible()
     expect(tab(page, '设备分布')).to_have_attribute('aria-selected', 'true')
     segments = page.get_by_role('tabpanel').get_by_role('radiogroup')
-    for name in ('工机具分布', '调拨记录', '报废记录', '周转材料'):
+    for name in ('工机具分布', '周转材料', '调拨记录', '报废记录'):
         expect(segments.get_by_text(name, exact=True)).to_be_visible()
     equipment = grid(page, '工机具分布')
     expect(equipment).to_have_attribute('aria-busy', 'false', timeout=30000)
@@ -142,7 +142,7 @@ def test_equipment_header_filter_is_local_and_excludes_hidden_selection(server, 
     page, _ = browser_page
     items = distribution_rows(api)
     assert len(items) >= 2, '真实副本至少需要两台在账工机具'
-    selected, other = items[:2]
+    selected, other = items[-2:]
     open_page(page, server, 'equipment', '设备台账')
     distribution = grid(page, '工机具分布')
     codes = distribution.locator('[row-id] [col-id="code"]')
@@ -160,8 +160,46 @@ def test_equipment_header_filter_is_local_and_excludes_hidden_selection(server, 
     select_only(page, distribution, 'code', '工机具编号', other['code'])
     expect(codes).to_have_text([other['code']])
     expect(row(distribution, selected['id'])).to_have_count(0)
-    expect(button(page, '批量调拨')).to_be_disabled()
+    expect(page.get_by_role('button', name=re.compile(r'^批量调拨'))).to_have_count(0)
     assert not requests
+
+
+def test_equipment_distribution_inspector_autosave(server, browser_page, api, disposable):
+    page, _ = browser_page
+    sample = distribution_rows(api)[0]
+    open_page(page, server, 'equipment', '设备台账')
+    rail = page.get_by_role('navigation', name='分布范围')
+    expect(rail.get_by_text('待核 / 待同步', exact=True)).to_be_visible()
+    search = page.get_by_label('搜索设备或项目', exact=True)
+    expect(search).to_be_visible()
+    search.focus()
+    expect(search).to_be_focused()
+    search.fill(sample['code'])
+    distribution = grid(page, '工机具分布')
+    expect(distribution.get_by_role('grid', name='工机具分布', exact=True)).to_be_visible()
+    equipment = row(distribution, sample['id'])
+    equipment.locator('[col-id="code"]').click()
+    inspector = page.get_by_role('complementary', name='设备详情')
+    expect(inspector.get_by_text(sample['code'], exact=True)).to_be_visible()
+    expect(button(page, '清空勾选')).to_have_count(0)
+    equipment.get_by_role('checkbox').click()
+    expect(button(page, '批量调拨 (1)')).to_be_enabled()
+    button(page, '清空勾选').click()
+    expect(button(page, '批量调拨 (1)')).to_have_count(0)
+    remark = inspector.get_by_label('备注', exact=True)
+    remark.fill('弃稿')
+    remark.press('Escape')
+    expect(remark).to_have_value(sample['remark'] or '')
+    path = f"/api/m16/equipment/{sample['id']}"
+    value = '自动保存验证' + uuid4().hex
+    remark.fill(value)
+    with page.expect_response(lambda response: request_path(response) == path and response.request.method == 'PATCH') as saved:
+        remark.blur()
+    assert saved.value.ok
+    assert saved.value.request.post_data_json == {'remark': value}
+    expect(inspector.locator('header [role=status]')).to_have_count(0)
+    expect(remark).to_have_value(value)
+    assert get(api, path)['equipment']['remark'] == value
 
 
 def test_equipment_inventory_link_locates_distribution_row(server, browser_page, api):
@@ -235,8 +273,11 @@ def test_equipment_distribution_more_locates_rental(server, browser_page, api, d
 def test_grouped_rental_round_trip_highlights_each_distribution_unit(server, browser_page, api):
     page, _ = browser_page
     _, projects = open_rental(page, server, api)
-    project, line = next((group, row) for group in projects for row in group['lines']
-                         if len(row['equipment_ids']) == 20 and row['category_label'] != '周转材料')
+    project, line = max(
+        ((group, row) for group in projects for row in group['lines']
+         if len(row['equipment_ids']) > 1 and row['category_label'] != '周转材料'),
+        key=lambda match: len(match[1]['equipment_ids']),
+    )
     ids = set(line['equipment_ids'])
     items = {item['id']: item for item in distribution_rows(api)}
     first, second, *_ = line['equipment_ids']
@@ -248,7 +289,7 @@ def test_grouped_rental_round_trip_highlights_each_distribution_unit(server, bro
     rental = grid(page, '月租赁明细')
     expect(rental.get_by_role('heading', name=project['project_name'], exact=True)).to_be_visible()
     source = rental_rows(page, line['id'])
-    expect(source.locator('[col-id="quantity"]')).to_have_text('20')
+    expect(source.locator('[col-id="quantity"]')).to_have_text(str(len(ids)))
     button(source, line['name']).click()
     expect(tab(page, '设备分布')).to_have_attribute('aria-selected', 'true')
     expect(row(distribution, first).locator('[col-id="code"]')).to_be_in_viewport(timeout=30000)
@@ -299,7 +340,10 @@ def test_equipment_dialogs_close_without_writes(server, browser_page, api):
     button(discard, '放弃并关闭').click()
     expect(page.get_by_role('dialog')).to_have_count(0)
 
-    button(equipment, '报废').click()
+    button(equipment, '更多').click()
+    for label in ('调拨记录', '去租赁表', 'i8 同步与来源', '登记报废'):
+        expect(page.get_by_role('menuitem', name=label, exact=True)).to_be_visible()
+    page.get_by_role('menuitem', name='登记报废', exact=True).click()
     scrap = page.get_by_role('dialog', name='登记报废', exact=True)
     expect(scrap.get_by_label('报废日期', exact=True)).to_be_visible()
     expect(scrap.get_by_label('报废原因', exact=True)).to_be_editable()

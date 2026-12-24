@@ -132,6 +132,10 @@ def copy_snapshot(source, target, source_schema, target_schema):
         if sequence not in ti.get_sequence_names(schema=target_schema):
             raise RuntimeError('Sequence missing from preview')
         value, called = source.exec_driver_sql(f'SELECT last_value,is_called FROM {identifier(source_schema)}.{identifier(sequence)}').one()
+        if sequence == 'audit_log_id_seq':
+            cur_val, cur_called = target.exec_driver_sql(f'SELECT last_value,is_called FROM {identifier(target_schema)}.{identifier(sequence)}').one()
+            if cur_val > value or (cur_val == value and cur_called and not called):
+                value, called = cur_val, cur_called
         target.execute(text('SELECT setval(CAST(:name AS regclass), :value, :called)'), {'name': f'{target_schema}.{sequence}', 'value': value, 'called': called})
         receipt['sequences'] += 1
     target.exec_driver_sql('SET CONSTRAINTS ALL IMMEDIATE')
