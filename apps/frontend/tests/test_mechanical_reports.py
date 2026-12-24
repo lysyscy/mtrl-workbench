@@ -208,10 +208,12 @@ def test_detail_desk_sticky_columns_and_interactions(server, browser_page, api, 
             expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
         expect(grid).to_have_attribute('data-layout-state', 'ready')
         expect(spec).to_have_css('width', manual_width)
-        reset = grid.get_by_role('button', name='恢复自动列宽', exact=True)
+        grid.locator('.grid-col-settings-trigger').click()
+        reset = page.locator('.grid-col-settings-panel .gcs-width-reset-btn')
         assert reset.locator('svg').bounding_box()['width'] >= 12
         reset.click()
         expect(reset).to_be_disabled()
+        page.keyboard.press('Escape')
         expect(spec).not_to_have_css('width', manual_width)
         assert page.evaluate('(key) => localStorage.getItem(key)', pref) is None
 

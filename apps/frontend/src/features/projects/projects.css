@@ -59,7 +59,6 @@
 
 .project-table .ag-root-wrapper { border: 0; }
 .project-table .ag-cell:not(.ag-cell-focus) { border: 0; }
-.project-table .ag-header-cell-text:has(.grid-width-header:not([data-compact])) { flex: 1; }
 .project-table :is(.ag-body-horizontal-scroll-viewport, .ag-body-vertical-scroll-viewport) {
   scrollbar-color: var(--bd3) var(--sf2);
   scrollbar-width: thin;

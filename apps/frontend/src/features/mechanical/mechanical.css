@@ -161,7 +161,7 @@
 .detail-cell-edit:focus-visible { outline-offset: -2px; }
 
 .recon-actions { gap: .2rem .35rem; }
-:is(.mechanical-work, .mechanical-dialog) .ant-btn.ant-btn-sm:not(:where(.recon-toolbar *, .recon-project, .recon-disclose, .dialog-close-button, .grid-width-tools *)) { height: var(--control-sm); min-height: var(--control-sm); padding-inline: calc(8px * var(--fscale)); }
+:is(.mechanical-work, .mechanical-dialog) .ant-btn.ant-btn-sm:not(:where(.recon-toolbar *, .recon-project, .recon-disclose, .dialog-close-button)) { height: var(--control-sm); min-height: var(--control-sm); padding-inline: calc(8px * var(--fscale)); }
 .recon-warning, .recon-missing { padding: .55rem .7rem; background: var(--wn-l); color: var(--wn-d); border: 1px solid var(--wn-bd); border-radius: var(--radius-input); }
 .recon-missing { margin-block: .55rem; overflow-wrap: anywhere; }
 .recon-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .7rem; overflow-wrap: anywhere; }

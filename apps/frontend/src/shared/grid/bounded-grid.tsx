@@ -161,7 +161,7 @@ export function BoundedGrid<T>({
     boxStyle.flex = 'none';
   }
 
-  const { onGridReady, onFirstDataRendered, onModelUpdated, onRowDataUpdated, onGridSizeChanged, onColumnResized, ...gridRest } = grid;
+  const { onGridReady, onFirstDataRendered, onModelUpdated, onRowDataUpdated, onGridSizeChanged, onColumnResized, onColumnVisible, onColumnPinned, onColumnMoved, ...gridRest } = grid;
 
   return (
     <div ref={wrapperRef} className={`bounded-grid${fill ? ' bounded-grid-fill' : ''}${className ? ` ${className}` : ''}`} style={boxStyle}>
@@ -211,6 +211,20 @@ export function BoundedGrid<T>({
           onColumnResized: event => {
             measureRef.current();
             onColumnResized?.(event);
+          },
+          onColumnVisible: event => {
+            if (!event.api.isDestroyed()) event.api.resetRowHeights();
+            requestAnimationFrame(() => measureRef.current());
+            onColumnVisible?.(event);
+          },
+          onColumnPinned: event => {
+            if (!event.api.isDestroyed()) event.api.resetRowHeights();
+            requestAnimationFrame(() => measureRef.current());
+            onColumnPinned?.(event);
+          },
+          onColumnMoved: event => {
+            requestAnimationFrame(() => measureRef.current());
+            onColumnMoved?.(event);
           },
         }}
       />

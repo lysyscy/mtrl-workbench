@@ -38,8 +38,11 @@ def test_invoice_instances_share_native_width_and_reset(server, browser_page, ap
     expect(grids.nth(1).locator('.ag-header-cell[col-id=date]')).to_have_css('width', width)
     saved = page.evaluate('key=>JSON.parse(localStorage.getItem(key))', storage_key(me, 'notice-candidate-invoices'))
     assert set(saved['widths']) == {'date'}
-    grids.first.locator('..').get_by_role('button', name='恢复自动列宽', exact=True).click()
-    expect(dialog.locator('.contract-invoices .grid-width-tools button:enabled')).to_have_count(0)
+    grids.first.locator('.grid-col-settings-trigger').click()
+    reset = page.locator('.grid-col-settings-panel .gcs-width-reset-btn')
+    reset.click()
+    expect(reset).to_be_disabled()
+    page.keyboard.press('Escape')
     assert page.evaluate('key=>localStorage.getItem(key)', storage_key(me, 'notice-candidate-invoices')) is None
     if len(candidates)>8:
         assert dialog.locator('.contract-candidate').count()<len(candidates), '大候选集必须由成熟组件虚拟化'

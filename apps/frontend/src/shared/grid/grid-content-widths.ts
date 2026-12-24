@@ -137,7 +137,7 @@ function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: number, da
     const sortPadding = sort ? horizontalInsets(getComputedStyle(sort)) : 4;
     const adornmentWidth = header?.querySelector('[data-grid-header-adornment]')?.getBoundingClientRect().width ?? 0;
     const headerInsets = horizontalInsets(headerCss) + (definition.sortable ? sortSize + sortPadding : 0)
-      + adornmentWidth + (definition.headerComponentParams?.compactReset === false ? 28 * scale : 0);
+      + adornmentWidth;
     const label = definition.headerName ?? id;
     const headerFont = { size: parseFloat(headerCss.fontSize) / scale, weight: Number(headerCss.fontWeight) || 500 };
     return [{ id, content, label, headerFont, headerInsets, field: definition.field, pinned: Boolean(definition.pinned), minWidth: column.getMinWidth() }];
@@ -273,7 +273,7 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     if (event.target instanceof Element && event.target.matches(gridTextEditor)
         && !(event.relatedTarget instanceof Element && root.contains(event.relatedTarget) && event.relatedTarget.matches(gridTextEditor))) afterEdit();
   };
-  const events = ['firstDataRendered', 'newColumnsLoaded', 'columnVisible', 'gridSizeChanged', 'dragCancelled'] as const;
+  const events = ['firstDataRendered', 'newColumnsLoaded', 'columnVisible', 'columnPinned', 'gridSizeChanged', 'dragCancelled'] as const;
   for (const event of events) api.addEventListener(event, schedule);
   api.addEventListener('columnResized', resized);
   api.addEventListener('cellEditingStopped', afterEdit);

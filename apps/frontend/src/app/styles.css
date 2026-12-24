@@ -27,6 +27,7 @@
 @import '../features/users/users.css';
 @import '../shared/grid/grid-single-line.css';
 @import '../shared/grid/grid-value-filter.css';
+@import '../shared/grid/grid-column-settings.css';
 @import '../shared/ui/business-modal.css';
 @import './ui-theme.css';
 

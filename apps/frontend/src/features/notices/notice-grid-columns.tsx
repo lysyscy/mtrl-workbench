@@ -280,7 +280,7 @@ export function useNoticeColumns({
   setCategoryEditor: (editor: CategoryEditor) => void;
 }) {
   const selectionColumn = useMemo<ColDef<NoticeRow>>(() => ({
-    colId: 'pick', headerName: '', pinned: 'left', ...fixedWidth(36, scale), sortable: false,
+    colId: 'pick', headerName: '', pinned: 'left', lockPosition: 'left', lockVisible: true, ...fixedWidth(36, scale), sortable: false,
     headerComponent: NoticeSelectionHeader,
     cellRenderer: noticeCell((gui, { data: row, node }) => {
       if (!row) return;

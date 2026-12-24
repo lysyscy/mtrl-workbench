@@ -221,7 +221,7 @@ export function OilInvoiceSheet({ me, archives, projects, active, visible, block
     actions: completeColumnWidth(['查看原件 修改 删除'], '操作', scale, 58),
   }), [rows, query.data?.total_amount, scale]);
   const columns = useMemo<ColDef<Row>[]>(() => ([
-    { colId: 'select-original', headerName: '选中原件', pinned: 'left', lockPosition: 'left', ...fixedWidth(42, scale), resizable: false,
+    { colId: 'select-original', headerName: '选中原件', pinned: 'left', lockPosition: 'left', lockVisible: true, ...fixedWidth(42, scale), resizable: false,
       headerComponent: InvoiceSelectAll, cellRenderer: InvoiceSelection },
     { field: 'invoice_date', headerName: '开票日期', sortable: true, initialSort: 'asc',
       comparator: (_, __, a, b) => (a.data?.invoice_date ?? '').localeCompare(b.data?.invoice_date ?? ''),

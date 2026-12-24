@@ -18,7 +18,8 @@ import { ProjectPicker } from '@/shared/ui/ledger-controls';
 import { pageGridGeometry, fixedWidth, gridTheme } from '@/shared/grid/grid';
 import { contentColumn } from '@/shared/grid/grid-content-widths';
 import { createDomCellRenderer, syncEllipsisSpan, syncNativeButton, syncNativeCheckbox, syncStatusTag } from '@/shared/grid/grid-cell-dom';
-import { GridWidthContext, useGridWidthColumns, useGridWidths } from '@/shared/grid/grid-widths';
+import { useGridWidths } from '@/shared/grid/grid-widths';
+import { GridColumnSettingsTrigger, useGridColumnSettings } from '@/shared/grid/grid-column-settings';
 import { useRetainedGridColumns } from '@/shared/grid/grid-layout';
 import { EnumTag } from '@/shared/ui/enum-tag';
 import { contractApprovalStatuses, contractMoneyKeys, nextArchiveNumbers, contractWrite, readContracts, contractHistoryDate, contractRemarkText, historyContractRemark } from './contracts-api';
@@ -391,7 +392,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
   const widths = useGridWidths('contracts', root, scale, active && !blocked,
     { content: { rows, totals: widthTotals, readableTextWidth: 205, retainBy: contractRowId, retainWidthScope: trade ? 'with-trade' : 'without-trade' } });
   const selectionColumn=useMemo<ColDef<ContractRow>>(()=>({
-    colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',headerComponent:ContractSelectionHeader,
+    colId:'select',headerName:'选择',...fixedWidth(28,scale),sortable:false,pinned:'left',lockPosition:'left',lockVisible:true,headerComponent:ContractSelectionHeader,
     cellRenderer:contractCell((gui, {data: row, node}) => {
       if (!row || node.rowPinned) return;
       const target = cellElement(gui, 'label');
@@ -496,9 +497,10 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
         });
       })}
   ],[query.data?.columns,query.data?.payment_methods,trade,projectNames,projects.isPending,selectionColumn,compareAmounts]);
+  const columnSettings=useGridColumnSettings<ContractRow>('contracts',contractColumns,{savedWidths:widths.savedWidths});
   const retainedColumns=useRetainedGridColumns(contractColumns,root,widths.layoutKey);
   const activeWidths=useMemo(()=>widths.columns(retainedColumns),[retainedColumns,widths.columns]);
-  const widthColumns=useGridWidthColumns(activeWidths,widths.savedWidths,'material');
+  const widthColumns=useMemo(()=>columnSettings.applyColumns(activeWidths,scale,widths.savedWidths),[columnSettings.applyColumns,activeWidths,scale,widths.savedWidths]);
   const {busy:subBusy,uncertain:subUncertain,dirty:subDirty}=subtables.summary;
   const exportUnavailable=blocked||!active?'当前页面暂不可操作。':!me?'请先登录。':busy||subBusy?'合同正在保存，请稍候。':uncertain||subUncertain?'合同操作结果待核实，请先重读。':subDirty?'合同子表有未保存输入，请先处理。':query.isPending||query.isFetching||projects.isPending||projects.isFetching?'正在读取合同及项目，请稍候。':query.isError||projects.isError?'合同或项目读取失败，请先重读。':inlineDirty?'请先保存收发登记输入。':Object.keys(editors).length||tool||subtable||remarkEditor?'请先处理并关闭合同窗口。':'';
   function exportIds(){if(!grid.current)throw new Error('合同列表尚未准备好，请稍候。');const ids:number[]=[];grid.current.forEachNodeAfterFilterAndSort(node=>{if(node.data&&!node.rowPinned)ids.push(node.data.id);});return ids;}
@@ -533,7 +535,7 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       {projects.isError&&<ReadFailure read={projects} label="项目清单"/>}
     </ReadStatusLane>
     {editors.new&&<ContractEditor key="new" inline subtables={subtables} contracts={rows} created={created} row={null} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!=='new'} close={()=>closeEditor('new')} refresh={refresh} announce={announce}/>}
-    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><GridWidthContext.Provider value={widths}><div className="contracts-grid page-fill-stage grid-single-line" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={10} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/></div></GridWidthContext.Provider></ContractSelectionContext.Provider>}
+    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><div className="contracts-grid page-fill-stage grid-single-line grid-has-col-settings" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={10} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);columnSettings.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/><GridColumnSettingsTrigger rootRef={root} settings={columnSettings} widths={widths} /></div></ContractSelectionContext.Provider>}
     <AnimatePresence initial={false}>{Object.entries(editors).filter(([key])=>key!=='new').map(([key,editor])=><ContractEditor key={`${key}:${editor.presenceId}`} materialOnly={editor.materialOnly} nextArchiveNo={editor.row ? nextArchiveNo(editor.row) : '1'} subtables={subtables} contracts={rows} created={created} row={editor.row} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!==key} close={()=>closeEditor(key)} refresh={refresh} announce={announce}/>)}</AnimatePresence>
     <DialogPresence>{subtable&&<ContractSubtableDialog row={subtable.row} kind={subtable.kind} contracts={rows} workspace={subtables} paused={blocked||!active} writable={!unavailable} close={()=>setSubtable(null)}/>}</DialogPresence>
     <DialogPresence>{remarkEditor&&<ContractRemarkEditor key={remarkEditor.row.id} row={remarkEditor.row} initial={remarkEditor.initial} busy={busy} disabled={blocked||!me||uncertain||query.isPending||query.isError} paused={blocked||!active} error={inlineDraftRef.current[`${remarkEditor.row.id}:remark`]?.error || error} save={value=>{changeInline(`${remarkEditor.row.id}:remark`,{value,error:''});return saveField(remarkEditor.row,'remark',value);}} close={()=>setRemarkEditor(null)}/>}</DialogPresence>

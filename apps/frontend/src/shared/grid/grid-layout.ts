@@ -419,11 +419,14 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
     const resized = (event: { finished?: boolean }) => { if (event.finished) schedule(); };
     grid.addEventListener('columnResized', resized);
+    grid.addEventListener('columnVisible', schedule);
+    grid.addEventListener('columnPinned', schedule);
+    grid.addEventListener('columnMoved', schedule);
     const afterEdit = () => { if (pendingEdit) schedule(); };
     grid.addEventListener('cellEditingStopped', afterEdit);
     node.addEventListener('focusout', afterEdit);
     schedule();
-    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); appearance.disconnect(); grid.removeEventListener('columnResized', resized); grid.removeEventListener('cellEditingStopped', afterEdit); node.removeEventListener('focusout', afterEdit); };
+    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); appearance.disconnect(); grid.removeEventListener('columnResized', resized); grid.removeEventListener('columnVisible', schedule); grid.removeEventListener('columnPinned', schedule); grid.removeEventListener('columnMoved', schedule); grid.removeEventListener('cellEditingStopped', afterEdit); node.removeEventListener('focusout', afterEdit); };
   }, [api, active, root, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, retry,fit]);
   return { attach, state, error, measurement: measurement?.content ?? null, concealed: ready.current && appliedIdentity.current !== identity, retry: () => setRetry(n => n + 1) };
 }

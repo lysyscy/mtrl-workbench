@@ -185,7 +185,6 @@
 }
 .notices-page :is(.notice-grid, .notice-read-status) :is(.ant-btn, .row-button):focus-visible { outline-offset: -2px; }
 .workspace .notices-page .notice-grid .ag-header-cell{font-size:calc(12px * var(--fscale));font-weight:500;color:var(--tx2)}
-.notices-page .notice-grid .grid-width-tools .ant-btn{block-size:calc(24px * var(--fscale));min-block-size:0;padding:0}
 .workspace .notices-page :is(.status-tag,.enum-tag,.notice-tag){border-radius:calc(4px * var(--fscale));border-width:.5px;font-size:calc(12px * var(--fscale))}
 .workspace .notices-page .notice-association-trigger.ant-btn{border-color:var(--bd3);background:var(--sf);color:var(--tx);border-radius:var(--radius-input)}
 .workspace .notices-page .notice-association-trigger.ant-btn:not(:disabled):hover{color:var(--pri-d);background:var(--pri-l);border-color:var(--pri-bd)}

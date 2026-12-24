@@ -6,7 +6,7 @@
 .ledger-view-project,.ledger-summary,.ledger-exports{font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
 .ledger-view-project.wb-toolbar{padding:0}
 .ledger-summary>button,.ledger-card .ledger-delete{height:var(--control-sm);min-height:var(--control-sm);padding:0 calc(8px * var(--fscale));font-size:calc(12px * var(--fscale))}
-.ledger-card .ant-btn-default:not(:where(.ledger-delete,.grid-width-tools *)):not(:disabled),.ledger-project-export .ant-btn-default:not(.dialog-close-button):not(:disabled){border-color:var(--bd3)}
+.ledger-card .ant-btn-default:not(.ledger-delete):not(:disabled),.ledger-project-export .ant-btn-default:not(.dialog-close-button):not(:disabled){border-color:var(--bd3)}
 .ledger-card .ant-btn-primary:not(:disabled),.ledger-export-dialog .ant-btn-primary:not(:disabled){border-color:var(--pri)}
 .ledger-card .ledger-delete.ant-btn:not(:disabled){border-color:var(--dg)}
 .ledger-card .ledger-delete.ant-btn:focus-visible{outline-offset:-2px}

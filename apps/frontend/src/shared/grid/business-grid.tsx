@@ -8,7 +8,8 @@ import { gridTheme, contentWidth, pageGridGeometry } from './grid';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import type { GridMeasurement } from './grid-presentation';
 import type { ColumnWidthData } from './grid-content-widths';
-import { GridWidthContext, useGridWidthColumns, useGridWidths } from './grid-widths';
+import { useGridWidths } from './grid-widths';
+import { GridColumnSettingsTrigger, useGridColumnSettings } from './grid-column-settings';
 import { useRetainedGridColumns } from './grid-layout';
 import { PageActivity } from '@/shared/ui/page-activity';
 import { useFirstReadGrid } from '@/shared/ui/read-region';
@@ -24,6 +25,7 @@ type BusinessGridProps<T>={
   singleLine?: boolean;
   measurement?: GridMeasurement<T>;
   contentWidths?: ColumnWidthData<T>;
+  columnSettings?: boolean;
   grid?: Omit<AgGridReactProps<T>, 'columnDefs' | 'rowHeight' | 'headerHeight' | 'context'>;
 };
 function businessColumns<T>(columns:(ColDef<T>|ColGroupDef<T>)[],scale:number,singleLine=false):(ColDef<T>|ColGroupDef<T>)[]{
@@ -41,7 +43,7 @@ function fixedHeightColumns<T>(columns: (ColDef<T> | ColGroupDef<T>)[]): string[
 }
 
 export function BusinessGrid<T>({ table, rows, columns, rowId, totals, label, scope = table, scale: suppliedScale,
-  className = '', style, domLayout, grid = {}, context, rowMinimum, gridClassName='',singleLine=false,measurement, contentWidths, initialScroll }: BusinessGridProps<T> & { initialScroll?: 'bottom' }) {
+  className = '', style, domLayout, grid = {}, context, rowMinimum, gridClassName='',singleLine=false,measurement, contentWidths, columnSettings = true, initialScroll }: BusinessGridProps<T> & { initialScroll?: 'bottom' }) {
   const root = useRef<HTMLDivElement>(null);
   const api = useRef<GridApi<T> | null>(null), initialScrollApplied = useRef(false);
   const active=useContext(PageActivity);
@@ -52,7 +54,7 @@ export function BusinessGrid<T>({ table, rows, columns, rowId, totals, label, sc
     ? { ...measurement, fixedHeight: [...measurement?.fixedHeight ?? [], ...fixedHeightColumns(definitions)] }
     : measurement, [definitions, measurement, singleLine]);
   const presentation = useGridPresentation({table, root, active, rows, totals: totalRows, columns: definitions,
-    rowId, scale, scope, identity: scope, context,...(layoutMeasurement===undefined?{}:{measurement:layoutMeasurement}),...(rowMinimum===undefined?{}:{rowMinimum}),
+    rowId, scale, scope, identity: scope, context, columnSettings, ...(layoutMeasurement===undefined?{}:{measurement:layoutMeasurement}),...(rowMinimum===undefined?{}:{rowMinimum}),
     ...(contentWidths ? { contentWidths } : {})});
   useLayoutEffect(() => {
     if (initialScroll !== 'bottom' || initialScrollApplied.current || !active || !presentation.visible || presentation.state !== 'ready' || !rows.length) return;
@@ -71,7 +73,7 @@ export function BusinessGrid<T>({ table, rows, columns, rowId, totals, label, sc
   </div>;
 }
 
-export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:suppliedScale,className='',style,domLayout,grid={},context,singleLine=false,fitOnFirstRender=false,contentWidths}:BusinessGridProps<T> & {fitOnFirstRender?: boolean}) {
+export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:suppliedScale,className='',style,domLayout,grid={},context,singleLine=false,fitOnFirstRender=false,contentWidths,columnSettings=true}:BusinessGridProps<T> & {fitOnFirstRender?: boolean}) {
   const root=useRef<HTMLDivElement>(null),[api,setApi]=useState<GridApi<T>|null>(null);
   const active=useContext(PageActivity);
   const scale=suppliedScale??(Number(getComputedStyle(document.documentElement).getPropertyValue('--fscale'))||1);
@@ -79,10 +81,11 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
   useFirstReadGrid(error ? 'error' : ready ? 'ready' : 'preparing');
   const totalRows=useMemo(()=>totals??[],[totals]);
   const definitions=useMemo(()=>businessColumns(columns,scale,singleLine),[columns,scale,singleLine]);
+  const settings=useGridColumnSettings<T>(table,definitions,{enabled:columnSettings,savedWidths:widths.savedWidths});
   const defaults=useMemo(()=>singleLine?{...readColumnDefaults,wrapText:false,autoHeight:false,wrapHeaderText:false,autoHeaderHeight:false}:readColumnDefaults,[singleLine]);
   const retained=useRetainedGridColumns(definitions,root,widths.layoutKey);
   const activeWidths=useMemo(()=>widths.columns(retained),[retained,widths.columns]);
-  const materialized=useGridWidthColumns(activeWidths,widths.savedWidths);
+  const materialized=useMemo(()=>settings.applyColumns(activeWidths,scale,widths.savedWidths),[settings.applyColumns,activeWidths,scale,widths.savedWidths]);
   useEffect(()=>{if(api&&!rows.length)setRendered(n=>n||1);},[api,rows.length]);
   useEffect(()=>{
     const node=root.current;if(!active||!node||!api||!rendered||ready)return;let cancelled=false,frame=0;
@@ -105,11 +108,12 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
     return()=>{cancelled=true;cancelAnimationFrame(frame);};
   },[api,rendered,retry,active,ready,rows,rowId,domLayout,widths.fit,fitOnFirstRender]);
   const {onGridReady,onFirstDataRendered,...options}=grid;
-  return <GridWidthContext.Provider value={widths}><div className={`business-grid-view ${className}`}>
-    <div ref={root} className={'business-grid'+(singleLine?' grid-single-line':'')} role="region" aria-label={label} data-layout-state={error?'error':ready?'ready':'preparing'} inert={!ready} style={{...style,visibility:ready?style?.visibility:'hidden'}}>
+  return <div className={`business-grid-view ${className}`}>
+    <div ref={root} className={'business-grid grid-has-col-settings'+(singleLine?' grid-single-line':'')} role="region" aria-label={label} data-layout-state={error?'error':ready?'ready':'preparing'} inert={!ready} style={{...style,visibility:ready?style?.visibility:'hidden'}}>
       <AgGridReact<T> theme={businessTheme} {...pageGridGeometry(scale)} defaultColDef={defaults} suppressCellFocus suppressColumnVirtualisation
         suppressScrollOnNewData animateRows={false} {...options} domLayout={domLayout} context={context} columnDefs={materialized} rowData={rows} pinnedBottomRowData={totalRows} getRowId={p=>rowId(p.data)} {...(fitOnFirstRender ? {} : {autoSizeStrategy:widths.strategy})}
-        onGridReady={e=>{widths.attach(e.api);setApi(e.api);onGridReady?.(e);}} onFirstDataRendered={e=>{setRendered(n=>n||1);onFirstDataRendered?.(e);}}/>
+        onGridReady={e=>{widths.attach(e.api);settings.attach(e.api);setApi(e.api);onGridReady?.(e);}} onFirstDataRendered={e=>{setRendered(n=>n||1);onFirstDataRendered?.(e);}}/>
+      <GridColumnSettingsTrigger rootRef={root} settings={settings} widths={widths} />
     </div>{error&&<p role="alert">{error}<Button onClick={()=>setRetry(n=>n+1)}>重试表格加载</Button></p>}
-  </div></GridWidthContext.Provider>;
+  </div>;
 }
