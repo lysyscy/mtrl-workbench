@@ -26,7 +26,7 @@ def test_settlement_fetch_entry_and_shared_report_dialog(server, browser_page, a
         dialog = page.get_by_role('dialog')
         expect(dialog.get_by_role('heading', name='按月抓取收发结存')).to_be_visible()
         expect(dialog.get_by_label('收发结存抓取月份', exact=True)).to_have_value(month)
-        expect(dialog.locator('.i8-fetch-mode')).to_contain_text('工作台直连')
+        expect(dialog.locator('.i8-fetch-mode')).to_contain_text('浏览器已有会话')
         expect(dialog.get_by_role('button', name=f'确认按 {month} 抓取', exact=True)).to_be_visible()
         preview_screenshot('settlement-fetch-dialog')
         page.set_viewport_size({'width': 720, 'height': 900})
@@ -38,12 +38,12 @@ def test_settlement_fetch_entry_and_shared_report_dialog(server, browser_page, a
         page.locator('a[href="/preview/inventory"]').click()
         page.get_by_role('button', name='按月抓取…', exact=True).click()
         expect(page.get_by_role('heading', name='按月抓取库存单据')).to_be_visible()
-        expect(page.get_by_role('dialog').locator('.i8-fetch-mode')).to_contain_text('工作台直连')
+        expect(page.get_by_role('dialog').locator('.i8-fetch-mode')).to_contain_text('浏览器已有会话')
         page.get_by_role('dialog').get_by_role('button', name='取消', exact=True).click()
         page.locator('a[href="/preview/contracts"]').click()
         page.get_by_role('button', name=re.compile('^抓取.*i8|^抓取采购合同')).click()
         expect(page.get_by_role('heading', name='抓取采购合同')).to_be_visible()
-        expect(page.get_by_role('dialog').locator('.i8-fetch-mode')).to_contain_text('工作台直连')
+        expect(page.get_by_role('dialog').locator('.i8-fetch-mode')).to_contain_text('浏览器已有会话')
         assert posts == []
     finally:
         assert api.post('/api/m15/ui-scale', json={'ui_scale': preferences['ui_scale']}).is_success
