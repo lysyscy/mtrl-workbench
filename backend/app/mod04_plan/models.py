@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, MONEY
+from app.core.db import Base, JSON_DOC, MONEY
 
 # 项目列匹配状态（匹配键 = **展示名 / 仓库名**，§4.3.3）
 MATCH_MATCHED = "matched"        # 命中 1 条
@@ -56,5 +56,5 @@ class PlanRow(Base):
     #    它是为 §9.5 这条通用铁律留的**落地点**：导入只处理 is_manual=False 的行。
     is_manual: Mapped[bool] = mapped_column(Boolean, index=True, default=False)
 
-    raw: Mapped[dict] = mapped_column(JSON, default=dict)             # 原始行（无效列原样入库）
+    raw: Mapped[dict] = mapped_column(JSON_DOC, default=dict)             # 原始行（无效列原样入库）
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

@@ -15,7 +15,8 @@ import re
 from typing import NamedTuple
 from uuid import uuid4
 
-from sqlalchemy import JSON, Text, case, column as sql_column, func, literal, select, true
+from sqlalchemy import Text, case, column as sql_column, func, literal, select, true
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DataError
 
 from app.core.errors import MustReportError
@@ -241,7 +242,7 @@ def detail_signatures(s):
     details = _detail_columns(Record.payload)
     stmt = (select(Record.key, Record.revision, details.c.warehouse, details.c.ym)
             .select_from(Record).join(details, true())
-            .where(Record.key.like('details:%'), func.json_array_length(details.c.rows) > 0))
+            .where(Record.key.like('details:%'), func.jsonb_array_length(details.c.rows) > 0))
     rows = _read_detail_projection(s, stmt)
     if rows is None:
         records = s.scalars(select(Record).where(Record.key.like('details:%')).execution_options(populate_existing=True))
@@ -945,9 +946,9 @@ class _ReportRecord(NamedTuple):
 
 
 def _detail_columns(payload):
-    return func.json_to_record(payload).table_valued(
+    return func.jsonb_to_record(payload).table_valued(
         sql_column('warehouse', Text), sql_column('ym', Text), sql_column('category', Text),
-        sql_column('rows', JSON)).render_derived(with_types=True)
+        sql_column('rows', JSONB)).render_derived(with_types=True)
 
 
 def _read_detail_projection(s, stmt):
@@ -963,7 +964,7 @@ def _read_detail_projection(s, stmt):
 
 def _report_records(s, eligible, page_month):
     is_detail = Record.key.like('details:%')
-    details = _detail_columns(case((is_detail, Record.payload), else_=literal({}, type_=JSON)))
+    details = _detail_columns(case((is_detail, Record.payload), else_=literal({}, type_=JSONB)))
     rows = details.c.rows
     if page_month:
         rows = case((details.c.ym == page_month, rows), else_=None)

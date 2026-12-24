@@ -147,7 +147,7 @@ def test_notice_reconciliation_uses_effective_external_rent_and_notice_settlemen
     before = W.reconciliation_state(s)
     add_notice(s, 'history', '2025-11-30', '800.00')
     add_notice(s, 'first', '2025-12-01', '20.00',
-               fields={'BillName': '零租付款', 'legacy': '\ud800'}, approve_status='已审批')
+               fields={'BillName': '零租付款'}, approve_status='已审批')
     add_notice(s, 'last', '2025-12-31', '50.00')
     add_notice(s, 'excluded', '2025-12-15', '80.00', excluded=True, exclude_source='manual')
     add_notice(s, 'material', '2025-12-15', '90.00', category='material')

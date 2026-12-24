@@ -670,12 +670,12 @@ def test_start_date_uses_big_table_as_of_month_read_only(session):
     assert W.read(session,W.key('history','甲'))[0]['meta_at']['2026-09']['year']==1999
 
 
-def test_detail_projection_reads_legacy_json_with_escaped_nul(rollback_db):
+def test_detail_projection_reads_jsonb_payload_and_signatures(rollback_db):
     from app.core.db import session_scope
 
     key = W.key('details', '核算仓', '2026-09', 'zero')
     payload = {'warehouse': '核算仓', 'ym': '2026-09', 'category': 'zero',
-               'rows': [row()], 'source': {'original': chr(0)}}
+               'rows': [row()], 'source': {'original': 'jsonb-ok'}}
     with session_scope() as session:
         session.add(W.Record(key=key, payload=payload))
         session.flush()

@@ -26,7 +26,7 @@ from datetime import datetime
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, MONEY
+from app.core.db import Base, JSON_DOC, MONEY
 
 # 剔除来源（§4.2.2）
 EXCLUDE_NONE = ""                 # 未剔除
@@ -55,7 +55,7 @@ class PaymentNotice(Base):
     approve_status: Mapped[str] = mapped_column(String(32), default="")
     amount_approved: Mapped[float] = mapped_column(MONEY, default=0)
     amount_paid: Mapped[float] = mapped_column(MONEY, default=0)
-    fields: Mapped[dict] = mapped_column(JSON, default=dict)
+    fields: Mapped[dict] = mapped_column(JSON_DOC, default=dict)
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 

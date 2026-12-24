@@ -174,8 +174,8 @@ def _install_auth_gate(app: FastAPI) -> None:
 def _install_request_id(app: FastAPI) -> None:
     @app.middleware("http")
     async def request_id(request: Request, call_next):
-        from app.core.audit import request_id_context
-        rid = request.headers.get("X-Request-ID") or request_id_context.get() or uuid.uuid4().hex[:12]
+        rid = (request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12])[:64]
+        request.state.request_id = rid
         with get_logger().contextualize(request_id=rid):
             response = await call_next(request)
         response.headers["X-Request-ID"] = rid
@@ -220,9 +220,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
                 pass
             try:
                 await asyncio.to_thread(purge_expired)
-                await asyncio.to_thread(purge_expired_audit_logs)
             except Exception as error:
                 get_logger().error('油卡已删发票清理失败，将继续重试：{}', type(error).__name__)
+            try:
+                await asyncio.to_thread(purge_expired_audit_logs)
+            except Exception as error:
+                get_logger().error('审计日志清理失败，将继续重试：{}', type(error).__name__)
             try:
                 await asyncio.to_thread(prune_expired)
             except OSError as error:
@@ -294,13 +297,13 @@ def create_app() -> FastAPI:
     # Keep cold asset and large JSON reads responsive with the standard gzip level.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
-    # ⚠️ add 顺序 = CORS → request_id → 白名单（运行期执行顺序相反，见模块 docstring）
+    # ⚠️ add 顺序 = CORS → audit → session → auth → request_id → 白名单（运行期执行顺序相反）
     _install_cors(app)
-    _install_request_id(app)
     from app.core.audit import install_audit_context
     install_audit_context(app)
     _install_session(app)
     _install_auth_gate(app)          # ⭐ §1.5.1「未登录 ⇒ 写动作一律拒」（2026-09-25 用户裁定 A）
+    _install_request_id(app)
     _install_ip_allowlist(app)
     _install_error_handlers(app)
     app.include_router(home_router)

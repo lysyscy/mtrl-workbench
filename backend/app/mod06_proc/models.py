@@ -9,10 +9,10 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, JSON, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, MONEY
+from app.core.db import Base, JSON_DOC, MONEY
 
 
 class ProcMechMatchRule(Base):
@@ -21,7 +21,7 @@ class ProcMechMatchRule(Base):
     __tablename__ = "proc_mech_match_rule"
 
     warehouse_name: Mapped[str] = mapped_column(String(255), primary_key=True)
-    aliases: Mapped[list] = mapped_column(JSON, default=list)
+    aliases: Mapped[list] = mapped_column(JSON_DOC, default=list)
 
 
 class ProcMechManual(Base):
@@ -47,7 +47,7 @@ class ProcMechManual(Base):
     mech_4: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)   # 外租零租不含税
     mech_5: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)   # 外租包月不含税
 
-    source_batches: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'::json"))
+    source_batches: Mapped[dict] = mapped_column(JSON_DOC, default=dict, server_default=text("'{}'::jsonb"))
 
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 

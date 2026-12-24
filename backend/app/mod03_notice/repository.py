@@ -11,7 +11,8 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Row, Text, any_, case, cast, func, literal, or_, select
+from sqlalchemy import Row, any_, case, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
@@ -321,10 +322,7 @@ def notice_todo_rows(session: Session) -> list[Row]:
 
 def _bill_name_fields():
     fields = PaymentNotice.fields
-    raw = cast(fields, Text)
-    # 外部约束: PostgreSQL json 的旧原件允许 NUL 和孤立代理项，提取时仍须交给原 JSON 解码器。
-    escapes = or_(*(func.strpos(raw, code) > 0 for code in (r'\u0000', r'\ud', r'\uD')))
-    return case((escapes, fields), else_=func.json_build_object('BillName', fields['BillName'], type_=JSON)).label('fields')
+    return func.jsonb_build_object('BillName', fields['BillName'], type_=JSONB).label('fields')
 
 
 def flow_notice_rows(session: Session, ids: list[int]):

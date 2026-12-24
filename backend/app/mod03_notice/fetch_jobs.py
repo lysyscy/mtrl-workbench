@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, closing
+from contextvars import copy_context
 from datetime import datetime
 from sys import maxsize
 from threading import Lock, Thread
@@ -12,6 +13,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import actor_context
 from app.core.db import session_scope
 from app.core.errors import AppError, DataConflictError, MustReportError, human_reason
 from app.core.session import set_current_name
@@ -77,6 +79,8 @@ def _reconcile(session: Session, job: NoticeFetchJob) -> None:
 
 def _run(job_id: int, account: str, period: NoticeFetchPeriod, client: I8Client) -> None:
     set_current_name(account)
+    if account and not actor_context.get():
+        actor_context.set(account[:128])
 
     def report(session: Session, stage: FetchJobStage, result: FetchResponse, changes: NoticeFetchChanges | None) -> None:
         job = session.get(NoticeFetchJob, job_id)
@@ -153,7 +157,7 @@ def start_job(account: str, request: FetchRequest) -> FetchJobOut:
                     return _reuse_job(active, period)
             raise DataConflictError("抓取任务状态已变化，请重新读取当前任务。") from exc
         try:
-            Thread(target=_run, args=(initial.id, account, period, client),
+            Thread(target=copy_context().run, args=(_run, initial.id, account, period, client),
                    daemon=True, name=f"notice-fetch-{initial.id}").start()
         except RuntimeError as exc:
             with session_scope() as session:

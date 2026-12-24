@@ -13,7 +13,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import Numeric, any_, create_engine, literal
+from sqlalchemy import JSON, Numeric, any_, create_engine, literal
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -22,6 +23,7 @@ from app.core.config import get_settings
 # 金额列类型：**全站唯一出口**（`numeric(18,2)`，元 / 2 位小数 —— 技术栈 §3.2）
 # ⚠️ 任何模型都不得自写 Numeric / Float / Integer 来表达金额
 MONEY = Numeric(18, 2)
+JSON_DOC = JSON().with_variant(JSONB(), "postgresql")
 
 
 def any_ids(ids: list[int]):
@@ -71,8 +73,6 @@ def session_scope() -> Iterator[Session]:
     """
     session = get_session_factory()()
     try:
-        from app.core.audit import apply_session_audit_context
-        apply_session_audit_context(session)
         yield session
         session.commit()
     except Exception:

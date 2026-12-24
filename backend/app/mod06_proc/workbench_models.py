@@ -2,10 +2,10 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, JSON_DOC
 
 
 class MechanicalWorkbenchRecord(Base):
@@ -13,7 +13,7 @@ class MechanicalWorkbenchRecord(Base):
 
     key: Mapped[str] = mapped_column(String(512), primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    payload: Mapped[dict] = mapped_column(JSON_DOC, nullable=False, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
@@ -22,8 +22,8 @@ class MechanicalWorkbenchPreview(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
-    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON_DOC, nullable=False)
+    result: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
@@ -32,8 +32,8 @@ class MechanicalNoticeMatch(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
-    selection: Mapped[list[str] | dict] = mapped_column("report_keys", JSON)
-    notice_ids: Mapped[list[int]] = mapped_column(JSON)
+    selection: Mapped[list[str] | dict] = mapped_column("report_keys", JSON_DOC)
+    notice_ids: Mapped[list[int]] = mapped_column(JSON_DOC)
     note: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 

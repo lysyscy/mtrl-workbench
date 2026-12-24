@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, JSON_DOC
 
 # --- 类型 / 状态字面量（**实现约定**；口径回《说明书》§2.2 / §2.7）---
 TYPE_NORMAL = "normal"      # 普通项目
@@ -62,7 +62,7 @@ class Project(Base):
     parent_shell_id: Mapped[int | None] = mapped_column(
         ForeignKey("project.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    match_keywords: Mapped[list] = mapped_column(JSON, default=list)
+    match_keywords: Mapped[list] = mapped_column(JSON_DOC, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
 
