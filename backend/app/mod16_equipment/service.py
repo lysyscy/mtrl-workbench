@@ -333,7 +333,12 @@ def equipment(db, item_category=None, project=None, status=None, include_scrappe
         named = [pid for pid, p in projects.items() if p.disp == project]
         query = query.where(or_(EquipmentItem.current_project_id.in_(named),
                                 EquipmentItem.current_project == project, EquipmentItem.current_project_custom.is_not(None)))
-    result = db.execute(query.order_by(EquipmentItem.id))
+    result = db.execute(query.order_by(
+        EquipmentItem.purchase_date.asc().nulls_first(),
+        EquipmentItem.name.asc(),
+        EquipmentItem.code.asc(),
+        EquipmentItem.id.asc(),
+    ))
     item_keys = tuple(EquipmentItem.__table__.columns.keys())
     inventory_keys = tuple(result.keys())[len(item_keys):]
     records = {}

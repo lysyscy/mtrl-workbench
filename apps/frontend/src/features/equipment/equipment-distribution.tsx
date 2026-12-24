@@ -304,6 +304,7 @@ export function Distribution({ goToRental, targetIds, scale }: {
   const sheet = useRef<HTMLDivElement>(null);
   const resolved = useRef<readonly number[] | null>(null);
   const highlighted = useRef<DistributionTarget | null>(null);
+  const scrolledGrid = useRef<GridApi<EquipmentItem> | null>(null);
   const flashIds = useRef<ReadonlySet<number>>(new Set());
   const linkedIds = useRef<ReadonlySet<number>>(new Set());
   const { enabled, writable } = useAccess();
@@ -390,6 +391,21 @@ export function Distribution({ goToRental, targetIds, scale }: {
       clearHighlight(true);
     };
   }, [destination, enabled, listTab, readyGrid]);
+
+  useEffect(() => {
+    const root = sheet.current;
+    if (!enabled || !listTab || !root || targetIds || destination ||
+        !readyGrid || readyGrid.category !== category || scrolledGrid.current === readyGrid.api) return;
+    const { api } = readyGrid;
+    const stop = whenEquipmentTargetReady(root, () => {
+      if (api.isDestroyed() || !root.querySelector('.equipment-grid-slot .business-grid[data-layout-state="ready"]:not([inert])')) return false;
+      const count = api.getDisplayedRowCount();
+      scrolledGrid.current = api;
+      if (count > 0) api.ensureIndexVisible(count - 1, 'bottom');
+      return true;
+    });
+    return stop;
+  }, [category, destination, enabled, listTab, readyGrid, targetIds]);
 
   const openSync = useCallback((id: number) => setDialog({ kind: 'sync', id }), []);
   const removeTransfer = useCallback((transfer: TransferRow) => setDialog({ kind: 'delete-transfer', transfer }), []);

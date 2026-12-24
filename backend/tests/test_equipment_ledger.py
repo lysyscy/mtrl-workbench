@@ -2134,3 +2134,27 @@ def test_equipment_writes_follow_global_history_barrier(client):
     assert preview.status_code == 200
     created = client.post(ROOT + "/equipment", json=BASE)
     assert created.status_code == 200
+
+
+def test_equipment_list_orders_by_purchase_date_asc_nulls_first(client, rollback_db):
+    from sqlalchemy import insert
+
+    from app.mod16_equipment.models import EquipmentItem
+
+    rollback_db.execute(insert(EquipmentItem), [
+        dict(code="SORT-NULL-B", item_category="equipment", name="B无日期",
+             purchase_project="项目甲", current_project="项目甲", purchase_date=None),
+        dict(code="SORT-NEW", item_category="equipment", name="A较新",
+             purchase_project="项目甲", current_project="项目甲", purchase_date=date(2026, 5, 1)),
+        dict(code="SORT-OLD-B", item_category="equipment", name="B同日",
+             purchase_project="项目甲", current_project="项目甲", purchase_date=date(2024, 1, 1)),
+        dict(code="SORT-OLD-A2", item_category="equipment", name="A同日",
+             purchase_project="项目甲", current_project="项目甲", purchase_date=date(2024, 1, 1)),
+        dict(code="SORT-OLD-A1", item_category="equipment", name="A同日",
+             purchase_project="项目甲", current_project="项目甲", purchase_date=date(2024, 1, 1)),
+        dict(code="SORT-NULL-A", item_category="equipment", name="A无日期",
+             purchase_project="项目甲", current_project="项目甲", purchase_date=None),
+    ])
+
+    got = [item["code"] for item in request(client, "GET", "/equipment")["items"] if item["code"].startswith("SORT-")]
+    assert got == ["SORT-NULL-A", "SORT-NULL-B", "SORT-OLD-A1", "SORT-OLD-A2", "SORT-OLD-B", "SORT-NEW"]
