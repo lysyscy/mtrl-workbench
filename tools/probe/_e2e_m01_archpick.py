@@ -4,7 +4,7 @@
 「清单只认最近一次成功同步」要看运行记录真表、「候选不许手填」要看端点真守卫、
 「建完即从清单消失」要看**现算**是不是真的按改后的档案算。
 
-用法：先起服务（`mtrl-workbench-server`），再 `python tools/_e2e_m01_archpick.py`。
+用法：先起服务（`mtrl-workbench-server`），再 `python tools/probe/_e2e_m01_archpick.py`。
 
 ⚠️ **不留痕迹**：本次会插入**一条** `sync` 运行记录 ＋ 建**一行**临时档案；
    验证完把这一行**硬删**（它是刚建的、无任何引用 —— 同 `TAIL-37` 那次的做法）＋ 删掉那条运行记录。

@@ -4,7 +4,7 @@
 ⚠️ 只读：不写库、不打印（只取数与取样）。
 
 用法（工程根）：
-    backend/.venv/Scripts/python.exe tools/i8_fetch_smoke.py [YYYY-MM]
+    backend/.venv/Scripts/python.exe tools/probe/i8_fetch_smoke.py [YYYY-MM]
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.core.config import get_settings  # noqa: E402

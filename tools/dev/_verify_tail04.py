@@ -9,7 +9,7 @@
 ⇒ 本脚本走**第三条独立路径**：直接用 SQL 在**库**上算四个金额口径，与成品文件里
    `Sheet1` 的「总计」行逐分比对；并与**分仓库文件**的行数/合计对账。
 
-用法：`cd D:\\dev\\mtrl-workbench && backend/.venv/Scripts/python.exe tools/_verify_tail04.py [期间]`
+用法：`cd D:\\dev\\mtrl-workbench && backend/.venv/Scripts/python.exe tools/dev/_verify_tail04.py [期间]`
 默认期间 = `2026-09`。只读（不写库、不抓 i8）。
 """
 
@@ -64,7 +64,7 @@ def main() -> int:
             "WHERE ym = :y GROUP BY warehouse_name"), {"y": PERIOD})}
     db_total = [Decimal(str(x or 0)) for x in db_total]
     print(f"\n库侧：{db_rows} 行 · {len(db_whs)} 仓 · 总计 " +
-          " ".join(f"{l}={v:.2f}" for l, v in zip(LABEL, db_total)))
+          " ".join(f"{lbl}={v:.2f}" for lbl, v in zip(LABEL, db_total, strict=True)))
 
     z = zipfile.ZipFile(zpath)
     names = z.namelist()
@@ -98,7 +98,7 @@ def main() -> int:
             break
     ok(grand_row is not None, "Sheet1 有「总计」行")
     if grand_row is not None:
-        for k, (lbl, want) in enumerate(zip(LABEL, db_total)):
+        for k, (lbl, want) in enumerate(zip(LABEL, db_total, strict=True)):
             got = Decimal(str(grand_row[1 + k].value or 0))
             ok(abs(got - want) < Decimal("0.005"),
                f"⭐ 总计 {lbl}：文件 {got:.2f} vs 库 SQL {want:.2f}（**第三条独立路径**）")

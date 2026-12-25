@@ -11,7 +11,7 @@
 ⚠️ **不打印、不写库**。
 
 用法（工程根）：
-    backend/.venv/Scripts/python.exe tools/render_preview.py [YYYY-MM]
+    backend/.venv/Scripts/python.exe tools/probe/render_preview.py [YYYY-MM]
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path as _WorkspacePath
 import sys as _workspace_sys
 _workspace_sys.path.insert(0, str(_WorkspacePath(__file__).resolve().parents[2] / 'tools/audit'))
-from workspace_paths import output as _run_output, output_dir as _run_dir
+from workspace_paths import output_dir as _run_dir
 
 import json
 import sys
@@ -132,13 +132,15 @@ def main() -> int:
     try:
         rows = NoticeFetcher(client).fetch_month(ym)
         if not rows:
-            print("该月没有单据"); return 1
+            print("该月没有单据")
+            return 1
         store = SignatureStore(client, cache_dir=SIG_CACHE)
         results = []
         for bill_type in ("material", "mechanical"):
             rec = next((r for r in rows if r["bill_type"] == bill_type), None)
             if rec is None:
-                print(f"\n（{ym} 没有 {BILL_TYPE_LABEL[bill_type]} 类型的单据，跳过）"); continue
+                print(f"\n（{ym} 没有 {BILL_TYPE_LABEL[bill_type]} 类型的单据，跳过）")
+                continue
             results.append(render_one(client, rec, store))
     finally:
         client.close()
