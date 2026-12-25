@@ -98,7 +98,12 @@
 .oilcard-queue-metrics b { font-variant-numeric: tabular-nums; font-size: calc(12px * var(--fscale)); overflow-wrap: anywhere; }
 .oilcard-card-groups, .oilcard-card-group, .oilcard-secondary-queue { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .oilcard-card-groups { gap: 8px; }
-.oilcard-scope-primary { grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--sf2); }
+.oilcard-scope-primary { min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--sf2); }
+.oilcard-primary-label { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; }
+.oilcard-primary-label strong { flex: none; }
+.oilcard-primary-holder, .oilcard-holder-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oilcard-holder-tag { max-width: 100%; }
+.oilcard-scope-holder { color: var(--tx2); overflow-wrap: anywhere; }
 .oilcard-scope-account { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
 .oilcard-account-tail { text-align: end; font-variant-numeric: tabular-nums; }
 .oilcard-account-project, .oilcard-account-amounts { grid-column: 1 / -1; }

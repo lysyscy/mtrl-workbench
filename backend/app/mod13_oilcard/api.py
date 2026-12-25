@@ -36,6 +36,7 @@ class CardFields(BaseModel):
     kind: Literal['primary', 'secondary'] = 'secondary'
     status: Literal['active', 'reclaimed', 'archived'] = 'active'
     parent_card_id: int | None = Field(default=None, gt=0)
+    holder: StrictStr = Field(default='', max_length=64)
     remark: StrictStr = ''
 
 

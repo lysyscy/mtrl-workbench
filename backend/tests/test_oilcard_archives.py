@@ -1,6 +1,12 @@
 """通过真实 API/事务核油卡档案、当前关联及安全操作历史。"""
 from io import BytesIO
+from pathlib import Path
+import runpy
 from uuid import uuid4
+
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import text
 
 from openpyxl import load_workbook
 import pytest
@@ -49,6 +55,51 @@ def read(client, *, include_delete_status=False):
             for row in rows:
                 del row['deletable'], row['delete_block_reason']
     return data
+
+
+def test_primary_holder_edits(scene):
+    client, _ = scene
+    primary = create(client, 'cards', kind='primary', holder=' 史 ', remark='保留')
+    assert primary['holder'] == '史'
+    changed = edit(client, 'cards', primary, holder=' 张三 ')
+    assert (changed['holder'], changed['remark']) == ('张三', '保留')
+    updated = edit(client, 'cards', changed, remark='新备注')
+    assert updated['holder'] == '张三'
+    stale = client.put(f"/api/m13/cards/{primary['id']}", json={
+        'kind': 'primary', 'version': primary['version'], 'holder': '旧值'})
+    assert stale.status_code == 409
+    assert updated in read(client)['cards']
+    rejected = client.post('/api/m13/cards', json={
+        'request_id': str(uuid4()), 'parent_card_id': primary['id'], 'holder': '张三'})
+    assert rejected.status_code == 400
+    assert client.post('/api/m13/cards', json={
+        'request_id': str(uuid4()), 'kind': 'primary', 'holder': '字' * 65}).status_code == 422
+
+
+def test_primary_holder_migration(scene, rollback_db):
+    client, _ = scene
+    cases = [
+        ('primary', ' 持卡人： 史 ', '史'),
+        ('primary', '持卡人:\t张三 ', '张三'),
+        ('primary', '　持卡人：　张三　', '张三'),
+        ('primary', '持卡人：　', ''),
+        ('primary', '持卡人：' + '字' * 64, '字' * 64),
+        ('primary', '持卡人：' + '字' * 65, ''),
+        ('primary', '持卡人： \t', ''),
+        ('primary', '持卡人：张三\n其他事项', ''),
+        ('primary', '备注 持卡人：史', ''),
+        ('secondary', '持卡人：史', ''),
+    ]
+    ids = [create(client, 'cards', kind=kind, remark=remark)['id'] for kind, remark, _ in cases]
+    migration = runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions/oilholder261224_oilcard_holder.py'))
+    with Operations.context(MigrationContext.configure(rollback_db)):
+        migration['downgrade']()
+        migration['upgrade']()
+        for card_id, (_, remark, holder) in zip(ids, cases, strict=True):
+            row = rollback_db.execute(text('SELECT holder, remark FROM oil_card WHERE id = :id'), {'id': card_id}).one()
+            assert row == (holder, remark)
+        migration['downgrade']()
+        assert rollback_db.scalar(text('SELECT remark FROM oil_card WHERE id = :id'), {'id': ids[1]}) == '持卡人:\t张三 '
 
 
 def test_roundtrip_multiple_accounts_unknown_cards_and_independent_archive(scene):

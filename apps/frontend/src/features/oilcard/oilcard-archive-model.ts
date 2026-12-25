@@ -63,6 +63,10 @@ export function archiveTree(directory: ArchiveDirectory, search: string, showArc
   const match = (...values: (string | undefined | null)[]) => !keyword ||
     values.some(value => value?.toLowerCase().includes(keyword));
   const matchAccount = (row: OilAccount) => match(row.name, directory.projectName(row.project_id), directory.projects.get(row.project_id)?.name_full);
+  function matchCard(card?: OilCard) {
+    const parent = directory.card(card?.parent_card_id ?? null);
+    return match(card?.card_no, card?.holder, parent?.card_no, parent?.holder);
+  }
   function secondaryBranch(card: OilCard, inherited: boolean): SecondaryBranch[] {
     if (!visible(card)) return [];
     const matched = inherited || match(archiveLabel(card));
@@ -71,17 +75,17 @@ export function archiveTree(directory: ArchiveDirectory, search: string, showArc
   }
   return {
     primary: directory.primary.filter(visible).flatMap(card => {
-      const matched = match(archiveLabel(card));
+      const matched = match(archiveLabel(card), card.holder);
       const children = directory.children(card.id).flatMap(child => secondaryBranch(child, matched));
       return matched || children.length ? [{ card, children }] : [];
     }),
     unbound: directory.boundAccounts(null).filter(row => visible(row) && matchAccount(row)),
     orphaned: directory.children(null).flatMap(card => secondaryBranch(card, false)),
-    missingNo: directory.anomalies.missingNo.filter(card => visible(card) && (match(archiveLabel(card)) ||
+    missingNo: directory.anomalies.missingNo.filter(card => visible(card) && (match(archiveLabel(card)) || matchCard(card) ||
       directory.boundAccounts(card.id).some(matchAccount) || directory.children(card.id).some(child => match(child.card_no) || directory.boundAccounts(child.id).some(matchAccount)))),
-    idle: directory.anomalies.idle.filter(card => match(card.card_no, directory.card(card.parent_card_id)?.card_no)),
+    idle: directory.anomalies.idle.filter(matchCard),
     archivedProject: directory.anomalies.archivedProject.filter(row => matchAccount(row) ||
-      match(directory.card(row.card_id)?.card_no, directory.card(directory.card(row.card_id)?.parent_card_id ?? null)?.card_no)),
+      matchCard(directory.card(row.card_id))),
   };
 }
 

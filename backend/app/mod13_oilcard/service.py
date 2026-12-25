@@ -67,6 +67,9 @@ def _card_fields(session, values, row=None):
     if card_no is not None:
         card_no = card_no.strip() or None
     kind, parent_id = values['kind'], values['parent_card_id']
+    holder = (values.get('holder') or '').strip()
+    if kind != 'primary' and holder:
+        raise MustReportError('持卡人仅在主卡维护。')
     status = values.get('status', row.status if row is not None else 'active')
     if kind == 'primary' and status == 'reclaimed':
         raise MustReportError('主卡常驻机关保管，不能设为机关回收。')
@@ -97,7 +100,7 @@ def _card_fields(session, values, row=None):
         if duplicate is not None and (row is None or duplicate != row.id):
             raise MustReportError('完整卡号已建档，请选择已有卡片；尾号相同的不同卡可分别建档。')
     return {'card_no': card_no, 'kind': kind, 'parent_card_id': parent_id,
-        'status': status, 'remark': values['remark']}
+        'status': status, 'holder': holder, 'remark': values['remark']}
 
 
 def _account_fields(session, values, row=None):
@@ -229,14 +232,14 @@ def archive_account(session, key, version, *, card_version=None, card_action=Non
         action = card_action or 'archive'
         target_status = 'reclaimed' if action == 'reclaim' else 'archived'
         fields = {'card_no': card.card_no, 'kind': card.kind, 'parent_card_id': card.parent_card_id,
-            'status': target_status, 'remark': card.remark}
+            'status': target_status, 'holder': card.holder, 'remark': card.remark}
         card = save_card(session, fields, key=card.id, version=card_version,
             custody_account_id=row.id, custody_project_id=row.project_id)
     return row, card
 
 
 def card_data(row):
-    return {key: getattr(row, key) for key in ('id', 'request_id', 'card_no', 'kind', 'status', 'parent_card_id', 'remark', 'version')}
+    return {key: getattr(row, key) for key in ('id', 'request_id', 'card_no', 'kind', 'status', 'parent_card_id', 'holder', 'remark', 'version')}
 
 
 def account_data(row):
@@ -372,6 +375,7 @@ def total_export_snapshot(session):
         'account_status': account_status(row['account_id']),
         'attribution': '当前归属' if row['current'] else '历史归属',
         'primary_card': card_no(row['primary_card_id']) if row['primary_card_id'] is not None else '未关联主卡',
+        'primary_holder': cards[row['primary_card_id']]['holder'] if row['primary_card_id'] is not None else '',
         'account_remark': accounts[row['account_id']]['remark'],
         'primary_remark': cards[row['primary_card_id']]['remark'] if row['primary_card_id'] is not None else ''}
         for row in reconciliation['rows']]}

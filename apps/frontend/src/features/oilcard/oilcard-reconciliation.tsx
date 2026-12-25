@@ -95,6 +95,10 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
   const scopedTotals = selectedScope.kind === 'all' ? allTotals : accounting.summarize(selectedScope, (rows ?? []).filter(scopeFilter.record));
   const selectedName = selectedScope.kind === 'all' ? '全部账户总览' : selectedScope.kind === 'account' ? scopeFilter.account?.name
     : primaryLabel(selectedScope.id === null ? undefined : directory.cards.get(selectedScope.id));
+  const accountCardId = scopeFilter.account?.card_id;
+  const selectedPrimaryId = selectedScope.kind === 'primary' ? selectedScope.id :
+    accountCardId ? directory.cards.get(accountCardId)?.parent_card_id : null;
+  const selectedHolder = selectedPrimaryId ? directory.cards.get(selectedPrimaryId)?.holder : undefined;
   const groups = useMemo(() => {
     const groups = new Map<number | null, Map<number, AccountLine[]>>();
     for (const card of archives.cards) if (card.kind === 'primary') groups.set(card.id, new Map());
@@ -112,14 +116,14 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
   }, [archives.cards, directory, projectNames, rows, status]);
   const visibleGroups = [...groups].flatMap(([id, group]) => {
     const primary = id === null ? undefined : directory.cards.get(id);
+    const matchesPrimary = !keyword || [primary?.card_no, primary?.holder].some(value => value?.toLowerCase().includes(keyword));
     const lines = [...group]
-      .filter(([, lines]) => lines.some(line =>
-        [line.account.name, line.project, line.card?.card_no, primary?.card_no].some(value => value?.toLowerCase().includes(keyword))))
+      .filter(([, lines]) => matchesPrimary || lines.some(line =>
+        [line.account.name, line.project, line.card?.card_no].some(value => value?.toLowerCase().includes(keyword))))
       .sort(([a], [b]) => (directory.accountOrder.get(a) ?? 0) - (directory.accountOrder.get(b) ?? 0))
       .map(([, lines]) => lines);
-    const emptyPrimary = group.size === 0 && primary && (status === 'all' || status === primary.status) &&
-      (!keyword || primary.card_no?.toLowerCase().includes(keyword));
-    return lines.length || emptyPrimary ? [{ id, primary, lines }] : [];
+    const emptyPrimary = group.size === 0 && primary && (status === 'all' || status === primary.status) && matchesPrimary;
+    return lines.length || emptyPrimary ? [{ id, primary, matchesPrimary, lines }] : [];
   });
   const primaryIds = visibleGroups.flatMap(({ primary }) => primary ? [primary.id] : []);
   const count = accounting.pending.length;
@@ -142,7 +146,7 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
           <span className="oilcard-save-receipt" aria-live="polite">{drag.receipt && <span title={drag.receipt}>顺序已保存<span className="oilcard-sr-only">，{drag.receipt}</span></span>}</span>
         </div>
         <div className="oilcard-queue-tools">
-          <Input aria-label="搜索油卡账户" placeholder="项目、账户或卡尾号" value={search} onChange={event => setSearch(event.target.value)} allowClear />
+          <Input aria-label="搜索油卡账户" placeholder="项目、账户、持卡人或卡尾号" value={search} onChange={event => setSearch(event.target.value)} allowClear />
           <Select aria-label="核对账户状态" value={status} onChange={setStatus} options={[{ value: 'active', label: '在用' }, { value: 'archived', label: '归档' }, { value: 'all', label: '全部' }]} />
         </div>
         <div className="oilcard-queue-list">
@@ -156,7 +160,7 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
             <ReadPlaceholder rows={4} quiet={reconciliation.isError} />
           </div>}
           {rows && visibleGroups.length === 0 && <p className="state">没有符合搜索和状态筛选的账户。</p>}
-          <div className="oilcard-card-groups">{visibleGroups.map(({ id, primary, lines: groupLines }) => {
+          <div className="oilcard-card-groups">{visibleGroups.map(({ id, primary, matchesPrimary, lines: groupLines }) => {
             const groupScope: Scope = { kind: 'primary', id };
             const groupPending = accounting.pending.filter(accounting.filter(groupScope).invoice).length;
             const primaryItem = primary && { scope: primaryOrder, id: primary.id, siblings: primaryIds, label: primaryLabel(primary) };
@@ -164,7 +168,7 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
             const secondaryGroups = new Map<number | null, { card: OilCard | undefined; lines: AccountLine[][] }>();
             for (const card of archives.cards) {
               if (card.kind !== 'secondary' || card.parent_card_id !== id) continue;
-              if ((status === 'all' || status === card.status) && (!keyword || card.card_no?.toLowerCase().includes(keyword) || primary?.card_no?.toLowerCase().includes(keyword))) {
+              if ((status === 'all' || status === card.status) && (matchesPrimary || card.card_no?.toLowerCase().includes(keyword))) {
                 secondaryGroups.set(card.id, { card, lines: [] });
               }
             }
@@ -182,7 +186,11 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
               <div className="oilcard-order-row" {...(primaryItem && drag.row(primaryItem))}>
                 {primaryItem && drag.handle(primaryItem)}
                 <button type="button" className="oilcard-scope-option oilcard-scope-primary" data-oil-primary={id ?? 'unassigned'} aria-pressed={matchesScope(selectedScope, groupScope)} onClick={() => choose(groupScope)}>
-                  <strong>{primaryLabel(primary)}</strong>{groupPending > 0 && <span className="oilcard-pending-badge">待核 {groupPending}</span>}
+                  <span className="oilcard-primary-label">
+                    <strong>{primaryLabel(primary)}</strong>
+                    {primary?.holder && <small className="oilcard-primary-holder" title={`持卡人：${primary.holder}`}>持卡人：{primary.holder}</small>}
+                  </span>
+                  {groupPending > 0 && <span className="oilcard-pending-badge">待核 {groupPending}</span>}
                 </button>
               </div>
               {subgroups.map(({ card, lines: subgroup }) => {
@@ -223,7 +231,11 @@ export function OilCardWorkbench({ me, archives, projects, active, blocked, scal
     </aside>
     <section className="oilcard-main-stage" aria-label="油卡账务明细">
       <div className="oilcard-scope-summary">
-        <div className="oilcard-scope-heading"><h2>{selectedName}</h2>{selectedScope.kind !== 'all' && <Button size="small" onClick={() => choose(allScope)}>查看全部</Button>}</div>
+        <div className="oilcard-scope-heading">
+          <h2>{selectedName}</h2>
+          {selectedHolder && <span className="oilcard-scope-holder">持卡人：{selectedHolder}</span>}
+          {selectedScope.kind !== 'all' && <Button size="small" onClick={() => choose(allScope)}>查看全部</Button>}
+        </div>
         <dl className="oilcard-kpis">
           {metrics.map(({ key, label }) => <div key={key} className={key === 'pending' && scopedTotals.pending > 0n || key === 'difference' && scopedTotals.difference !== 0n ? 'oilcard-kpi-attention' : ''}>
             <dt>{label}</dt><dd>{showMetric(key, scopedTotals[key])}</dd>

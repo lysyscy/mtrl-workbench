@@ -87,11 +87,11 @@ def build_total(snapshot):
     _sheet(workbook, '核对汇总', (('账户编号', 'account_id'), ('用卡账户', 'account'),
         ('账户状态', 'account_status'), ('核算项目', 'project'), ('归属', 'attribution'),
         ('实体卡编号', 'card_id'), ('实体卡号', 'card'), ('主卡编号', 'primary_card_id'),
-        ('主卡号', 'primary_card'), ('已确认期初', 'opening_amount'), ('充值发生额', 'recharge_amount'),
+        ('主卡号', 'primary_card'), ('主卡持卡人', 'primary_holder'), ('已确认期初', 'opening_amount'), ('充值发生额', 'recharge_amount'),
         ('累计充值', 'total_amount'), ('已登记开票', 'invoiced_amount'), ('差额', 'difference_amount'),
         ('账户备注', 'account_remark'), ('主卡备注', 'primary_remark')), reconciliation['rows'],
         money=amounts, totals={key: reconciliation[key] for key in amounts},
-        widths=(12, 24, 12, 28, 12, 12, 30, 12, 30, 18, 18, 18, 18, 18, 40, 40))
+        widths=(12, 24, 12, 28, 12, 12, 30, 12, 30, 14, 18, 18, 18, 18, 18, 40, 40))
     _recharges(workbook, snapshot['ledger'])
     _invoices(workbook, snapshot['invoices'], total=True)
     allocations = [{**row, 'status_label': STATUS_LABELS[row['status']],
@@ -105,9 +105,9 @@ def build_total(snapshot):
     _sheet(workbook, '用卡账户', (('账户编号', 'id'), ('用卡账户', 'name'), ('项目编号', 'project_id'),
         ('当前项目', 'project'), ('实体卡编号', 'card_id'), ('当前实体卡号', 'card'),
         ('状态', 'status_label'), ('备注', 'remark')), snapshot['accounts'], widths=(12, 24, 12, 28, 12, 30, 12, 40))
-    _sheet(workbook, '实体油卡', (('实体卡编号', 'id'), ('完整卡号', 'card_no'), ('类型', 'kind_label'),
+    _sheet(workbook, '实体油卡', (('实体卡编号', 'id'), ('完整卡号', 'card_no'), ('类型', 'kind_label'), ('持卡人', 'holder'),
         ('所属主卡编号', 'parent_card_id'), ('所属主卡号', 'parent_card'), ('状态', 'status_label'), ('备注', 'remark')),
-        snapshot['cards'], widths=(12, 30, 12, 16, 30, 12, 40))
+        snapshot['cards'], widths=(12, 30, 12, 14, 16, 30, 12, 40))
     _sheet(workbook, '期初核对', (('期初编号', 'id'), ('来源标识', 'source_key'), ('来源依据', 'source_note'),
         ('原日期标记', 'original_date_text'), ('截至月份', 'cutoff_ym'), ('确认状态', 'status'),
         ('项目编号', 'project_id'), ('核算项目', 'project'), ('账户编号', 'account_id'), ('用卡账户', 'account'),

@@ -52,7 +52,7 @@ def _rows(sheet, *, total=True):
 
 def test_total_workbook_full_history_openings_invoice_states_and_split_amounts(scene):
     client, (project, other) = scene
-    primary = create(client, 'cards', card_no='00001234567890123456', kind='primary', remark='=主卡独立备注')
+    primary = create(client, 'cards', card_no='00001234567890123456', kind='primary', holder='张三', remark='=主卡独立备注')
     card = create(client, 'cards', card_no=CARD, parent_card_id=primary['id'], remark='副卡原备注')
     first = create(client, 'accounts', project_id=project, name='历史核算甲', card_id=card['id'], remark='账户原备注')
     second = create(client, 'accounts', project_id=other, name='归档核算乙', status='archived')
@@ -100,6 +100,7 @@ def test_total_workbook_full_history_openings_invoice_states_and_split_amounts(s
         '实体油卡', '期初核对', '账户关联历史', '用油自定义']
     summary_rows = _rows(workbook['核对汇总'])
     historical = next(row for row in summary_rows if row['账户编号'] == first['id'] and row['归属'] == '历史归属')
+    assert historical['主卡持卡人'] == '张三'
     assert (historical['核算项目'], historical['实体卡号'], historical['主卡号']) == ('甲', CARD, primary['card_no'])
     assert historical['账户状态'] == '归档'
     assert historical['主卡备注'] == '=主卡独立备注'
@@ -138,6 +139,9 @@ def test_total_workbook_full_history_openings_invoice_states_and_split_amounts(s
     assert len(account_rows) == 2
     assert all(row['状态'] == '归档' for row in account_rows)
     assert next(row for row in account_rows if row['账户编号'] == first['id'])['当前实体卡号'] == replacement['card_no']
+    assert workbook['实体油卡']['D1'].value == '持卡人'
+    assert workbook['实体油卡']['D2'].value == '张三'
+    assert workbook['实体油卡']['D3'].value is None
     assert workbook['实体油卡']['B2'].value == primary['card_no']
     assert workbook['实体油卡']['B2'].data_type == 's'
     openings = _rows(workbook['期初核对'])
@@ -151,7 +155,7 @@ def test_total_workbook_full_history_openings_invoice_states_and_split_amounts(s
         ('特殊费用当月自定义额', to_money('-20.25'), '当月自定义原备注'), ('大表截至月额外快照', to_money('1000'), '截至月快照原备注')]
     assert all(cell.data_type != 'f' for sheet in workbook for row in sheet for cell in row)
     assert all(cell.number_format == '#,##0.00' for sheet in workbook for row in sheet for cell in row
-        if isinstance(cell.value, (int, float)) and cell.column_letter in ('J', 'K', 'L', 'M', 'N') and sheet.title == '核对汇总')
+        if isinstance(cell.value, (int, float)) and cell.column_letter in ('K', 'L', 'M', 'N', 'O') and sheet.title == '核对汇总')
 
 
 def test_historical_allocations_originals_and_linkage_export_totals(scene, tmp_path, monkeypatch):

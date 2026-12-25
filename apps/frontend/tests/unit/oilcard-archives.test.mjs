@@ -9,7 +9,7 @@ const version = 'a7a648bc-966b-4847-ba26-e045e97e78a0';
 const requestId = id => `a7a648bc-966b-4847-ba26-${String(id).padStart(12, '0')}`;
 const card = (id, kind, parent_card_id, details) => ({
   id, kind, parent_card_id, request_id: requestId(id), version, card_no: String(100000 + id),
-  status: 'active', remark: '', deletable: false, delete_block_reason: '请归档。', ...details,
+  status: 'active', holder: '', remark: '', deletable: false, delete_block_reason: '请归档。', ...details,
 });
 const account = (id, card_id, details) => ({
   id, card_id, request_id: requestId(id), version, name: `账户 ${id}`, project_id: 1, status: 'active',
@@ -41,6 +41,37 @@ test('the archive tree keeps multiple accounts together and surfaces independent
   assert.deepEqual(tree.missingNo.map(row => row.id), [2]);
   assert.deepEqual(tree.idle.map(row => row.id), [2]);
   assert.deepEqual(tree.archivedProject.map(row => row.id), [13, 19]);
+});
+
+test('holder search includes the primary branch and related exceptions', () => {
+  const directory = dir([
+    card(1, 'primary', null, { holder: '张三' }), card(2, 'primary', null, { remark: '张三' }),
+    card(3, 'secondary', 1, { card_no: null }), card(4, 'secondary', 1),
+  ], [account(5, 4, { project_id: 2 })]);
+  const tree = archiveTree(directory, '张三', false);
+  assert.deepEqual(tree.primary.map(branch => branch.card.id), [1]);
+  assert.deepEqual(tree.primary[0].children.flatMap(branch => branch.accounts.map(row => row.id)), [5]);
+  assert.deepEqual(tree.missingNo.map(row => row.id), [3]);
+  assert.deepEqual(tree.idle.map(row => row.id), [3]);
+  assert.deepEqual(tree.archivedProject.map(row => row.id), [5]);
+});
+
+test('only primary cards maintain holders independently of remarks', () => {
+  const row = card(1, 'primary', null, { holder: '史', remark: '保留' }), secondary = card(2, 'secondary', 1);
+  const directory = dir([row, secondary], []);
+  const plan = (task, fields) => planArchiveTask(task, { ...initialTaskDraft(task), ...fields }, directory);
+  const create = { kind: 'create-card', cardKind: 'primary', parentId: null, requestId: requestId(3) };
+  const fields = { text: '12345', holder: ' 张三 ' };
+  assert.equal(plan(create, fields).mutation.fields.holder, '张三');
+  assert.equal(plan({ ...create, cardKind: 'secondary' }, fields).mutation.fields.holder, '');
+  const edit = { kind: 'card-holder', row };
+  assert.equal(initialTaskDraft(edit).holder, '史');
+  assert.equal(plan(edit, { holder: ' 史 ' }).kind, 'unchanged');
+  assert.equal(plan(edit, fields).mutation.fields.holder, '张三');
+  assert.equal(plan(edit, fields).mutation.fields.remark, '保留');
+  assert.equal(plan(edit, { holder: ' ' }).mutation.fields.holder, '');
+  assert.equal(plan({ kind: 'card-remark', row }, { remark: '新备注' }).mutation.fields.holder, '史');
+  assert.equal(plan({ ...edit, row: secondary }, fields).kind, 'blocked');
 });
 
 test('archive ordering keeps the complete server sequence while moving the visible sibling slots', () => {

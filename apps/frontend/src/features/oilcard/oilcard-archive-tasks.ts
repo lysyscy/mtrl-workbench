@@ -5,7 +5,7 @@ import { archiveRef, cardKindLabel, isAccount, lastActiveAccountCard, lifecycleG
 import type { ArchiveDirectory, ArchiveObject } from './oilcard-archive-model';
 
 type AccountAction = 'replace' | 'assign' | 'rename' | 'account-remark' | 'archive-account' | 'enable-account';
-type CardAction = 'correct' | 'card-remark' | 'reparent' | 'reclaim-card' | 'archive-card' | 'enable-card';
+type CardAction = 'correct' | 'card-holder' | 'card-remark' | 'reparent' | 'reclaim-card' | 'archive-card' | 'enable-card';
 export type ArchiveCardMode = 'none' | 'reclaim' | 'archive';
 export type ArchiveTask =
   | { kind: 'create-card'; cardKind: OilCard['kind']; parentId: number | null; requestId: string }
@@ -18,7 +18,7 @@ const accountLabels = {
   replace: '换卡', assign: '变更归属项目', rename: '更正账户名称', 'account-remark': '编辑备注',
   'archive-account': '归档账户', 'enable-account': '重新启用账户',
 } satisfies Record<AccountAction, string>;
-const cardLabels = { correct: '更正卡号笔误', 'card-remark': '编辑备注', reparent: '变更所属主卡' };
+const cardLabels = { correct: '更正卡号笔误', 'card-holder': '修改持卡人', 'card-remark': '编辑备注', reparent: '变更所属主卡' };
 export function taskTitle(task: ArchiveTask) {
   switch (task.kind) {
     case 'create-card': return task.cardKind === 'primary' ? '新增主卡' : '新增副卡';
@@ -28,6 +28,7 @@ export function taskTitle(task: ArchiveTask) {
     case 'archive-card': return `归档${cardKindLabel(task.row)}`;
     case 'enable-card': return `${task.row.status === 'reclaimed' ? '恢复在用' : '重新启用'}${cardKindLabel(task.row)}`;
     case 'delete': return isAccount(task.row) ? '删除账户' : `删除${cardKindLabel(task.row)}`;
+    case 'card-holder': return task.row.holder ? cardLabels['card-holder'] : '设置持卡人';
     case 'correct': return task.row.card_no ? cardLabels.correct : '补全卡号';
     case 'reparent': return task.row.parent_card_id === null ? '挂接主卡' : cardLabels.reparent;
     case 'card-remark': return cardLabels[task.kind];
@@ -42,6 +43,7 @@ export function taskTitle(task: ArchiveTask) {
 export function initialTaskDraft(task: ArchiveTask) {
   return {
     text: task.kind === 'correct' ? task.row.card_no ?? '' : task.kind === 'rename' ? task.row.name : '',
+    holder: task.kind === 'card-holder' ? task.row.holder : '',
     remark: task.kind === 'account-remark' || task.kind === 'card-remark' ? task.row.remark : '',
     related: task.kind === 'create-card' ? task.parentId : task.kind === 'create-account' ? task.cardId :
       task.kind === 'reparent' ? task.row.parent_card_id : task.kind === 'replace' || task.kind === 'enable-account' ? task.row.card_id : null,
@@ -58,7 +60,7 @@ type Mutation =
   | { kind: 'account'; fields: AccountFields; target: Target }
   | { kind: 'archive'; row: OilAccount; card: OilCard | null; cardAction: 'reclaim' | 'archive' | null }
   | { kind: 'delete'; row: ArchiveObject };
-const cardFields = (row: OilCard): CardFields => ({ card_no: row.card_no, kind: row.kind, parent_card_id: row.parent_card_id, status: row.status, remark: row.remark });
+const cardFields = (row: OilCard): CardFields => ({ card_no: row.card_no, kind: row.kind, parent_card_id: row.parent_card_id, holder: row.holder, status: row.status, remark: row.remark });
 const accountFields = (row: OilAccount): AccountFields => ({ name: row.name, project_id: row.project_id, card_id: row.card_id, status: row.status, remark: row.remark });
 const updateCard = (row: OilCard, fields: Partial<CardFields>): Mutation => ({ kind: 'card', fields: { ...cardFields(row), ...fields }, target: row });
 const updateAccount = (row: OilAccount, fields: Partial<AccountFields>): Mutation => ({ kind: 'account', fields: { ...accountFields(row), ...fields }, target: row });
@@ -97,6 +99,7 @@ export function planArchiveTask(task: ArchiveTask, draft: ArchiveTaskDraft, dire
       if (issue) return invalid({ number: issue });
       if (task.cardKind === 'secondary' && !validPrimary) return block('请选择在用主卡，或先不绑定主卡。');
       return apply({ kind: 'card', target: { request_id: task.requestId }, fields: {
+        holder: task.cardKind === 'primary' ? draft.holder.trim() : '',
         card_no: cardNo, kind: task.cardKind, parent_card_id: task.cardKind === 'secondary' ? draft.related : null, status: 'active', remark: draft.remark,
       } });
     }
@@ -119,6 +122,11 @@ export function planArchiveTask(task: ArchiveTask, draft: ArchiveTaskDraft, dire
       return apply(updateAccount(task.row, { project_id: project.id }));
     case 'rename': return !name ? invalid({ name: '请填写用卡账户名称。' }) : name === task.row.name ? unchanged : apply(updateAccount(task.row, { name }));
     case 'account-remark': return draft.remark === task.row.remark ? unchanged : apply(updateAccount(task.row, { remark: draft.remark }));
+    case 'card-holder': {
+      if (task.row.kind !== 'primary') return block('持卡人仅在主卡维护。');
+      const holder = draft.holder.trim();
+      return holder === task.row.holder ? unchanged : apply(updateCard(task.row, { holder }));
+    }
     case 'card-remark': return draft.remark === task.row.remark ? unchanged : apply(updateCard(task.row, { remark: draft.remark }));
     case 'correct': {
       if (!draft.numberPending && draft.text === (task.row.card_no ?? '')) return unchanged;

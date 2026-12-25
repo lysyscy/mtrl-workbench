@@ -3,13 +3,13 @@ import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, body, confirmWrite, record, requestJson } from '@/shared/api/api';
 
 interface ArchiveDeleteStatus { deletable?: boolean; delete_block_reason?: string | null }
-export interface OilCard extends ArchiveDeleteStatus { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; status: 'active' | 'reclaimed' | 'archived'; remark: string; version: string }
+export interface OilCard extends ArchiveDeleteStatus { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; holder: string; status: 'active' | 'reclaimed' | 'archived'; remark: string; version: string }
 export interface OilAccount extends ArchiveDeleteStatus { id: number; request_id: string; name: string; project_id: number; card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
 export interface OilArchives { cards: OilCard[]; accounts: OilAccount[] }
 export type OilOrderKind = 'account' | 'primary' | 'secondary';
 export interface OilAssignment { id: number; account_id: number; project_id: number; card_id: number | null; previous_card_id: number | null; change_kind: 'assignment' | 'replacement'; request_id: string | null; changed_by: string; changed_at: string }
 export interface OilCardCustodyEvent { id: number; card_id: number; event_kind: 'reclaimed' | 'dispatched'; account_id: number | null; project_id: number | null; changed_by: string; changed_at: string }
-export type CardFields = Pick<OilCard, 'card_no' | 'kind' | 'parent_card_id' | 'status' | 'remark'>;
+export type CardFields = Pick<OilCard, 'card_no' | 'kind' | 'parent_card_id' | 'holder' | 'status' | 'remark'>;
 export type AccountFields = Pick<OilAccount, 'name' | 'project_id' | 'card_id' | 'status' | 'remark'>;
 const id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const nullableId = (value: unknown) => value === null || id(value);
@@ -22,7 +22,7 @@ const archiveFields = {
 const card = v.looseObject({
   ...archiveFields, status: v.picklist(['active', 'reclaimed', 'archived']),
   card_no: v.nullable(v.string()), kind: v.picklist(['primary', 'secondary']),
-  parent_card_id: v.nullable(archiveFields.id),
+  parent_card_id: v.nullable(archiveFields.id), holder: v.string(),
 });
 const account = v.looseObject({
   ...archiveFields, name: v.pipe(v.string(), v.check(name => !!name.trim())),

@@ -16,6 +16,7 @@ class OilCard(Base):
         CheckConstraint("status IN ('active', 'reclaimed', 'archived')", name='ck_oil_card_status'),
         CheckConstraint("kind <> 'primary' OR status <> 'reclaimed'", name='ck_oil_card_primary_status'),
         CheckConstraint("kind <> 'primary' OR parent_card_id IS NULL", name='ck_oil_card_primary_parent'),
+        CheckConstraint("kind = 'primary' OR holder = ''", name='ck_oil_card_primary_holder'),
         CheckConstraint('parent_card_id IS NULL OR parent_card_id <> id', name='ck_oil_card_not_self'),
     )
 
@@ -26,6 +27,7 @@ class OilCard(Base):
     status: Mapped[str] = mapped_column(String(16), default='active', server_default='active')
     parent_card_id: Mapped[int | None] = mapped_column(ForeignKey('oil_card.id'), nullable=True, index=True)
     display_order: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    holder: Mapped[str] = mapped_column(String(64), default='', server_default='')
     remark: Mapped[str] = mapped_column(Text, default='')
     version: Mapped[str] = mapped_column(String(36), default=lambda: str(uuid4()))
     updated_by: Mapped[str] = mapped_column(Text, default='')

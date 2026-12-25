@@ -69,7 +69,7 @@ export function OilReceiveDetails({ archives, projects, invoice, disabled, back,
   return <section className="oilcard-receive-detail" aria-label="发票归属详情">
     <Button size="small" disabled={disabled} onClick={back}>返回收票结果</Button>
     <h3 ref={heading} tabIndex={-1}>归属核对 <span>{invoice.invoice_no || '票号待核'}</span></h3>
-    <p>票备注卡号 <strong>{invoice.card_no ?? '未识别'}</strong>{primary && primary.card_no !== invoice.card_no && <> · 所属主卡 {cardNumber(primary)}</>}{invoice.amount && <> · 价税合计 {money(invoice.amount)}</>}</p>
+    <p>票备注卡号 <strong>{invoice.card_no ?? '未识别'}</strong>{primary && primary.card_no !== invoice.card_no && <> · 所属主卡 {cardNumber(primary)}</>}{primary?.holder && `（持卡人：${primary.holder}）`}{invoice.amount && <> · 价税合计 {money(invoice.amount)}</>}</p>
     {cards.length > 0 && <OilCardRelationsTable archives={archives} projects={projects} cards={cards} />}
     {canConfirmOilAttribution(invoice) ? <>
       <p>{candidates.length ? candidates.length + ' 个在用候选账户，请核对实际归属。' : '当前没有匹配的在用账户，可从档案选择实际归属。'}</p>

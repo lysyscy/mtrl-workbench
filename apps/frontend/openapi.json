@@ -1124,6 +1124,12 @@
             ],
             "title": "Card No"
           },
+          "holder": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Holder",
+            "type": "string"
+          },
           "kind": {
             "default": "secondary",
             "enum": [
@@ -1186,6 +1192,12 @@
               }
             ],
             "title": "Card No"
+          },
+          "holder": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Holder",
+            "type": "string"
           },
           "kind": {
             "default": "secondary",

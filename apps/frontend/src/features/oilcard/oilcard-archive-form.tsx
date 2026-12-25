@@ -42,7 +42,8 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
     if (id === null) return empty;
     const card = directory.card(id);
     const suffix = card?.status === 'reclaimed' ? '（机关回收）' : card?.status === 'archived' ? '（已归档）' : '';
-    return card ? `${archiveLabel(card)}${suffix}` : `卡片 #${id}`;
+    const holder = card?.kind === 'primary' && card.holder ? `（持卡人：${card.holder}）` : '';
+    return card ? `${archiveLabel(card)}${holder}${suffix}` : `卡片 #${id}`;
   };
   const accountCard = (id: number | null) => cardText(id, '未绑卡');
   const parentCard = (id: number | null) => cardText(id, '未挂主卡');
@@ -83,6 +84,8 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
   const note = <label>备注<Input.TextArea rows={2} value={draft.remark} disabled={readOnly} onChange={event => update({ remark: event.target.value })} /></label>;
   const nameInput = <label>账户名称<Input {...fieldProps('name')} aria-label="账户名称" maxLength={255} value={draft.text} disabled={readOnly}
     onChange={event => update({ text: event.target.value })} />{fieldError('name')}</label>;
+  const holderInput = <label>持卡人<Input aria-label="持卡人" maxLength={64} placeholder="如：史、张三、公司名下"
+    value={draft.holder} disabled={readOnly} onChange={event => update({ holder: event.target.value })} /></label>;
   const numberInput = <><label>完整卡号<Input {...fieldProps('number')} aria-label="完整卡号" value={draft.text} disabled={readOnly || draft.numberPending}
     placeholder="输入或粘贴完整卡号" onChange={event => update({ text: normalizeCardNumber(event.target.value).slice(0, 128) })} />
     {fieldError('number')}</label>
@@ -92,7 +95,7 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
   let fields: ReactNode = null, impact: ReactNode;
   switch (task.kind) {
     case 'create-card':
-      fields = <>{numberInput}{task.cardKind === 'secondary' && relatedPicker(true)}{note}</>;
+      fields = <>{numberInput}{task.cardKind === 'primary' ? holderInput : relatedPicker(true)}{note}</>;
       impact = <>新建在用{task.cardKind === 'primary' ? '主卡' : '副卡'}。{draft.numberPending && '卡号会列入「待补卡号」。'}{task.cardKind === 'secondary' && <>所属主卡为 {parentCard(draft.related)}。</>}</>;
       break;
     case 'create-account':
@@ -111,6 +114,11 @@ export function OilArchiveForm({ task, draft, directory, update, closing, disabl
     case 'rename':
       fields = nameInput;
       impact = <><Change before={task.row.name} after={draft.text.trim() || '请输入账户名称'} />账务继续关联同一账户，并显示更正后的账户名称。</>;
+      break;
+    case 'card-holder':
+      fields = holderInput;
+      impact = <><Change before={task.row.holder || '未填写'} after={draft.holder.trim() || '未填写'} />
+        仅更新主卡持卡人，下挂副卡与核对视图同步显示，各笔账务与备注保留。</>;
       break;
     case 'card-remark':
     case 'account-remark':

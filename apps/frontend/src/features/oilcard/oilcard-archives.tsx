@@ -143,8 +143,12 @@ function ArchiveDetail({ row, directory, active, disabled, begin, jump, receipt 
         <ArchiveFact label="完整卡号" action={fieldAction(row.card_no ? '改卡号' : '补卡号', { kind: 'correct', row })}>
           {row.card_no || '待补'}
         </ArchiveFact>
+        {row.kind === 'primary' && <ArchiveFact label="持卡人" action={fieldAction(row.holder ? '改持卡人' : '填持卡人', { kind: 'card-holder', row })}>
+          {row.holder || '—'}
+        </ArchiveFact>}
         {row.kind === 'secondary' && <ArchiveFact label="所属主卡" action={fieldAction(row.parent_card_id === null ? '挂主卡' : '改主卡', { kind: 'reparent', row })}>
           {relation ? <Button type="link" size="small" onClick={() => jump(archiveRef(relation))}>{archiveLabel(relation)}</Button> : '未挂主卡'}
+          {relation?.holder && <span className="oilcard-archive-muted">持卡人：{relation.holder}</span>}
         </ArchiveFact>}
         <ArchiveFact label={row.kind === 'primary' ? '下挂副卡' : '下挂账户'}>
           {related.length === 0 ? '暂无' : <div className="oilcard-related-objects">
@@ -308,6 +312,8 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
           aria-controls={detailsId} onClick={() => selectObject(ref)}>
           {!isAccount(row) && <span className="oilcard-object-kind">{cardKindLabel(row)}</span>}
           <strong>{number && /^\d{19}$/.test(number) ? <>{number.slice(0, -4)}<span className="oilcard-card-tail">{number.slice(-4)}</span></> : archiveLabel(row)}</strong>
+          {!isAccount(row) && row.kind === 'primary' && row.holder &&
+            <small className="oilcard-holder-tag" title={`持卡人：${row.holder}`}>持卡人：{row.holder}</small>}
           {isAccount(row) && row.name !== projectLabel && <small>{directory.projectName(row.project_id)}</small>}
           {project?.status === 'archived' && <StateTag tone="pending">项目已归档</StateTag>}
           {!isAccount(row) && row.status === 'reclaimed' && <StateTag tone="pending">机关回收</StateTag>}
@@ -357,7 +363,7 @@ export function OilArchiveWorkspace({ archives, projects, active, blocked, disab
   return <div className="oilcard-archives">
     <div className="oilcard-archive-toolbar wb-toolbar" data-page-chrome>
       <div className="oilcard-archive-controls">
-        <Input className="oilcard-archive-search" type="search" aria-label="搜索油卡档案" placeholder="搜索卡号、项目或账户"
+        <Input className="oilcard-archive-search" type="search" aria-label="搜索油卡档案" placeholder="搜索卡号、持卡人、项目或账户"
           value={search} disabled={editor !== null} allowClear onChange={event => setSearch(event.target.value)} />
         <Checkbox checked={showArchived} disabled={editor !== null} onChange={event => setShowArchived(event.target.checked)}>
           显示已归档 <span className="oilcard-archive-count">({directory.archivedCount})</span>
