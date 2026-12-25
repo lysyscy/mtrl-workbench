@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 SKILL = ROOT/'skills/payment-plan-audit'
 TARGET = SKILL/'resources/audit-runtime.zip'
 PACKAGE = ROOT/'dist/payment-plan-audit.skill'

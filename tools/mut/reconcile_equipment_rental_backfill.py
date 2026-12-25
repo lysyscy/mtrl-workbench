@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.engine import Connection, make_url
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT / 'backend'))
 
 from app.mod16_equipment.reconcile import demand, journal_text, reconcile, undo  # noqa: E402

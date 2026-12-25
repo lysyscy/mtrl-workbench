@@ -10,11 +10,11 @@ from pathlib import Path
 import sys
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from tools.audit.workspace_paths import close_runs, output_dir
-from tools.dev.frontend_capture import capture_preview
-from tools.dev.frontend_preview_runtime import active_preview, assert_same_preview, registered_preview, write_json
+from tools.audit.workspace_paths import close_runs, output_dir  # noqa: E402
+from tools.dev.frontend_capture import capture_preview  # noqa: E402
+from tools.dev.frontend_preview_runtime import active_preview, assert_same_preview, registered_preview, write_json  # noqa: E402
 
 
 SNAPSHOT = r"""requireGrid => {
@@ -94,7 +94,8 @@ def navigation(page, base):
         route = path.removeprefix('/preview')
         if route in seen or not item['title']:
             raise ValueError('导航存在重复或空标题')
-        seen.add(route); result.append({**item, 'route': route})
+        seen.add(route)
+        result.append({**item, 'route': route})
     if not result:
         raise ValueError('没有取得实际导航，页面未核')
     return result

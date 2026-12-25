@@ -10,7 +10,7 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 | 范围 | 命令 |
 |---|---|
 | 后端类型 | `uv run --directory backend --locked --managed-python --isolated ty check` |
-| 后端静态检查 | `uv run --directory backend --locked ruff check --config pyproject.toml app ../tools/audit` |
+| 后端静态检查 | `uv run --project backend --locked ruff check --config ruff.toml backend/app tools` |
 | 无库测试示例 | `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -x -q --tb=short tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py` |
 | 前端 | `pnpm --dir apps/frontend lint`、`pnpm --dir apps/frontend typecheck`、`pnpm --dir apps/frontend test:unit` |
 | 暂存检查 | `uv run --directory backend --locked prek run` |

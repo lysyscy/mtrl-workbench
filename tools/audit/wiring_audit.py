@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2]
+ROOT=next(p for p in Path(__file__).resolve().parents if (p/'backend'/'pyproject.toml').is_file())
 APP=ROOT/'backend/app'
 EXPECTED=ROOT/'tools/wiring_expected.txt'
 FRAMEWORK_DECORATOR_HINTS=('router.','app.','page_router.','actions_router.','api_router.',

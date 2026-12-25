@@ -12,7 +12,10 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(
+    (p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file() or (p / '.git').exists()),
+    Path(__file__).resolve().parents[2],
+)
 KINDS = frozenset({'reports', 'logs', 'screenshots', 'traces', 'exports', 'work', 'recovery'})
 RUN_ID_RE = re.compile(r'[a-z0-9][a-z0-9-]{0,79}')
 RUN_DIR_RE = re.compile(r'run-[a-z0-9][a-z0-9-]{0,79}')

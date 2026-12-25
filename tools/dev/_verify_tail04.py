@@ -18,7 +18,8 @@ import sys
 import zipfile
 from decimal import Decimal
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "backend"))
+ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
+sys.path.insert(0, str(ROOT / "backend"))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import openpyxl  # noqa: E402

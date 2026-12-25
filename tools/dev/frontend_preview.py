@@ -5,7 +5,6 @@ through the registered runtime and never create synthetic HTTP previews.
 """
 from __future__ import annotations
 
-import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -15,7 +14,7 @@ import subprocess
 import sys
 import uuid
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT / 'backend'))
 sys.path.insert(0, str(ROOT))
 

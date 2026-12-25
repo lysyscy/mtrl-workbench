@@ -23,7 +23,7 @@ from pathlib import Path
 import httpx
 
 BASE = "http://127.0.0.1:8000"
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
 sys.path.insert(0, str(ROOT / "backend"))
 
 TAG = "【自检临时】"

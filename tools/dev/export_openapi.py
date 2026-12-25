@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
 BACKEND_DIR = ROOT / "backend"
 DEFAULT_OUTPUT = ROOT / "apps" / "frontend" / "openapi.json"
 

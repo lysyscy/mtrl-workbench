@@ -24,7 +24,8 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-BACKEND = Path(__file__).resolve().parents[2] / "backend"
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
+BACKEND = ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
 
 from fastapi.testclient import TestClient  # noqa: E402

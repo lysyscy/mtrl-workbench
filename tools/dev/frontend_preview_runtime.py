@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 ALLOWED_PREVIEW_PORTS = (8065, 8066, 8067)
 MAX_CONCURRENT_PREVIEWS = 3
 DISPOSABLE_SCHEMA_PREFIX = 'frontend_rewrite_397_'

@@ -18,7 +18,8 @@ from pathlib import Path
 
 import httpx
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
+sys.path.insert(0, str(ROOT / "backend"))
 
 BASE = "http://127.0.0.1:8000"
 REMARK = f"m08自检-{uuid.uuid4().hex}"

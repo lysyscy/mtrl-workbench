@@ -15,7 +15,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
+sys.path.insert(0, str(ROOT / "backend"))
 import app.models_registry  # noqa: E402, F401
 
 import httpx  # noqa: E402

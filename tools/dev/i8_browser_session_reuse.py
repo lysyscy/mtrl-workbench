@@ -41,7 +41,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
 
 #: 判"这张单被解析出来了"的最小字段集。**只说明响应解析完整**，不说明账号/组织正确。
 REQUIRED_FIELDS: tuple[str, ...] = ("ph_id", "bill_no", "project_name", "approve_status")
@@ -148,7 +148,6 @@ def _run(args: argparse.Namespace) -> int:
         I8BrowserSessionClient,
         ReusedBrowserSession,
         StrictSessionUnavailable,
-        StrictTargetMismatch,
         strict_payment_notice_by_bill_no,
     )
 

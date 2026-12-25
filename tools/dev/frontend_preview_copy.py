@@ -226,7 +226,7 @@ def source_revision(source_url):
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     from pathlib import Path
-    root = Path(__file__).resolve().parents[2]
+    root = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
     engine = create_engine(source_url, isolation_level='REPEATABLE READ', hide_parameters=True)
     try:
         with engine.connect() as connection, connection.begin():

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, text
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
 sys.path.insert(0, str(ROOT / "backend"))
 
 
@@ -39,8 +39,10 @@ def verify_runtime(evidence):
     import subprocess
 
     data = read_json(evidence)
-    assert data["service"] == "mtrl-workbench-server" and data["status"] == "Running"
-    assert data["restarted"] is True and data["app_status"] == 200
+    assert data["service"] == "mtrl-workbench-server"
+    assert data["status"] == "Running"
+    assert data["restarted"] is True
+    assert data["app_status"] == 200
     assert Path(data["app_directory"]).resolve() == (ROOT / "backend").resolve()
     assert data["processes"]
     for path, digest in data["code_hashes"].items():
@@ -62,7 +64,8 @@ def verify_runtime(evidence):
 def write_dates(connection, before, records, *, restore=False):
     """调用方持同一事务；先锁定并核对整批，任一预期值不符即拒写。"""
     ids = sorted(r["id"] for r in records)
-    assert len(ids) == len(set(ids)) == 90 and not {336, 337, 370}.intersection(ids)
+    assert len(ids) == len(set(ids)) == 90
+    assert not {336, 337, 370}.intersection(ids)
     connection.execute(text("set local lock_timeout='3s'"))
     live = {r["id"]: dict(r) for r in connection.execute(text(
         "select c.*,p.warehouse_name project from jc_contract c join project p on p.id=c.project_id "
@@ -123,7 +126,8 @@ def main():
     path = args.backup / "approved-90.json"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == args.manifest_sha256
     manifest = read_json(path)
-    assert manifest["database"] == "mtrl_workbench" and all(r["record_approved"] for r in manifest["records"])
+    assert manifest["database"] == "mtrl_workbench"
+    assert all(r["record_approved"] for r in manifest["records"])
     for name, digest in manifest["source_hashes"].items():
         assert hashlib.sha256((Path("D:/UserData/Desktop/系统导入测试/集采合同") / name).read_bytes()).hexdigest() == digest
     before = read_json(args.backup / "before-90.json")

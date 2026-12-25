@@ -29,8 +29,8 @@ repos:
       - id: ruff
         name: Ruff
         language: system
-        entry: uv run --project backend --locked ruff check --config backend/pyproject.toml
-        files: '^(backend/app|tools/audit)/.*\.py$'
+        entry: uv run --project backend --locked ruff check --config ruff.toml
+        files: '^(backend/app|tools)/.*\.py$'
       - id: oxlint
         name: Oxlint
         language: system

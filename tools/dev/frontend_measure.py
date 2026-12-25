@@ -10,11 +10,10 @@ import os
 from pathlib import Path
 import statistics
 import sys
-import time
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from tools.audit.workspace_paths import output_dir, finish_run, owned_run
+from tools.audit.workspace_paths import output_dir, finish_run, owned_run  # noqa: E402
 
 PAGES = [('', '首页'), ('projects', '项目档案'), ('i8', 'i8 接入层'),
          ('notices', '付款通知书'), ('ledger', '付款流水与欠款统计'),
@@ -127,7 +126,8 @@ def sample(page, cdp, base, kind, route, title, n):
     errors, bad, failed = [], [], []
     def error(e): errors.append(str(e)[:200])
     def response(r):
-        if r.status >= 400: bad.append({'url': r.url.replace(base, ''), 'status': r.status})
+        if r.status >= 400:
+            bad.append({'url': r.url.replace(base, ''), 'status': r.status})
     def failure(r): failed.append({'url': r.url.replace(base, ''), 'failure': r.failure})
     page.on('pageerror', error)
     page.on('response', response)
@@ -175,7 +175,7 @@ def page_context(browser, state):
 
 def prime(page, base):
     page.goto(base+'/preview', wait_until='networkidle')
-    for route, title in PAGES:
+    for _route, title in PAGES:
         page.locator('.sidebar nav a').filter(has_text=title).click()
         ready(page, title)
 
@@ -265,7 +265,8 @@ def measure(args):
             env['executable'] = p.chromium.executable_path
             env['timezone'] = env.pop('timezone_id')
             for key in ['browser_version', 'viewport', 'device_scale_factor', 'locale', 'timezone', 'cpu_throttling', 'font', 'network', 'cold_cache', 'warm_cache', 'ready_definition']:
-                if env[key] != baseline_env[key]: raise ValueError(f'Baseline condition changed: {key}')
+                if env[key] != baseline_env[key]:
+                    raise ValueError(f'Baseline condition changed: {key}')
             write_json(reports/'environment.json', env)
             with browser.new_context(**OPTIONS) as auth:
                 response = auth.request.get(base+'/preview')
@@ -297,13 +298,17 @@ def measure(args):
             write_json(reports/'screen-interactions.json', dict(results=interactions, errors=errors,
                        timing='EventTiming16ms; scripted input, not physical IME or RUM INP; no host response-body navigation timer'))
             q = quality(rows, expected=Counter({('warm', r):3 for r, _ in SCREEN_PAGES}), interactions=interactions)
-            if errors: q['errors'].append({'reason':'interaction-script-errors'}); q['ok'] = False
+            if errors:
+                q['errors'].append({'reason':'interaction-script-errors'})
+                q['ok'] = False
             q['regressions'] = regressions(rows, baseline)
             q['full_allowed'] = q['ok'] and not q['regressions']
             q['alarm'] = '>25% AND >50ms ready/main-thread median; screening only, selected-route order differs from full14'
             write_json(reports/'screen-quality.json', q)
-            if not q['full_allowed']: return 2
-            if args.stage == 'screen': return 0
+            if not q['full_allowed']:
+                return 2
+            if args.stage == 'screen':
+                return 0
             full = []
             with (reports/'samples.jsonl').open('x', encoding='utf-8') as raw:
                 def collect(page, cdp, kind, route, title, n):
@@ -323,7 +328,8 @@ def measure(args):
                 with context:
                     prime(page, base)
                     for n in range(1, 4):
-                        for route, title in PAGES: collect(page, cdp, 'warm', route, title, n)
+                        for route, title in PAGES:
+                            collect(page, cdp, 'warm', route, title, n)
             write_json(reports/'summary.json', summarize(full))
             q = quality(full, expected=Counter({(k, r or 'home'):3 for k in ['cold','warm'] for r, _ in PAGES}))
             write_json(reports/'quality.json', q)
@@ -363,4 +369,4 @@ if __name__ == '__main__':
         raise SystemExit(finish_run(main()))
     except Exception as exc:
         print(f'MEASURE FAILED: {type(exc).__name__}: {exc}', file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from exc

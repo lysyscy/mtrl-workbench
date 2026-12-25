@@ -15,7 +15,8 @@ on:
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
       - 'backend/ty-baseline.json'
-      - 'tools/audit/**'
+      - 'ruff.toml'
+      - 'tools/**'
       - 'apps/frontend/openapi.json'
       - '.gitignore'
       - '.github/workflows/backend-checks.yml'
@@ -33,7 +34,8 @@ on:
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
       - 'backend/ty-baseline.json'
-      - 'tools/audit/**'
+      - 'ruff.toml'
+      - 'tools/**'
       - 'apps/frontend/openapi.json'
       - '.gitignore'
       - '.github/workflows/backend-checks.yml'
@@ -58,7 +60,7 @@ jobs:
       - run: uv sync --directory backend --locked --managed-python
       - name: Check backend types
         run: uv run --directory backend --no-sync ty check
-      - name: Lint backend and audit tools
-        run: uv run --directory backend --no-sync ruff check --config pyproject.toml app ../tools/audit
+      - name: Lint backend and tools
+        run: uv run --project backend --no-sync ruff check --config ruff.toml backend/app tools
       - name: Run DB-free backend and audit tests
         run: uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q tests/test_layering.py tests/test_wiring_guards.py tests/test_openapi_contracts.py tests/test_guard_selftest.py tool_tests/test_doc_path_guard.py

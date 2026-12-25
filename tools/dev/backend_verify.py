@@ -10,10 +10,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path[:0] = [str(ROOT), str(ROOT / 'backend')]
-from tools.dev.frontend_preview import IsolationInputError, isolated_database, verified_database_source
-from tools.audit.workspace_paths import output_dir, close_runs, development_run, protect_run
+from tools.dev.frontend_preview import IsolationInputError, isolated_database, verified_database_source  # noqa: E402
+from tools.audit.workspace_paths import output_dir, close_runs, development_run, protect_run  # noqa: E402
 
 
 def source_state():

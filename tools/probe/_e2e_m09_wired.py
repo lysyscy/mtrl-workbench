@@ -18,8 +18,8 @@ from pathlib import Path
 
 import httpx
 
-# 让脚本能 import 到 app（查库那一步用）
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
+sys.path.insert(0, str(ROOT / "backend"))
 
 BASE = "http://127.0.0.1:8000"
 fails: list[str] = []

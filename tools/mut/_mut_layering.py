@@ -12,7 +12,7 @@ import sys
 
 from _isolated import isolated_backend
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 TARGETS = ("tests/test_layering.py",)
 
 # 归档旧靶的路径/规则已逐项与现行源码比较；不再使用旧脚本的正式树写入入口。
@@ -81,7 +81,12 @@ def main():
             try:
                 getattr(layer, name)()
             except AssertionError as exc:
-                assert red is not None and red in str(exc), f'意外失败：{name}: {exc}'
+                err_msg = str(exc)
+            else:
+                err_msg = None
+            if err_msg is not None:
+                assert red is not None, f'意外失败：{name}: {err_msg}'
+                assert red in err_msg, f'意外失败：{name}: {err_msg}'
             else:
                 assert red is None, f'哑靶：{name} 未报 {red}'
             count += 1

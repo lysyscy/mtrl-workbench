@@ -7,11 +7,13 @@ import json
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
 sys.path.insert(0, str(ROOT / "backend"))
-from sqlalchemy import create_engine, inspect, text
-from app.core.config import get_settings
-from app.mod11_jc.domain import remark_payment_proposal
+
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
+
+from app.core.config import get_settings  # noqa: E402
+from app.mod11_jc.domain import remark_payment_proposal  # noqa: E402
 
 FIELDS = ("payment_term", "payment_method", "remark")
 

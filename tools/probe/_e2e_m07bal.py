@@ -26,11 +26,10 @@ from pathlib import Path
 
 import openpyxl
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
 BACKEND = ROOT / "backend"
 BASE = "http://127.0.0.1:8000"
 
-# ⚠️ 必须在**导入 `app.*` 之前**把后端目录加进 `sys.path`（本脚本在仓根、不在 backend 下跑）。
 sys.path.insert(0, str(BACKEND))
 
 _ok = _bad = 0
@@ -133,7 +132,7 @@ def restore_balance_if_owned(*, kind: str, warehouse: str, expected) -> bool:
 
 
 def main() -> int:
-    from app.report_export.weldgas_export import SHEET_OF_KIND  # noqa: E402
+    from app.report_export.weldgas_export import SHEET_OF_KIND
 
     ym, wh = pick_sample()
     sheet = SHEET_OF_KIND["焊材"]
