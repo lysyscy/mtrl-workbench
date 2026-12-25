@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from test_preview import browser_page, server  # noqa: F401
+from test_preview import browser_page as browser_page, server  # noqa: F401
 
 
 FRONTEND = Path(__file__).resolve().parents[1]

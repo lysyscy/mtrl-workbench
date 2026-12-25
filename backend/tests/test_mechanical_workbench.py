@@ -5,6 +5,8 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 

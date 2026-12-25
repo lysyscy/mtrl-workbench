@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core import session as SESS
 from app.core.db import session_scope
 from app.core.errors import MustReportError

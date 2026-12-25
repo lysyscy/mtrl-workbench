@@ -3,6 +3,8 @@ from decimal import Decimal
 
 from app.mod06_proc import domain as D
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from app.mod01_projects.models import Project

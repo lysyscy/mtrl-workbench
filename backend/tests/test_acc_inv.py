@@ -18,6 +18,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from datetime import date
 from decimal import Decimal
 
@@ -26,7 +29,7 @@ from app.core.period import default_period
 from app.mod08_inv import domain as D
 from app.mod08_inv.models import InvDetail
 from app.mod08_inv.repository import load_rows, save_adjustment
-from app.mod08_inv.service import build_page_data, parse_state
+from app.mod08_inv.service import parse_state
 from tests.m08_helpers import FakeSession, dataset
 
 CASE = "ACC-INV-001"

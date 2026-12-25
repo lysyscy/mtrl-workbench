@@ -1,4 +1,7 @@
 """TAIL-269：历史金额、2025空月、模板与大表共用年度合计。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal as D
 from app.mod07_setl import extract as X, inventory_extract as I, big_service as B
 from tests.m07_helpers import FakeSession

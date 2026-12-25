@@ -11,6 +11,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from decimal import Decimal
 
 from app.core.db import session_scope

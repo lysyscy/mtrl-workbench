@@ -2,6 +2,8 @@
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import inspect, select, text
 
 from app.core.db import Base, session_scope

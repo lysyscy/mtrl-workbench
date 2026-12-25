@@ -1,4 +1,7 @@
 """TAIL-264：真实存储出口按合同ID修改，刷新及导出取数一致，并保持抓取空才填。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from app.core.db import session_scope
 from app.mod01_projects import repository as projects
 from app.mod01_projects.models import TYPE_NORMAL

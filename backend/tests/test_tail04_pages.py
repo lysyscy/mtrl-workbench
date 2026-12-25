@@ -8,6 +8,8 @@ import io
 import openpyxl
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.main import create_app
 from app.report_export import fl_export, nt_export
 from tests.m03_action_helpers import _notice

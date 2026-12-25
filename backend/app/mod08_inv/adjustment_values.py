@@ -23,7 +23,9 @@ def number(value, field):
         if result >= 10 ** 16:
             raise MoneyError('超出允许范围')
         return result
-    except (MoneyError, InvalidOperation, ValueError) as exc:
+    except InvalidOperation as exc:
+        raise ValueError(f'{LABELS[field]}无效：请填写合法数字') from exc
+    except (MoneyError, ValueError) as exc:
         raise ValueError(f'{LABELS[field]}无效：{exc}') from exc
 
 

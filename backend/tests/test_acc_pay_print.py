@@ -18,6 +18,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.db
 from tests.test_notice_print_batches import PATH, body, pump, setup_batch as setup_batch, wait_batch
 
 from app.core.config import get_settings

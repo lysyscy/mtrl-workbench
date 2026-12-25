@@ -1,6 +1,8 @@
 """mod16 租赁明细批量裁决（resolve-batch）行为回归测试。"""
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi.testclient import TestClient
 
 from app.core import session

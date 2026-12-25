@@ -1,5 +1,7 @@
 """290 项目内序号、合同编号及所见导出；测试库回滚和隔离浏览器。"""
-from pathlib import Path
+
+import pytest
+pytestmark = pytest.mark.db
 from io import BytesIO
 import openpyxl
 from app.core.db import session_scope
@@ -31,7 +33,6 @@ def dataset():
         assert ws['G2'].value==12 and ws['G3'].value==10 and ws['G4'].value==22
         assert ws['G2'].number_format=='General' and ws['G2'].data_type=='n'
         assert ws.max_column==len(D.JC_COLUMNS)-len(D.PAGE_ONLY_KEYS)
-        filtered=S.build_list(s,supplier='供应商2',project_key=a.warehouse_name)['rows']
         data=[{k:(str(v) if k in D.SUM_KEYS else v) for k,v in rows[c.id].items()} for c in aa+bb]
         print('DB/xlsx PASS: A=1,2,3,4 B=1,2; excluded=None; filter=3; cells/order/derived-columns/format/total=22')
         s.rollback()

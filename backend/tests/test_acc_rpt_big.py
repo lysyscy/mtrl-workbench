@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.mod07_setl import big_domain as B
 from app.mod07_setl import big_repository as R
 from app.mod07_setl import big_service as S

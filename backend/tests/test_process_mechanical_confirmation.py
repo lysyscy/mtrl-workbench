@@ -2,6 +2,8 @@
 from copy import deepcopy
 from decimal import Decimal
 import pytest
+
+pytestmark = pytest.mark.db
 from app.core.errors import MustReportError
 from app.mod06_proc import workbench as W, repository as R
 from tests.test_mechanical_source_protection import session as session, save_detail

@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 

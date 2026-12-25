@@ -1,4 +1,7 @@
 """候选读取跨真实查询验证；仅专用测试库，所有写入由rollback_db回滚。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from sqlalchemy import event
 
 from app.core.db import session_scope

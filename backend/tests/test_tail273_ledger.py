@@ -2,6 +2,8 @@
 from decimal import Decimal
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import text
 
 from app.core.errors import MustReportError

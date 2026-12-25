@@ -6,6 +6,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core import preview_store
 from app.core.errors import MustReportError
 from app.mod06_proc import domain as D, mech_ui, repository as repo

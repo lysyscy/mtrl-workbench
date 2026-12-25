@@ -36,6 +36,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 import app
 
 from app.core.errors import MustReportError

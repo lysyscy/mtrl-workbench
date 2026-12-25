@@ -1,5 +1,8 @@
 """Both theme endpoints resolve old preferences without rewriting them."""
 
+import pytest
+pytestmark = pytest.mark.db
+
 import re
 
 from fastapi.testclient import TestClient

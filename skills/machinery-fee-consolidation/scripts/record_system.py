@@ -139,7 +139,8 @@ def main():
         with session_scope() as session:
             result = workbench.state(session)
     else:
-        load = lambda path: json.loads(path.read_text(encoding='utf-8-sig'))
+        def load(path):
+            return json.loads(path.read_text(encoding='utf-8-sig'))
         extraction = load(args.extraction)
         if any(target.is_relative_to(Path(s['path']).resolve().parent) for s in extraction['sources']):
             raise ValueError('录入回执须保存到原报目录之外')

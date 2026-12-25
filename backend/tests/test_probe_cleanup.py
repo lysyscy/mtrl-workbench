@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+pytestmark = pytest.mark.db
 from app.core.db import session_scope
 from app.mod01_projects.models import Project, TYPE_NORMAL
 from app.mod07_setl.models import WeldGasBalance

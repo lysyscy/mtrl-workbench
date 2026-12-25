@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

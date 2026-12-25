@@ -1,10 +1,13 @@
 """TAIL-266：真实浏览器守年度列、读取失败、年筛选与独立结余，大表沿用全月累计。"""
 
+import pytest
+pytestmark = pytest.mark.browser
+
 from pathlib import Path as _WorkspacePath
 import sys as _workspace_sys
 _workspace_sys.path.insert(0, str(_WorkspacePath(__file__).resolve().parents[2] / 'tools/audit'))
-from workspace_paths import output as _run_output, output_dir as _run_dir
-from tests.test_tail264_ui import page
+from workspace_paths import output as _run_output
+from tests.test_tail264_ui import page as page
 from app.mod15_user.domain import UI_SCALES
 from pathlib import Path
 

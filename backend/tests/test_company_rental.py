@@ -11,6 +11,8 @@ import sys
 
 from openpyxl import load_workbook
 import pytest
+
+pytestmark = pytest.mark.db
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import delete, select, text

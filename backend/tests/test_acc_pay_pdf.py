@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from pathlib import Path
 
 from app.core.errors import MustReportError

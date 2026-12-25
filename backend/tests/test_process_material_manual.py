@@ -4,6 +4,8 @@ from uuid import uuid4
 
 import openpyxl
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select
 
 from app.core.db import session_scope

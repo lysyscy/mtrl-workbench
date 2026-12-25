@@ -13,6 +13,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -27,7 +30,7 @@ from app.mod11_jc import repository as R
 
 def _run_fetch(session, **kwargs):
     kwargs.setdefault('client_factory', lambda: SimpleNamespace(close=lambda: None))
-    kwargs.setdefault('loaders', (lambda: [], lambda: []))
+    kwargs.setdefault('loaders', (list, list))
     with patch.object(FS, 'session_scope', lambda: nullcontext(session)):
         return FS.run_fetch(**kwargs)
 
@@ -99,7 +102,7 @@ def test_sync_database_failure_keeps_prior_facts_and_discards_partial_sync(rollb
             session.execute(text('SELECT 1/0'))
 
         out = _run_fetch(s, confirmed=True, fetch=lambda _c: _fetch_rows(), sync=partial_then_failed,
-                           client_factory=lambda: SimpleNamespace(close=lambda: None), loaders=(lambda: [], lambda: []))
+                           client_factory=lambda: SimpleNamespace(close=lambda: None), loaders=(list, list))
         assert out['sync']['degraded'] is True
         assert out['matched'] == 1, '局部同步失败不能回滚此前已存在的项目事实'
         assert s.scalar(select(Project).where(Project.warehouse_name == WH_NEW)) is not None
@@ -224,7 +227,7 @@ def test_未审批合同实际写入且审批后重抓只刷新(monkeypatch, rol
     client = SimpleNamespace(post_json=post_json, close=lambda: None)
     monkeypatch.setattr(jc_api, 'unified_i8_session', lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(FS, 'open_i8_client', lambda **kwargs: client)
-    monkeypatch.setattr(FS, 'default_loaders', lambda client: (lambda: [], lambda: []))
+    monkeypatch.setattr(FS, 'default_loaders', lambda client: (list, list))
     monkeypatch.setattr(FS, 'sync_and_archive', lambda *args, **kwargs: {})
     app = FastAPI()
     app.include_router(jc_api.router)

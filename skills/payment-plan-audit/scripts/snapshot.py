@@ -1,7 +1,6 @@
 """Load complete comparison facts through the authenticated workbench API."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
 

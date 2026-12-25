@@ -1,4 +1,7 @@
 """TAIL-266：库存原单入库金额、核算月、年度边界及独立结余的共同出口回归。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal as D
 from app.mod07_setl import service
 from app.mod07_setl.models import SetlDetail, WeldGasBalance

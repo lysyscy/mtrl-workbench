@@ -13,6 +13,9 @@
 """
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 import base64
 import io
 

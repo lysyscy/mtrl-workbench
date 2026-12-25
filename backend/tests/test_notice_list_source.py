@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.mod03_notice.list_data import build_rows
 from app.mod03_notice.list_view import NoticeFilters, filter_rows

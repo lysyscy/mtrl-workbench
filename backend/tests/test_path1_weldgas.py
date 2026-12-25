@@ -33,6 +33,8 @@ from pathlib import Path
 import openpyxl
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.errors import MustReportError
 from app.mod07_setl.service import build_extract_data, build_extract_export, parse_extract_state
 from app.report_export import resources as R

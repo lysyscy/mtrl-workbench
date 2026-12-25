@@ -6,6 +6,8 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import delete
@@ -425,7 +427,9 @@ def test_concurrent_confirmations_link_the_notice_once(matching_api):
 
 def test_source_pagination_and_money():
     class Client:
-        calls=[]
+        def __init__(self):
+            self.calls = []
+
         def post_json(self,path,**kw):
             self.calls.append(kw['data'])
             start=int(kw['data']['start'])

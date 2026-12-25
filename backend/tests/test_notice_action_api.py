@@ -19,6 +19,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.mod01_projects.models import Project
 from app.mod03_notice.list_data import build_page_data
 from app.mod03_notice.list_view import NoticeFilters

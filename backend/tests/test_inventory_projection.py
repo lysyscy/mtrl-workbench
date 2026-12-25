@@ -1,4 +1,7 @@
 """库存瘦读与完整ORM等价、原单入库金额及固定查询数；仅测试库事务回滚。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal as D

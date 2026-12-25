@@ -5,6 +5,8 @@ from decimal import Decimal
 
 from openpyxl import load_workbook
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select
 
 from app.core import db, period, timing

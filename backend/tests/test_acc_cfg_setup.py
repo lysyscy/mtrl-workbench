@@ -19,7 +19,6 @@ from app.core.app_settings import (
     SETTING_I8_BASE_URL,
     SETTING_PRINT_ID_MATERIAL,
     SETTING_PRINT_ID_MECHANICAL,
-    SETTING_KEYS,
     SPECS,
     effective,
     validate,
@@ -201,7 +200,7 @@ def test_改服务地址后四个端点随之推导(monkeypatch):
             got = i8_endpoint_of(_S(), path)
             assert got == 'http://new-host:2' + path, f'端点未跟随服务地址：{got}'
             assert 'old-host' not in got
-        monkeypatch.setattr(app_settings, '_load_from_db', lambda: {})
+        monkeypatch.setattr(app_settings, '_load_from_db', dict)
         app_settings.invalidate()
         assert i8_endpoint_of(_S(), I8_PATH_PRINT_DESIGN) == 'http://old-host:1' + I8_PATH_PRINT_DESIGN
     finally:

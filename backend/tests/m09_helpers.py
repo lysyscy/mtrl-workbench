@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from decimal import Decimal
 
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
@@ -141,6 +142,9 @@ class M09Session:
 
     def flush(self) -> None:
         return None
+
+    def begin_nested(self):
+        return nullcontext()
 
     def commit(self) -> None:
         return None

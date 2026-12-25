@@ -13,7 +13,6 @@ from __future__ import annotations
 from decimal import Decimal
 
 from app.mod03_notice.list_view import (
-    CATEGORY_ALL,
     CATEGORY_EXCLUDE,
     NoticeFilters,
     NoticeRow,

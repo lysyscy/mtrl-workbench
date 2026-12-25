@@ -15,6 +15,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from copy import deepcopy
 from decimal import Decimal
 

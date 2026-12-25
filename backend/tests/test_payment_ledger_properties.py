@@ -5,6 +5,8 @@ from copy import deepcopy
 from decimal import Decimal
 
 import pytest
+
+pytestmark = pytest.mark.db
 from hypothesis import HealthCheck, given, settings, strategies as st
 from sqlalchemy import select
 

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core import app_settings
 from app.core.config import Settings, get_settings
 from app.core.errors import MustReportError
@@ -297,7 +299,7 @@ def test_集采抓取普通失败仍按原样降级(monkeypatch):
 
     monkeypatch.setattr(FS11.fetch_task, "degrade_to_excel", lambda _exc: {"message": "降级"})
     monkeypatch.setattr(FS11.fetch_task, "fetch_record_payload", lambda **kwargs: kwargs)
-    monkeypatch.setattr(FS11, "record_detail", lambda: {})
+    monkeypatch.setattr(FS11, "record_detail", dict)
     monkeypatch.setattr(FS11.R, "fetch_detail", lambda **kwargs: {})
     monkeypatch.setattr(FS11, "save_run_record", lambda *a, **k: SimpleNamespace(id=8))
 
@@ -318,5 +320,5 @@ def test_project_sync_propagates_strict_loader_stop(exc, stage):
         raise exc
 
     with pytest.raises(type(exc)):
-        build_plan(load_common=stopped if stage == 'common' else lambda: [],
-                   load_warehouses=stopped if stage == 'warehouses' else lambda: [])
+        build_plan(load_common=stopped if stage == 'common' else list,
+                   load_warehouses=stopped if stage == 'warehouses' else list)

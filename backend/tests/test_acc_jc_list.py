@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from decimal import Decimal
 
 from sqlalchemy import func, select

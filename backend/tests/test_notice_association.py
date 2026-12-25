@@ -1,5 +1,7 @@
 """Association drafts never save; contract authority and archived exits remain consistent."""
 import pytest
+
+pytestmark = pytest.mark.db
 from app.core.db import session_scope
 from app.mod11_jc import service as S, repository as R
 from app.mod11_jc.api import JcSupplierIn, api_jc_supplier

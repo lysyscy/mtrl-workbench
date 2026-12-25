@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from app.mod01_projects import pending as PE
 from app.mod01_projects import recovery as R
 from app.mod01_projects.models import (

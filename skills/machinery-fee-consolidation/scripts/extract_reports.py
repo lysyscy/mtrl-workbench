@@ -86,9 +86,9 @@ def rows_of(path, sheet):
             tab, values = formula_book[sheet], value_book[sheet]
             if tab.max_row > 30000 or tab.max_column > 200:
                 raise ValueError("Sheet extent exceeds inspection limit; inspect dimensions explicitly")
-            for r, (formulas, cached) in enumerate(zip(tab.iter_rows(), values.iter_rows()), 1):
+            for r, (formulas, cached) in enumerate(zip(tab.iter_rows(), values.iter_rows(), strict=False), 1):
                 cells = []
-                for c, (original, cache) in enumerate(zip(formulas, cached), 1):
+                for c, (original, cache) in enumerate(zip(formulas, cached, strict=False), 1):
                     formula = getattr(original.value, "text", original.value) if original.data_type == "f" else None
                     cells.append({"coordinate": f"{letter(c)}{r}", "value": json_value(cache.value),
                                   "formula": formula, "format": getattr(original, "number_format", None)})

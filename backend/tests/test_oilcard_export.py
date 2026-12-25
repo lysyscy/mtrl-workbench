@@ -1,4 +1,7 @@
 """核真实下载工作簿，取数范围及原文不依赖页面筛选。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from io import BytesIO
 from urllib.parse import unquote
 from uuid import uuid4

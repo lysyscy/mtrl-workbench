@@ -14,6 +14,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 import pathlib
 import re
 from datetime import datetime, timedelta

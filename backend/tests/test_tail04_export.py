@@ -25,13 +25,14 @@
 
 from __future__ import annotations
 
-import ast
 import re
 import zipfile
 from pathlib import Path
 
 import openpyxl
 import pytest
+
+pytestmark = pytest.mark.db
 
 from app.core.errors import MustReportError
 from app.mod07_setl import domain as D

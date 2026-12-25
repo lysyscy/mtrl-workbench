@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from unittest.mock import patch
 
 from starlette.requests import Request

@@ -1,4 +1,7 @@
 """过程、欠款与大表共用的机械金额投影保持金额及身份，完整来源仍可读。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal
 from uuid import uuid4
 

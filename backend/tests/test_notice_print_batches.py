@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import HTTPException
 from pypdf import PdfReader, PdfWriter
 

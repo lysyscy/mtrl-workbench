@@ -23,6 +23,8 @@ from io import BytesIO
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.config import I8_REPORTS
 from app.core.errors import MustReportError
 from app.mod02_i8 import report_export

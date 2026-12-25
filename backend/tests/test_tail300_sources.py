@@ -1,4 +1,7 @@
 """300取数迁移的金额、批量与事务后果；测试库事务全部回滚。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal
 from types import SimpleNamespace
 

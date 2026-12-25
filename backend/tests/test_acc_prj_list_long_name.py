@@ -19,11 +19,13 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 import socket
 import threading
 import time
 
-import pytest
 
 from app.core.db import session_scope
 from app.main import app

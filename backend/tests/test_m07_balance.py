@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.mod07_setl import extract as X
 from app.mod07_setl import repository as R
 from app.mod07_setl import service as S

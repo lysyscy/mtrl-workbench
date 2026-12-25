@@ -4,7 +4,7 @@ import re
 import openpyxl
 import pytest
 from playwright.sync_api import expect
-from test_preview import server,browser_page
+from test_preview import server as server, browser_page as browser_page
 from live_data import get,open_page
 from preview_select import pick_option
 
@@ -35,7 +35,7 @@ def test_real_contract_order_export_and_explicit_empty_range(server,browser_page
     assert values[0][3:6]==('合同编号','审批状态','供应商')
     assert {'贸易公司发票金额', '账期', '合同付款方式', '备注', '存档号', '寄回日期'}.issubset(values[0])
     mapping={r['id']:r for r in rows}
-    for cells,cid in zip(values[1:-1],expected):
+    for cells,cid in zip(values[1:-1],expected,strict=True):
         row=mapping[cid]
         assert cells[2]==row['material'] and cells[3]==(row['contract_no'] or '—')
         assert cells[4]==row['approve_status']

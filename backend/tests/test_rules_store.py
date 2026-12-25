@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.mod03_notice import classify
 from app.mod03_notice import rules_repository as RR
 

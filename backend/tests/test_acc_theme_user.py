@@ -1,5 +1,8 @@
 """Theme preference writes and fallback through separate account sessions."""
 
+import pytest
+pytestmark = pytest.mark.db
+
 from fastapi.testclient import TestClient
 
 from app.core.db import session_scope

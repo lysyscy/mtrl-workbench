@@ -148,7 +148,6 @@ def dataset_sections() -> dict:
       改前那条口径留下的行）⇒ 判据据此证明「**历史段以导入值为准**：读到的必须是 5.00、不是 7.00」；
       正式段 `2026-07` 只有手录（1.00）⇒ 证明正式段仍以手录为准。
     """
-    from decimal import Decimal as D
 
     from app.mod06_proc.models import (
         ProcCutoff,
@@ -179,4 +178,3 @@ def dataset_sections() -> dict:
         ],
         ProcCutoff: [make_cutoff()],
     }
-

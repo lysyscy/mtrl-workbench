@@ -6,6 +6,8 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
+
+pytestmark = pytest.mark.db
 from openpyxl import load_workbook
 from sqlalchemy import select
 

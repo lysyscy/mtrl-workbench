@@ -2,6 +2,8 @@
 from hashlib import sha256
 import json
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select
 from app.core import db
 from app.mod03_notice import plan_audit_api as API

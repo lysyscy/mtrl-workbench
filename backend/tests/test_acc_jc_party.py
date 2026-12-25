@@ -11,9 +11,11 @@
 """
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from decimal import Decimal
 
-import pytest
 
 
 from app.core.db import session_scope
@@ -23,7 +25,6 @@ from app.mod11_jc.models import (
     KIND_PARTY_NORMAL,
     KIND_PARTY_TRADE,
     KIND_PARTY_UNKNOWN,
-    JcContract,
 )
 
 
@@ -84,7 +85,7 @@ def test_抓取链路_分类要在匹配之前打上():
         with patch.object(FS, 'session_scope', lambda: nullcontext(s)):
             result = FS.run_fetch(confirmed=True, fetch=lambda _client: rows,
                 client_factory=lambda: SimpleNamespace(close=lambda: None),
-                loaders=(lambda: [], lambda: []))
+                loaders=(list, list))
         assert result['matched'] == 1
         cur = R.one_by_no(s, no)
         assert Decimal(str(cur.trade_contract_amt)) == Decimal("40124.09"), (

@@ -5,6 +5,8 @@ from threading import Event
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select

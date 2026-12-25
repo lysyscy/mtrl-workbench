@@ -19,6 +19,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.mod01_projects import repository as pj_repo
 from app.mod01_projects.models import TYPE_NORMAL

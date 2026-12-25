@@ -3,6 +3,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 

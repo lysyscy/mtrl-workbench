@@ -2,7 +2,7 @@
 import re
 import pytest
 from playwright.sync_api import expect
-from test_preview import server, browser_page, login
+from test_preview import server as server, browser_page as browser_page, login
 
 
 @pytest.mark.parametrize('route,title,grid', [

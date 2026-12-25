@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 from decimal import Decimal
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select
 from app.core.db import session_scope
 from app.core.errors import MustReportError

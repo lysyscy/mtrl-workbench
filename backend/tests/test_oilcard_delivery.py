@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.db
 from app.core.db import session_scope
 from app.mod13_oilcard import delivery, invoice_batches
 from app.mod13_oilcard.models import OilDeliveryLink

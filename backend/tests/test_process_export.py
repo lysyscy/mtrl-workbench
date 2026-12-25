@@ -174,7 +174,7 @@ def test_十八列且列序照模板_临时设施在周转材料前():
     与域内 `CATEGORIES` 的顺序**不同**，⛔ 别按域内顺序排。"""
     rows = read(export(1))
     assert len(rows[1]) == 18, f"列数 = {len(rows[1])}"
-    leaf = [rows[2][i] for i in range(0, 18)]
+    leaf = [rows[2][i] for i in range(18)]
     assert leaf[2:7] == ["主辅材", "工具", "劳保", "临时设施", "周转材料"], leaf
     assert leaf[7:12] == ["主辅材", "工具", "劳保", "临时设施", "周转材料"], leaf
     assert rows[1][2] == "线上入库（不含税）" and rows[1][7] == "线下出库（不含税）", rows[1]

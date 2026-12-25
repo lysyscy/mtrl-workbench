@@ -6,6 +6,8 @@ import time
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
@@ -35,7 +37,7 @@ def payment_app():
 
 @pytest.fixture(autouse=True)
 def bounded_transactions(payment_app):
-    engine = payment_app[0]
+    _ = payment_app[0]
     def timeout(session, transaction, connection):
         connection.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
         connection.exec_driver_sql("SET LOCAL statement_timeout = '10s'")

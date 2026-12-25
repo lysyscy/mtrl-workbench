@@ -1,6 +1,8 @@
 """合同推荐的金额边界、只读取数及人工选择保护。"""
 from decimal import Decimal
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, func

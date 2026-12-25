@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 import openpyxl
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod05_flow import router as routes, service

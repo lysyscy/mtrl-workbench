@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import uuid4
 from playwright.sync_api import expect
 from preview_select import pick_option
-from test_preview import server,browser_page
+from test_preview import server as server, browser_page as browser_page
 from live_data import get,open_page
 
 

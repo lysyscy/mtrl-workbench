@@ -1,4 +1,7 @@
 """报表复用只允许同一 PostgreSQL 可见性及入参。"""
+
+import pytest
+pytestmark = pytest.mark.db
 import json
 from uuid import uuid4
 

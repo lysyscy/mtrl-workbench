@@ -30,7 +30,7 @@ def test_洗净件_去千分位货币符号与空白():
     assert amount_text(None) == ""
     assert amount_text("") == ""
     assert amount_text("   ") == ""
-    for dirty, want in zip(DIRTY, CLEAN):
+    for dirty, want in zip(DIRTY, CLEAN, strict=True):
         assert amount_text(dirty) == want, f"{dirty!r} 没洗干净"
 
 
@@ -39,7 +39,7 @@ def test_三处对脏输入解析出同一个数():
 
     ⚠️ 用 `'¥ 1,234.56'` 这种**曾经不一致**的输入（`mod03` 以前会报「金额格式非法」）。
     """
-    for dirty, want in zip(DIRTY, MONEY):
+    for dirty, want in zip(DIRTY, MONEY, strict=True):
         got = []
         for mod in (M03, M09, M11):
             try:

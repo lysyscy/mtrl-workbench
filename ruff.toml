@@ -1,2 +1,30 @@
-extend = "backend/pyproject.toml"
+target-version = "py315"
 cache-dir = "backend/.venv/.ruff_cache"
+extend-exclude = [".scratch"]
+
+[lint]
+# Keep import sorting, timezone migration and FAST002 out of the existing API rollout.
+select = [
+    "E", "F", "B", "ASYNC", "FAST001", "FAST003", "PT", "PIE",
+    "S102", "S108", "S110", "S112", "S113", "S2", "S5", "S602", "S605", "S606", "S7",
+    "UP006", "UP007", "UP015", "UP032", "UP045", "DTZ001", "DTZ003", "DTZ004",
+    "SIM101", "SIM110", "SIM111", "SIM112", "SIM113", "SIM116",
+    "RUF006", "RUF008", "RUF009", "RUF012", "RUF013", "RUF019",
+]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# Historical test files use compact style, pytest fixture re-imports, and naive datetimes;
+# defect-catching rules (F401/F841/B/S/RUF/ASYNC/FAST) remain enforced everywhere.
+"**/tests/**/*.py" = [
+    "DTZ001", "E402", "E701", "E702", "E731", "E741", "F811",
+    "PT006", "PT009", "PT011", "PT017", "PT018", "PT027",
+]
+"**/tool_tests/**/*.py" = ["E402", "E701", "E702", "PT011", "PT018"]
+# Stdlib unittest.TestCase modules outside tests/ use self.assert* methods.
+"test_*.py" = ["PT009"]
+"**/apps/settlement-desktop/check.py" = ["PT009"]
+# Historical Alembic migrations follow Alembic's Union[...] template; keep them immutable.
+"**/alembic/versions/*.py" = ["UP007"]
+# Excel (.xlsx/.xls) openpyxl cells require timezone-naive datetime objects.
+"**/skills/**/*.py" = ["DTZ001"]

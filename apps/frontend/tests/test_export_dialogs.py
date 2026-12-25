@@ -6,7 +6,7 @@ import openpyxl
 from urllib.parse import parse_qs,urlparse
 from zipfile import ZipFile
 from playwright.sync_api import expect
-from test_preview import server,browser_page
+from test_preview import server as server, browser_page as browser_page
 from live_data import get, ledger_sample, open_page
 from test_ledger import open_sample
 
@@ -68,7 +68,7 @@ def test_real_process_export_remembers_selection_and_order(server, browser_page,
         }
         with ZipFile(download.value.path()) as archive:
             assert len(archive.namelist()) == 2
-            for name, project in zip(archive.namelist(), (second, first)):
+            for name, project in zip(archive.namelist(), (second, first), strict=True):
                 assert name.startswith(project['disp'] + '_') and name.endswith('.xlsx')
                 workbook = openpyxl.load_workbook(BytesIO(archive.read(name)), data_only=True)
                 try:
@@ -78,7 +78,7 @@ def test_real_process_export_remembers_selection_and_order(server, browser_page,
                     rows = [row for row in sheet.values if re.fullmatch(r'\d{4}-\d{2}', str(row[1]))]
                     source = matrix['matrices'][project['warehouse_name']]
                     assert [row[1] for row in rows] == [row['ym'] for row in source['raw']]
-                    for index, (actual, raw, adjusted) in enumerate(zip(rows, source['raw'], source['adjusted']), 1):
+                    for index, (actual, raw, adjusted) in enumerate(zip(rows, source['raw'], source['adjusted'], strict=True), 1):
                         assert actual[0] == index
                         for column, key in enumerate(export_keys, 2):
                             if tab == 2:

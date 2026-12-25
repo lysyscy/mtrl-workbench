@@ -13,6 +13,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.mod03_notice import repository as notices
 from app.mod03_notice.list_view import _flows_by_notice, _links_by_notice, _traces_by_notice, build_rows

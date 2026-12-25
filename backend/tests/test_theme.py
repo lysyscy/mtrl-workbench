@@ -167,7 +167,7 @@ def test_主题清单和样式共同使用新版松绿():
     }.items():
         assert pine[key] == value
     for css in (page.THEME_CSS, theme_react.render_react_theme("松绿")):
-        assert css.startswith(page.FONT_CSS + ":root{")
+        assert css.startswith(":root{")
         assert css.rstrip().endswith("}")
 
 

@@ -17,6 +17,8 @@ from decimal import Decimal
 import uuid
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import func, select
 
 from app.core.db import session_scope

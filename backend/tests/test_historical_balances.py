@@ -1,6 +1,8 @@
 """直接编辑历史行与月份覆盖，页面、汇总、Excel保持同一金额。"""
 from decimal import Decimal as D
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import text
 from app.core.errors import MustReportError
 from app.mod05_flow import history, service

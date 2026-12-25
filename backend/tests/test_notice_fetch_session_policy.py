@@ -7,6 +7,8 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 

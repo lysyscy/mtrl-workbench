@@ -1,4 +1,7 @@
 """逐条历史行、未填日期付款与导出同源；退役累计调整不再写入。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal
 
 from app.mod01_projects.models import Project

@@ -340,9 +340,15 @@ def sync_warehouses(
                               success=len(rows) - len(failures), fail=len(failures),
                               detail={'warehouse_promotion': outcome})
     except Exception as exc:
+        from app.core.errors import human_reason
+
         _persist_fetch(run_type='sync', payload=fetch_record_payload(
             object_desc='仓库列表', success=0, fail=0, error_message=str(exc)), started=t0)
-        return SyncOut(table='warehouse_list', degraded=True, message=f'仓库同步扶正失败，档案未改动：{exc}')
+        return SyncOut(
+            table='warehouse_list',
+            degraded=True,
+            message=human_reason('仓库同步扶正失败，档案未改动', exc, next_step='请稍后重试或查看运行日志'),
+        )
     promoted = outcome['promoted']
     changes = '；'.join(item['reason'] for item in promoted)
     return SyncOut(table='warehouse_list', count=len(rows),

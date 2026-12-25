@@ -3,6 +3,8 @@ from io import BytesIO
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from openpyxl import load_workbook
 from sqlalchemy import event
 

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.core.errors import MustReportError
 from app.mod15_user import domain as D
@@ -83,7 +85,7 @@ def test_管理动作齐备且不设业务权限配置():
     with session_scope() as s:
         _admin(s)
         actor = D.active_admins(R.all_users(s))[0]
-        for label, call in (
+        for _label, call in (
             ("改密", lambda: R.set_password(s, 999999, "x")),
             ("停用", lambda: R.set_status(s, 999999, D.STATUS_DISABLED)),
             ("删除", lambda: R.soft_delete(s, 999999, actor=actor)),

@@ -2,7 +2,7 @@
 import re
 
 from playwright.sync_api import expect
-from test_preview import browser_page, login, server  # noqa: F401
+from test_preview import browser_page as browser_page, login, server  # noqa: F401
 
 
 def test_settlement_fetch_entry_and_shared_report_dialog(server, browser_page, api, disposable, preview_screenshot):

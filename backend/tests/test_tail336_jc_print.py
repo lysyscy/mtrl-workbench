@@ -4,6 +4,8 @@ from io import BytesIO
 import openpyxl
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.report_export import jc_print_export as export
 
 

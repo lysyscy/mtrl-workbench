@@ -1,5 +1,8 @@
 """请求内复用读取及抓取异常关闭的隔离回归。"""
 
+import pytest
+pytestmark = pytest.mark.db
+
 from decimal import Decimal
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -55,7 +58,7 @@ def test_m11_fetch_closes_client_when_fetch_fails(monkeypatch):
     monkeypatch.setattr(M11, "ContractFetcher", lambda _client: SimpleNamespace())
     monkeypatch.setattr(M11.fetch_task, "degrade_to_excel", lambda _exc: {"message": "降级"})
     monkeypatch.setattr(M11.fetch_task, "fetch_record_payload", lambda **kwargs: kwargs)
-    monkeypatch.setattr(M11, "record_detail", lambda: {})
+    monkeypatch.setattr(M11, "record_detail", dict)
     monkeypatch.setattr(M11.R, "fetch_detail", lambda **kwargs: {})
     monkeypatch.setattr(M11, "save_run_record", lambda *args, **kwargs: SimpleNamespace(id=8))
 
@@ -94,8 +97,9 @@ def test_ledger_scopes_notice_ownership_and_mechanical_warehouse_independently(r
         session.flush()
         for project, settle, paid, mechanical in [(left, "23.51", "1.34", "15.08"), (right, "72.80", "6.75", "5.00")]:
             statements = []
-            def record(_conn, _cursor, sql, params, _context, _many):
-                statements.append((" ".join(sql.lower().split()), params))
+
+            def record(_conn, _cursor, sql, params, _context, _many, bucket=statements):
+                bucket.append((" ".join(sql.lower().split()), params))
 
             conn = session.connection()
             event.listen(conn, "before_cursor_execute", record)

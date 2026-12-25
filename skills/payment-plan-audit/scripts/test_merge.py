@@ -177,7 +177,8 @@ def test_append_to_summary_preserves_edited_blocks_and_recomputes_one_total(tmp_
         append_plan([submitted], summary, '2026-11', output)
     assert not output.exists()
     append_plan([submitted], summary, '2026-11', output, [submitted])
-    assert summary.read_bytes() == before and submitted.read_bytes() == late
+    assert summary.read_bytes() == before
+    assert submitted.read_bytes() == late
 
     plan = read_plan(output, '2026-11')
     assert not plan['source_warnings']

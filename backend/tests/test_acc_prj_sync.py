@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from decimal import Decimal  # noqa: F401  （保持与本仓测试同风格）
 
-import pytest
 
 from app.mod01_projects import archive as A
 from app.mod01_projects.domain import DEFAULT_SMALL_KEYWORD

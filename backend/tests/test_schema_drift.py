@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 
 APP = Path(__file__).resolve().parents[1] / "app"
 #: ⭐ 2026-09-30（`TAIL-195` 批 1）：登记表**已从 `core/` 挪到装配层**（`app/` 顶层，与 `main.py` 同级）

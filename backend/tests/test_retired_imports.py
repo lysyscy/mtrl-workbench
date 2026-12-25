@@ -1,4 +1,7 @@
 """通用导入不可用；付款、集采与过程资料现行路由继续存在。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

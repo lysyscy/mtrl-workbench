@@ -2,6 +2,8 @@
 from decimal import Decimal
 from copy import deepcopy
 import pytest
+
+pytestmark = pytest.mark.db
 from tests.test_mechanical_workbench import session as session, row, save
 from app.mod06_proc import workbench as W
 from app.mod06_proc.models import ProcMechManual

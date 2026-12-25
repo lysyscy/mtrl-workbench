@@ -171,7 +171,7 @@ def test_后端的用户可见串里也不许出现工程代号():
 #: ⚠️ **唯一例外** = **执行记录**（`error_message=`）—— 它是排障面，判据钉着"失败要留下原因"
 #:    （`test_acc_inv_fetch`：`"boom" in rec.error_message`）。
 _EXC_TECH = ("type(exc).__name__", "type(e).__name__")
-_EXC_ALLOW = ("logger.", "log_exc(", "human_reason(", "error_message=")
+_EXC_ALLOW = ("logger.", "getLogger(", "log_exc(", "human_reason(", "error_message=")
 _EXC_EXEMPT = {_APP_DIR / "core" / "errors.py"}     # 技术串的**出口**自己（`log_exc` 就写在那儿）
 
 

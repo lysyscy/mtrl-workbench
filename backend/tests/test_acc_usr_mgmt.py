@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.core.errors import MustReportError
 from app.mod15_user import domain as D
@@ -135,7 +137,6 @@ def test_软删的账号仍带出到界面_且在回收站里单独可见可恢�
        **已删除行的唯一特征** —— 操作列那个 `userRestore` 按钮）。⛔ 也不许按中文「已删除」文本
        去匹配：那等于在壳里**再造一份"哪些算已删"的判据**（切片里已经有一份 ⇒ 必然漂）。
     """
-    import re
 
     from app.mod15_user import api as API
 

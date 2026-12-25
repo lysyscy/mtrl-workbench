@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
-import re
+import pytest
+pytestmark = pytest.mark.db
+
 from decimal import Decimal
 
 from app.mod07_setl import domain as D
@@ -20,7 +22,6 @@ from app.mod07_setl.service import build_extract_data, parse_extract_state
 from tests.m07_helpers import (
     ARCHIVED_WAREHOUSE,
     EXTRACT_MONTHS,
-    EXTRACT_EXPECT,
     FakeSession,
     extract_dataset,
     indep_extract_kind_total,
@@ -145,7 +146,7 @@ def test_金额按所选月份范围而总金额恒为全月累计():
         return next(r for r in _kind_rows(d, kind) if r["warehouse"] == wh)
 
     # ① 切月 ⇒「金额」跟着换（且 = 独立复算），「总金额」**一动不动**
-    for kind, wh, m in (("焊材", "甲仓", "2026-08"), ("气体", "甲仓", "2026-08")):
+    for kind, wh, _m in (("焊材", "甲仓", "2026-08"), ("气体", "甲仓", "2026-08")):
         a, b = cell(aug, kind, wh), cell(jun, kind, wh)
         assert a["total"] == b["total"] == indep_extract_total(kind, wh), "总金额应恒为全月累计"
         assert a["amount"] == indep_extract_sum(kind, wh, ["2026-08"])

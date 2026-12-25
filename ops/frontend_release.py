@@ -25,11 +25,11 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.audit.workspace_paths import (close_runs, output_dir, owned_run, owned_work, attach_run,
+from tools.audit.workspace_paths import (close_runs, output_dir, owned_run, owned_work, attach_run,  # noqa: E402
                                          development_run, retire_preview_builds)
-from tools.audit.doc_ops.releases import parse_table, section_bounds
-from tools.dev import frontend_preview_runtime as previews
-from tools.dev.frontend_preview_runtime import product_sources, read_json, write_json
+from tools.audit.doc_ops.releases import parse_table, section_bounds  # noqa: E402
+from tools.dev import frontend_preview_runtime as previews  # noqa: E402
+from tools.dev.frontend_preview_runtime import product_sources, read_json, write_json  # noqa: E402
 
 POINTER = re.compile(rb'(?m)^(?:\xef\xbb\xbf)?FRONTEND_APP_DIR[ \t]*=[^\r\n]*')
 OVERRIDES = {'DATABASE_URL', 'TEST_DATABASE_URL', 'PGOPTIONS', 'PYTHONPATH',
@@ -438,7 +438,8 @@ def release_lock(root):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / 'instance.lock').open('a+b') as stream:
         if stream.tell() == 0:
-            stream.write(b'0'); stream.flush()
+            stream.write(b'0')
+            stream.flush()
         stream.seek(0)
         import msvcrt
         try:
@@ -448,7 +449,8 @@ def release_lock(root):
         try:
             yield
         finally:
-            stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def cleanup_previews_after_publish(root, report):
@@ -483,7 +485,8 @@ def apply_release(root, service, get, report_path, *, candidate=None, wait=20):
     root, report_path = Path(root).resolve(), Path(report_path)
     report = {'action': 'publish' if candidate else 'restart', 'checkpoints': [], 'status': 'failed'}
     def checkpoint(name):
-        report['checkpoints'].append(name); write_json(report_path, report)
+        report['checkpoints'].append(name)
+        write_json(report_path, report)
     pointer = FrontendPointer(root / '.env')
     previous = Path(pointer.previous).absolute() if pointer.previous else None
     if previous:
@@ -513,7 +516,8 @@ def apply_release(root, service, get, report_path, *, candidate=None, wait=20):
         service.control('stop')
         checkpoint('original-service-stopped')
         if candidate:
-            pointer.switch(new_release); switched = True
+            pointer.switch(new_release)
+            switched = True
             checkpoint('frontend-pointer-switched')
         service.control('start')
         checkpoint('service-started')
@@ -543,7 +547,8 @@ def apply_release(root, service, get, report_path, *, candidate=None, wait=20):
                 report['recovery_listener'] = service.verify_listener()
                 report['recovery'] = 'previous-frontend-verified'
             except BaseException as recovery:
-                report['recovery'] = 'failed'; report['recovery_error'] = type(recovery).__name__
+                report['recovery'] = 'failed'
+                report['recovery_error'] = type(recovery).__name__
         if created and report.get('recovery') != 'failed' and FrontendPointer.value((root / '.env').read_bytes()) != new_release.as_posix():
             no_links(new_release, root / 'var/frontend/releases')
             shutil.rmtree(new_release)
@@ -588,8 +593,10 @@ def prepare(run):
     try:
         prepare_build(SimpleNamespace(run=run, prepare_build=build))
     finally:
-        if original is None: os.environ.pop('MTRL_FRONTEND_BASE', None)
-        else: os.environ['MTRL_FRONTEND_BASE'] = original
+        if original is None:
+            os.environ.pop('MTRL_FRONTEND_BASE', None)
+        else:
+            os.environ['MTRL_FRONTEND_BASE'] = original
     if before != product_sources():
         raise RuntimeError('构建期间产品输入已变化')
     version = read_json(run / 'reports/version.json')
@@ -648,7 +655,8 @@ def main():
         development_run()
     run = owned_run(args.run if args.run else output_dir('reports').parent, root=ROOT, writing=True)
     attach_run(run, root=ROOT)
-    for kind in ('logs', 'reports', 'work'): (run / kind).mkdir(parents=True, exist_ok=True)
+    for kind in ('logs', 'reports', 'work'):
+        (run / kind).mkdir(parents=True, exist_ok=True)
     try:
         host = WindowsService(ROOT, args.service_name, run, args.wait_sec)
         host.validate()
@@ -671,10 +679,12 @@ def main():
             return outcome(0, run, status='checked')
         receipt_path = deployment_receipt_path(ROOT, run)
         if not ctypes.windll.shell32.IsUserAnAdmin():
-            if args.elevated: raise RuntimeError('未取得管理员权限，未执行服务操作')
+            if args.elevated:
+                raise RuntimeError('未取得管理员权限，未执行服务操作')
             command = ['-B', '-X', 'utf8', str(Path(__file__).resolve()), args.action,
                        '--service-name', args.service_name, '--wait-sec', str(args.wait_sec), '--run', str(run), '--elevated']
-            if candidate: command += ['--candidate', str(candidate)]
+            if candidate:
+                command += ['--candidate', str(candidate)]
             code = elevate(command)
             if code == 0:
                 report = read_json(receipt_path)

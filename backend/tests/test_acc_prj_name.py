@@ -14,6 +14,9 @@ phid 由 i8 带出不可改）＋ **§2.3.2 尾码剥离统一** 各自的可观
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.mod01_projects import repository as repo
 from app.mod01_projects.domain import (

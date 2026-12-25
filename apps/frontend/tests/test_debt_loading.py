@@ -2,7 +2,7 @@
 
 from playwright.sync_api import expect
 
-from test_preview import browser_page, login, server  # noqa: F401 (fixtures)
+from test_preview import browser_page as browser_page, login, server  # noqa: F401 (fixtures)
 
 
 def open_debt(page, address):

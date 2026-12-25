@@ -10,6 +10,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
+
+pytestmark = pytest.mark.db
 from openpyxl import load_workbook
 from sqlalchemy import select
 

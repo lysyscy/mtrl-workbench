@@ -2,6 +2,8 @@
 from decimal import Decimal
 
 import pytest
+
+pytestmark = pytest.mark.db
 import app.models_registry  # noqa: F401 -- this file also runs independently against the isolated DB
 
 from app.mod08_inv.adjustment_values import calculate_values

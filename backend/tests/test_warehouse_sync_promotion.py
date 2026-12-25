@@ -2,6 +2,8 @@
 from contextlib import nullcontext
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select
 
 from app.core import db

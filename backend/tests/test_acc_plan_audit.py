@@ -2,26 +2,19 @@
 
 from __future__ import annotations
 
-import pytest
 
-from app.core.errors import MustReportError
 from app.core.money import to_money
 from app.mod04_plan.domain import (
     ALL_RESULTS,
-    BUCKET_MATCHED,
-    BUCKET_UNMATCHED,
-    FILTER_BUCKETS,
     R_AMOUNT_MISMATCH,
     R_DOC_NOT_FOUND,
     R_DUPLICATE,
     R_MATCHED,
-    R_NO_DOC,
     R_OVER_UNPAID,
     NoticeAmounts,
     audit_rows,
-    bucket,
 )
-from app.mod04_plan.models import EDITABLE_COLUMNS, PlanRow
+from app.mod04_plan.models import PlanRow
 
 
 def _notices() -> dict[str, NoticeAmounts]:

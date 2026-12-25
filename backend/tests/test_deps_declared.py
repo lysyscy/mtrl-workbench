@@ -14,12 +14,15 @@ import tomllib
 
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND.parent
 APP = BACKEND / "app"
 PROJECT = BACKEND / "pyproject.toml"
+LOCAL_PACKAGES = {"app", "ops", "tests", "tools"}
 
-#: `import 名 ≠ 发行名` 的少数几个 —— ⭐ **量出来的，不是猜的**（2026-10-05 扫 `app/` 全量 import，差集只有这 1 个）。
-#: ⚠️ 新增前先量测再登记；⛔ 别把它写成「随便填的同义词表」。
+#: `import 名 ≠ 发行名` 的少数几个 —— 实测共享 backend/.venv 的目录（app / ops / skills）得出。
 DISTRIBUTION_OF = {
+    "dotenv": "python-dotenv",
+    "win32api": "pywin32",
     "win32print": "pywin32",     # pywin32 发行包里的打印模块
 }
 
@@ -30,29 +33,41 @@ def _declared() -> set[str]:
             for item in dependencies}
 
 
-def _imported() -> dict[str, list[str]]:
-    """`app/` 里 import 到的**第三方**模块 → 引用它的文件（相对仓根）。
+def _scan_dirs() -> list[pathlib.Path]:
+    dirs = [APP, REPO_ROOT / "ops"]
+    skills_dir = REPO_ROOT / "skills"
+    if skills_dir.is_dir():
+        dirs.extend(sorted(p for p in skills_dir.glob("*/scripts") if p.is_dir()))
+    return [d for d in dirs if d.is_dir()]
 
-    函数内的 import 也纳入检查。
+
+def _imported() -> dict[str, list[str]]:
+    """共享 `backend/.venv` 的运行源码（`backend/app`、`ops`、`skills/*/scripts`）import 到的第三方模块。
+
+    函数内的 import 也纳入检查；跳过 `test_*.py` 与技能目录内同级模块。
     """
     stdlib = set(sys.stdlib_module_names)
     out: dict[str, list[str]] = {}
-    for py in sorted(APP.rglob("*.py")):
-        tree = ast.parse(py.read_text(encoding="utf-8"))
-        rel = py.relative_to(APP.parent.parent).as_posix()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                mods = [a.name.split(".")[0] for a in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                mods = [node.module.split(".")[0]]
-            else:
+    for base in _scan_dirs():
+        siblings = {p.stem for p in base.glob("*.py")} if base != APP else set()
+        for py in sorted(base.rglob("*.py")):
+            if py.name.startswith("test_"):
                 continue
-            for mod in mods:
-                if mod in stdlib or mod == "app":
+            tree = ast.parse(py.read_text(encoding="utf-8-sig"))
+            rel = py.relative_to(REPO_ROOT).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    mods = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    mods = [node.module.split(".")[0]]
+                else:
                     continue
-                out.setdefault(mod, [])
-                if rel not in out[mod]:
-                    out[mod].append(rel)
+                for mod in mods:
+                    if mod in stdlib or mod in LOCAL_PACKAGES or mod in siblings:
+                        continue
+                    out.setdefault(mod, [])
+                    if rel not in out[mod]:
+                        out[mod].append(rel)
     return out
 
 

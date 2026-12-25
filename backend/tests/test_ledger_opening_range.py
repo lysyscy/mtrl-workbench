@@ -3,14 +3,15 @@ from decimal import Decimal as D
 
 import pytest
 
-from app.core.errors import MustReportError
+pytestmark = pytest.mark.db
+
 from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod05_flow import repository, service
 from app.mod05_flow.models import OpeningBalance
 from app.mod06_proc import repository as proc
 from app.report_export import ledger_export
-from tests.test_proc_split_cutoffs import session
+from tests.test_proc_split_cutoffs import session as session
 
 
 def project(session, name):

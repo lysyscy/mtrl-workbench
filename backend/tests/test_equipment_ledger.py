@@ -16,6 +16,8 @@ import httpx
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError

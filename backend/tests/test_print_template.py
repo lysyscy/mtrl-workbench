@@ -13,7 +13,6 @@ import pytest
 
 from app.core.errors import MustReportError
 from app.mod03_notice.print.template import (
-    DS_DETAIL,
     GEOMETRY,
     PrintTemplate,
     cell_css,

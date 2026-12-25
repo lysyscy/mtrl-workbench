@@ -1,4 +1,7 @@
 """Two usable recharges aggregate in their document month without an opening entry."""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal
 
 from app.mod03_notice.models import PaymentNotice, NoticeStatLog

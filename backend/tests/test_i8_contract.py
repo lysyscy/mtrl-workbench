@@ -68,7 +68,7 @@ class _FakeClient:
 def _isolated_settings(monkeypatch):
     # 离线契约不读本机配置，并清除测试环境值留下的缓存。
     monkeypatch.setitem(Settings.model_config, "env_file", None)
-    monkeypatch.setattr(app_settings, "_VALUES_LOADER", lambda: {})
+    monkeypatch.setattr(app_settings, "_VALUES_LOADER", dict)
     monkeypatch.setattr(app_settings, "_CACHE", {})
     get_settings.cache_clear()
     yield

@@ -68,7 +68,7 @@ def test_fl_表头加粗冻结_金额写数字_末行合计():
 
 def test_jc_项目内序号_列宽上限28():
     rows = _rows(JC.COLUMNS, money_keys=JC.MONEY_KEYS, seq_key=JC.SEQ_KEY)
-    for r, seq in zip(rows, [3, 1, None]):
+    for r, seq in zip(rows, [3, 1, None], strict=True):
         r[JC.SEQ_KEY] = seq
     ws = _sheet(JC.build_xlsx(rows))
     cells = _cells(ws)

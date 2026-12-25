@@ -10,6 +10,8 @@ from sqlalchemy import text
 
 from openpyxl import load_workbook
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi.testclient import TestClient
 
 from app.core import session as SESS

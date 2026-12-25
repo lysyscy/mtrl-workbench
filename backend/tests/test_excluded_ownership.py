@@ -1,4 +1,7 @@
 """剔除单导入不阻断，但唯一可判归属仍持久化。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from contextlib import contextmanager
 from sqlalchemy import select
 from app.core.db import session_scope

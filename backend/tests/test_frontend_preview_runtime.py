@@ -3,7 +3,6 @@ from contextlib import ExitStack, nullcontext
 import hashlib
 import json
 from pathlib import Path
-import os
 import subprocess
 import sys
 import pytest

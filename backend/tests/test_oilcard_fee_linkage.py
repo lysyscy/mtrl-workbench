@@ -5,6 +5,8 @@ from uuid import uuid4
 import openpyxl
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.core.errors import MustReportError
 from app.mod01_projects.models import Project

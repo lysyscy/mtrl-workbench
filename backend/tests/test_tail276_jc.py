@@ -1,4 +1,7 @@
 """历史汇总沿用集采出口，关联付款动态取统计金额、日期取实际流水。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from decimal import Decimal
 from io import BytesIO
 from contextlib import contextmanager

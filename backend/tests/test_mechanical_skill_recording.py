@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.mod06_proc import workbench as W
 from app.core.errors import MustReportError
 from app.mod06_proc.models import ProcMechManual

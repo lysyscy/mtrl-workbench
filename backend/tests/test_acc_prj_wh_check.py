@@ -12,6 +12,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 import inspect
 
 from app.mod01_projects.domain import i8_warehouse_lookup

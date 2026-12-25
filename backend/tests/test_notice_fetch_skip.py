@@ -3,6 +3,8 @@ from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select

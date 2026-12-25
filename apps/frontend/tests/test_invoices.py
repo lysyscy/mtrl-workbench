@@ -2,7 +2,7 @@
 import json
 from decimal import Decimal
 from playwright.sync_api import expect
-from test_preview import server,browser_page
+from test_preview import server as server, browser_page as browser_page
 from live_data import get,open_page,contract_sample
 
 

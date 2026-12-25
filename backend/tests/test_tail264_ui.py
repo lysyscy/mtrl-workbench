@@ -1,6 +1,8 @@
 """TAIL-264：真实浏览器的候选、自由录入、失败草稿与材料名编辑回归。写请求使用隔离回执。"""
 import os
 import pytest
+
+pytestmark = pytest.mark.browser
 from playwright.sync_api import sync_playwright
 
 

@@ -18,6 +18,8 @@ import time
 import httpx
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core import app_settings
 from app.core.config import Settings, get_settings
 from app.core.errors import MustReportError
@@ -314,7 +316,7 @@ def test_集采最后仓库读取的中继停止不得进入应用事务(store, 
         with pytest.raises(StrictSessionEnded, match="超时"):
             contracts.run_fetch(
                 confirmed=True, operator=OWNER, client_factory=lambda: client,
-                fetch=lambda _: [], loaders=(lambda: [], lambda: load_warehouse_rows(client) or []),
+                fetch=lambda _: [], loaders=(list, lambda: load_warehouse_rows(client) or []),
                 sync=lambda *a, **k: applied.append(True),
             )
     finally:

@@ -4,6 +4,8 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+
+pytestmark = pytest.mark.db
 from hypothesis import example, given, settings, strategies as st
 from sqlalchemy import select
 

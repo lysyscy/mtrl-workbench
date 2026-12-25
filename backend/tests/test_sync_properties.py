@@ -1,5 +1,8 @@
 """Refresh and restore operations respect the identity and scope of existing records."""
 
+import pytest
+pytestmark = pytest.mark.db
+
 from contextlib import nullcontext
 from unittest.mock import patch
 
@@ -127,7 +130,7 @@ def test_contract_refetch_updates_approval_without_replacing_locked_dates(
             for i in indices
         ]
         return run_fetch(confirmed=True, client_factory=object, fetch=lambda client: rows,
-                         loaders=(lambda: [], lambda: []))
+                         loaders=(list, list))
 
     with example_savepoint(rollback_db):
         with session_scope() as session:

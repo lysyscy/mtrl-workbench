@@ -1,9 +1,11 @@
 """281的展示与撤销回执；隔离事务和浏览器，不写现场数据。"""
 
+import pytest
+pytestmark = pytest.mark.db
+
 from contextlib import contextmanager
 from decimal import Decimal
 import json
-from pathlib import Path
 
 from app.core.db import session_scope
 from app.mod03_notice.models import PaymentNotice

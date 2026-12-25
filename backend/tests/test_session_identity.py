@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select

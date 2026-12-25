@@ -1,4 +1,7 @@
 """行内换卡、历史事件读取及账务归属更正的真实事务保护。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from io import BytesIO
 
 from openpyxl import load_workbook

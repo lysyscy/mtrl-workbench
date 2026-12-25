@@ -9,7 +9,7 @@ import pytest
 
 from live_data import get, money, open_page
 from test_grid_widths import resize
-from test_preview import server, browser_page
+from test_preview import server as server, browser_page as browser_page
 from test_write_receipts import open_statistics
 
 
@@ -230,7 +230,7 @@ def test_notice_contract_warning_allows_real_payment(server, browser_page, api, 
         for field in inputs:
             field.fill('0.00')
         expect(alert).to_have_count(0)
-    for field, amount in zip(inputs, amounts):
+    for field, amount in zip(inputs, amounts, strict=True):
         field.fill(str(amount))
     expect(alert).to_have_count(1)
     settle = context['contract_amounts']['settlement']
@@ -257,5 +257,5 @@ def test_notice_contract_warning_allows_real_payment(server, browser_page, api, 
     assert write.value.ok and receipt['ok'] and set(receipt['created']) == {row['notice_id'] for row in rows}
     expect(page.get_by_role('dialog', name='付款结果', exact=True)).to_be_visible()
     actual = {r['notice_id']: r for r in get(api, '/api/m03/notice-list', period='')['items']}
-    for row, amount in zip(rows, amounts):
+    for row, amount in zip(rows, amounts, strict=True):
         assert Decimal(actual[row['notice_id']]['amount_paid']) == Decimal(row['amount_paid']) + amount

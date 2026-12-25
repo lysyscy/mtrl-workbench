@@ -4,6 +4,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session
 

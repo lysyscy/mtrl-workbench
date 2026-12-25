@@ -1,4 +1,7 @@
 """从真实业务API检查统一金额、历史归属、关联退款和安全撤销。"""
+
+import pytest
+pytestmark = pytest.mark.db
 from uuid import uuid4
 
 from app.core.db import session_scope

@@ -125,12 +125,12 @@ def test_只改打印机不动其他配置(tmp_path):
 
     lines = env.read_text(encoding="utf-8").splitlines()
     changed = [
-        (a, b) for a, b in zip(original_lines, lines) if a != b
+        (a, b) for a, b in zip(original_lines, lines, strict=False) if a != b
     ]
     # 只有打印机那一行变化，其余（i8 账号 / 数据库 / 日志）一字不动
     assert changed == [("PRINTER_IPP_URL=ipp://192.168.5.248", "PRINTER_IPP_URL=ipp://192.168.5.250")]
     assert lines[len(original_lines):] == ["PRINT_MODE=ipp"]
-    for a, b in zip(original_lines, lines):
+    for a, b in zip(original_lines, lines, strict=False):
         if a.startswith("PRINTER_IPP_URL="):
             continue
         assert a == b, f"不该动的配置被改了：{a!r} → {b!r}"

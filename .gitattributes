@@ -1,3 +1,22 @@
+# Default text normalization: keep LF in Git index and working trees across OSes.
+* text=auto eol=lf
+
+# Windows PowerShell 5.1 / batch scripts need CRLF (and .ps1 preserves UTF-8 BOM).
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets must never undergo line-ending conversion.
+*.xlsx binary
+*.xls binary
+*.zip binary
+*.pdf binary
+*.png binary
+*.ico binary
+*.docx binary
+*.woff2 binary
+*.ttf binary
+
 # Preserve the exact bytes recorded by setup's deployment manifest.
 /tools/audit/.setup-directory-governance.json text eol=lf
 /tools/audit/directory_audit.py text eol=lf

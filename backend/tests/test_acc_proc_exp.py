@@ -15,6 +15,9 @@
 
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from app.mod06_proc import domain as D
 from app.mod06_proc.service import build_page_data, parse_state
 from tests.m06_helpers import FakeSession, dataset

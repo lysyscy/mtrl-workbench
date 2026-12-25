@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 
 from app import core_bindings
 from app.core import app_settings as AS

@@ -1,4 +1,7 @@
 """Real DOM geometry tests for the collector, without an HTTP application or database."""
+
+import pytest
+pytestmark = pytest.mark.browser
 from pathlib import Path
 import os
 import sys

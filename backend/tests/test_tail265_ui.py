@@ -1,10 +1,13 @@
 """TAIL-265：真实浏览器验证同窗导出、转置月份递增、失败输入、取消和最大字号布局。"""
 
+import pytest
+pytestmark = pytest.mark.browser
+
 from pathlib import Path as _WorkspacePath
 import sys as _workspace_sys
 _workspace_sys.path.insert(0, str(_WorkspacePath(__file__).resolve().parents[2] / 'tools/audit'))
-from workspace_paths import output as _run_output, output_dir as _run_dir
-from tests.test_tail264_ui import page
+from workspace_paths import output as _run_output
+from tests.test_tail264_ui import page as page
 from app.mod15_user.domain import UI_SCALES
 from pathlib import Path
 

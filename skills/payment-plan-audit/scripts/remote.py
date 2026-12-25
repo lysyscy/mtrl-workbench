@@ -27,20 +27,27 @@ class NoRedirect(HTTPRedirectHandler):
 
 def exchange(url, *, body=None, cookie=None, content_type='application/json'):
     headers={'Accept':'application/json'}
-    if body is not None: headers['Content-Type']=content_type
-    if cookie: headers['Cookie']='mw_session='+cookie
+    if body is not None:
+        headers['Content-Type']=content_type
+    if cookie:
+        headers['Cookie']='mw_session='+cookie
     try:
         with build_opener(NoRedirect).open(Request(url,data=body,headers=headers),timeout=30) as r:
             return r.status,r.headers,r.read()
     except HTTPError as exc:
         if exc.code == 303:
             return exc.code,exc.headers,b''
-        if exc.code==401: raise ValueError('工作台登录已失效，请重新连接登录') from None
-        if exc.code==403: raise ValueError('账号或这台电脑不在允许访问范围，请核对系统权限') from None
-        if exc.code==404: raise ValueError('系统尚未加载付款计划核对接口，请先加载服务更新') from None
+        if exc.code==401:
+            raise ValueError('工作台登录已失效，请重新连接登录') from None
+        if exc.code==403:
+            raise ValueError('账号或这台电脑不在允许访问范围，请核对系统权限') from None
+        if exc.code==404:
+            raise ValueError('系统尚未加载付款计划核对接口，请先加载服务更新') from None
         if exc.code in (409,422):
-            try: message=json.loads(exc.read()).get('detail')
-            except (ValueError,AttributeError): message=None
+            try:
+                message=json.loads(exc.read()).get('detail')
+            except (ValueError,AttributeError):
+                message=None
             raise ValueError(message if isinstance(message,str) else '核对请求与当前系统状态不符，请重新核对') from None
         raise ValueError('系统接口未正常返回，请检查工作台服务') from None
     except (URLError,TimeoutError):
@@ -49,16 +56,20 @@ def exchange(url, *, body=None, cookie=None, content_type='application/json'):
 
 def call(path, *, server=None, session_file=None, data=None):
     file=Path(session_file) if session_file else PROFILE
-    if not file.is_file(): raise ValueError('尚未连接工作台，请先运行remote.py登录一次')
+    if not file.is_file():
+        raise ValueError('尚未连接工作台，请先运行remote.py登录一次')
     profile=json.loads(file.read_text(encoding='utf-8'))
     base=origin(profile['server'])
     if server and origin(server)!=base:
         raise ValueError('当前登录属于另一个系统地址，请先连接目标工作台')
     status,_,raw=exchange(base+path,body=json.dumps(data,ensure_ascii=False).encode('utf-8') if data is not None else None,
                           cookie=profile['cookie'])
-    if status!=200: raise ValueError('系统要求重新登录，未跟随跳转或发送凭据到其他地址')
-    try: return json.loads(raw)
-    except ValueError: raise ValueError('系统未返回核对数据，请检查地址和服务版本') from None
+    if status!=200:
+        raise ValueError('系统要求重新登录，未跟随跳转或发送凭据到其他地址')
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise ValueError('系统未返回核对数据，请检查地址和服务版本') from None
 
 
 def login(server, account, password, session_file=None):
@@ -66,7 +77,8 @@ def login(server, account, password, session_file=None):
     status,headers,_=exchange(base+'/m15/login',body=urlencode({'account':account,'password':password,'next':'/app'}).encode(),
                               content_type='application/x-www-form-urlencoded')
     cookies=SimpleCookie()
-    for h in headers.get_all('Set-Cookie',[]): cookies.load(h)
+    for h in headers.get_all('Set-Cookie',[]):
+        cookies.load(h)
     if status!=303 or 'mw_session' not in cookies:
         raise ValueError('登录未成功，请核对工作台账号和密码')
     file=Path(session_file) if session_file else PROFILE
@@ -89,5 +101,7 @@ def main():
 
 
 if __name__=='__main__':
-    try: main()
-    except ValueError as exc: raise SystemExit(str(exc)) from None
+    try:
+        main()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None

@@ -4,6 +4,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
@@ -31,7 +33,7 @@ def sample(monkeypatch):
                                       (projects[1], '  ', TAG_IN)]]
         s.add_all(rows); s.flush()
         for c, supplier, trade in zip(rows, ('120.50', '888', '999', '7.25'),
-                                     ('999', '11.50', '777', '999')):
+                                     ('999', '11.50', '777', '999'), strict=True):
             for kind, amount in [('supplier', supplier), ('trade', trade)]:
                 s.add(JcInvoice(contract_id=c.id, kind=kind, invoice_date='2025-01-01',
                                 amount=Decimal(amount)))

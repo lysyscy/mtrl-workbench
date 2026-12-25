@@ -2,6 +2,8 @@
 from decimal import Decimal
 
 import pytest
+
+pytestmark = pytest.mark.db
 from sqlalchemy import select
 from app.core import db
 from app.mod03_notice.models import PaymentNotice

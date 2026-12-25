@@ -1,4 +1,7 @@
 """普通导出的实际文件范围：有序 ID、完整贸易列，以及空范围不扩成全量。"""
+
+import pytest
+pytestmark = pytest.mark.db
 import base64
 from contextlib import contextmanager
 from io import BytesIO

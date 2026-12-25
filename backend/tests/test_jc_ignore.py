@@ -1,6 +1,9 @@
 """集采抓取剔除的匹配、旧名单兼容和规则新增删除。"""
 from __future__ import annotations
 
+import pytest
+pytestmark = pytest.mark.db
+
 from sqlalchemy import text
 
 from app.core.db import session_scope
@@ -49,8 +52,8 @@ def test_反例_名单不许让未走完的行落库():
     """⭐ 这条是防"顺手放宽"的：摘掉忽略行之后，**未走完的行依然不落库**。"""
     with session_scope() as s:
         try:
-            p = pj_repo.create_project(s, project_type=TYPE_NORMAL, name_full=FULL,
-                                       warehouse_name=WH, phid="")
+            pj_repo.create_project(s, project_type=TYPE_NORMAL, name_full=FULL,
+                                   warehouse_name=WH, phid="")
             s.flush()
             R.add_ignored(s, name_full="另一个不要的项目", reason="自检", operator="自检")
             # `未建档的项目` ⇒ 归属走不完 ⇒ 它在有名单的情况下**仍不许**进 matched

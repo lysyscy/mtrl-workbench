@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 
 from app.mod03_notice.models import NoticeStatLog, PaymentNotice
@@ -10,11 +10,7 @@ from app.mod05_flow import repository as repo
 from app.mod05_flow.domain import effective_total
 from app.mod05_flow.models import (
     FLOW_EFFECTIVE,
-    FLOW_REVOKED,
-    FLOW_SOURCE_IMPORTED,
-    FLOW_SOURCE_MANUAL,
     PaymentFlow,
-    PAY_METHODS,
 )
 from tests.m03_action_helpers import FakeWriteSession, _notice
 

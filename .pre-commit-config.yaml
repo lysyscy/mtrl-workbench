@@ -30,7 +30,7 @@ repos:
         name: Ruff
         language: system
         entry: uv run --project backend --locked ruff check --config ruff.toml
-        files: '^(backend/app|tools)/.*\.py$'
+        files: '\.py$'
       - id: oxlint
         name: Oxlint
         language: system

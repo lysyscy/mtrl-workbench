@@ -5,6 +5,8 @@ import json
 import httpx
 import pytest
 
+pytestmark = pytest.mark.db
+
 from app.core.db import session_scope
 from app.core.errors import AppError
 from app.mod02_i8 import client as clients, session_policy
