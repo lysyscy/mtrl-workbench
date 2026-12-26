@@ -335,7 +335,7 @@ def product_inputs(*, frontend_only=False):
             "tools/dev/frontend_preview.py", "tools/dev/frontend_preview_browser_check.py",
             "tools/dev/frontend_preview_copy.py", "tools/dev/frontend_preview_runtime.py",
             "tools/dev/frontend_preview_server.py", "backend/pyproject.toml", "backend/uv.lock",
-            "tools/audit/workspace_paths.py", "ops/frontend_release.py",
+            "tools/dev/workspace_paths.py", "ops/frontend_release.py",
         ]
     return roots, files
 
@@ -350,7 +350,7 @@ def product_sources(*, frontend_only=False, root=None):
 
 
 def verify_build(version, *, check_sources=True, root=None):
-    from tools.audit.workspace_paths import owned_work
+    from tools.dev.workspace_paths import owned_work
     source_root = Path(root or ROOT).resolve()
     build = owned_work(Path(version["build_path"]), root=source_root)
     if check_sources and version.get("frontend_sources") != product_sources(frontend_only=True, root=source_root):

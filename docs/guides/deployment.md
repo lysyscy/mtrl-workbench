@@ -4,11 +4,16 @@
 
 ## 只读定位与有权操作
 
-从仓根运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action status`，按症状选 log/port/pg。这些分支查服务/进程/日志/GET /app，不启停或写库；系统未提供监听进程信息时保留未知，结合HTTP结果判断。start/stop/restart/publish须当次明确授权；start/stop要求管理员令牌，restart/publish由统一编排调用标准UAC。失败返回非零，结束再核实际服务、资源与受影响行为。服务没有 --reload，Python改动可能需加载，但这不构成重启授权。
+从仓根运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action status`，按症状选 log/port/pg。这些分支查服务/进程/日志/`GET /app` 与 `.env` 中的 `FRONTEND_APP_DIR`，不启停或写库；`pg` 按服务依赖或 `postgresql-*` 动态发现实例；系统未提供监听进程信息时保留未知，结合 HTTP 结果判断。start/stop/restart/publish 须当次明确授权：start/stop/restart 要求管理员令牌，其中 `-Action restart` 直接重启 NSSM 服务并探活 `/healthz` 与 `/app`，不触碰 `.scratch/`；publish 由 `ops/frontend_release.py` 统一编排并调用标准 UAC。失败返回非零，结束再核实际服务、资源与受影响行为。服务没有 `--reload`，Python 改动可能需加载，但这不构成重启授权。
 
-ops/nssm_install.ps1 注册 mtrl-workbench-server，nssm_uninstall.ps1 退出注册，不能同时让旧计划任务抢应用端口。脚本中的当前命令、依赖服务名、路径与端口优先于历史机器记录。NSSM 二进制按 .gitignore 不入 Git；服务操作用 NSSM/PowerShell cmdlet，计划任务用 ScheduledTask cmdlet。
+`ops/nssm_install.ps1` 注册 `mtrl-workbench-server`（自动发现唯一的 `postgresql-*` 服务作为依赖，多实例时传 `-PgService`）。脚本中的当前命令、依赖服务名、路径与端口优先于历史机器记录。NSSM 二进制按 `.gitignore` 不入 Git；服务操作用 NSSM/PowerShell cmdlet。卸载服务在管理员 PowerShell 中直接执行两步标准命令：
 
-正式发布与重启继续从同一入口调用，编排实现在`ops/frontend_release.py`：
+```powershell
+Stop-Service mtrl-workbench-server
+ops\nssm\nssm.exe remove mtrl-workbench-server confirm
+```
+
+正式前端发布与直接重启从同一入口调用（`publish` 编排实现在 `ops/frontend_release.py`；`restart` 直接重启 NSSM，不触碰 `.scratch/`）：
 
 ```text
 powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action publish -CheckOnly
@@ -16,21 +21,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action p
 powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action restart
 ```
 
-publish沿预览运行时的同一输入声明检查已跟踪增删改及实际未跟踪输入，包含根锁文件和构建工具；全部提交后用锁定版本pnpm生成完整`/app/`构建，核源码与文件散列后按提交存到稳定发布目录，再停止原服务、只切换根`.env`的FRONTEND_APP_DIR、启动并核实际索引/公开资源、缺资源404及8000监听进程归属。restart核当前完整资源与前端源码一致后重启；前端输入已变则提示使用publish。两者校验服务注册模板、账号及相关环境覆盖，发布锁只覆盖实际切换与重启；NSSM管道按真实UTF-16解码。`-CheckOnly`执行只读核对，publish还构建核候选，随后释放临时构建；不进入服务操作。报告、日志和失败退出沿workspace_paths，运行结束后给出实际证据路径；失败现场暂缓删除。
+`publish` 沿预览运行时的同一输入声明检查产品源码已全部提交；全部提交后以普通用户执行 `MTRL_FRONTEND_BASE=/app/` 的 `pnpm build` 输出到 `var/frontend/releases/<sha12>.tmp`，校验 `index.html`（含 `/app/assets/`、不含 `/preview/`）后原子切换至 `var/frontend/releases/<sha12>`；随后仅在 UAC 提权阶段停止服务、原子单行更新仓根 `.env` 的 `FRONTEND_APP_DIR`、启动服务并探活 `/healthz` 与 `/app`（核对返回字节与目标 `index.html` 一致）。`-Action restart` 直接重启 NSSM 服务并探活 `/healthz` 与 `/app`（不触碰 `.scratch/`；若前端源码已变，请改用 `-Action publish`）。`-CheckOnly` 仅用于 `publish`，严格只读：仅检查产品工作树干净与当前 `.env` 的 `FRONTEND_APP_DIR` 并输出 JSON，不写入磁盘、不创建 `.scratch/`、不构建前端。
 
-正式发布或重启已验证加载后，命令在发布锁内将实际核验的前端`product_commit`与[状态文档](../status.md)“当前正式运行”段的`正式前端资源`版本只读比较，结果写入本次`reports/status-document-check.json`并由外层输出`status_document`。`matched`表示版本一致；`needs_update`或`unverified`时，负责人按发布回执及实际回退资源核对、更新并保存状态文档，不能把收尾记为完成。核对回执未保存也须单独报告。该检查不修改状态文档，不改变已成功发布的退出码或触发回滚；前端版本取已核发布清单，不用Git HEAD代替，后端及数据库状态分别按实际核验记录。主检出位于 `master` 且工作区干净时，`ops/republish.ps1` 支持 `-FromBranch` 快进合入后调用上述 publish，并在回执为 `needs_update` 时按回执更新状态表、核对并提交（默认推送远端，可用 `-NoPush` 关闭）；发布、推送与状态提交仍须当次授权。
+切换、启动或探活失败会返回非零，并自动恢复 `.env` 原 `FRONTEND_APP_DIR` 行且重启原服务，其他配置项原样保留。私有配置不写入回执。
 
-更新状态后，用刚核实的发布回执中的完整`product_commit`复核文档；退出码0为一致，2为不一致或无法核验：
-
-```text
-backend/.venv/Scripts/python.exe -B -X utf8 ops/frontend_release.py check-status --product-commit <已核回执中的完整提交>
-```
-
-该命令只比较给定的已核版本和文档，不重新检查运行服务；若期间可能发生其他发布，先重新核当前运行版本。
-
-切换或探活失败会返回非零，并尝试恢复上一前端字段和原服务，重新核旧资源；其他配置的并发修改保留，前端字段已被他人改动则明确报告恢复失败，保留现场。私有配置仅在内存保留必要旧值，不复制到证据；在用发布与上一套完整资源按回退用途保留。
-
-成功发布并核实际服务后，发布器在原发布锁内清理自己登记的旧资源，保留当前与上一套完整版本。归属记录在var/state/frontend-release/retention.json，绑定版本目录与完整清单散列；未知、未发布、内容变化或无法核实的目录保留并报告。重复发布当前版本不丢上一回退版本；清理失败单独报告，不回滚已经验证的发布。历史未登记目录须专项核实，不能按目录名批删。
+成功发布并探活通过后，发布器自动清理 `var/frontend/releases/` 下更早的发布目录（保留当前与上一套共 2 个版本，重复发布当前版本不丢上一回退版本；清理失败仅告警，不回滚已验证的发布），并将本地回执写入 `var/state/frontend-release/current.json`（含 `commit`、`release_dir`、`finished_at`）。
 
 i8 会话桥的浏览器安装、更新与连接核对见[扩展说明](../../apps/browser-extension/README.md#安装与更新)。
 
@@ -48,7 +43,13 @@ i8 会话桥的浏览器安装、更新与连接核对见[扩展说明](../../ap
 
 ## 安装、升级与恢复的不同动作
 
-首次空库安装用 ops/deploy_restore.ps1：先准备真实仓、Python/PG/NSSM/浏览器及私有配置，确认应用角色与两个目标库不存在，必要步骤非零即停。它负责环境/建库/迁移/服务，不负责源码下载或已有数据恢复。selfcheck 的 Skip 仍未验证，退出0不能证明整机恢复。
+首次空库安装按以下 5 步清单执行（仅限尚无应用角色与两库的空机，不用于已有数据恢复）：
+
+1. 准备环境与私有配置：克隆仓库，确认本机具备 Python 3.15、PostgreSQL、`ops\nssm\nssm.exe`、机器级 Playwright 浏览器（`C:\ProgramData\ms-playwright`）及仓根 `.env`，在 `backend/` 运行 `uv sync --locked`。
+2. 空库安全检查：在运行初始化 SQL 前，先用 `psql -U postgres` 执行 `SELECT datname FROM pg_database WHERE datname LIKE 'mtrl%';` 确认返回 **0 行**（且 `mtrl` 角色不存在），避免误改已有库。
+3. 初始化数据库与迁移：执行 `psql -U postgres -v ON_ERROR_STOP=1 -f ops/init_db.sql` 创建角色与两库，再在 `backend/` 执行 `uv run --locked alembic upgrade head`。
+4. 注册服务并接入提交钩子：管理员 PowerShell 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ops/nssm_install.ps1` 注册并启动服务；在仓库根运行 `git config core.hooksPath ops/hooks` 接入本地预提交检查。
+5. 核验运行态与代码健康：运行 `powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action status`、`uv run --directory backend --locked alembic current` 及 `pytest`（无库或隔离测试）。
 
 已有库升级仅 schema 变化时走 Alembic 并核开发/测试两库结构；纯文档/模块位置变化不触发 upgrade。隔离目标和实际 engine 未核实前不执行写入检查。数据恢复另读 [数据库备份](database-backup.md)，先在隔离空库验证再考虑替换，恢复不能用全仓 hard reset。
 

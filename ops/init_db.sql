@@ -1,10 +1,10 @@
 -- ============================================================
 -- 材料报表自动化工作台 · 数据库初始化（一次性）
--- 依据：《技术栈选型分析》§3.0/§3.1（PostgreSQL 16 同机服务）
+-- 依据：《技术栈选型分析》§3.0/§3.1（PostgreSQL 18/19 同机服务）
 --      · 工程底线的「测试库与开发库物理隔离」
 --
 -- 执行方式（需要 postgres 超级用户）：
---   "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -f "D:\dev\mtrl-workbench\ops\init_db.sql"
+--   "C:\Program Files\PostgreSQL\<版本>\bin\psql.exe" -U postgres -f "D:\dev\mtrl-workbench\ops\init_db.sql"
 --
 -- ============================================================
 

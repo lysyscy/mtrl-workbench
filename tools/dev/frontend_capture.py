@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
-from tools.audit.workspace_paths import output
+from tools.dev.workspace_paths import output
 from tools.dev.frontend_preview_runtime import active_preview, assert_same_preview
 
 

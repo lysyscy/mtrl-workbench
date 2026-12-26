@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import atexit
-from contextlib import contextmanager
 from datetime import datetime
 import json
 import os
@@ -82,9 +81,13 @@ def _verify_tree_no_links(directory: Path) -> None:
                 raise ValueError('输出路径含链接')
 
 
-def development_run(*, abandonment_safe: bool = False) -> None:
-    """Compatible opt-in hook for disposable development entries."""
-    _ = abandonment_safe
+def _bare_run_id(raw: str) -> str:
+    if not RUN_ID_RE.fullmatch(raw):
+        raise ValueError('MTRL_RUN_ID 必须是安全的短标识')
+    bare = raw.removeprefix('run-')
+    if not RUN_ID_RE.fullmatch(bare):
+        raise ValueError('MTRL_RUN_ID 必须是安全的短标识')
+    return bare
 
 
 def protect_run(reason: str, condition: str) -> None:
@@ -129,18 +132,11 @@ def owned_work(path: Path, *, root: Path | None = None, writing: bool = False) -
     raise RuntimeError('构建不属于本项目运行的 work 目录')
 
 
-@contextmanager
-def consume_run(path: Path, *, root: Path | None = None, writing: bool = True):
-    """Validate an owned run for its consumer scope."""
-    yield owned_run(path, root=ROOT if root is None else root, writing=writing)
-
-
 def attach_run(path: Path, *, root: Path | None = None) -> Path:
     """Bind an explicitly passed run for child processes without taking closure ownership."""
     run = owned_run(path, root=ROOT if root is None else root, writing=True)
     os.environ['MTRL_RUN_ID'] = run.name.removeprefix('run-')
     os.environ['MTRL_OUTPUT_DIR'] = str(run)
-    os.environ.pop('MTRL_LIFECYCLE_OUTPUT', None)
     return run
 
 
@@ -150,14 +146,11 @@ def output_dir(kind: str = 'reports', *, root: Path = ROOT) -> Path:
         raise ValueError('未知开发输出类型')
     root_path = Path(root)
     project = _project_root(root_path)
-    inherited = os.environ.get('MTRL_OUTPUT_DIR') or os.environ.get('MTRL_LIFECYCLE_OUTPUT')
+    inherited = os.environ.get('MTRL_OUTPUT_DIR')
     if inherited and root_path == ROOT:
         base = owned_run(Path(inherited), root=root_path, writing=True)
         if env_id := os.environ.get('MTRL_RUN_ID'):
-            if not RUN_ID_RE.fullmatch(env_id):
-                raise ValueError('MTRL_RUN_ID 必须是安全的短标识')
-            bare = env_id.removeprefix('run-')
-            if not RUN_ID_RE.fullmatch(bare) or base.name != f'run-{bare}':
+            if base.name != f'run-{_bare_run_id(env_id)}':
                 raise ValueError('继承的运行输出目录与 MTRL_RUN_ID 不符')
     else:
         run_id = os.environ.get('MTRL_RUN_ID')
@@ -165,11 +158,7 @@ def output_dir(kind: str = 'reports', *, root: Path = ROOT) -> Path:
             run_id = datetime.now().strftime('%H%M%S-%f') + '-' + str(os.getpid())
             os.environ['MTRL_RUN_ID'] = run_id
             _owns_run = True
-        if not RUN_ID_RE.fullmatch(run_id):
-            raise ValueError('MTRL_RUN_ID 必须是安全的短标识')
-        bare = run_id.removeprefix('run-')
-        if not RUN_ID_RE.fullmatch(bare):
-            raise ValueError('MTRL_RUN_ID 必须是安全的短标识')
+        bare = _bare_run_id(run_id)
         base = _checked_path(project / '.scratch' / f'run-{bare}', root_path, project)
         if _owns_run:
             _owned[base] = bare
@@ -191,38 +180,6 @@ def output(name: str, *, kind: str = 'reports', root: Path = ROOT) -> Path:
     _no_links(Path(os.path.abspath(target)), root_path, project)
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
-
-
-def retire_preview_builds(path: Path, *, root: Path) -> dict:
-    """Release only rebuildable `work/build-*` directories from one stopped preview run."""
-    root_path = Path(root).resolve()
-    project = _project_root(root_path)
-    run = _checked_path(path, root_path, project)
-    if run.parent not in _allowed_scratch_roots(root_path) or not RUN_DIR_RE.fullmatch(run.name):
-        return {'retained': 'outside-local-runs'}
-    from tools.dev import frontend_preview_runtime as previews
-
-    live, _ = previews.preview_inventory(root=root_path)
-    for entry in live:
-        try:
-            if entry.path.resolve().is_relative_to(run):
-                return {'retained': 'active-preview'}
-        except OSError:
-            return {'retained': 'active-preview'}
-    work = _checked_path(run / 'work', root_path, project)
-    if not work.is_dir():
-        return {'removed': []}
-    builds = []
-    for candidate in sorted(work.glob('build-*')):
-        build = _checked_path(candidate, root_path, project)
-        if build.parent != work:
-            raise ValueError('预览构建路径越界')
-        if build.is_dir():
-            _verify_tree_no_links(build)
-            builds.append(build)
-    for build in builds:
-        shutil.rmtree(build)
-    return {'removed': [str(build) for build in builds]}
 
 
 def _cleanup_warning(base: Path, error: Exception) -> dict:
@@ -265,7 +222,6 @@ def close_runs(*, success: bool = True) -> list[dict]:
     if env_id and env_id.removeprefix('run-') in closed_ids:
         os.environ.pop('MTRL_RUN_ID', None)
         os.environ.pop('MTRL_OUTPUT_DIR', None)
-        os.environ.pop('MTRL_LIFECYCLE_OUTPUT', None)
         _owns_run = False
     _protected = False
     return results

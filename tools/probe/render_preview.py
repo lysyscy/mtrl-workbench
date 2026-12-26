@@ -16,18 +16,15 @@
 
 from __future__ import annotations
 
-from pathlib import Path as _WorkspacePath
-import sys as _workspace_sys
-_workspace_sys.path.insert(0, str(next(p for p in _WorkspacePath(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file()) / 'tools/audit'))
-from workspace_paths import output_dir as _run_dir
-
 import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / "backend" / "pyproject.toml").is_file())
-sys.path.insert(0, str(ROOT / "backend"))
+sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+
+from tools.dev.workspace_paths import output_dir as _run_dir  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
 from app.mod02_i8.client import I8Client  # noqa: E402

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 def isolated_backend(prefix):
     """在临时后端副本中运行变异，复用测试数据库守卫。"""
     sys.path.insert(0, str(ROOT / 'backend'))
-    from tools.audit.workspace_paths import output_dir
+    from tools.dev.workspace_paths import output_dir
     from app.core.config import get_settings
     settings = get_settings()
     test_url = settings.test_database_url

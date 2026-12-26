@@ -13,7 +13,7 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from tools.audit.workspace_paths import output_dir, finish_run, owned_run  # noqa: E402
+from tools.dev.workspace_paths import output_dir, finish_run, owned_run  # noqa: E402
 
 PAGES = [('', '首页'), ('projects', '项目档案'), ('i8', 'i8 接入层'),
          ('notices', '付款通知书'), ('ledger', '付款流水与欠款统计'),

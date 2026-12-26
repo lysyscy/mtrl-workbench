@@ -587,7 +587,7 @@ def print_flow(app, i8, device, prepare, dispatch):
 def isolated_workbench(source_env, frontend):
     """Serve the real application on an allowlisted loopback origin in an empty test schema."""
     sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
-    from tools.audit.workspace_paths import close_runs, development_run
+    from tools.dev.workspace_paths import close_runs
     from tools.dev.frontend_preview import isolated_database
 
     success = False
@@ -596,7 +596,6 @@ def isolated_workbench(source_env, frontend):
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         listener.bind(("127.0.0.1", urlsplit(ORIGIN).port))
         listener.listen()
-        development_run()
         try:
             with isolated_database(source_env, preview=False) as env:
                 env.update(ALLOWED_IP_CIDRS="127.0.0.1/32", FRONTEND_APP_DIR=str(frontend),

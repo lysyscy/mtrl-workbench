@@ -97,7 +97,7 @@ def load_check(args, run: Path):
         return None
     if not args.copy_source or not args.disposable or args.existing:
         raise RuntimeError('浏览器通知书验证只可用于新建的真实可丢弃副本。')
-    from tools.audit.workspace_paths import owned_work
+    from tools.dev.workspace_paths import owned_work
     scope = owned_work(path, writing=False)
     if not scope.is_relative_to(run / 'work'):
         raise RuntimeError('验证范围文件必须属于本次登记运行的work目录。')

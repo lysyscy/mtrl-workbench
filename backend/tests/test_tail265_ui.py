@@ -3,13 +3,13 @@
 import pytest
 pytestmark = pytest.mark.browser
 
-from pathlib import Path as _WorkspacePath
-import sys as _workspace_sys
-_workspace_sys.path.insert(0, str(_WorkspacePath(__file__).resolve().parents[2] / 'tools/audit'))
-from workspace_paths import output as _run_output
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.dev.workspace_paths import output as _run_output
 from tests.test_tail264_ui import page as page
 from app.mod15_user.domain import UI_SCALES
-from pathlib import Path
 
 
 def test_month_columns_increment_and_preserve_positions(page):

@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from pathlib import Path as _WorkspacePath
-import sys as _workspace_sys
-_workspace_sys.path.insert(0, str(next(p for p in _WorkspacePath(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file()) / 'tools/audit'))
-from workspace_paths import output_dir as _run_dir, finish_run as _finish_run
-
 import hashlib
 import os
 import pathlib
 import subprocess
+import sys
 
 ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
+sys.path.insert(0, str(ROOT))
+from tools.dev.workspace_paths import output_dir as _run_dir, finish_run as _finish_run  # noqa: E402
 APP = ROOT / "backend" / "app"
 CORE = APP / "core"
 ASSEMBLY = APP / "core_bindings.py"          # 装配层（接线的地方）

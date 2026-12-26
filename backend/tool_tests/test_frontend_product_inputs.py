@@ -1,5 +1,5 @@
 """Fingerprint and publication preflight without a build or service."""
-from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -40,20 +40,18 @@ def test_added_changed_and_deleted_inputs_invalidate_the_right_fingerprints(tmp_
     (PATCH, 'added'),
     (BROWSER_CHECK, 'deleted'),
 ])
-def test_release_preflight_refuses_uncommitted_declared_inputs(tmp_path, monkeypatch, name, change):
-    monkeypatch.setattr(runtime, 'ROOT', tmp_path)
-    if change != 'deleted':
-        item = tmp_path / name
-        item.parent.mkdir(parents=True)
-        item.write_text('uncommitted input', encoding='utf-8')
-
-    def git(*args):
-        pathspec = args[args.index('--') + 1:]
-        declared = any(Path(name).is_relative_to(item) for item in pathspec)
-        if not declared or change == 'added':
-            return ''
-        return name + '\0'
-
-    monkeypatch.setattr(frontend_release, 'git', git)
+def test_release_preflight_refuses_uncommitted_declared_inputs(tmp_path, name, change):
+    item = tmp_path / name
+    item.parent.mkdir(parents=True, exist_ok=True)
+    item.write_text('initial\n', encoding='utf-8')
+    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True, capture_output=True)
+    if change != 'added':
+        subprocess.run(['git', 'add', '--', name], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'init'],
+                       cwd=tmp_path, check=True, capture_output=True)
+    if change == 'modified':
+        item.write_text('changed\n', encoding='utf-8')
+    elif change == 'deleted':
+        item.unlink()
     with pytest.raises(RuntimeError, match='尚未提交'):
-        frontend_release.require_committed_product()
+        frontend_release.require_committed_product(tmp_path)

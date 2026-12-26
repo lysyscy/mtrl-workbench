@@ -19,7 +19,7 @@ import uuid
 from tools.dev.frontend_preview_runtime import (ALLOWED_PREVIEW_PORTS, DISPOSABLE_SCHEMA_PREFIX, ROOT,
     listening, preview_inventory, private_state_dir, product_sources, read_json, reserve_preview, validate_port,
     verify_build, write_json)
-from tools.audit.workspace_paths import owned_run as validate_run, owned_work, consume_run, attach_run
+from tools.dev.workspace_paths import owned_run as validate_run, owned_work, attach_run
 
 
 def arguments():
@@ -53,11 +53,6 @@ def arguments():
 
 
 def prepare_build(args):
-    with consume_run(args.run, root=ROOT):
-        return _prepare_build(args)
-
-
-def _prepare_build(args):
     run = owned_run(args.run)
     build = owned_work(args.prepare_build, root=ROOT, writing=True)
     if not build.is_relative_to(run / 'work') or build.exists():

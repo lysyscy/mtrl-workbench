@@ -1,7 +1,7 @@
 #!/bin/sh
-if [ -z "${UV_PROJECT_ENVIRONMENT:-}" ] && [ ! -d "backend/.venv" ]; then
+if [ -z "${UV_PROJECT_ENVIRONMENT:-}" ] && [ ! -x "backend/.venv/Scripts/python.exe" ] && [ ! -x "backend/.venv/bin/python" ]; then
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  if [ -n "$common" ] && [ -d "$common/../backend/.venv" ]; then
+  if [ -n "$common" ] && { [ -x "$common/../backend/.venv/Scripts/python.exe" ] || [ -x "$common/../backend/.venv/bin/python" ]; }; then
     export UV_PROJECT_ENVIRONMENT="$common/../backend/.venv"
   fi
 fi

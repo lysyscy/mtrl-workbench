@@ -17,13 +17,6 @@
 *.woff2 binary
 *.ttf binary
 
-# Preserve the exact bytes recorded by setup's deployment manifest.
-/tools/audit/.setup-directory-governance.json text eol=lf
-/tools/audit/directory_audit.py text eol=lf
-/tools/audit/.setup-doc-ops.json text eol=lf
-/tools/audit/doc_ops.py text eol=lf
-/tools/audit/doc_ops/*.py text eol=lf
-
 # Preserve exact LF bytes for generated OpenAPI contract snapshots checked by byte-equality tests.
 /apps/frontend/openapi.json text eol=lf
 /apps/frontend/src/shared/api/generated/*.ts text eol=lf

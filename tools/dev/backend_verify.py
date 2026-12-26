@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path[:0] = [str(ROOT), str(ROOT / 'backend')]
 from tools.dev.frontend_preview import IsolationInputError, isolated_database, verified_database_source  # noqa: E402
-from tools.audit.workspace_paths import output_dir, close_runs, development_run, protect_run  # noqa: E402
+from tools.dev.workspace_paths import output_dir, close_runs, protect_run  # noqa: E402
 
 
 def source_state():
@@ -61,7 +61,6 @@ def verify(source_env: Path, nodes: list[str], pytest_options: list[str] | None 
     from tests.db_guard import database_identity
     source_env = source_env.resolve(strict=True)
     _, guard = verified_database_source(source_env)
-    development_run()
     os.environ.setdefault('MTRL_EFFORT', 'backend-verify')
     log_path = output_dir('logs') / 'backend-verify.log'
     report_path = output_dir('reports') / 'backend-verify.json'

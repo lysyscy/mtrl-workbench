@@ -48,9 +48,6 @@ API = (ROOT / "backend" / "app" / "mod07_setl" / "api.py").read_text(encoding="u
 INV_API = (ROOT / "backend" / "app" / "mod08_inv" / "router.py").read_text(encoding="utf-8")
 DIAG_INV = ROOT / "data/source/i8-diagnostics" / "inv_2026-09.xlsx"
 
-# ⭐ 2026-10-03（`TAIL-219` 批 2b）：本件原先自带剪刀 `_act`（`SHELL.find` ＋ 花括号配平）——
-#    已**整把删掉**，取动作条改走壳的语义口径 `act_entry`（定义 = `tools/audit/shell_api.py`）。⛔ 别写回来。
-
 
 # ============================================================== 001-02
 

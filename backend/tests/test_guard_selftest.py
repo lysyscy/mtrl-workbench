@@ -206,9 +206,10 @@ def test_isolated_backend_preserves_original_target_for_child_guard(settings_typ
     work = tmp_path / 'work'
     work.mkdir()
     spec = importlib.util.spec_from_file_location('_guard_test_isolated_recipe', recipe_path)
+    assert spec is not None and spec.loader is not None
     recipe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(recipe)
-    import tools.audit.workspace_paths as workspace_paths
+    import tools.dev.workspace_paths as workspace_paths
     monkeypatch.setattr(workspace_paths, 'output_dir', lambda kind: work)
     source = tmp_path / 'source'
     for name in ('app', 'tests'):

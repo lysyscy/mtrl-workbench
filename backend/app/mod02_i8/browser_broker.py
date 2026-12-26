@@ -12,7 +12,7 @@
    + 每条请求自己的 `threading.Event`（等待方阻塞在它上面，回帖方 set 它唤醒）。
    ⛔ 这里**没有**条件变量（`threading.Condition`）：早先的注释这么写是错的，已改正。
    之所以能用进程内状态，是因为部署明确是 **uvicorn 单 worker**
-   （`ops/nssm_install.ps1` 的 `-m uvicorn app.main:app` 与 `ops/frontend_release.py` 的同一条命令）。
+   （`ops/nssm_install.ps1` 的 `-m uvicorn app.main:app`）。
    ⛔ 将来若改多 worker：本模块会"请求落在 A worker、回帖落在 B worker"直接失效 ⇒
    **必须**同时改造成跨进程队列（届时这条注释要一起改，别让它骗人）。
 

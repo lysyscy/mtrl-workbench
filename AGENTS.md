@@ -1,6 +1,6 @@
 # 材料工作台
 
-FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任务](docs/status.md)，核对原需求、分支、工作树和未提交改动。
+FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先核对原需求、分支、工作树和未提交改动。
 项目记忆库为 coding-agent::mtrl-workbench。现行规则优先，记忆不授予权限。
 
 ## 从仓根验证
@@ -23,7 +23,7 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 - 金额统一由 `backend/app/core/money.py` 计算，数据库用 numeric(18,2)，禁用 float 和另设整数分列。
 - 不提交凭据、会话、真实 Excel、备份或业务原件。部署、重启、生产数据和外部写入各自需要授权。
 - 当次限制优先。按贡献指南核准范围，逐路径暂存，运行真实钩子。按约定由主控合并、推送并核对远端 SHA。
-- 保护其他任务的改动和索引，公共票号由指定整合者串行分配。
+- 保护其他任务的改动和索引。
 - 本机临时探索与自动工具运行输出（`.scratch/run-<id>/`）统一放 `.scratch/`（已在 `.gitignore` 忽略、格式与静态检查排除，凭据与密钥扫描仍覆盖；结论归位后及时清空，闲置 14 天自动移入 `D:\_quarantine` 留存 14 天后清理）。
 
 ## 技能冲突裁决（约束 poteto-mode 与 /correct）
@@ -38,7 +38,6 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 |---|---|
 | 开发实施、工程验证、提交或开发环境操作 | [CONTRIBUTING.md](CONTRIBUTING.md)；改代码时读[编码规范](CODING_STANDARDS.md) |
 | 代码或文档审查 | [CONTRIBUTING.md](CONTRIBUTING.md)、[编码规范](CODING_STANDARDS.md)；分别核对原需求与本次差异 |
-| 开票、领票、改状态或依赖 | [票协议](docs/agents/issue-tracker.md) |
 | 改业务、金额、归属或权限 | [当前需求](docs/requirements.md) |
 | 改共享结构、写入/撤销或刷新链 | [架构](docs/architecture.md) |
 | 改界面与文案 | [前端设计](docs/guides/frontend-design.md) |
@@ -48,4 +47,3 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先看[当前任�
 | i8 调用、探测或解析 | [i8 契约](docs/reference/i8-contract.md)与既有封装 |
 | 集采付款方式、账期或提醒接口 | [集采业务](docs/requirements/central-procurement.md#账期与方式)、[付款契约](docs/reference/jc-payment-contract.md) |
 | 模板生成、字段映射与导出 | [模板导出](docs/reference/template-export.md) |
-| 文档维护或专项迁移 | [项目执行绑定](docs/agents/workflow.md)与已安装的 writing-for-agents |

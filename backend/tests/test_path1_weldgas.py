@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any, cast
 from pathlib import Path
 
 import openpyxl
@@ -50,12 +51,9 @@ from tests.m07_helpers import (
 CASE = "ACC-X-EXP-001"
 ROOT = Path(__file__).resolve().parents[2]
 
-# ⭐ 2026-10-03（`TAIL-219` 批 2b）：本件原先自带剪刀 `_act`（`SHELL.find` ＋ 花括号配平）——
-#    已**整把删掉**，取动作条改走壳的语义口径 `act_entry`（定义 = `tools/audit/shell_api.py`）。⛔ 别写回来。
-
 
 def _plan(*, status: str = "在建", period: str = "2026-08") -> dict:
-    return build_extract_export(FakeSession(extract_dataset()),
+    return build_extract_export(cast(Any, FakeSession(extract_dataset())),
                                parse_extract_state({"status": status, "ext_period": period}))
 
 
@@ -91,7 +89,7 @@ def test_成品形态与模板登记一致(tmp_path):
 
 def test_成品行即所筛选项目且与页面同一份口径(tmp_path):
     """绑 `001-08`：行 = **当前筛选**下的项目（状态过滤 ＋ 档案顺序），与页面同源（⛔ 不各筛一份）。"""
-    page = build_extract_data(FakeSession(extract_dataset()),
+    page = build_extract_data(cast(Any, FakeSession(extract_dataset())),
                               parse_extract_state({"status": "在建", "ext_period": "2026-08"}))
     plan = _plan()
     for blk in page["blocks"]:
@@ -176,14 +174,14 @@ def test_模板自带的示例值一格不留(tmp_path):
     """
     tpl = openpyxl.load_workbook(R.WELD_TEMPLATE, data_only=True)
     try:
-        samples: dict[str, set] = {}
+        samples: dict[str, tuple[set[str], set[float]]] = {}
         for sheet in ('焊材', '气'):
             ws = tpl[sheet]
             area = tpl_fill.locate_data_area(ws, marker=tpl_fill.MARKER)
             names = {str(ws.cell(row=r, column=1).value or '').strip() for r in range(area['data_start'], area['data_end'] + 1)}
             nums = set()
             for r in range(area['data_start'], area['data_end'] + 1):
-                for c in range(2, area and ws.max_column + 1):
+                for c in range(2, ws.max_column + 1):
                     v = ws.cell(row=r, column=c).value
                     if isinstance(v, (int, float)):
                         nums.add(round(float(v), 2))

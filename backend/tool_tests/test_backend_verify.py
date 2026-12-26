@@ -17,7 +17,7 @@ def prepared(tmp_path,monkeypatch):
     for key in ('DATABASE_URL', 'TEST_DATABASE_URL', 'MTRL_TEST_SOURCE_ENV',
                 'PYTEST_ADDOPTS', 'PYTEST_PLUGINS'):
         monkeypatch.delenv(key,raising=False)
-    for key in ('MTRL_EFFORT', 'MTRL_RUN_ID', 'MTRL_LIFECYCLE_OUTPUT'):
+    for key in ('MTRL_EFFORT', 'MTRL_RUN_ID'):
         monkeypatch.setenv(key, 'fixture')
     monkeypatch.setitem(Settings.model_config, 'env_file', tmp_path / 'default.env')
     monkeypatch.setattr(runner,'ROOT',tmp_path)
@@ -27,7 +27,6 @@ def prepared(tmp_path,monkeypatch):
         path=tmp_path/kind;path.mkdir(exist_ok=True);return path
     monkeypatch.setattr(runner,'output_dir',output)
     monkeypatch.setattr(runner,'close_runs',lambda *,success:None)
-    monkeypatch.setattr(runner,'development_run',lambda:None)
     monkeypatch.setattr(runner,'protect_run',lambda *args:None)
     monkeypatch.setattr(runner,'source_state',lambda:{'commit':'fixture','dirty':False})
     return source
@@ -158,6 +157,7 @@ def test_verify_rejects_test_database_missing_from_explicit_file(prepared, monke
 
 def test_verify_keeps_default_source_database_out_of_test_targets(prepared, monkeypatch):
     default = Settings.model_config['env_file']
+    assert isinstance(default, runner.Path)
     default.write_text(f'DATABASE_URL={TEST}\n', encoding='utf-8')
     monkeypatch.setattr(runner, 'isolated_database', lambda *a, **k: pytest.fail('Database isolation started'))
     with pytest.raises(runner.IsolationInputError, match='不同库名'):

@@ -171,7 +171,7 @@ def clone_from_source(source_url, target_url, target_schema):
             if target.exec_driver_sql('SHOW search_path').scalar_one() != target_schema:
                 raise RuntimeError('Preview search path differs')
             receipt = copy_snapshot(source, target, 'public', target_schema)
-        from tools.audit.workspace_paths import output
+        from tools.dev.workspace_paths import output
         output('preview-copy-verification.json', kind='logs').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
         return receipt
     except Exception as error:

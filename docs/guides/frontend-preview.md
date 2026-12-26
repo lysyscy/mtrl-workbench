@@ -12,7 +12,7 @@
 
 ## 先确定当前实例和数据用途
 
-每个 Git 工作树同一时间可运行一个真实副本预览；工具支持回环地址 `8065`、`8066`、`8067`（最多 3 个），但按用户 2026-12-14 确认的日常口径，**默认只开一个预览并固定使用 `8065`**——启动或生成 `--print-command` 前先用 `--list` 核查，若 `8065` 已被旧预览占用，允许直接执行 `frontend_preview.py --stop --port 8065` 停掉后复用 `8065`，不再自动顺延到 `8066`/`8067`（除非当次明确要求并行多开）。预览没有空闲超时，会一直运行到显式停止，或同工作树的正式发布核验成功后清理符合条件的可丢弃副本。自动 HTTP 测试默认连接当前工作树登记的实例。
+每个 Git 工作树同一时间可运行一个真实副本预览；工具支持回环地址 `8065`、`8066`、`8067`（最多 3 个），但按用户 2026-12-14 确认的日常口径，**默认只开一个预览并固定使用 `8065`**——启动或生成 `--print-command` 前先用 `--list` 核查，若 `8065` 已被旧预览占用，允许直接执行 `frontend_preview.py --stop --port 8065` 停掉后复用 `8065`，不再自动顺延到 `8066`/`8067`（除非当次明确要求并行多开）。预览没有空闲超时，会一直运行到显式停止。自动 HTTP 测试默认连接当前工作树登记的实例。
 
 统一入口为 `tools/dev/frontend_preview.py`。同仓共享 `var/state/react-writable-preview`，每个工作树使用 `slots/<slot>.lock` 和 `instances/<slot>.json`，登记指向 run 的 `reports/real_owner.json`。共享 `registry.lock` 短时串行更新登记。启动在创建或升级副本前占用工作树和端口，服务进程持有工作树锁直至退出。旧 `current.json` 中仍存活的实例也占一个名额和端口。异常退出由系统释放工作树锁，下次启动按实际 PID、创建时间和命令核实并移除已死的新式登记，保留原 owner 回执。
 
@@ -40,7 +40,7 @@ Owner 回执中 `session_identity_verified_by` 固定为 `origin_only`。`declar
 
 ## 离线构建
 
-依赖及最低版本读 `apps/frontend/package.json`（Node范围）与锁文件（pnpm精确版本）；复用已准备环境。仓根运行，`<run>` 位于主检出 `.scratch/run-<id>`（由 `tools/audit/workspace_paths.py` 校验归属与链接边界）。构建目录须为 `run/work` 下不存在的新目录；活动预览保护由 `var/state/react-writable-preview/` 登记承担，不能随构建命令结束就删除待用资源。发布、构建和资源核验共用归属检查，拒绝越界目录与链接：
+依赖及最低版本读 `apps/frontend/package.json`（Node范围）与锁文件（pnpm精确版本）；复用已准备环境。仓根运行，`<run>` 位于主检出 `.scratch/run-<id>`（由 `tools/dev/workspace_paths.py` 校验归属与链接边界）。构建目录须为 `run/work` 下不存在的新目录；活动预览保护由 `var/state/react-writable-preview/` 登记承担，不能随构建命令结束就删除待用资源。发布、构建和资源核验共用归属检查，拒绝越界目录与链接：
 
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run <run> --prepare-build <run>/work/<new-build>
@@ -48,7 +48,7 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run 
 
 入口依次执行现有typecheck/build，保存日志与version清单，核HTML入口、src/public、依赖/构建配置输入及完整资源散列。可在旧实例运行时离线构建；待用清单不会改变旧owner的实际身份。最新产品还核后端/迁移与预览工具输入，纯文档提交不触发重建。运行时theme链接保留，不能把index中的运行期链接改成相对构建资源。
 
-输入声明包含组件`pnpm-workspace.yaml`与`patches`；完整预览身份另包含浏览器验证门。新增这些输入前生成的旧清单不再满足最新输入校验，应沿统一入口重建；不手工补写旧清单。已加载正式包可继续运行、保留原回退用途，后续标准restart可能要求publish重建完整清单，仍按独立部署授权执行。
+输入声明包含组件`pnpm-workspace.yaml`与`patches`；完整预览身份另包含浏览器验证门。新增这些输入前生成的旧清单不再满足最新输入校验，应沿统一入口重建；不手工补写旧清单。已加载正式包可继续运行、保留原回退用途；正式切换与重启按[部署](deployment.md)独立授权执行。
 
 ## 启动、更新与切换
 
@@ -97,8 +97,6 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --prun
 `--prune` 清除已确认进程退出的登记，包括旧 `current.json`。预览运行目录只剩 0 字节 `runtime.env` 且无活动登记引用时一并清理。`--files-only` 只执行本地文件清理。默认 `.env` 缺失时也只清理本地文件。
 
 数据库清理使用指定 `--source-env`，默认使用当前工作树的 `.env`，仅作用于 `mtrl_workbench_test` 中由测试库账号拥有且无活动预览引用的 `frontend_rewrite_397_*` schema。命令列出移除的登记、运行目录和 schema。
-
-正式 `publish` 在核实 `/app` 已加载目标版本后，请求同工作树的可丢弃预览正常退出。其他工作树与用户试用实例记录在发布回执的 `other_active_previews`。`preview_cleanup` 记录停止结果、清理警告及已经释放的 `work/build-*` 目录，目录清理限于同工作树内已登记、无活动消费者且未受保护的预览 run。清理警告不影响已核验的发布结果。
 
 ## 布局采集
 

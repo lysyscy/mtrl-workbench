@@ -17,11 +17,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path as _WorkspacePath
-import sys as _workspace_sys
-_workspace_sys.path.insert(0, str(next(p for p in _WorkspacePath(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file()) / 'tools/audit'))
-from workspace_paths import output_dir as _run_dir
-
 import argparse
 import os
 import sys
@@ -29,6 +24,8 @@ import time
 from pathlib import Path
 
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
+sys.path.insert(0, str(REPO_ROOT))
+from tools.dev.workspace_paths import output_dir as _run_dir  # noqa: E402
 DEFAULT_OUT = REPO_ROOT / _run_dir() / "render_smoke.pdf"
 
 HTML = """<!doctype html>

@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-本文件记录已确认的产品背景，供设计工作读取。业务细则的唯一维护源为[当前需求](docs/requirements.md)及其分册；当前功能和运行状态以[项目状态](docs/status.md)为准。2026-10-29，用户在init中确认以下工作台整体定位。
+本文件记录已确认的产品背景，供设计工作读取。业务细则的唯一维护源为[当前需求](docs/requirements.md)及其分册。2026-10-29，用户在init中确认以下工作台整体定位。
 
 ## Platform
 

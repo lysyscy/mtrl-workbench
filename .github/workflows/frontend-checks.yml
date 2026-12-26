@@ -5,13 +5,11 @@ on:
     paths:
       - 'apps/frontend/**'
       - '!apps/frontend/**/*.md'
-      - '.agents/skills/verify-mtrl-workbench/**'
       - '.github/workflows/frontend-checks.yml'
   pull_request:
     paths:
       - 'apps/frontend/**'
       - '!apps/frontend/**/*.md'
-      - '.agents/skills/verify-mtrl-workbench/**'
       - '.github/workflows/frontend-checks.yml'
 
 permissions:

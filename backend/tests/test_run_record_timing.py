@@ -62,6 +62,7 @@ def test_执行记录记得出真实耗时():
                                   started_at=t0)
         R.finish_run_record(s, rec, status="success", success=1, fail=0, detail={})
         s.flush()
+        assert rec.started_at is not None and rec.finished_at is not None
         assert abs((rec.started_at - t0).total_seconds()) < 1, \
             "传了 `started_at` 就必须用它（⛔ 别被列默认 `datetime.now` 盖掉）"
         span = (rec.finished_at - rec.started_at).total_seconds()
@@ -75,9 +76,7 @@ def test_所有执行记录的调用点都要传耗时起点():
     """**结构性守卫**：⛔ 不许再出现"写 `run_record` 时不传 `started_at`"的调用点。
 
     ⚠️ 为什么值得一条**源码级**断言：这个坑**行为测试抓不住**（每条链路的测试都注入假执行器，
-       真实现不被调用 ⇒ 永远不会真建记录）⇒ 只能从**结构**上守。
-       与 `tests/test_wiring_guards.py::test_全仓没有一个未定义的名字_拆件漏 import` 同一族：
-       **不看行为、只看源码**。
+       真实现不被调用 ⇒ 永远不会真建记录）⇒ 只能从**结构**上守（**不看行为、只看源码**）。
 
     ⚠️⚠️ **必须覆盖"两个出口"** —— 2026-09-20 第一轮修这个坑时，**我只改了 `create_run_record`**，
        把 `save_run_record` 漏了 ⇒ **收发结存 / 库存单据 / 集采台账那三条抓取照旧恒 0**

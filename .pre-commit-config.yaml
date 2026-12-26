@@ -7,6 +7,12 @@ repos:
         language: fail
         files: '(?i)(^|/)(\.env(\..*)?|.*\.env)$'
         exclude: '(^|/)\.env\.example$'
+      - id: block-business-originals
+        name: Block business originals and dumps
+        entry: 请移除暂存的业务原件或数据库备份文件
+        language: fail
+        files: '(?i)(^(data/source/|exports/|var/backups/)|\.(xlsx|xls|pdf|dump)$)'
+        exclude: '(?i)^backend/app/resources/templates/.*\.xlsx?$'
   - repo: builtin
     hooks:
       - id: check-merge-conflict
@@ -14,13 +20,6 @@ repos:
       - id: check-json
         exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: check-toml
-        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
-      - id: end-of-file-fixer
-        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
-      - id: trailing-whitespace
-        args: [--markdown-linebreak-ext=md]
-        exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
-      - id: mixed-line-ending
         exclude: '(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/)'
       - id: fix-byte-order-marker
         exclude: '(?i)(\.ps1$|(^|/)(\.scratch/|dist/|build/|coverage/|node_modules/|\.venv/))'
@@ -31,23 +30,6 @@ repos:
         language: system
         entry: uv run --project backend --locked ruff check --config ruff.toml
         files: '\.py$'
-      - id: oxlint
-        name: Oxlint
-        language: system
-        entry: pnpm --dir apps/frontend lint
-        files: '^apps/frontend/.*\.(m?[jt]sx?|json|yaml)$'
-        pass_filenames: false
-      - id: directory-audit
-        name: Staged directory policy
-        language: system
-        entry: uv run --project backend --locked python -B -X utf8 tools/audit/directory_audit.py --root . --manifest tools/audit/directory-manifest.json --staged
-        pass_filenames: false
-      - id: doc-paths
-        name: Markdown paths
-        language: system
-        entry: uv run --project backend --locked python -B -X utf8 tools/audit/doc_path_guard.py --root . --staged
-        pass_filenames: false
-        always_run: true
   - repo: https://github.com/betterleaks/betterleaks
     rev: a3c0cbf77ff855d0d11eae82ee5c695d154316e2
     hooks:

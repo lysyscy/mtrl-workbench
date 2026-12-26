@@ -87,7 +87,7 @@ def isolated_database(source_env: Path | None = None, *, copy_source: bool = Fal
                 raise RuntimeError('实际测试库身份不符')
             connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
             owned = True
-        from tools.audit.workspace_paths import output_dir
+        from tools.dev.workspace_paths import output_dir
         export_dir = output_dir('exports')
         env = os.environ.copy()
         # No public fallback: missing tables fail instead of reaching shared test data.

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from tools.audit.workspace_paths import close_runs, output_dir  # noqa: E402
+from tools.dev.workspace_paths import close_runs, output_dir  # noqa: E402
 from tools.dev.frontend_capture import capture_preview  # noqa: E402
 from tools.dev.frontend_preview_runtime import active_preview, assert_same_preview, registered_preview, write_json  # noqa: E402
 

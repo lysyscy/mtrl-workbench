@@ -14,17 +14,14 @@
 """
 from __future__ import annotations
 
-from pathlib import Path as _WorkspacePath
-import sys as _workspace_sys
-_workspace_sys.path.insert(0, str(next(p for p in _WorkspacePath(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file()) / 'tools/audit'))
-from workspace_paths import finish_run as _finish_run
-
 import hashlib
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
+sys.path.insert(0, str(ROOT))
+from tools.dev.workspace_paths import finish_run as _finish_run  # noqa: E402
 BACKEND = ROOT / "backend"
 PY = str(BACKEND / ".venv" / "Scripts" / "python.exe")
 REPO_PY = BACKEND / "app" / "mod01_projects" / "repository.py"
