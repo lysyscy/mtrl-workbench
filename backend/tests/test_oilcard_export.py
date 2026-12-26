@@ -13,7 +13,7 @@ from app.core.money import to_money
 from app.mod13_oilcard.models import OilInvoiceOriginal
 from tests.oilcard_invoice_samples import CARD, NUMBER, invoice_pdf
 from tests.test_oilcard_archives import create, edit, scene as scene
-from tests.test_oilcard_invoice_adjustments import allocation, allocate, credit
+from tests.oilcard_invoice_helpers import allocation, allocate, credit
 from tests.test_oilcard_invoices import invoices, receive
 from tests.test_oilcard_ledger import entry, ledger, saved_opening, saved_refund, summary
 from tests.test_oilcard_transfers import payload, transfer

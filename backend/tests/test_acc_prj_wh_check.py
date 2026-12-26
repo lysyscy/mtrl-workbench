@@ -12,15 +12,20 @@
 
 from __future__ import annotations
 
-import pytest
-pytestmark = pytest.mark.db
+from contextlib import nullcontext
+from unittest.mock import Mock
 
-import inspect
+import pytest
 
 from app.mod01_projects.domain import i8_warehouse_lookup
-from app.mod02_i8 import wh_cache
+from app.mod02_i8 import session_policy, wh_cache
 from app.mod03_notice import router as m03r
 from app.mod03_notice.schemas import WarehouseCheckRequest
+
+
+@pytest.fixture(autouse=True)
+def _stub_i8_session(monkeypatch):
+    monkeypatch.setattr(session_policy, "unified_i8_session", lambda *args, **kwargs: nullcontext())
 
 ROWS = [
     {"warehouse_name": "兰考金不换前置车间项目", "owner_full_name": "第四工程公司2026年小微项目"},
@@ -40,7 +45,9 @@ def _stub(rows=ROWS, *, seen=None):
 
 def _call(name, rows=ROWS, allow_kick=False, seen=None):
     return m03r.warehouse_check(
-        WarehouseCheckRequest(warehouse_name=name, session_mode="browser", device_id="test", allow_kick=allow_kick),
+        WarehouseCheckRequest.model_validate({
+            "warehouse_name": name, "session_mode": "browser", "device_id": "test", "allow_kick": allow_kick,
+        }),
         wh_loader=_stub(rows, seen=seen),
     )
 
@@ -78,6 +85,7 @@ def test_仓库名比较是精确的白名单不剥尾码():
 # --------------------------------------------------------------- 2 · 端点（只读 · 禁静默）
 
 
+@pytest.mark.db
 def test_端点没命中时把后果说清():
     """没命中 ⇒ 回执要讲**后果**（将来 i8 建了会再建一行）＋ 要求**显式确认**（⛔ 不静默建）。"""
     miss = _call("不存在的仓库")
@@ -90,6 +98,7 @@ def test_端点没命中时把后果说清():
     assert "不替选" in hit.message
 
 
+@pytest.mark.db
 def test_取不到名单必须降级且不许说成没有(monkeypatch, tmp_path):
     """⭐ **禁静默的核心**：「没取到名单」和「名单里没有」是**两回事** —— 取不到必须 `degraded=True`
     并在话里点明「**不等于**名单里没有」（否则用户会以为 i8 里真没有这个仓库）。
@@ -110,6 +119,7 @@ def test_取不到名单必须降级且不许说成没有(monkeypatch, tmp_path)
     assert blank.degraded is True and "先填" in blank.message, "空名字要当场提示（⛔ 别拿空串去查 i8）"
 
 
+@pytest.mark.db
 def test_取不到名单但有上次缓存时用缓存并说清是几点的(monkeypatch, tmp_path):
     """⭐ 照交付面素材包 `warehouse_sync` 的 `save_cache`：名单**留一份快照**，
     查名单取不到（i8 不可用）时**接着判** —— ⛔ 但必须把「这是几点抓的」**说出来**
@@ -141,19 +151,21 @@ def test_名单缓存只读写文件且空名单不覆盖上一份(monkeypatch, 
     p = wh_cache.save(ROWS, source="自检")
     assert p == wh_cache.cache_path() and p.exists()
     items, at = wh_cache.load()
-    assert len(items) == 3 and at, "要带 fetched_at（用它的地方必须把时间说出来）"
+    assert items is not None and len(items) == 3 and at, "要带 fetched_at（用它的地方必须把时间说出来）"
     assert wh_cache.clear() is True and wh_cache.load() == (None, ""), "清得掉、清完当无缓存"
 
 
-def test_端点只读且判定走唯一出口():
-    """⭐ ① **只读**：不落库、不建档（名单本身也不留档）—— 所以不碰 session / 仓储；
-    ② 判定走 `domain.i8_warehouse_lookup`（**唯一出口**）—— 端点里⛔ 别自己写一份比较。"""
-    src = inspect.getsource(m03r.warehouse_check)
-    for forbidden in ("session_scope", "create_project", "set_keywords", "all_projects"):
-        assert forbidden not in src, f"查名单这一环不许写库（发现有 {forbidden}）"
-    assert "i8_warehouse_lookup(" in src, "判定要走唯一出口"
+def test_端点只读且判定走唯一出口(monkeypatch):
+    lookup = Mock(wraps=i8_warehouse_lookup)
+    session = Mock(side_effect=AssertionError("仓库核查不应打开数据库会话"))
+    monkeypatch.setattr(m03r, "i8_warehouse_lookup", lookup)
+    monkeypatch.setattr(m03r, "session_scope", session)
+    assert _call("沭阳仓库").found
+    lookup.assert_called_once_with("沭阳仓库", ROWS)
+    session.assert_not_called()
 
 
+@pytest.mark.db
 def test_仓库核查忽略旧顶号字段():
     seen: list[bool] = []
     _call("沭阳仓库", allow_kick=True, seen=seen)

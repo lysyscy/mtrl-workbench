@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.mod01_projects.domain import build_candidates, ordered, reorder
-from app.mod01_projects.models import STATUS_ARCHIVED
+from app.mod01_projects.models import STATUS_ARCHIVED, TYPE_SHELL
 from tests.m01_helpers import make_project
 
 
@@ -78,3 +78,14 @@ def test_排序改动不留痕():
     from app.mod01_projects.models import LOGGED_FIELDS
 
     assert "ord" not in LOGGED_FIELDS and "disp" not in LOGGED_FIELDS
+
+
+def test_小微壳排在普通项目之后归档之前():
+    rows = [
+        make_project(1, order=1),
+        make_project(2, ptype=TYPE_SHELL, order=2),
+        make_project(3, order=3),
+        make_project(4, status=STATUS_ARCHIVED, order=0),
+        make_project(5, status=STATUS_ARCHIVED, ptype=TYPE_SHELL, order=9),
+    ]
+    assert [row.id for row in ordered(rows)] == [1, 3, 2, 4, 5]

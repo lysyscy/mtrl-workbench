@@ -2,75 +2,11 @@
 
 from __future__ import annotations
 
+import ast
+import functools
 import re
+from pathlib import Path
 
-
-#: `(禁用整串, 它是谁 / 为什么不许上屏)` —— ⚠️ 只收**带上下文、只可能出现在界面上**的串
-TOMBSTONES: tuple[tuple[str, str], ...] = (
-    (">同步仓库名单（API-05）</button>", "按钮上的 i8 接口代号 ⇒ 用户只认得「同步仓库名单」"),
-    (">同步常用项目列表（API-06）</button>", "同上"),
-    (">导出 Excel（R1）</button>", "按钮上的需求编号 ⇒ 用户只认得「导出 Excel」"),
-    ("（API-07 · §4.6 / REQ-R6）", "按钮悬停里的接口/需求/节号三件套"),
-    ("（原型演示）", "开发态话术（那条 toast 对用户没意义）"),
-    ("模拟今天", "「模拟今天」是开发话术（用户只该看到「付款计划 X 号生效」与今天几号）"),
-    ("原型态 · 数据为模拟值", "开发态状态牌 ⇒ 用户 2026-09-27 裁定 `B`：只给**没接通**的页如实标注"),
-    ("最致命的陷阱", "给开发的实现铁律（用户不需要知道系统内部怎么防错）"),
-    ("全局铁律（§9.8", "整张「实现与验收都按此」的开发者铁律表 ⇒ 不该摆在业务用户面前"),
-    ("（TAIL-96）", "卡片副标题里的内部台账编号"),
-    ("属 TAIL-04", "导出兜底提示里的内部台账编号"),
-    ("strip_trailing_code()", "口径说明里的后端函数名"),
-    ("ledSettle()", "说明页里的壳函数名"),
-    # ⭐ 批次 0 细读（2026-09-27）：**辩解式口吻**不算「用户为什么需要它」（守则 §1.2）——
-    #    `m15` 页脚原来写「为什么只有 2 个账号还要做这一页：不是为了分权限…」⇒ 那是**答给提问者的**，
-    #    而用户要看的是「这页能看什么 / 能做什么 / 为什么有用」。
-    ("为什么只有 2 个账号还要做这一页", "辩解式口吻（守则 §1.2）⇒ 改成「这页能看什么 / 能做什么」的用户视角"),
-    # ⭐ 2026-09-28（`TAIL-124` · 裁定 2 的 `B` 案落地）：`m13` 整页原来是**工程 / 产品台账**
-    #    （需求编号当卡头 ＋「一期 Non-goals 汇总（PRD 可直接引用）」＋ 两枚"点了只弹假数据"的演示按钮）。
-    #    ⇒ 整页改成用户视角：**这些整串都不许回来**（守则 §1.1 用户需要感知吗 · §3.1 工程清单不上屏 ·
-    #    §4.2 状态必须真实 · §5.5 「看着能点」的必须有符合预期的结果）。
-    ("一期 Non-goals 汇总（PRD 可直接引用）", "把「我们不做哪些功能」的工程清单摆在用户面前（守则 §1.1 / §3.1）"),
-    ("演示导出", "按钮写着「演示」⇒ 那是个**假按钮**（点了只是兜底提示，不会生成文件）"),
-    ("演示删除确认框", "同上：弹窗里是**编造**的单号与金额（守则 §4.2）"),
-    ("R1 · 全局导出 Excel", "需求编号 `R1` 当卡头（守则 §3.1）"),
-    ("R2 · 全局数据删除", "同上（`R2`）"),
-    ("R15 · 提醒与督办", "同上（`R15`）"),
-    # ⭐ 2026-09-28（`TAIL-131`）：`m13` 的**页名**原叫「跨域能力」（内部叫法 ⇒ 守则 §2.5 用业务术语 /
-    #    §3.3 黑话不入界面）—— 该页内容已改成"导出 / 删除 / 附件怎么用"（`TAIL-124`）⇒ **名实不符**：
-    #    用户按名字找功能会找错（守则 §4.4）。⇒ 侧栏页名 ＋ 顶栏标题统一成「**导出与删除**」。
-    ("['m13','跨域能力'", "侧栏页名又是内部叫法「跨域能力」（跟页里讲的事对不上）"),
-    ("m13:'跨域能力'", "顶栏标题又是内部叫法「跨域能力」（同上）"),
-    ("待接通（跨域能力）", "删除确认框里给用户的理由写着内部叫法（守则 §2.5：用业务术语）"),
-    # ⭐ 2026-09-29（`A2` 逐页 · `TAIL-166`）：**批次 2 漏掉的一个** —— 审计清单 §四 `m03` ④ 点名
-    #    「口径说明 13 条正文含 `DEV-P-02/04`、`request_id`、`A17 样本`」三样，前两样清了、
-    #    `A17 样本` 一直留在界面上（用户不知道 A17 是什么 = 守则 §3.1 内部编号上屏）。
-    ("（结算少于审批额，见 A17 样本）", "口径说明里的**内部样本编号**（用户查不到 A17 是哪个文件）"),
-)
-
-
-
-
-
-
-#: ⭐ 说明块（`class="tip"`）的估算字数上限（**剥掉 `${…}` 与标签之后**）——
-#:   与真机 ㉖ 的 200 字**同一条线**（同一条口径：守则 §3.4 / §5.9「说明要短」）。
-#: ⭐ **折叠区不计**（与真机 ㉖ 的口径一字不差：「上限 200 字 · ⚠️ 折叠区不设上限」）——
-#:   ⛔ 别把 `<details>` 里的内容算进"默认展开"的字数里（那样 `m07` 会假红：它块内挂着一个逐列口径）。
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#: ⭐⭐ `TAIL-209`（2026-10-01 · 余项 ②）：**"工程代号"不许出现在用户可见串里**（守则 §2.5 / §3.1）。
-#: 形态**只认这几种**（每条都附"为什么它不会误伤"）：
 _CODE_SHAPES: tuple[tuple[str, str], ...] = (
     (r"（R\d+）", "需求编号 —— 真例：按钮「从付款域引用（R8）」"),
     (r"（D\d+）", "决策代号 —— 真例：「（决策 D9）」"),
@@ -81,21 +17,6 @@ _CODE_SHAPES: tuple[tuple[str, str], ...] = (
     (r"链路\s?[ABC]", "内部叫法 —— 真例：卡头「待人工建档（链路 A · 多仓库）」"),
 )
 
-
-
-
-#: ⭐ 第二轮（2026-10-01 · 审计件 §四 批 9）：**悬停文案也要有上限**。
-#: ⚠️ 上限**沿用 ㉖ 的同一个数**（200）⇒ ⛔ 不另立新阈值（守则 §3.4 / §5.9）。
-#: 为什么单列：悬停文案是**没有机器眼**的那一面里最大的一块（实测 151 处 · 约 5,108 字），
-#:   而它**照样是给用户看的**（鼠标放上去就读）⇒ 不守 = 迟早长回去（同"弹窗没有机器眼"那一族）。
-_TITLE_ATTR = re.compile(r'title="([^"$]{20,})"')
-_TITLE_JS = re.compile(r"\.title\s*=\s*'([^'$]{20,})'")
-
-
-
-
-#: ⭐ 第二轮（2026-10-01 · 批 9）：**工程侧的名字不许上屏**。
-#: 形态（都是"只可能出现在我们自己的文件里"的东西）：
 _DOC_SHAPES: tuple[tuple[str, str], ...] = (
     (r"ops[/\\]", "工程侧底账目录（`ops/…` / `ops\\…`）"),
     (r"见\s*ops", "同上（「见 ops …」这种写法）"),
@@ -106,7 +27,16 @@ _DOC_SHAPES: tuple[tuple[str, str], ...] = (
 )
 
 
-_APP_DIR = __import__("pathlib").Path(__file__).resolve().parents[1] / "app"
+_APP_DIR = Path(__file__).resolve().parents[1] / "app"
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_sources() -> list[tuple[Path, str, ast.Module]]:
+    sources = []
+    for path in sorted(_APP_DIR.rglob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        sources.append((path, src, ast.parse(src)))
+    return sources
 
 
 def _backend_user_strings() -> list[tuple[str, int, str]]:
@@ -121,10 +51,8 @@ def _backend_user_strings() -> list[tuple[str, int, str]]:
          而用户面上写代号**从不加反引号**（清掉的那 9 处无一例外）；
       ③ 注释 **AST 根本看不见** ⇒ 不用管。
     """
-    import ast
     out: list[tuple[str, int, str]] = []
-    for p in sorted(_APP_DIR.rglob("*.py")):
-        tree = ast.parse(p.read_text(encoding="utf-8"))
+    for p, _, tree in _parsed_sources():
         skip: set[int] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Expr) and isinstance(node.value, (ast.Constant, ast.JoinedStr)):
@@ -187,11 +115,9 @@ def _cached_source_segment(lines: list[bytes], node) -> str:
             lines[b][:node.end_col_offset]).decode('utf-8')
 
 
-def _exception_class_hits(src: str) -> list[int]:
+def _exception_class_hits(src: str, tree: ast.Module) -> list[int]:
     """原扫描范围和逐行例外不变，只把重复全源码拆行移出节点循环。"""
-    import ast
     lines = src.splitlines()
-    tree = ast.parse(src)
     # 只按Python解析器的CR/LF拆行，FF与Unicode分隔符仍留在源码行里。
     source_lines = [m.group().encode('utf-8') for m in re.finditer(r'[^\r\n]*(?:\r\n|\n|\r|$)', src)]
     skip: set[int] = set()
@@ -212,8 +138,9 @@ def _exception_class_hits(src: str) -> list[int]:
         seg = _cached_source_segment(source_lines, node)
         if not any(k in seg for k in _EXC_TECH):
             continue
-        a = node.lineno
-        b = node.end_lineno or a
+        a = getattr(node, "lineno", None)
+        assert a is not None
+        b = getattr(node, "end_lineno", None) or a
         span = "\n".join(lines[a - 1:b])
         if any(k in span for k in _EXC_ALLOW):
             continue
@@ -240,12 +167,11 @@ def test_用户可见串里不许拼异常原文():
        ⛔ 写进**注释 / docstring** ⇒ 不红（自证见 `历史反例验证` 的 `T6`）。
     """
     bad: list[str] = []
-    for p in sorted(_APP_DIR.rglob("*.py")):
+    for p, src, tree in _parsed_sources():
         if p in _EXC_EXEMPT:
             continue
-        src = p.read_text(encoding="utf-8", errors="replace")
         rel = p.relative_to(_APP_DIR.parent.parent).as_posix()
-        bad += [f"{rel}:{ln}" for ln in _exception_class_hits(src)]
+        bad += [f"{rel}:{ln}" for ln in _exception_class_hits(src, tree)]
     assert not bad, (
         "**用户可见的串**里拼了**异常的类名 / 原文**（守则 §3.1 细节不上屏 / §3.7 人话＋下一步）：\n  "
         + "\n  ".join(bad)
@@ -275,7 +201,6 @@ _EXC_VARS = {"exc", "e", "err", "error", "_exc"}
 
 def _except_map(tree) -> dict:
     """行号 ⇒ `(异常类型名, as 变量名)`；⚠️ **嵌套 `except` 内层赢**（按覆盖范围**从小到大**写入 ⇒ 后写的覆盖先写的）。"""
-    import ast
 
     spans: list[tuple[int, int, str, str]] = []
     for node in ast.walk(tree):
@@ -303,16 +228,13 @@ def test_用户可见串里不许拼异常正文():
     ⚠️ **能证伪**：任一处 `except Exception as exc:` 里写 `f"失败：{exc}"` ⇒ 本件必红；
        而写在 `except MustReportError` / `error_message=` 那一行 ⇒ **不红**。
     """
-    import ast
     import re as _re
 
     bad: list[str] = []
-    for p in sorted(_APP_DIR.rglob("*.py")):
+    for p, src, tree in _parsed_sources():
         if p in _EXC_EXEMPT:
             continue
-        src = p.read_text(encoding="utf-8", errors="replace")
         lines = src.splitlines()
-        tree = ast.parse(src)
         hof = _except_map(tree)
         skip: set[int] = set()
         for node in ast.walk(tree):
@@ -331,6 +253,8 @@ def test_用户可见串里不许拼异常正文():
                     and node.func.attr == "format":                 # "…{0}".format(exc)
                 names |= {kw.value.id for kw in node.keywords if isinstance(kw.value, ast.Name)}
                 names |= {a.id for a in node.args if isinstance(a, ast.Name)}
+            else:
+                continue
             names &= _EXC_VARS
             if not names or id(node) in skip:
                 continue

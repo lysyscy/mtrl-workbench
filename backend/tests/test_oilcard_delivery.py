@@ -14,7 +14,7 @@ from app.mod13_oilcard.models import OilDeliveryLink
 from tests.oilcard_invoice_samples import NUMBER, invoice_pdf
 from tests.test_oilcard_archives import scene  # noqa: F401
 from tests.test_oilcard_invoices import receive, setup_account, invoices
-from tests.test_oilcard_invoice_adjustments import allocation, correct
+from tests.oilcard_invoice_helpers import allocation, correct
 
 TOKEN = 'SyntheticLink001'
 LINK = 'http://invoice.sinopec.com/' + TOKEN
@@ -165,7 +165,9 @@ def test_expired_claim_fences_old_worker_and_resumes(scene):
     current = client.get(f"/api/m13/invoice-batches/{b['id']}").json()
     assert current['items'][0]['status'] == 'working' and not current['items'][0]['can_run']
     with session_scope() as session:
-        session.get(OilDeliveryLink, old[0]).claimed_at = datetime.now() - timedelta(minutes=4)
+        link = session.get(OilDeliveryLink, old[0])
+        assert link is not None
+        link.claimed_at = datetime.now() - timedelta(minutes=4)
     assert client.get(f"/api/m13/invoice-batches/{b['id']}").json()['items'][0]['status'] == 'uncertain'
     with session_scope() as session:
         new = invoice_batches._claim(session, b['id'], item['id'])

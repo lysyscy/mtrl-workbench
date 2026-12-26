@@ -283,3 +283,58 @@ def test_isolated_big_exports_keep_each_requests_file_and_legacy_location():
     assert read(path_b)[DS - 1][1] == '并发请求乙'
     assert read(path_b)[DS][1] == '乙项目'
     assert read(legacy)[DS - 1][1] == '甲项目'
+
+
+def test_大表没有打印通道():
+    from app.main import create_app
+
+    paths = [p for p in create_app().openapi()["paths"] if p.startswith("/api/m07/big")]
+    assert paths and not any("print" in p or "a3" in p.lower() for p in paths)
+
+
+def test_大表空态说明月份和在建范围():
+    text = B.empty_text("2026-08")
+    assert "还没勾项目" not in text
+    assert "2026-08" in text and "在建" in text
+
+
+def test_大表手填与结余写端点经服务层校验并落盘(monkeypatch):
+    from contextlib import nullcontext
+    from typing import cast
+
+    from sqlalchemy.orm import Session
+
+    from app.mod01_projects.models import Project
+    from app.mod07_setl import api as m07_api
+    from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject, AnalysisBigProject, WeldGasBalance
+    from app.mod07_setl.repository import load_balances
+    from tests.m01_helpers import make_project
+    from tests.m08_helpers import FakeSession
+
+    money_key = next(k for k, fmt in B.MANUAL_FMT.items() if fmt == "money" and k != "oil")
+    sess = FakeSession({
+        Project: [make_project(1, name_full="甲项目", warehouse="甲仓")],
+        AnalysisBigProject: [],
+        AnalysisBigMonthProject: [],
+        AnalysisBigManual: [],
+        WeldGasBalance: [],
+    })
+    db_sess = cast(Session, sess)
+    monkeypatch.setattr(m07_api, "session_scope", lambda: nullcontext(sess))
+
+    col = B.MANUAL_COLUMN[money_key]
+    res_big = m07_api.api_big_cell(m07_api.CellRequest(month="2026-08", warehouse="甲仓", key=money_key, raw="120"))
+    assert res_big["ok"] is True
+    assert [(r.ym, r.warehouse_name, getattr(r, col)) for r in sess.by_model[AnalysisBigManual]] == [
+        ("2026-08", "甲仓", Decimal("120.00")),
+    ]
+    bad_big = m07_api.api_big_cell(m07_api.CellRequest(month="2026-08", warehouse="甲仓", key=money_key, raw="-999"))
+    assert bad_big["ok"] is False
+    assert [(r.warehouse_name, getattr(r, col)) for r in sess.by_model[AnalysisBigManual]] == [("甲仓", Decimal("120.00"))]
+
+    res_bal = m07_api.api_extract_balance(m07_api.BalanceRequest(kind="焊材", warehouse="甲仓", raw="125"))
+    assert res_bal["ok"] is True
+    assert load_balances(db_sess)["焊材"]["甲仓"] == Decimal("125.00")
+    bad_bal = m07_api.api_extract_balance(m07_api.BalanceRequest(kind="焊材", warehouse="甲仓", raw="-999"))
+    assert bad_bal["ok"] is False
+    assert load_balances(db_sess)["焊材"]["甲仓"] == Decimal("125.00")

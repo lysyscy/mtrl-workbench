@@ -12,9 +12,9 @@
 
 from __future__ import annotations
 
-import pytest
+from unittest.mock import patch
 
-pytestmark = pytest.mark.db
+import pytest
 
 from app.core.db import session_scope
 from app.core.errors import MustReportError
@@ -23,6 +23,7 @@ from app.mod15_user import repository as R
 from tests.test_acc_usr_mgmt import _admin
 
 
+@pytest.mark.db
 def test_管理动作齐备且不设业务权限配置():
     """claim：「**管理动作齐备**（建号 / 改密 / 停用启用 / 删除 / 转让管理员），
     且**不设业务权限配置界面**」（§1.5.1 —— 「两人业务权限**无区别**」）
@@ -76,12 +77,6 @@ def test_管理动作齐备且不设业务权限配置():
     #    （API 把它转成 `ok=False` ＋ 原文给用户看），⛔ 不是 `ValueError` —— 那会变成 **HTTP 500**，
     #    用户只看到"请求失败"、原因全丢了。
     #    ⭐ 这条是**真机冒烟抓出来的**：拿一个不存在的 id 调改密 ⇒ 500（而不是"账号不存在"）。
-    import inspect
-
-    from app.mod15_user import api as API
-    src = inspect.getsource(API._run)
-    assert "except AppError" in src, (
-        "写动作的兜底没在吞 `AppError` ⇒ 业务拒绝会变成 500（原文就丢给用户看不见了）")
     with session_scope() as s:
         _admin(s)
         actor = D.active_admins(R.all_users(s))[0]
@@ -99,6 +94,7 @@ def test_管理动作齐备且不设业务权限配置():
         s.rollback()
 
 
+@pytest.mark.db
 def test_只有在用管理员能管理账号_且不靠按钮禁用():
     """claim：「**管理员** | 用户本人为管理员，**可管理其他账号**」（§1.5.1）—— 由 `001-02` 认领。
 
@@ -137,17 +133,14 @@ def test_只有在用管理员能管理账号_且不靠按钮禁用():
         D.assert_is_admin(admin)
 
         # ③ ⭐ **走 API 那一层**也要被拦（⛔ 不只是 domain 函数会拒）
-        real = API._me
-        API._me = lambda _s: plain                          # 冒充普通用户在调接口
-        try:
+        with patch.object(API, "_me", return_value=plain):
             res = API.api_create(API.CreateIn(account='__自检_不该建成__'))
-        finally:
-            API._me = real
         assert res["ok"] is False, "普通用户**通过 API** 建号竟然成功了 —— 后端没设闸"
         assert "__自检_不该建成__" not in [u.account for u in R.all_users(s)], "被拒了却真建了行"
         s.rollback()
 
 
+@pytest.mark.db
 def test_本人可改自己密码而改别人仍要管理员():
     """⭐ 用户 2026-10-01 拍板：「**普通用户应该有改自己账户密码的权限**」（`TAIL-207`）。
 
@@ -186,12 +179,8 @@ def test_本人可改自己密码而改别人仍要管理员():
         D.assert_may_set_password(admin, other.id)
 
         # ⑤ ⭐ **走 API 那一层**也要拒（本件上一条的同一哲学：界面挡不住脚本）
-        real = API._me
-        API._me = lambda _s: plain                          # 冒充普通用户在调接口
-        try:
+        with patch.object(API, "_me", return_value=plain):
             res = API.api_password(API.PwdIn(id=other.id, password='x'))
-        finally:
-            API._me = real
         assert res["ok"] is False, "普通用户**通过 API** 改**别人**的密码竟然成功了 —— 后端没设闸"
         s.rollback()
 
@@ -201,3 +190,19 @@ def test_本人可改自己密码而改别人仍要管理员():
     #    ⚠️⚠️ 这类动作有**两道闸**：① 按钮置灰（⑥ 已钉）② 动作函数里那道 `if(CUR.role!=='admin')`。
     #    用户报「普通用户点改密显示只有管理员可以管理账号」时，⑥ 是**绿的**（按钮确实亮了），
     #    而 ② 仍写死管理员 ⇒ 一点就被壳自己弹走。⇒ **两道都必须钉**，⛔ 只钉一道会给出虚假的安全感。
+
+
+def test_管理员给不存在的账号改密时返回拒绝原因(monkeypatch):
+    from contextlib import nullcontext
+
+    from app.mod15_user import api as API
+    from app.mod15_user.models import UserAccount
+    from tests.m09_helpers import M09Session
+
+    admin = UserAccount(id=1, role=D.ROLE_ADMIN, status=D.STATUS_ACTIVE)
+    session = M09Session({UserAccount: [admin]})
+    monkeypatch.setattr(API, "session_scope", lambda: nullcontext(session))
+    monkeypatch.setattr(API, "_me", lambda s: admin)
+    result = API.api_password(API.PwdIn(id=999999, password="x"))
+    assert result["ok"] is False
+    assert "账号不存在" in result["message"]

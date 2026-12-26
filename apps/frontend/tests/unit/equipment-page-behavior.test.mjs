@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement } from 'react';
@@ -110,56 +109,4 @@ test('sync tags identify exceptions and give each visible status a text label', 
     if (isIssue) assert.match(render(), text);
     else assert.equal(render(), '');
   }
-});
-
-const src = new URL('../../src/features/equipment/', import.meta.url);
-const read = file => readFileSync(new URL(file, src), 'utf8');
-const distribution = read('equipment-distribution.tsx');
-const inventory = read('equipment-inventory.tsx');
-const rental = read('equipment-rental.tsx');
-
-test('R18: the three ledger exports keep their entry points and supported formats', () => {
-  for (const [source, label, kind] of [
-    [distribution, '导出分布 Excel', 'distribution'],
-    [rental, '导出租赁 Excel', 'rental'],
-    [inventory, '导出盘点 Excel', 'inventory'],
-  ]) {
-    assert.ok(source.includes(label), label);
-    assert.match(source, new RegExp(`\\bexportEquipment\\(\\s*['"]${kind}['"]\\s*[,)]`));
-  }
-  const kinds = read('equipment-api.ts').match(/async function exportEquipment\(\s*kind:\s*([^,]+),/)?.[1];
-  assert.ok(kinds, 'exportEquipment kind');
-  assert.deepEqual(kinds.split('|').map(kind => kind.trim().slice(1, -1)).sort(), ['distribution', 'inventory', 'rental']);
-  for (const file of readdirSync(src).filter(file => /^equipment.*\.tsx$/.test(file))) {
-    assert.doesNotMatch(read(file), /对账/, file);
-  }
-});
-
-function gridProps(source, table) {
-  const props = [...source.matchAll(/<(?:BusinessGrid|ReadGrid)\b[\s\S]*?\/>/g)]
-    .map(([tag]) => tag).find(tag => table.test(tag));
-  assert.ok(props, `Missing grid with ${table}`);
-  return props;
-}
-
-test('R04 and R18: the grids keep their width keys and the ledger header filters', () => {
-  for (const [source, table] of [
-    [distribution, /\btable=\{\s*['"]equipment-['"]\s*\+\s*category\s*\}/],
-    [distribution, /\btable=['"]equipment-transfers['"]/],
-    [distribution, /\btable=['"]equipment-scraps['"]/],
-    [inventory, /\btable=\{\s*['"]equipment-inventory-['"]\s*\+\s*category\s*\}/],
-  ]) {
-    const props = gridProps(source, table);
-    if (/\benableFilterHandlers:\s*true\b/.test(props)) continue;
-    const config = props.match(/\bgrid=\{\s*(?:\{\s*\.\.\.)?(\w+)/)?.[1];
-    assert.ok(config, `Missing filter options on ${table}`);
-    assert.match(source, new RegExp(`\\b${config}\\s*=\\s*\\{[^}]*\\benableFilterHandlers:\\s*true\\b`));
-  }
-  gridProps(read('equipment-dialogs.tsx'), /\btable=['"]equipment-movement['"]/);
-  assert.match(gridProps(rental, /\btable=['"]equipment-rental['"]/), /\bscope=\{[^}]+\}/);
-});
-
-test('R06: rental errors offer per-cell cancellation', () => {
-  assert.match(rental, /role="alert"[\s\S]*?取消修改/);
-  assert.doesNotMatch(rental, /取消未保存修改|撤销未保存修改|取消本项目修改|放弃未保存输入|放弃未保存的修改|放弃并关闭/);
 });

@@ -134,3 +134,14 @@ def test_owned_run_boundaries_and_verify_build(tmp_path, monkeypatch):
         with pytest.raises((RuntimeError, ValueError)):
             W.owned_run(bad, root=repo, writing=True)
 
+
+def test_source_cache_round_trip_miss_and_overwrite(monkeypatch, tmp_path):
+    from app.mod02_i8 import source_cache as SC
+
+    monkeypatch.setattr(SC, 'DIR', tmp_path)
+    assert SC.load('inv', '2026-09') is None
+    SC.save('inv', '2026-09', b'PK\x03\x04first')
+    assert SC.load('inv', '2026-09') == b'PK\x03\x04first'
+    SC.save('inv', '2026-09', b'PK\x03\x04new')
+    assert SC.load('inv', '2026-09') == b'PK\x03\x04new'
+

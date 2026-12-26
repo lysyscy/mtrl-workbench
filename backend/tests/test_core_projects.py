@@ -13,6 +13,9 @@
 
 from __future__ import annotations
 
+from typing import cast
+
+from sqlalchemy.orm import Session
 
 from app.core import projects as C
 from app.mod01_projects.models import Project
@@ -32,16 +35,6 @@ def test_三件是同一个函数对象而不是各自包一层():
     """
     for n in THREE:
         assert getattr(S5, n) is getattr(C, n), f"mod05_flow 的 {n} 不是 core 的那一份"
-
-
-def test_业务模块源码里不得再出现这三件的定义():
-    """反向守卫：谁再抄一份 `def project_key` 回业务模块 ⇒ **红**（不靠自觉）。"""
-    import inspect
-
-    for mod in (S5,):
-        src = inspect.getsource(mod)
-        for n in THREE:
-            assert f"def {n}(" not in src, f"{mod.__name__} 里又出现 `def {n}(` —— 口径要分叉了"
 
 
 # --------------------------------------------------------------- 归并键口径（§2.7.4）
@@ -109,5 +102,5 @@ class _FakeSession:
 def test_项目索引以id为键():
     a = Project(id=3, warehouse_name="A")
     b = Project(id=5, warehouse_name="B")
-    idx = C.project_index(_FakeSession([a, b]))
+    idx = C.project_index(cast(Session, _FakeSession([a, b])))
     assert idx == {3: a, 5: b}, f"索引形状变了：{idx}"

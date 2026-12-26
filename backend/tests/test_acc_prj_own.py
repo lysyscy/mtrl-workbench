@@ -6,11 +6,14 @@ import pytest
 
 from app.core.errors import MustReportError
 from app.mod01_projects.domain import (
+    OwnershipDecision,
     append_keyword_dedup,
+    candidates_of,
+    needs_archive,
     resolve_ownership,
     validate_keyword_in_doc,
 )
-from app.mod01_projects.models import STATUS_ARCHIVED, TYPE_SHELL, TYPE_SMALL
+from app.mod01_projects.models import STATUS_ACTIVE, STATUS_ARCHIVED, TYPE_SHELL, TYPE_SMALL
 from app.mod03_notice.classify import (
     DEFAULT_RULES,
     KIND_PROJECT_NAME,
@@ -149,3 +152,92 @@ def test_整批全是剔除行时校验直接放行():
     rows = [_rule_hit_row(), _rule_hit_row()]
     assert rows_needing_ownership(rows) == []
     assert all(decide_placement(r).excluded for r in rows)
+
+
+def test_有未建档的行就要走建档():
+    assert needs_archive([OwnershipDecision("not_archived")]) is True
+
+
+def test_全部已走完就不必建档():
+    ds = [OwnershipDecision("normal", target_id=1), OwnershipDecision("small", target_id=2)]
+    assert needs_archive(ds) is False
+
+
+def test_未命中关键词不触发建档():
+    """⚠️ `needs_keyword` / `needs_choice` 走的是**链路 C 弹窗**，不是建档 —— 两者别混。"""
+    assert needs_archive([OwnershipDecision("needs_keyword", shell_id=1)]) is False
+    assert needs_archive([OwnershipDecision("needs_choice", shell_id=1)]) is False
+
+
+def test_候选小微按壳取且键是id():
+    shell = make_project(1, name_full="某小微项目", ptype=TYPE_SHELL)
+    a = make_project(11, name_full="某小微项目", warehouse="甲仓", ptype=TYPE_SMALL,
+                     parent_shell_id=1, keywords=["甲"])
+    b = make_project(12, name_full="某小微项目", warehouse="乙仓", ptype=TYPE_SMALL,
+                     parent_shell_id=1, keywords=["乙"])
+    other = make_project(13, name_full="别的", warehouse="丙仓", ptype=TYPE_SMALL, parent_shell_id=99)
+    got = candidates_of(1, [shell, a, b, other])
+    assert [x["id"] for x in got] == [11, 12], "候选没按壳取，或键不是 id"
+    assert got[0]["warehouse_name"] == "甲仓" and got[0]["keywords"] == ["甲"]
+
+
+def test_候选含已归档的小微():
+    """001-07：壳归档后仍可能有新单据 ⇒ **只匹配在建会阻塞导入**，所以候选要含归档项。"""
+    shell = make_project(1, name_full="某小微项目", ptype=TYPE_SHELL)
+    live = make_project(11, name_full="某小微项目", warehouse="甲仓", ptype=TYPE_SMALL, parent_shell_id=1)
+    gone = make_project(12, name_full="某小微项目", warehouse="乙仓", ptype=TYPE_SMALL,
+                        parent_shell_id=1, status=STATUS_ARCHIVED)
+    got = candidates_of(1, [shell, live, gone])
+    assert [x["id"] for x in got] == [11, 12]
+    assert got[1]["status"] == STATUS_ARCHIVED and got[0]["status"] == STATUS_ACTIVE
+
+
+def test_壳下没有小微时候选为空():
+    shell = make_project(1, name_full="某小微项目", ptype=TYPE_SHELL)
+    assert candidates_of(1, [shell]) == []
+
+
+def test_归属补词先校验单据名并去重追加_新建小微走建档出口(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    from app.mod01_projects.models import Project
+    from app.mod03_notice import router as notice_router
+    from app.mod03_notice.schemas import AssignRequest
+    from tests.m09_helpers import M09Session
+
+    shell = make_project(1, name_full="某小微项目", ptype=TYPE_SHELL)
+    small = make_project(11, name_full="某小微项目", warehouse="甲仓", ptype=TYPE_SMALL,
+                         parent_shell_id=1, keywords=["旧词"])
+    sess = M09Session({Project: [shell, small]})
+    monkeypatch.setattr(notice_router, "session_scope", lambda: nullcontext(sess))
+
+    rejected = notice_router.assign_ownership(
+        AssignRequest(small_id=11, keyword="不在单据里", doc_name="新词工程款"),
+    )
+    assert rejected.ok is False
+    assert small.match_keywords == ["旧词"]
+
+    ok1 = notice_router.assign_ownership(
+        AssignRequest(small_id=11, keyword="新词", doc_name="新词工程款"),
+    )
+    assert ok1.ok is True
+    assert small.match_keywords == ["旧词", "新词"]
+
+    ok2 = notice_router.assign_ownership(
+        AssignRequest(small_id=11, keyword="旧词", doc_name="旧词工程款"),
+    )
+    assert ok2.ok is True
+    assert small.match_keywords == ["旧词", "新词"]
+
+    created = Mock(return_value=make_project(12, name_full="某小微项目", warehouse="新小微仓", ptype=TYPE_SMALL, parent_shell_id=1))
+    monkeypatch.setattr(notice_router.P1S, "create_project", created)
+    ok_new = notice_router.assign_ownership(
+        AssignRequest(shell_id=1, new_small_name="新小微仓", keyword="新词", doc_name="新词工程款"),
+    )
+    assert ok_new.ok is True
+    created.assert_called_once()
+    assert created.call_args.kwargs["project_type"] == TYPE_SMALL
+    assert created.call_args.kwargs["warehouse_name"] == "新小微仓"
+    assert created.call_args.kwargs["parent_shell_id"] == 1
+    assert created.call_args.kwargs["match_keywords"] == ["新词"]

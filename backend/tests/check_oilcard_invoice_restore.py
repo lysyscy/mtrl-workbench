@@ -15,7 +15,7 @@ from app.main import create_app
 from app.mod01_projects.models import Project
 from tests.oilcard_invoice_samples import invoice_pdf
 from tests.test_oilcard_invoices import receive, setup_account
-from tests.test_oilcard_invoice_adjustments import allocation, correct
+from tests.oilcard_invoice_helpers import allocation, correct
 
 
 def test_custom_dump_restore_recovers_original_and_accounting(monkeypatch, tmp_path, request):

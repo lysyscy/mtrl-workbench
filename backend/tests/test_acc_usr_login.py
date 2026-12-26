@@ -16,8 +16,7 @@
 from __future__ import annotations
 
 import pytest
-
-pytestmark = pytest.mark.db
+from fastapi.responses import JSONResponse
 
 from app.core import session as SESS
 from app.core.db import session_scope
@@ -36,6 +35,7 @@ def _login_ok(s, u, raw: str):
     return LG.sign_in(s, account=u.account, password=raw)
 
 
+@pytest.mark.db
 def test_当前登录用户是管理员且管理员恒一个(monkeypatch):
     """claim：「**账号数与 §1.5.1 一致（数量在此不复述）**；**当前登录用户 = 管理员**」（§1.5.1）。
 
@@ -93,6 +93,7 @@ def test_当前登录用户是管理员且管理员恒一个(monkeypatch):
 
 
 
+@pytest.mark.db
 def test_登出入口与登出动作齐备():
     """claim：「**登出入口与登出动作齐备**」（§1.5.1「用户管理页提供**登出**入口；
     退出后**回到登录页**，**业务数据不受影响**」）。
@@ -110,17 +111,11 @@ def test_登出入口与登出动作齐备():
     assert "/login" in paths, "没有登录页 —— 「退出后回到登录页」回到哪去？"
     assert "/m15/login" in paths, "没有登录的**提交**入口（登录页只能看、不能登）"
 
-    # ① 登出必须**由后端清 cookie**（⛔ 不靠壳）
-    import inspect
-
     import json
 
     from fastapi import Request
 
     from app.mod15_user import api as API
-    src = inspect.getsource(API.api_logout)
-    assert "delete_cookie" in src, (
-        "登出端点没清 cookie ⇒ 那样「登出」只是壳上做了个样子，刷新一下人还在登录态")
 
     # ② 登录页是**表单**（⛔ 不靠 JS —— 它是全系统唯一"进不去就用不了"的页）
     page = API.login_html(next_url="/app")
@@ -151,8 +146,9 @@ def test_登出入口与登出动作齐备():
             "path": "/api/m15/logout",
             "headers": [],
         }))
+        assert isinstance(response, JSONResponse)
         assert response.status_code == 200
-        assert json.loads(response.body)["ok"] is True
+        assert json.loads(bytes(response.body))["ok"] is True
         assert snapshot(s) == before, (
             "登出动了业务数据 —— §1.5.1 明写「退出后…**业务数据不受影响**」")
         s.rollback()
@@ -166,6 +162,7 @@ def test_登出入口与登出动作齐备():
 #    ⛔ 也不写成 `@acc()`（那是"工具自检"的标法）—— 这些是**业务行为**，不是工具自检。
 
 
+@pytest.mark.db
 def test_会话票可验签_长期有效且篡改不认(monkeypatch):
     """自签 cookie 的三条底线：**往返认** · **长期有效** · **篡改不认**（＋换密钥不认）。
 
@@ -192,15 +189,10 @@ def test_会话票可验签_长期有效且篡改不认(monkeypatch):
     old = SESS.make(u, now=dt.datetime.now() - dt.timedelta(days=3650))
     assert SESS.read(old) == u, "合法账号票被时间拒绝，长期登录未生效"
     # ⑤ 换密钥 ⇒ 不认（证明密钥**真的**参与了签名）
-    import app.core.session as _S
-
-    real = _S.secret
     tok2 = SESS.make(u)
-    _S.secret = lambda: b"another-secret"                  # type: ignore[assignment]
-    try:
-        assert SESS.read(tok2) is None, '换掉密钥后旧票**仍然有效** ⇒ 密钥没真正参与签名（任何人都能伪造登录态）'
-    finally:
-        _S.secret = real
+    with monkeypatch.context() as scoped:
+        scoped.setattr(SESS, "secret", lambda: b"another-secret")
+        assert SESS.read(tok2) is None, "换密钥后旧票仍然有效"
     # ⑥ ⭐ 账号名**含 `.`**（§1.5.1：账号名不限制字符）也要能往返
     for weird in ("a.b.c", "...", "张.伟"):
         assert SESS.read(SESS.make(weird)) == weird, (
@@ -215,6 +207,7 @@ def base64_bump(b64: str) -> str:
     return ("A" if b64[:1] != "A" else "B") + b64[1:]
 
 
+@pytest.mark.db
 def test_登录判定的拒绝与最近登录只在成功时写():
     """登录的四条判定 ＋ ⭐「最近登录」的语义（**只在成功那一刻写**）。
 
@@ -266,6 +259,7 @@ def test_登录判定的拒绝与最近登录只在成功时写():
         s.rollback()
 
 
+@pytest.mark.db
 def test_当前登录用户是唯一出口且不得写死人名():
     """claim：「「当前登录用户」的供给：**留痕的改前人与录入人一律取当前登录用户**，
     **不得写死成某个名字**」（§1.5.1 末行 —— 它自称是"账号体系与业务字段的**唯一接点**"）。
@@ -357,6 +351,7 @@ def test_当前登录用户是唯一出口且不得写死人名():
 #    ⇒ 疑为"新测试件"的认领问题 ⇒ 搬进本件后立刻变绿（见 journal 2026-09-25 §67/§68）。
 
 
+@pytest.mark.db
 def test_未登录只能看_写动作一律拒():
     """未登录：**读放行**（落到路由层 404）· **写一律拒**（闸门先拦 401）· 登录/登出放行 · 带票写放行。
 
@@ -388,3 +383,18 @@ def test_未登录只能看_写动作一律拒():
     logged = TestClient(create_app())
     logged.cookies.set(SESS.COOKIE_NAME, SESS.make("闸门自检"))
     assert logged.post(ghost).status_code == 404, "带票的写被拦了 —— 那已登录的人也没法干活"
+
+
+def test_登出清除站点会话票():
+    from http.cookies import SimpleCookie
+
+    from fastapi import Request
+
+    from app.mod15_user import api as API
+
+    response = API.api_logout(Request({"type": "http", "method": "POST", "path": "/api/m15/logout"}))
+    assert isinstance(response, JSONResponse)
+    cookie = SimpleCookie(response.headers["set-cookie"])[SESS.COOKIE_NAME]
+    assert cookie.value == ""
+    assert cookie["max-age"] == "0"
+    assert cookie["path"] == "/"

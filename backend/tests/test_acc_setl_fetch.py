@@ -27,8 +27,10 @@ def _run_fetch(session, **kwargs):
 
 from decimal import Decimal
 from io import BytesIO
+from typing import cast
 
 import pytest
+from sqlalchemy.orm import Session
 
 from app.core.config import I8_REPORTS
 from app.core.errors import MustReportError
@@ -282,7 +284,7 @@ def test_落库幂等且人工行不被覆盖():
     s = FakeSession({SetlDetail: [_detail(1, "R01", "1.00"),
                                   _detail(2, "R98", "9.99"),          # 本次不再出现 ⇒ 该删
                                   _detail(3, "R99", "7.77", "manual")]})  # 人工行 ⇒ 必须留
-    stats = upsert_month(s, ym="2026-08", rows=[
+    stats = upsert_month(cast(Session, s), ym="2026-08", rows=[
         {"warehouse_name": "甲仓", "resource_code": "R01", "begin_amt": Decimal("2.00")},
         {"warehouse_name": "甲仓", "resource_code": "R02", "begin_amt": Decimal("3.00")},
     ])
@@ -293,7 +295,7 @@ def test_落库幂等且人工行不被覆盖():
     assert live["R99"].begin_amt == Decimal("7.77")            # 人工行原样
 
     # 同一批再导一次 ⇒ **不产生重复行**
-    again = upsert_month(s, ym="2026-08", rows=[
+    again = upsert_month(cast(Session, s), ym="2026-08", rows=[
         {"warehouse_name": "甲仓", "resource_code": "R01", "begin_amt": Decimal("2.00")},
         {"warehouse_name": "甲仓", "resource_code": "R02", "begin_amt": Decimal("3.00")},
         {"warehouse_name": "甲仓", "resource_code": "R99", "begin_amt": Decimal("3.00")},
@@ -314,7 +316,7 @@ def test_抓取后页面即读到该月数据():
                            _total_line()]))
     assert out["ok"] is True and out["rows"] == 2, out
 
-    data = build_page_data(s, parse_state({"period": "2026-08"}))
+    data = build_page_data(cast(Session, s), parse_state({"period": "2026-08"}))
     assert [r["warehouse"] for r in data["rows"]] == ["甲仓"]
     assert data["rows"][0]["rows"] == 2                       # 行数 = 该月明细行数
     assert data["counts"] == {"warehouses": 1, "rows": 2, "files": 2, "ym": "2026-08"}
@@ -375,14 +377,14 @@ def test_陌生仓库自动建档扶正并逐条列出(monkeypatch):
     rec = out["recovery"]
     # ✅ 能扶正就扶正：占位行「未建仓-1」→ 真实仓库名「乙仓」（展示名一并跟着换）
     assert (rec["promote"], rec["create"]) == (1, 0), rec
-    row2 = {p.id: p for p in all_projects(s)}[2]
+    row2 = {p.id: p for p in all_projects(cast(Session, s))}[2]
     assert (row2.warehouse_name, row2.disp) == ("乙仓", "乙仓")
     assert any("未建仓-1" in x and "乙仓" in x for x in rec["promoted"]), "结果要**逐条**说出扶正了什么"
     # ⛔ 判不了的不臆造：「丙仓」的所属项目「丁项目」还没建档 ⇒ 列出来要人看，**不建**
     assert rec["unresolved"] == 1
     assert "丙仓" == rec["unresolved_items"][0]["warehouse_name"]
     # 数据照常落库（建档的事再怎么样也不能丢数据）
-    data = build_page_data(s, parse_state({"period": "2026-08"}))
+    data = build_page_data(cast(Session, s), parse_state({"period": "2026-08"}))
     assert [r["warehouse"] for r in data["rows"]] == ["丙仓", "乙仓", "甲仓"]
 
     # ⚠️ 取不到仓库名单 ⇒ **降级不阻断**：抓取照样成功、数据照常落库，只在回执里说明
@@ -394,7 +396,30 @@ def test_陌生仓库自动建档扶正并逐条列出(monkeypatch):
     assert out2["ok"] is True and out2["rows"] == 1, "建档取数失败**不得**把抓取判死"
     assert out2["recovery"]["degraded"] is True
     assert "可稍后重抓" in out2["recovery"]["message"]
-    assert [p.warehouse_name for p in all_projects(s2)] == ["甲仓"], "降级时一行也不许乱建"
+    assert [p.warehouse_name for p in all_projects(cast(Session, s2))] == ["甲仓"], "降级时一行也不许乱建"
     assert [r["warehouse"] for r in build_page_data(
-        s2, parse_state({"period": "2026-08"}))["rows"]] == ["乙仓"]
+        cast(Session, s2), parse_state({"period": "2026-08"}))["rows"]] == ["乙仓"]
+
+
+def test_抓取端点将confirm参数透传给run_fetch(monkeypatch):
+    from contextlib import nullcontext
+
+    from app.mod02_i8 import session_policy
+    from app.mod07_setl import api as m07_api
+    from app.mod07_setl import fetch_service as m07_fs
+    from app.mod08_inv import fetch_service as m08_fs
+    from app.mod08_inv import router as m08_router
+
+    seen: list[tuple[str, bool]] = []
+    monkeypatch.setattr(session_policy, "unified_i8_session", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(m07_api, "current_operator", lambda: "测试")
+    monkeypatch.setattr(m08_router, "current_operator", lambda: "测试")
+    monkeypatch.setattr(m07_fs, "run_fetch", lambda **kw: seen.append(("m07", kw["confirmed"])) or {"ok": True})
+    monkeypatch.setattr(m08_fs, "run_fetch", lambda **kw: seen.append(("m08", kw["confirmed"])) or {"ok": True})
+
+    m07_api.api_fetch(m07_api.FetchRequest(month="2026-08", confirm=False))
+    m07_api.api_fetch(m07_api.FetchRequest(month="2026-08", confirm=True))
+    m08_router.api_fetch(m08_router.FetchRequest(month="2026-08", confirm=False))
+    m08_router.api_fetch(m08_router.FetchRequest(month="2026-08", confirm=True))
+    assert seen == [("m07", False), ("m07", True), ("m08", False), ("m08", True)]
 

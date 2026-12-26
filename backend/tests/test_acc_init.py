@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-
+import functools
 from decimal import Decimal
+from typing import cast
 
 import pytest
+from sqlalchemy.orm import Session
 
 from app.core.errors import MustReportError
 from app.main import create_app
@@ -19,14 +21,15 @@ from app.mod06_proc.repository import load_mech, save_mech
 from tests.m06_helpers import WAREHOUSE, FakeSession
 
 
-def _paths() -> set[str]:
+@functools.lru_cache(maxsize=1)
+def _paths() -> dict:
     """全站**已注册**的路由路径。
 
     ⚠️ 本仓 FastAPI 把 `include_router` 收成 `_IncludedRouter`（`path` 为空）⇒
        **不能**直接遍历 `app.routes` 取路径（会漏掉除 `_PAGES` 静态页外的全部）。
        走 `openapi()` 的 `paths` —— 它就是「实际注册了什么」的权威视图。
     """
-    return set(create_app().openapi()["paths"])
+    return create_app().openapi()["paths"]
 
 
 # ============================================================ 付款域 · 期初占位行（i6 时代）
@@ -67,7 +70,7 @@ def test_期初与i8期间流水不重叠且台账自截止月起排行():
 
 def test_过程资料机械手录入口保留():
     assert {'/api/m06/mech-screen', '/api/m06/mech-cell'} <= set(_paths())
-    st = FakeSession({ProcMechManual: []})
+    st = cast(Session, FakeSession({ProcMechManual: []}))
     save_mech(st, ym='2025-12', warehouse=WAREHOUSE, values={'mech_1': Decimal('100.00')})
     assert [r['mech_1'] for r in load_mech(st)] == [Decimal('100.00')]
 
@@ -91,3 +94,12 @@ def test_库存单据可补抓历史月份():
 
 
 # ============================================================ 原则 · 不重走审批
+
+
+def test_收发结存与库存单据读写端点():
+    paths = _paths()
+    for path in ("m07/settlement", "m07/extract-screen", "m07/big", "m07/extract/export", "m08/inventory"):
+        assert "get" in paths[f"/api/{path}"]
+    for path in ("m07/big/cell", "m07/big/selection", "m07/extract/balance", "m07/big/export",
+                 "m07/fetch", "m08/adjust", "m08/adjust/clear", "m08/fetch"):
+        assert "post" in paths[f"/api/{path}"]

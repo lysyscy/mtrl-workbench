@@ -16,6 +16,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
+
+from sqlalchemy.orm import Session
 
 from app.mod01_projects import repository as repo
 from app.mod01_projects.models import LOGGED_FIELDS, STATUS_ARCHIVED, Project, ProjectFieldLog
@@ -40,11 +43,12 @@ class _WriteSession(FakeSession):
         return None
 
 
-def _sess(*projects: Project) -> _WriteSession:
-    return _WriteSession({Project: list(projects)})
+def _sess(*projects: Project) -> Session:
+    return cast(Session, _WriteSession({Project: list(projects)}))
 
 
-def _logs(s: _WriteSession) -> list[ProjectFieldLog]:
+def _logs(s: Session) -> list[ProjectFieldLog]:
+    assert isinstance(s, _WriteSession)
     return [r for r in s.added if isinstance(r, ProjectFieldLog)]
 
 
@@ -128,3 +132,20 @@ def test_ProjectFieldLog只许在唯一出口里构造():
     lineno = int(hits[0].rsplit(":", 1)[1])
     assert start < lineno - 1 < end, \
         f"留痕构造跑到了 `log_field` 之外（第 {lineno} 行）—— 那等于**绕过唯一出口**直写"
+
+
+def test_trails端点存在且limit有边界():
+    """`GET /api/m01/trails`：存在、且 `limit` 有下上界（越界由 FastAPI 直接 422，不连库）。"""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from fastapi.routing import APIRoute
+
+    from app.mod01_projects.router import router as mod01_router
+
+    routes = {(r.path, tuple(sorted(r.methods or ()))) for r in mod01_router.routes if isinstance(r, APIRoute)}
+    assert ("/api/m01/trails", ("GET",)) in routes
+
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    assert client.get("/api/m01/trails?limit=0").status_code == 422
+    assert client.get("/api/m01/trails?limit=999").status_code == 422

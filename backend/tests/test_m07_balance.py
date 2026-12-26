@@ -26,8 +26,10 @@ from __future__ import annotations
 import inspect
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
 import pytest
+from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.db
 
@@ -52,8 +54,8 @@ CASE = "ACC-SETL-EXT-001"
 PARAMS = {"status": "在建", "ext_period": "2026-08"}
 
 
-def _session(*, with_balances: bool = True) -> FakeSession:
-    return FakeSession(extract_dataset(with_balances=with_balances))
+def _session(*, with_balances: bool = True) -> Session:
+    return cast(Session, FakeSession(extract_dataset(with_balances=with_balances)))
 
 
 def _plan(*, with_balances: bool = True) -> dict:
@@ -173,6 +175,7 @@ def test_保存一格只动这一格且粒度不按月():
 def test_重复保存是覆盖不长出第二行():
     """⭐ **不按月**的结构性判据：同一格存两次 ⇒ 覆盖（行数不变）。"""
     s = _session()
+    assert isinstance(s, FakeSession)
     before = len(s.by_model[WeldGasBalance])
     save_balance_cell(s, kind="焊材", warehouse="甲仓", raw="1.00")
     save_balance_cell(s, kind="焊材", warehouse="甲仓", raw="2.00")
@@ -243,16 +246,19 @@ def test_千分位与空格的输入照常解析():
 
 # ============================================================ 装配（零件齐 ≠ 接线上了）
 
-def test_导出真的去读了库里的结余():
-    """⭐ 与「零件齐、装配缺」同款的反向守卫：`build_extract_export` 必须**真的调用**取数出口，
-    且在**组装网格之前** —— ⛔ 漏了这一环会让整条链「看着对、永远留空」。"""
-    src = inspect.getsource(S.build_extract_export)
-    i_read = src.find("load_balances(s)")
-    i_grid = src.find("extract_template_grid(")
-    assert i_read >= 0, "`build_extract_export` 没读结余（零件在、装配缺）"
-    assert i_grid > i_read, "读结余排在组装网格之后 ⇒ 网格里拿到的还是上一版"
-    assert "balances=balances" in src, "读到了却没传给 `extract_template_grid`"
-    assert "balances=None" not in src, "还留着写死留空那一行 —— 录入值永远进不了成品"
+def test_导出真的去读了库里的结余(monkeypatch):
+    from unittest.mock import Mock
+
+    session = _session()
+    balances = load_balances(session)
+    load = Mock(return_value=balances)
+    grid = Mock(wraps=X.extract_template_grid)
+    monkeypatch.setattr(S, "load_balances", load)
+    monkeypatch.setattr(X, "extract_template_grid", grid)
+    S.build_extract_export(session, parse_extract_state(PARAMS))
+    load.assert_called_once_with(session)
+    assert {call.args[1] for call in grid.call_args_list} == set(X.KINDS)
+    assert all(call.kwargs["balances"] is balances for call in grid.call_args_list)
 
 
 def test_桩自己成立():

@@ -20,6 +20,9 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import datetime
+from typing import cast
+
+from sqlalchemy.orm import Session
 
 from app.mod01_projects.models import Project
 from app.mod02_i8.models import RunRecord
@@ -153,7 +156,7 @@ def test_读端点跟随当前档案而不改抓取回执(monkeypatch):
     assert current.shell_id == 10
     assert "未命中" in current.reason
     assert [candidate.warehouse_name for candidate in current.candidates] == ["本壳仓库"]
-    assert R.latest_unresolved(session) == [recorded]
+    assert R.latest_unresolved(cast(Session, session)) == [recorded]
     assert (recorded["kind"], recorded["reason"], recorded["shell_id"]) == ("not_archived", "未建档", None)
 
 
@@ -172,12 +175,18 @@ def test_归属候选提供当前壳的档案ID且保留仓库键(monkeypatch):
     assert [(candidate.id, candidate.key) for candidate in decision.candidates] == [(11, "本壳仓库")]
 
 
-def test_现算走的是链路C同一个出口():
-    """⛔ 不许在读侧另写一份"够不够格"：判定必须就是链路 C 的 `resolve_ownership`。"""
-    import inspect
+def test_普通项目按全名直接归属后退出待处理清单(monkeypatch):
+    from app.mod01_projects import domain as project_domain
 
-    src = inspect.getsource(D.still_unsettled)
-    assert "resolve_ownership" in src, "判定出口必须是链路 C 那一份"
     projects = [p(1, "甲项目", "甲仓")]
-    assert D.still_unsettled([item(MISS_DOC, full="甲项目")], projects) == [], \
-        "普通项目按全名直接归属 ⇒ settled ⇒ 不该留在清单里"
+    calls: list[str] = []
+    real_resolve = project_domain.resolve_ownership
+
+    def spy(*, name_full, doc_name, projects):
+        calls.append(name_full)
+        return real_resolve(name_full=name_full, doc_name=doc_name, projects=projects)
+
+    monkeypatch.setattr(project_domain, "resolve_ownership", spy)
+    assert D.still_unsettled([item(MISS_DOC, full="甲项目(XMCB2025010001)")], projects) == [], \
+        "带尾码的普通项目按规范化全名归属后应退出待处理清单"
+    assert calls == ["甲项目(XMCB2025010001)"]

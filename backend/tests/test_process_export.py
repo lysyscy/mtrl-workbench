@@ -26,6 +26,8 @@ from decimal import Decimal
 
 import openpyxl
 import pytest
+from openpyxl.utils import column_index_from_string, get_column_letter
+from sqlalchemy.orm import Session
 
 from app.core.errors import MustReportError
 from app.mod06_proc import domain as D
@@ -53,7 +55,7 @@ def z(*vals) -> list:
     ⚠️ 口径提醒（域内核现行）：某月**有桶**（该月该来源有行）⇒ 该月缺的那些列是 `0.00`（不是留空）；
        **留空**只属于**空态**（`material_empty=True` ⇒ 材料 10 列全 `None`）。
     """
-    out = [Decimal("0.00")] * 16
+    out: list[Decimal | None] = [Decimal("0.00")] * 16
     for i, v in enumerate(vals):
         out[i] = None if v is None else Decimal(str(v))
     return out
@@ -133,8 +135,9 @@ def _export_root(tmp_path, monkeypatch):
 
 
 def export(tab: int, keys=(WH,), **kw):
-    """走**唯一出口** `export_proc` ⇒ 产物路径（`None` session：取数已被桩掉）。"""
-    return EX.export_proc(None, list(keys), tab, **kw)
+    """走**唯一出口** `export_proc` ⇒ 产物路径（取数已替换，不绑定数据库）。"""
+    with Session() as session:
+        return EX.export_proc(session, list(keys), tab, **kw)
 
 
 def read(path) -> list[list]:
@@ -153,7 +156,7 @@ def dec(v) -> Decimal:
 
 def row16(rows: list[list], r: int) -> list:
     """第 `r` 行（1 基）的 **16 个数据列**（`C..R`）⇒ 原值。"""
-    return [rows[r - 1][openpyxl.utils.column_index_from_string(c) - 1] for c in LETTERS16]
+    return [rows[r - 1][column_index_from_string(c) - 1] for c in LETTERS16]
 
 
 def same(got: list, want: list) -> str:
@@ -243,12 +246,12 @@ def test_小计是数据区垂直求和且合计是四段横向之和():
     assert str(rows[tot_r - 1][1]) == "合计：", rows[tot_r - 1][1]
     for j, letter in enumerate(LETTERS16):
         want = sum((dec(ADJ_EXPECT[i][j]) for i in range(n)), Decimal("0.00"))
-        got = dec(rows[sub_r - 1][openpyxl.utils.column_index_from_string(letter) - 1])
+        got = dec(rows[sub_r - 1][column_index_from_string(letter) - 1])
         assert got == want, f"小计 {letter} = {got} ≠ {want}"
     for c1, c2, anchor in ((3, 7, 3), (8, 12, 8), (13, 16, 13), (17, 18, 17)):
         seg = sum((dec(rows[sub_r - 1][c - 1]) for c in range(c1, c2 + 1)), Decimal("0.00"))
         got = dec(rows[tot_r - 1][anchor - 1])
-        assert got == seg, f"合计 {openpyxl.utils.get_column_letter(anchor)} = {got} ≠ {seg}"
+        assert got == seg, f"合计 {get_column_letter(anchor)} = {got} ≠ {seg}"
     # ⚠️ 合计只有**四个合并格**有值（其余格是合并影子 / 空的，⛔ 不该各写一份）
     for c in range(3, 19):
         covered = any(c1 <= c <= c2 for c1, c2, _a in ((3, 7, 3), (8, 12, 8), (13, 16, 13), (17, 18, 17)))
@@ -274,7 +277,7 @@ def test_尾块随行数派生_脚注紧跟合计且下面不留残留():
     # 脚注行 = 合计行 ＋ 1（`rows` 是下标 ⇒ 第 6+n 行 = `rows[5+n]`）
     assert str(rows[5 + n][0] or "").startswith("1、材料费用"), "脚注没有紧跟合计行"
     assert any(m.startswith(f"A{tot_r + 1}:") and m.endswith(f"R{tot_r + 2}") for m in merges), merges
-    assert all(any(m.startswith(f"{openpyxl.utils.get_column_letter(c)}{tot_r}:") for m in merges)
+    assert all(any(m.startswith(f"{get_column_letter(c)}{tot_r}:") for m in merges)
                for c in (3, 8, 13, 17)), merges
     assert max_row == n + 7, f"max_row = {max_row}（尾块以下还有行壳）"
 
@@ -296,9 +299,12 @@ def test_差异表逐格等于调整后减原始_含负数与空态():
     """⭐ **合成矩阵**验差额（真机库里当前 0 条调整单 ⇒ 全 0 差额证明不了算法）：
     逐格 = 调整后 − 原始；下调 ⇒ **负数**；某一格**两边都空** ⇒ **留空**（⛔ 不写 0）。"""
     a, r = matrix(True), matrix(False)
-    assert D.difference_rows(r, a)[1]["in_工具"] == Decimal("30.00"), "上调差额"
-    assert D.difference_rows(r, a)[1]["in_临时设施"] == Decimal("-50.00"), "下调差额应为负"
-    assert D.difference_rows(r, a)[2]["in_主辅材"] is None, "两边都空 ⇒ 差额应留空（⛔ 不写 0）"
+    diffs = D.difference_rows(r, a)
+    assert [row["ym"] for row in diffs] == [row["ym"] for row in r]
+    assert all(len(row["ym"]) == 7 and row["ym"][4] == "-" for row in diffs)
+    assert diffs[1]["in_工具"] == Decimal("30.00"), "上调差额"
+    assert diffs[1]["in_临时设施"] == Decimal("-50.00"), "下调差额应为负"
+    assert diffs[2]["in_主辅材"] is None, "两边都空 ⇒ 差额应留空（⛔ 不写 0）"
     for i, want in enumerate(DIFF_EXPECT):
         diff = same(row16(read(export(2)), 4 + i), want)
         assert not diff, f"[差异表] 第 {i + 1} 行 · {diff}"
@@ -343,3 +349,21 @@ def test_拒做取不到展示名(monkeypatch):
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_撤销调整单后退出差异表且原始值不变():
+    from app.mod08_inv import domain as inv
+
+    raw = {"id": "IV-1", "doc_no": "CK001", "seq": 3, "material": "焊接钢管",
+           "warehouse": "甲仓", "amount": Decimal("100.00")}
+    before = raw.copy()
+    assert not inv.is_adjusted(inv.with_adjustment(raw, {}))
+    adj = inv.make_adjustment(raw, Decimal("80.00"), "价差", operator="张伟")
+    merged = inv.with_adjustment(raw, adj)
+    assert inv.is_adjusted(merged)
+    assert merged["amount"] == Decimal("100.00")
+    assert merged[inv.ADJ_KEY] == Decimal("80.00")
+    assert raw == before
+    back = inv.with_adjustment(raw, {})
+    assert not inv.is_adjusted(back)
+    assert back["amount"] == before["amount"]

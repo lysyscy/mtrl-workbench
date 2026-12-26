@@ -2,7 +2,6 @@
 
 ⚠️ 本文件只钉**后端**：命中值结构与分隔符 · 「库 → 出厂默认」语义 · 幂等初始化 ·
    **抓取管线保持纯读** · 依赖单向（不给 `mod03` 引 `mod14`）· 端点已注册 · **写侧拒绝路径**。
-⭐ **判据点**（2026-09-18 补点 —— 原先页面侧 5 点已由 `test_wired_m14.py` 绑住，本文件补**落库那半边**）：
    · `ACC-CFG-RULE-001/001-06` = 库 → 出厂默认 ＋ 幂等初始化 ＋ 抓取路径不写
    · `ACC-CFG-RULE-001/001-07` = 判定唯一出口（同一批只读一次、两处共用）＋ 依赖单向
    · `ACC-CFG-RULE-001/001-08` = 非法写法明确拒 ＋ 写侧恒 200
@@ -17,11 +16,11 @@ import re
 from pathlib import Path
 
 import pytest
-
-pytestmark = pytest.mark.db
+from sqlalchemy.orm import Session
 
 from app.mod03_notice import classify
 from app.mod03_notice import rules_repository as RR
+from app.mod03_notice.models import ExcludeRuleRow
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = ROOT / "backend" / "app" / "mod03_notice" / "rules_repository.py"
@@ -55,12 +54,8 @@ def test_命中值分隔符全角为主_半角也认():
 def test_库行转判定值时对象是_excludeRule():
     """库行 → `classify.ExcludeRule`（判定用的**不可变值对象**）—— `meaning` **不参与判定**。"""
 
-    class _Row:
-        kind = "bill_name"
-        values = "水费|电费"
-        meaning = "期间费用，非材料/机械"
-
-    rule = RR.to_rule(_Row)  # type: ignore[arg-type]
+    row = ExcludeRuleRow(kind="bill_name", values="水费|电费", meaning="期间费用，非材料/机械")
+    rule = RR.to_rule(row)
     assert isinstance(rule, classify.ExcludeRule)
     assert rule.kind == "bill_name" and rule.values == ("水费", "电费")
     assert rule.label == "单据名称关键字"
@@ -69,12 +64,8 @@ def test_库行转判定值时对象是_excludeRule():
 # ============================================================== 2 · 「库 → 出厂默认」语义
 
 
-def test_库空回落到出厂默认():
-    """⭐ 用户 2026-09-18 裁定：**库里有 ⇒ 以库为准；库空 ⇒ 回落 `DEFAULT_RULES`（＝ §4.2.2 那张表）**。
-
-    ⚠️ 用**空库替身**测（`all_rows` 打桩返回 `[]`）—— ⛔ 不去清空真库（库级断言必须非破坏）。
-    ⛔ 若把回落去掉（库空 ⇒ 空规则集），首装行为会**静默偏离 §4.2.2** —— 这条就是钉它的。
-    """
+@pytest.mark.db
+def test_生效规则优先使用库中配置():
     from app.core.db import session_scope
 
     with session_scope() as s:
@@ -84,16 +75,8 @@ def test_库空回落到出厂默认():
     if expect_db:
         assert got == expect_db, "库非空时没有以库为准"
 
-    orig = RR.all_rows
-    try:
-        RR.all_rows = lambda _s: []          # type: ignore[assignment]
-        with session_scope() as s:
-            empty = RR.effective_rules(s)
-        assert empty == tuple(classify.DEFAULT_RULES), "库空时没有回落到出厂默认"
-    finally:
-        RR.all_rows = orig                    # type: ignore[assignment]
 
-
+@pytest.mark.db
 def test_幂等初始化不会重复落库():
     """`ensure_seeded` 只在**库空**时写一次；库非空时**返回 0 且一行不加**（幂等）。
 
@@ -189,6 +172,7 @@ def test_规则端点已注册且写侧恒200():
 # ============================================================== 5 · 写侧拒绝路径
 
 
+@pytest.mark.db
 def test_非法写法一律拒并给人话():
     """`001-08` 写侧**拒绝路径** —— ⛔ 不静默忽略、更不静默写进去。
 
@@ -216,3 +200,21 @@ def test_非法写法一律拒并给人话():
                 RR.add_row(s, kind=kind, values=values)
             assert why in str(e.value), f"拒绝理由没说清（{kind} / {values!r}）：{e.value}"
         assert len(RR.all_rows(s)) == before, "拒绝之后居然落了行（校验必须在写之前）"
+
+
+def test_默认规则有命中值且可选类别排除收款单位(monkeypatch):
+    from app.mod05_flow.domain import CATEGORY_JC, PAYEE_JC
+
+    assert classify.decide_placement({"payee": PAYEE_JC}).category == CATEGORY_JC
+    kinds = {classify.KIND_BIZ_TYPE, classify.KIND_PROJECT_NAME,
+             classify.KIND_BILL_NAME, classify.KIND_INPUT_BY}
+    assert all(classify.KIND_LABELS[k].strip() for k in kinds)
+    assert all(rule.values for rule in classify.DEFAULT_RULES)
+    monkeypatch.setattr(RR, "all_rows", lambda session: [])
+    with Session() as session:
+        assert RR.effective_rules(session) == tuple(classify.DEFAULT_RULES)
+        payload = RR.effective_payload(session)
+    assert payload["source"] == "default"
+    options = {item["kind"] for item in payload["kinds"]}
+    assert kinds <= options
+    assert classify.KIND_PAYEE not in options

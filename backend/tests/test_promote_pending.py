@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import pytest
-pytestmark = pytest.mark.db
 
 from app.mod01_projects import pending as PE
 from app.mod01_projects import recovery as R
@@ -224,15 +223,18 @@ def test_候选清单与判定吃同一份索引():
 
 def test_待指认清单和扶正端点存在且写入口按id定位():
     """`TAIL-30`-③ 的清单与指定扶正端点—— **写**必须收 `project_id`（铁律 5/6）。"""
+    from fastapi.routing import APIRoute
+
     from app.mod01_projects.router import router as mod01_router
     from app.mod01_projects.schemas import PromoteRequest
 
-    routes = {(r.path, tuple(sorted(r.methods))) for r in mod01_router.routes}
+    routes = {(r.path, tuple(sorted(r.methods or ()))) for r in mod01_router.routes if isinstance(r, APIRoute)}
     assert ("/api/m01/promote-pending", ("GET",)) in routes
     assert ("/api/m01/promote", ("POST",)) in routes
     assert "project_id" in PromoteRequest.model_fields, "写入口必须按 id 定位（⛔ 不用名字反查）"
 
 
+@pytest.mark.db
 def test_写入口缺参数直接422不进业务():
     """`project_id` 缺失 ⇒ FastAPI 直接 422（**不连库、不落到"猜一个行"**）。"""
     from tests._auth import TestClient          # ⭐ 带会话票（见该件注释）
@@ -243,19 +245,28 @@ def test_写入口缺参数直接422不进业务():
     assert client.post("/api/m01/promote", json={"warehouse_name": "甲仓"}).status_code == 422
 
 
-def test_写入口有一致性守卫且落库只走系统扶正出口():
-    """端点层的实际写入需要连接数据库。
+def test_写入口有一致性守卫且落库只走系统扶正出口(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
 
-    这里**钉住守卫本身**（静态）：它一旦被删 / 被绕过，
-    "把 A 全名的仓库名写到 B 全名的行上"就会**静默放行**（`真实仓库名` 挂错行 = 钱记到别人头上）。
-    """
-    import inspect
+    from app.core.errors import MustReportError
+    from app.mod01_projects import router as api
 
-    from app.mod01_projects.router import promote
+    row = p(1, FULL, "未建仓-1")
+    s = session(projects=[row], records=[])
+    monkeypatch.setattr(api, "session_scope", lambda: nullcontext(s))
 
-    src = inspect.getsource(promote)
-    assert "norm_full_name(row.name_full) != norm_full_name(want_full)" in src, \
-        "守卫（所选行的全名必须与本次指认的全名一致）被删了"
-    assert "promote_placeholder" in src, "落库必须走**系统扶正出口**（判据与它同一份）"
-    assert "row.warehouse_name =" not in src, \
-        "⛔ 端点自己赋值 = 绕过 §2.3.1（只有占位行才能被扶正）"
+    def promote(session, project, warehouse):
+        assert project.warehouse_name == "未建仓-1"
+        project.warehouse_name = warehouse
+
+    write = Mock(side_effect=promote)
+    monkeypatch.setattr(api.repo, "promote_placeholder", write)
+    with pytest.raises(MustReportError, match="全名"):
+        api.promote(api.PromoteRequest(project_id=row.id, full_name=FULL_B, warehouse_name=WH))
+    write.assert_not_called()
+    assert row.warehouse_name == "未建仓-1"
+
+    result = api.promote(api.PromoteRequest(project_id=row.id, full_name=FULL.split("(")[0], warehouse_name=WH))
+    write.assert_called_once_with(s, row, WH)
+    assert result.ok and result.warehouse_name == WH

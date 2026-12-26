@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-import inspect
+from contextlib import nullcontext
 from datetime import datetime
 
 from app.mod01_projects import archive_pending as AP
@@ -115,24 +115,21 @@ def test_候选里不含已占用的仓库名():
     assert it["stored_warehouses"] == ["甲仓", "乙仓", "丙仓"], "当时那份要留痕（看得见'少了谁'）"
 
 
-def test_同步写侧必须真的把清单落进记录():
-    """⭐ 光有读侧没用 —— **写侧**必须真把清单写进那条同步记录（原先写死 `detail={}`）。
-
-    ⚠️ 这三件在真机/壳上都看不出来（清单照旧从回包回执里显示），只有**换页重进**才露 ——
-       所以钉在**源码**上：`sync_common_projects` 走 `detail=archive_detail(...)`；
-       `_persist_fetch` 不再写死空 detail；两边的「哪条记录」字面必须一致（防改名后静默指不住）。
-    """
+def test_同步写侧必须真的把清单落进记录(monkeypatch):
+    from app.mod01_projects import archive, sync_service
     from app.mod02_i8 import router as M2
 
-    src = inspect.getsource(M2.sync_common_projects)
-    assert "detail=archive_detail(" in src, "同步没有把「待人工建档」清单写进运行记录"
-    assert f'object_desc="{AP.TARGET_OF_SYNC}"' in src, "两边认定的同步记录不是同一条（字面不一致）"
-    # ⚠️ 按**整行**比，⛔ 不用 `in 全文` —— `_persist_fetch` 的**文档注释**里就写着
-    #    「原先这里写死 `detail={}`」⇒ 子串比会把说明文字当成代码喂饱（本仓实测踩过一次）。
-    body = [ln.strip() for ln in inspect.getsource(M2._persist_fetch).split("\n")]
-    assert "detail=detail or {}," in body, "`_persist_fetch` 没把调用方给的清单传下去"
-    assert "detail={}," not in body and "detail={}" not in body, \
-        "`_persist_fetch` 还在写死空 detail ⇒ 调用方给的清单会被丢掉"
+    session = sess()
+    monkeypatch.setattr(M2, "session_scope", lambda: nullcontext(session))
+    monkeypatch.setattr(M2, "unified_i8_session", lambda *args, **kwargs: nullcontext())
+    plan = {"manual": [item()], "no_phid": []}
+    result = {"degraded": False, "plan": plan, "counts": archive.counts_of(plan)}
+    monkeypatch.setattr(sync_service, "sync_and_archive", lambda s, **kwargs: result)
+    M2.sync_common_projects(session_mode="browser", device_id="test")
+    (record,) = session.by_model[RunRecord]
+    assert record.run_type == "sync"
+    assert record.detail == AP.record_detail([item()])
+    assert record.target == AP.TARGET_OF_SYNC and record.status == "success"
 
 
 # ============================================================ ③ 选定一个仓库 ⇒ 建行（含三条守卫）
@@ -227,19 +224,19 @@ def test_待人工按出路分两类并且各自带kind():
 
 
 def test_写入侧两类都打kind():
-    """⭐ `kind` 是**机器认**的那个字段（⛔ 别拿中文 `reason` 串判类别 —— 文案一改就静默失效，
-    `recovery.py` 起就是本仓纪律）。
-
-    ⚠️ 钉在**源码**上：`plan_archive` 的三处 `manual.append` 都必须带 `kind`
-    （多仓库 1 处 · 壳下小微 2 处：壳已在档 / 壳刚自动建）。
-    """
-    import inspect as _inspect
-
     from app.mod01_projects import archive as A
 
-    src = _inspect.getsource(A.plan_archive)
-    assert src.count('"kind": MANUAL_SHELL') == 2, "壳下小微那两处（壳已在档 / 壳刚建）都要打 kind"
-    assert src.count('"kind": MANUAL_MULTI') == 1, "多仓库那处要打 kind"
+    existing = "已建小微项目"
+    new = "新增小微项目"
+    plan = A.plan_archive(
+        common_rows=[{"name_full": name, "phid": str(i)} for i, name in enumerate((FULL, existing, new), 1)],
+        warehouse_rows=[{"owner_full_name": name, "warehouse_name": wh}
+                        for name, wh in [(FULL, "甲仓"), (FULL, "乙仓"), (existing, "丙仓"), (new, "丁仓")]],
+        existing={existing}, shell_names_in_archive={existing},
+    )
+    assert [(row["name_full"], row["kind"]) for row in plan["manual"]] == [
+        (FULL, A.MANUAL_MULTI), (existing, A.MANUAL_SHELL), (new, A.MANUAL_SHELL),
+    ]
 
 
 def test_壳下小微那类不进卡但要如实报出去():

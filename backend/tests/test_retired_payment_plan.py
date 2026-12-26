@@ -16,6 +16,7 @@ def test_plan_page_import_and_write_routes_retire_audit_api_stays():
     client=TestClient(app)
     assert client.get('/api/imp/domains').status_code == 404
     assert default_pay_method('供应链')=='供应链'
+    assert default_pay_method('银行承兑') == '银行承兑'
     assert default_pay_method('')=='现汇'
     source=Path(__file__).parents[1]/'app/mod03_notice/notice_pay_actions.py'
     assert 'app.mod04_plan' not in source.read_text(encoding='utf-8')
