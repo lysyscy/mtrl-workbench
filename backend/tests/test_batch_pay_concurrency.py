@@ -9,7 +9,7 @@ import pytest
 
 pytestmark = pytest.mark.db
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.orm import Session
 
 from app.core import db, session as identity
@@ -32,7 +32,9 @@ def payment_app():
     accounts = [f'__pay_concurrency_{uuid4().hex}_{i}' for i in range(2)]
     with Session(engine) as session, session.begin():
         session.add_all([UserAccount(account=a, name=a, role='user', password='') for a in accounts])
-    return engine, app, accounts
+    yield engine, app, accounts
+    with Session(engine) as session, session.begin():
+        session.execute(delete(UserAccount).where(UserAccount.account.in_(accounts)))
 
 
 @pytest.fixture(autouse=True)
@@ -48,14 +50,26 @@ def bounded_transactions(payment_app):
         event.remove(Session, 'after_begin', timeout)
 
 
-def notices(engine, count=1):
+@pytest.fixture
+def notices(payment_app):
+    engine = payment_app[0]
+    ids = []
+
+    def create(count=1):
+        with Session(engine) as session, session.begin():
+            rows = [PaymentNotice(ph_id=f'__pay_{uuid4().hex}', bill_no='合成并发验证',
+                doc_date='2026-10-28', approve_status='已批', category='material',
+                amount_approved=Decimal('100'), stat_settle=Decimal('100'), stat_paid=0,
+                excluded=False, i8_revoked=False, fields={}) for _ in range(count)]
+            session.add_all(rows); session.flush()
+            created = [row.id for row in rows]
+            ids.extend(created)
+            return created
+
+    yield create
     with Session(engine) as session, session.begin():
-        rows = [PaymentNotice(ph_id=f'__pay_{uuid4().hex}', bill_no='合成并发验证',
-            doc_date='2026-10-28', approve_status='已批', category='material',
-            amount_approved=Decimal('100'), stat_settle=Decimal('100'), stat_paid=0,
-            excluded=False, i8_revoked=False, fields={}) for _ in range(count)]
-        session.add_all(rows); session.flush()
-        return [row.id for row in rows]
+        session.execute(delete(PaymentFlow).where(PaymentFlow.notice_id.in_(ids)))
+        session.execute(delete(PaymentNotice).where(PaymentNotice.id.in_(ids)))
 
 
 def post(app, account, ids, rid):
@@ -90,9 +104,9 @@ def wait_for(predicate):
 
 
 @pytest.mark.parametrize('count', [1, 2], ids=['same-notice', 'reversed-batch'])
-def test_two_accounts_cannot_pay_the_same_balance(payment_app, monkeypatch, count):
+def test_two_accounts_cannot_pay_the_same_balance(payment_app, notices, monkeypatch, count):
     engine, app, accounts = payment_app
-    ids = notices(engine, count); first_order = list(reversed(ids))
+    ids = notices(count); first_order = list(reversed(ids))
     first_ready = threading.Event(); release_first = threading.Event(); second_confirmed = threading.Event()
     pids = {}; original = domain.confirm_batch
     def confirm(*args, **kwargs):
@@ -144,14 +158,17 @@ def test_two_accounts_cannot_pay_the_same_balance(payment_app, monkeypatch, coun
     ('amount_approved', Decimal('50')), ('approve_status', '未批'),
     ('excluded', True), ('i8_revoked', True),
 ])
-def test_lock_wait_refreshes_cached_notice_before_validation(payment_app, field, value):
-    engine = payment_app[0]; nid = notices(engine)[0]
+def test_lock_wait_refreshes_cached_notice_before_validation(payment_app, notices, field, value):
+    engine = payment_app[0]; nid = notices()[0]
     cached = threading.Event(); start = threading.Event(); pids = {}
     def pay_cached():
         with Session(engine, autoflush=False) as session:
             row = session.get(PaymentNotice, nid)
+            assert row is not None
             assert row.amount_approved == Decimal('100') and not row.excluded and not row.i8_revoked
-            pids['payment'] = session.connection().connection.driver_connection.info.backend_pid
+            driver_conn = session.connection().connection.driver_connection
+            assert driver_conn is not None
+            pids['payment'] = driver_conn.info.backend_pid
             cached.set(); assert start.wait(8)
             try:
                 with pytest.raises(MustReportError):
@@ -166,7 +183,9 @@ def test_lock_wait_refreshes_cached_notice_before_validation(payment_app, field,
             with Session(engine) as update:
                 row = update.get(PaymentNotice, nid, with_for_update={'key_share': True})
                 setattr(row, field, value); update.flush()
-                blocker = update.connection().connection.driver_connection.info.backend_pid
+                driver_conn = update.connection().connection.driver_connection
+                assert driver_conn is not None
+                blocker = driver_conn.info.backend_pid
                 start.set()
                 assert wait_for(lambda: waiting_on(engine, pids['payment'], blocker)), '未观察到真实行锁等待'
                 update.commit()
@@ -177,9 +196,9 @@ def test_lock_wait_refreshes_cached_notice_before_validation(payment_app, field,
     assert rows == [] and totals[nid] == stats[nid] == 0
 
 
-def test_http_batch_exception_rolls_back_and_releases_locks(payment_app, monkeypatch):
+def test_http_batch_exception_rolls_back_and_releases_locks(payment_app, notices, monkeypatch):
     from app.mod05_flow import service as flows
-    engine, app, accounts = payment_app; ids = notices(engine, 2)
+    engine, app, accounts = payment_app; ids = notices(2)
     original = flows.create_flow; calls = []
     def fail_second(session, **kwargs):
         calls.append(kwargs['notice_id'])

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from app.mod03_notice import page, theme_react
+from app.core import ui_theme
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 THEME_SOURCE = APP_DIR / "core" / "ui_theme.py"
@@ -34,7 +34,7 @@ def _variables(css: str) -> dict[str, str]:
 
 
 def _theme_vars() -> dict[str, str]:
-    return _variables(page.THEME_CSS)
+    return _variables(ui_theme.THEME_CSS)
 
 
 def _iter_app_py():
@@ -67,7 +67,7 @@ def test_状态色一律四档成组():
 
 def test_全工程引用的变量都有定义_引用了没定义会静默失效():
     """共享 Python CSS 与 React 主题引用的变量必须有定义。"""
-    defined = set(_theme_vars()) | set(_VAR_DEF_RE.findall(theme_react.render_react_theme(page.DEFAULT_THEME)))
+    defined = set(_theme_vars()) | set(_VAR_DEF_RE.findall(ui_theme.render_react_theme(ui_theme.DEFAULT_THEME)))
     used: set[str] = set()
     for f in _iter_app_py():
         used |= set(_VAR_USE_RE.findall(f.read_text(encoding="utf-8")))
@@ -110,10 +110,9 @@ def test_主题只在一处定义_不得出现第二份副本():
     """换主题 = 改这一份。多一份副本 = 迟早漂移。"""
     owners = []
     for f in _iter_app_py():
-        if f.name != 'theme_react.py' and ":root{" in f.read_text(encoding="utf-8"):
+        if ":root{" in f.read_text(encoding="utf-8"):
             owners.append(f.name)
     assert owners == ["ui_theme.py"], f"主题调色板只能由ui_theme.py持有，实际：{owners}"
-    assert theme_react.REACT_THEME_SPEC is page.REACT_THEME_SPEC
 
 
 def test_一套主题的值互不重复_成对色的底与字必须不同():
@@ -144,39 +143,39 @@ def test_主题端点使用共享变量与React主题():
         served = client.get('/static/theme.css')
         assert served.status_code == 200
         assert served.headers['content-type'].startswith('text/css')
-        assert served.text == page.THEME_CSS
+        assert served.text == ui_theme.THEME_CSS
         react = client.get('/static/theme.css?surface=react')
         assert react.status_code == 200
-        assert react.text == theme_react.render_react_theme(page.DEFAULT_THEME)
+        assert react.text == ui_theme.render_react_theme(ui_theme.DEFAULT_THEME)
     paths = set(create_app().openapi()['paths'])
     for gone in ('/m05/import', '/m06/import', '/m08/import', '/m14/settings'):
         assert gone not in paths
 
 
 def test_主题清单和样式共同使用新版松绿():
-    assert page.theme_names() == ["松绿"]
-    assert set(page.THEME_SEEDS) == set(page.THEME_SPEC) == set(theme_react.REACT_THEME_SPEC) == {"松绿"}
-    assert all(page.THEME_SPEC["松绿"].values())
+    assert ui_theme.theme_names() == ["松绿"]
+    assert set(ui_theme.THEME_SEEDS) == set(ui_theme.THEME_SPEC) == set(ui_theme.REACT_THEME_SPEC) == {"松绿"}
+    assert all(ui_theme.THEME_SPEC["松绿"].values())
 
     pine = _theme_vars()
-    react = _variables(theme_react.render_react_theme("松绿"))
+    react = _variables(ui_theme.render_react_theme("松绿"))
     assert {key: react[key] for key in pine} == pine
     for key, value in {
         "--bg": "#edf3f0", "--sb": "#0b221d", "--pri": "#0c6b61", "--bd3": "#6b8177",
         "--r": "6px", "--r2": "8px",
     }.items():
         assert pine[key] == value
-    for css in (page.THEME_CSS, theme_react.render_react_theme("松绿")):
+    for css in (ui_theme.THEME_CSS, ui_theme.render_react_theme("松绿")):
         assert css.startswith(":root{")
         assert css.rstrip().endswith("}")
 
 
 def test_退役或未知的主题回落松绿():
-    react = theme_react.render_react_theme("松绿")
+    react = ui_theme.render_react_theme("松绿")
     for name in (None, "", "  ", "默认", "靛青", "深色", "玫瑰柔粉", "不存在的主题"):
-        assert page.theme_name(name) == theme_react.theme_name(name) == "松绿"
-        assert page.render_theme(name) == page.THEME_CSS
-        assert theme_react.render_react_theme(name) == react
+        assert ui_theme.theme_name(name) == "松绿"
+        assert ui_theme.render_theme(name) == ui_theme.THEME_CSS
+        assert ui_theme.render_react_theme(name) == react
 
 
 def _srgb_lin(channel: float) -> float:

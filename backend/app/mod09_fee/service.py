@@ -15,7 +15,7 @@ from app.mod09_fee import repository as R
 from app.mod09_fee import oil_linkage as O
 
 
-def candidates(s: Session) -> list:
+def candidates(s: Session) -> list[PJ.Candidate]:
     """项目候选 —— **唯一出口** = `mod01_projects.domain.build_candidates`（§2.7.4：键 = 仓库名 · 显示 = 展示名）。"""
     rows = PS.all_projects(s)
     return PJ.build_candidates(PJ.ordered(list(rows)))
@@ -24,7 +24,8 @@ def candidates(s: Session) -> list:
 def _resolve(s: Session, state: dict) -> tuple[list, str, Project | None]:
     cands = candidates(s)
     keys = [c.key for c in cands]
-    project = state.get("project") if state.get("project") in keys else (keys[0] if keys else "")
+    requested = state.get("project")
+    project = requested if isinstance(requested, str) and requested in keys else (keys[0] if keys else "")
     return cands, project, R.project_by_key(s, project)
 
 

@@ -131,10 +131,10 @@ def build_xlsx(
 
     # 合计行 —— `total_rows is None` ⇒ 全部行；给空序列 ⇒ **不写**（与页面同口径，见模块头）；
     #   `total_always=True` ⇒ 基数为空也写（`MOD-05` 全已撤销时屏幕上就是零合计那一行）。
-    if total_keys and (rows or ()) :
+    if total_keys and rows:
         base = rows if total_rows is None else total_rows
         if base or total_always:
-            total = ["" for _ in columns]
+            total: list[str | float] = ["" for _ in columns]
             total[0] = TOTAL_LEAD
             for i, (_, key) in enumerate(columns):
                 if key in total_keys:

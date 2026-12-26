@@ -28,7 +28,7 @@ from app.mod02_i8.login import I8AuthFailedError
 from app.mod03_notice.models import PaymentNotice
 from app.mod03_notice.print.dispatch import DispatchOutcome
 from app.mod03_notice.print.fields import build_detail_rows, build_values
-from app.mod03_notice.print.signatures import bind_signatures, check_signature_coverage
+from app.mod03_notice.print.signatures import SignatureStoreLike, bind_signatures, check_signature_coverage
 from app.mod03_notice.print.template import render_html
 from app.mod03_notice.print.typst_template import TypstDocument, build_typst_document
 
@@ -64,13 +64,6 @@ class DetailLike(Protocol):
         ...
 
     def fetch_flow(self, ph_id: str) -> list[dict]:
-        ...
-
-
-class SignatureStoreLike(Protocol):
-    """签名图取用器协议（生产 = `print/signatures.SignatureStore`）。"""
-
-    def uri_for(self, rel: str) -> str:
         ...
 
 
@@ -318,8 +311,6 @@ def _reason(exc: BaseException) -> str:
 # ------------------------------------------------- 包间出口（`TAIL-195` 批 2a）
 # ⚠️⚠️ 跨包调用**只许经这一层**（计划 §2.3：「包间只经 `service` 调用，**不得跨包直查对方表**」）。
 #    ⛔ 别的包**别** `import app.mod03_notice.repository` —— 守卫 = `backend/tests/test_layering.py` **规则 C**。
-#    ⭐ 与 `repository` 里那份**是同一个对象**（纯再导出，⛔ 不另写一套）——
-#       同款先例：`mod03_notice/repository.py` 再导出 `MOD-02` 的运行记录仓储。
 def stat_paid_is_protected(s, notice_id: int) -> bool:
     """统计付款金额是否受人工留痕保护。"""
     from app.mod03_notice.domain import F_STAT_PAID, was_manually_edited

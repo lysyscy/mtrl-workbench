@@ -218,7 +218,7 @@ def revoke(s: Session, flow: PaymentFlow, *, reason: str, changed_by: str = "", 
             changed_by=str(changed_by or ""),
         )
     )
-    if choice == "auto":
+    if choice == "auto" and notice is not None:
         s.flush()
         notices_repo.restore_stat_paid_auto(s, notice, changed_by=changed_by or current_operator(),
                                            total=effective_total_of(s, notice.id))
@@ -379,4 +379,4 @@ def latest_effective_dates(s: Session, notice_ids: list[int]) -> dict[int, str]:
     stmt = select(PaymentFlow.notice_id, func.max(PaymentFlow.pay_date)).where(
         PaymentFlow.notice_id.in_(notice_ids), PaymentFlow.status == FLOW_EFFECTIVE
     ).group_by(PaymentFlow.notice_id)
-    return {int(nid): str(at or "") for nid, at in s.execute(stmt).all()}
+    return {int(nid): str(at or "") for nid, at in s.execute(stmt).all() if nid is not None}

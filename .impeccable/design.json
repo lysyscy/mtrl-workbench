@@ -484,7 +484,7 @@
     "rules": [
       {
         "name": "The 单一主题来源 Rule",
-        "body": "色值由[主题主人](backend/app/core/ui_theme.py)维护，[React主题消费](backend/app/mod03_notice/theme_react.py)同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。",
+        "body": "色值由[主题主人](backend/app/core/ui_theme.py)维护，同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。",
         "section": "colors"
       },
       {

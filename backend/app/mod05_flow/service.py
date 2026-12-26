@@ -101,7 +101,7 @@ def project_options(s: Session, projects: dict[int, Project] | None = None) -> l
 # ---------------------------------------------------------------- ① 付款流水列表
 
 
-def _flow_dict(f: PaymentFlow, notices: Mapping[int, object], projects: dict[int, Project]) -> dict:
+def _flow_dict(f: PaymentFlow, notices: Mapping[int, Row], projects: dict[int, Project]) -> dict:
     n = notices.get(f.notice_id) if f.notice_id else None
     return {
         "id": f.id,

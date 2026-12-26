@@ -14,7 +14,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from typing import TYPE_CHECKING, Callable, Protocol
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +28,25 @@ PLACEHOLDER_OPERATOR = "科室用户"
 #: 实现 = `mod15_user.repository.by_identity`（数据主人那边那份，**唯一一份**）；
 #: 装配 = `app/core_bindings.py::register_all()`。
 #: ⛔ `core` 里别 import 业务包（计划 §2.3「依赖方向一律向外」；守卫 = `tests/test_layering.py` 规则 A）。
-_BINDING_LOOKUP: Callable[..., object | None] | None = None
+class _AccountBinding(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def account(self) -> str: ...
+
+    @property
+    def i8_user(self) -> str: ...
+
+    @property
+    def i8_password(self) -> str: ...
 
 
-def bind_binding_lookup(fn: Callable[..., object | None]) -> None:
+type _BindingLookup = Callable[[Session, str], _AccountBinding | None]
+_BINDING_LOOKUP: _BindingLookup | None = None
+
+
+def bind_binding_lookup(fn: _BindingLookup) -> None:
     """装配层接上「按身份取账号行」的实现（签名 `(session, 身份) → 行 | None`）。
 
     ⚠️ 接**转发**（每次经模块取属性）—— ⛔ 别接模块级别名（同 `TAIL-195` 批 2c 实测的坑）。

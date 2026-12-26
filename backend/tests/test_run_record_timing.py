@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 import app
 
 from app.core.db import session_scope
-from app.mod02_i8 import repository as R
+from app.mod02_i8 import service
 
 #: 写执行记录的**两个出口**（⚠️ 别再只认一个 —— 2026-09-20 第一轮就栽在这上面：
 #: `mod07`/`mod08`/`mod11` 的抓取全走 `save_run_record`，只改 `create_run_record` 覆盖不到它们）
@@ -58,9 +58,9 @@ def test_执行记录记得出真实耗时():
     """
     with session_scope() as s:
         t0 = datetime.now() - timedelta(seconds=7)      # 假装这次动作跑了 7 秒
-        rec = R.create_run_record(s, run_type="fetch", target="__自检_耗时__", total=1,
-                                  started_at=t0)
-        R.finish_run_record(s, rec, status="success", success=1, fail=0, detail={})
+        rec = service.create_run_record(s, run_type="fetch", target="__自检_耗时__", total=1,
+                                        started_at=t0)
+        service.finish_run_record(s, rec, status="success", success=1, fail=0, detail={})
         s.flush()
         assert rec.started_at is not None and rec.finished_at is not None
         assert abs((rec.started_at - t0).total_seconds()) < 1, \

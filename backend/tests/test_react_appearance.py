@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.core import session as cookies
 from app.core.db import get_session_factory
 from app.main import create_app
-from app.mod03_notice import theme_react
+from app.core import ui_theme
 from app.mod15_user.models import UserAccount
 
 
@@ -19,9 +19,9 @@ def variables(css):
 
 
 def test_only_pine_choice_matches_served_roles():
-    choice, = theme_react.theme_choices()
+    choice, = ui_theme.theme_choices()
     assert choice["name"] == choice["label"] == "松绿"
-    assert choice["vars"] == variables(theme_react.render_react_theme("松绿"))
+    assert choice["vars"] == variables(ui_theme.render_react_theme("松绿"))
     assert choice["vars"]["--bg"] == "#edf3f0"
     assert choice["vars"]["--sb"] == "#0b221d"
 
@@ -56,5 +56,8 @@ def test_react_fallback_does_not_rewrite_preferences_and_saves_only_current_acco
         assert second_client.get("/api/m15/theme?surface=react").json() == before
 
     with get_session_factory()() as session:
-        assert session.get(UserAccount, first_id).theme == "靛青"
-        assert session.get(UserAccount, second_id).theme == "深色"
+        first = session.get(UserAccount, first_id)
+        second = session.get(UserAccount, second_id)
+        assert first is not None and second is not None
+        assert first.theme == "靛青"
+        assert second.theme == "深色"

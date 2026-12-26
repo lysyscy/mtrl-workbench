@@ -15,7 +15,7 @@ from app.mod01_projects.archive import plan_archive
 from app.mod01_projects.models import Project
 from app.mod02_i8.router import sync_warehouses
 from app.mod03_notice.models import PaymentNotice
-from app.mod03_notice.notice_api_router import IdsIn, api_exclude, api_restore
+from app.mod03_notice.notice_api_router import DetachIn, IdsIn, api_exclude, api_restore
 from app.mod08_inv.models import InvAdjustment, InvDetail
 from app.mod08_inv.repository import save_adjustment, upsert_details
 from app.mod11_jc.fetch_service import run_fetch
@@ -66,6 +66,7 @@ def test_warehouse_refreshes_keep_foreign_rows_and_adjustments_and_commute(
                 row_id = session.scalar(select(InvDetail.id).where(
                     InvDetail.ym == month, InvDetail.warehouse_name == warehouse, InvDetail.seq == adjusted,
                 ))
+                assert row_id is not None
                 save_adjustment(session, row_id=row_id, new_amount=yuan(start + 50),
                                 remark="原人工调整", operator="库存复核人")
 
@@ -263,7 +264,7 @@ def test_notice_restore_changes_only_selected_exclusions_and_resolves_ownership(
             session.add_all(notices)
             session.flush()
             ids = [row.id for row in notices]
-            assert api_exclude(IdsIn(ids=[ids[5]]), session)["marked"] == [ids[5]]
+            assert api_exclude(DetachIn(ids=[ids[5]]), session)["marked"] == [ids[5]]
             before = {row.id: persisted_columns(row) for row in notices}
 
         restored = {0: north, 1: south, 2: None}

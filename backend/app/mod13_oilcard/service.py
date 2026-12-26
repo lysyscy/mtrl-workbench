@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from sqlalchemy import case, cast, func, or_, select, text, union_all
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
@@ -49,17 +49,6 @@ def _active_parent(card):
 def _reject_children(children, label):
     if children:
         raise MustReportError(f'请先归档或改挂在用{label}：' + '、'.join(children))
-
-
-def validate_archive_hierarchy(session):
-    """Historical replay restores snapshots without calling save_*."""
-    parent = aliased(OilCard)
-    cards = list(session.scalars(select(OilCard).join(parent, OilCard.parent_card_id == parent.id)
-        .where(OilCard.status != 'archived', parent.status == 'archived')))
-    _reject_children([c.card_no or f'#{c.id}' for c in cards], '副卡')
-    accounts = list(session.scalars(select(OilAccount.name).join(OilCard, OilAccount.card_id == OilCard.id)
-        .where(OilAccount.status == 'active', OilCard.status != 'active')))
-    _reject_children(accounts, '账户')
 
 
 def _card_fields(session, values, row=None):

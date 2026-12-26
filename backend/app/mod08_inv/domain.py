@@ -145,6 +145,13 @@ def _num(value) -> Decimal | None:
         return None
 
 
+def _filter_bound(value) -> Decimal:
+    bound = _num(value)
+    if bound is None:
+        raise TypeError("库存筛选上下限必须是数值")
+    return bound
+
+
 def col_pass(row: dict, key: str, f: dict | None) -> bool:
     """该行是否通过**某一列**的列筛选条件。
 
@@ -163,9 +170,9 @@ def col_pass(row: dict, key: str, f: dict | None) -> bool:
         if num is None:
             return False                      # 空值不参与数值列筛选
         lo, hi = f.get("min"), f.get("max")
-        if lo not in (None, "") and not num >= _num(lo):
+        if lo not in (None, "") and not num >= _filter_bound(lo):
             return False
-        if hi not in (None, "") and not num <= _num(hi):
+        if hi not in (None, "") and not num <= _filter_bound(hi):
             return False
         if values and str(raw) not in values:
             return False

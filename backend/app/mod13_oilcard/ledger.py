@@ -5,7 +5,6 @@ import re
 from uuid import uuid4
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
@@ -94,15 +93,6 @@ def save_entry(session, values, *, key=None, version=''):
 def _require_live(row):
     if row.deleted:
         raise MustReportError('这条账务已删除，请重读核对。')
-
-
-def validate_live_refunds(session):
-    original = aliased(OilEntry)
-    invalid = session.scalar(select(OilEntry.id).join(original, OilEntry.related_entry_id == original.id)
-        .where(OilEntry.kind == 'refund', OilEntry.deleted.is_(False),
-            (original.deleted.is_(True)) | (original.kind != 'recharge')).limit(1))
-    if invalid is not None:
-        raise DataConflictError('原充值存在有效退款，当前无法撤销或重做，请先核对退款。')
 
 
 def delete_entry(session, key, version):

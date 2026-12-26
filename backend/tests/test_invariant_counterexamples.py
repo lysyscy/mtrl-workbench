@@ -29,7 +29,7 @@ from tests.m05_helpers import make_project
 from tests.test_audit_payment_contract import _paid, _pay, http_case as http_case
 from tests.test_inventory_adjustment_values import source_row
 from tests.test_mechanical_export import sample
-from tests.test_mechanical_reconciliation import change, item
+from tests.test_mechanical_reconciliation import change, legacy_timing
 from tests.test_mechanical_workbench import session as session
 
 
@@ -117,9 +117,9 @@ def test_project_rounding_agrees_in_saved_workbook(tmp_path):
 @pytest.mark.parametrize(('mode', 'target'), [
     ('retrospective', '2026-02'), ('prospective', '2025-12'), ('prospective', '2026-01'),
 ])
-def test_db_invalid_clearing_month_keeps_open_balance(session, mode, target):
-    entry = item(session)
-    with pytest.raises(MustReportError):
+def test_db_disabled_clearing_keeps_legacy_balance(session, mode, target):
+    entry = legacy_timing(session, '20.00')
+    with pytest.raises(MustReportError, match='停止新增销账'):
         change(session, 'clear', entry, mode=mode, target_month=target, amount='8', note='复核')
     saved, revision = workbench.read(session, workbench.key('reconciling-item', entry['id']))
     assert saved['clearings'] == [] and revision == entry['revision']
@@ -128,12 +128,22 @@ def test_db_invalid_clearing_month_keeps_open_balance(session, mode, target):
 
 
 @pytest.mark.parametrize(('mode', 'target'), [('retrospective', '2026-01'), ('prospective', '2026-02')])
-def test_db_editing_origin_preserves_active_clearing_months(session, mode, target):
-    entry = change(session, 'clear', item(session), mode=mode, target_month=target, amount='8', note='复核')
-    with pytest.raises(MustReportError):
+def test_db_legacy_clearing_requires_undo_before_withdrawal(session, mode, target):
+    clearing = {'id': 'old', 'mode': mode, 'target_month': target, 'amount': '-8.00',
+                'note': '复核', 'operator': '原经办人', 'created_at': '2026-02-03T12:00:00+08:00',
+                'undone_at': None, 'undone_by': None}
+    entry = legacy_timing(session, '20.00', clearings=[clearing])
+    with pytest.raises(MustReportError, match='待补平已停用'):
         change(session, 'save', entry, origin_month='2026-02')
-    undone = change(session, 'unclear', entry, clearing_id=entry['clearings'][0]['id'])
-    assert change(session, 'save', undone, origin_month='2026-02')['origin_month'] == '2026-02'
+    with pytest.raises(MustReportError, match='先撤销'):
+        change(session, 'delete', entry)
+    saved, revision = workbench.read(session, workbench.key('reconciling-item', entry['id']))
+    assert saved['origin_month'] == '2026-01' and saved['clearings'] == [clearing]
+    assert revision == entry['revision']
+    undone = change(session, 'unclear', entry, clearing_id='old')
+    assert undone['remaining_amount'] == '20.00'
+    assert undone['clearings'][0]['undone_by'] == '核对员'
+    assert change(session, 'delete', undone)['deleted']
 
 
 @pytest.mark.parametrize('parse', [fees.parse_amount, jc.parse_amount])
@@ -171,6 +181,7 @@ def test_db_jc_stores_the_validated_date(http_case):
         assert reply['ok']
         with db.session_scope() as s:
             saved = s.get(model, reply['id'])
+            assert saved is not None
             assert (getattr(saved, field), saved.amount) == ('2024-02-29', Decimal('1.01'))
 
 

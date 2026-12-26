@@ -223,7 +223,10 @@ def patch_pivot(in_path, out_path, df, show_order, *, template=None):
     new_parts = []
     for col in HEADER_COLS:
         m = re.search(r'<cacheField name="' + re.escape(col) + r'"[^>]*>(.*?)</cacheField>', cd, re.S)
+        if m is None:
+            raise ValueError(f'模板缺少缓存字段 {col}')
         seg = m.group(1)
+        seen: list[str | float]
         is_num = col in NUM_COLS
         if is_num:
             items = re.findall(r'<n v="([^"]*)"', seg)
@@ -370,7 +373,9 @@ def verify(out_path, df, pv, grand, show_order):
     fvals = []
     for f in fields:
         si = f.find(f'{{{NS}}}sharedItems')
-        vals = [float(ch.get('v')) if ch.tag.endswith('n') else str(ch.get('v')) for ch in si]
+        if si is None:
+            raise ValueError('缓存字段缺少 sharedItems')
+        vals = [float(ch.attrib['v']) if ch.tag.endswith('n') else str(ch.get('v')) for ch in si]
         fvals.append(vals)
     money_idx = [list(HEADER_COLS).index(m) for m in MONEY_FIELDS]
     sums = {m: {} for m in MONEY_FIELDS}

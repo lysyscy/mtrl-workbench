@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -43,7 +44,7 @@ class PaymentFlow(Base):
     project_id: Mapped[int | None] = mapped_column(
         ForeignKey("project.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    amount: Mapped[float] = mapped_column(MONEY, default=0)                    # 实付金额
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                    # 实付金额
     pay_date: Mapped[str] = mapped_column(String(32), index=True, default="")
     pay_method: Mapped[str] = mapped_column(String(32), default="现汇")        # 默认兜底「现汇」
     # ⚠️ 历史导入的流水**付款方式可以为空**（事实记录、不得编造，§4.4.6）⇒ 不兜底
@@ -80,8 +81,8 @@ class OpeningBalance(Base):
         ForeignKey("project.id", ondelete="SET NULL"), nullable=True, index=True
     )
     cutoff_ym: Mapped[str] = mapped_column(String(7), default="")       # 所属月份，不截断其他行
-    settle_amount: Mapped[float] = mapped_column(MONEY, default=0)      # 手填结算
-    paid_amount: Mapped[float] = mapped_column(MONEY, default=0)        # 手填付款
+    settle_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)      # 手填结算
+    paid_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)        # 手填付款
     remark: Mapped[str] = mapped_column(String(512), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     entry_kind: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")

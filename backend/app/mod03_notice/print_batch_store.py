@@ -10,12 +10,11 @@ from tempfile import NamedTemporaryFile
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import copy_context
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
-from typing import BinaryIO
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -35,7 +34,7 @@ from app.mod03_notice.print.dispatch import (
 )
 from app.mod03_notice.schemas import (
     A4BlockOut, BatchRequest, BatchResponse, FilteredNoticeOut, ItemOutcomeOut, PreparationItemOut,
-    PrintBatchExportOut, PrintBatchOut, PrintDispatchRequest,
+    PrintBatchExportOut, PrintBatchOut, PrintDispatchRequest, PrintMode, PrintStage, PrintStatus,
 )
 from app.mod03_notice.service import (
     MODE_PRINT, BatchResult, ItemOutcome, PreparedPdf, complete_preparation,
@@ -92,13 +91,13 @@ def batch_response(result: BatchResult, filtered_items: list[FilteredNoticeOut] 
 class _PrintBatch:
     batch_id: str
     owner: str
-    mode: str
+    mode: PrintMode
     ids: tuple[int, ...]
     started: datetime = field(default_factory=datetime.now)
     lock: Lock = field(default_factory=Lock)
     dispatch_lock: Lock = field(default_factory=Lock)
-    stage: str = "connecting"
-    status: str = "running"
+    stage: PrintStage = "connecting"
+    status: PrintStatus = "running"
     current_id: int | None = None
     failed_id: int | None = None
     reason: str = ""
@@ -135,7 +134,7 @@ class _PrintBatch:
             report = delivery or outcome
             receipt = delivery.receipt_fields() if delivery else {}
             if self.stage == "dispatching" and notice_id == self.current_id and not delivery:
-                receipt = {"delivery_status": "in_flight", "channel": self.channels[0] if self.channels else ""}
+                receipt.update(delivery_status="in_flight", channel=self.channels[0] if self.channels else "")
             items.append(PreparationItemOut(
                 notice_id=notice_id, bill_no=self.bill_nos.get(notice_id, str(notice_id)),
                 status=status, reason=report.reason if report else "",
@@ -211,12 +210,12 @@ class _StoredBatch(BaseModel):
     snapshot: PrintBatchOut
 
 
-def _atomic_write(path: Path, write: Callable[[BinaryIO], object]) -> None:
+def _atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, prefix=f"{path.stem}.", suffix=".tmp", delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            write(stream)
+            stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
             stream.close()
@@ -242,7 +241,7 @@ def _save_state(batch: _PrintBatch) -> None:
         expires_at=batch.expires_at, channels=batch.channels, snapshot=snapshot,
     )
     _atomic_write(STATE_DIR / f"{batch.batch_id}.json",
-                  lambda stream: stream.write(stored.model_dump_json().encode("utf-8")))
+                  stored.model_dump_json().encode("utf-8"))
 
 
 def _checkpoint(batch: _PrintBatch) -> None:

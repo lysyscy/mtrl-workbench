@@ -25,6 +25,7 @@ from app.mod03_notice.classify import (  # noqa: F401  ← 「恢复剔除」直
     apply_manual_exclude,
     restore_excluded,
 )
+from app.mod03_notice.domain import StatTrace
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, EXCLUDE_NONE
 from app.core.payment_contracts import CATEGORIES, CATEGORY_MATERIAL
 
@@ -267,7 +268,7 @@ def apply_stat_change(
     field: str,
     value: object,
     changed_by: str,
-) -> tuple[object | None, str]:
+) -> tuple[StatTrace | None, str]:
     """**统计金额手改**（§4.5.3）的**唯一出口** —— PRG（`POST /m03/notices/stat`）与 JSON API
     （`POST /api/m03/actions/stat`）**共用这一份**：⛔ 不许两份判定、不许两份文案。
 

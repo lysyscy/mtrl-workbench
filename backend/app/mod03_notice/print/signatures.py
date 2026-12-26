@@ -30,6 +30,7 @@ import hashlib
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from app.core.config import get_settings, i8_base_of
@@ -197,6 +198,13 @@ def cache_key(rel_or_url: str) -> str:
 # ---------------------------------------------------------------- 取图（带缓存）
 
 
+class SignatureStoreLike(Protocol):
+    """签名图取用器协议（生产 = `print/signatures.SignatureStore`）。"""
+
+    def uri_for(self, rel: str) -> str:
+        ...
+
+
 class SignatureStore:
     """签名图取用器：内存 + 目录缓存（照素材包 `_sigcache` 的做法）。"""
 
@@ -225,7 +233,7 @@ class SignatureStore:
             return self._mem[key]
 
         blob = self._read_cache(key)
-        if not _valid_image(blob):
+        if blob is None or not _valid_image(blob):
             blob = self._download(url)
             if not blob:
                 return ""
@@ -270,7 +278,7 @@ class SignatureStore:
             p.write_bytes(blob)
 
 
-def _valid_image(blob: bytes | None) -> bool:
+def _valid_image(blob: bytes) -> bool:
     return bool(blob and len(blob) >= SIG_MIN_BYTES and signature_image_mime(blob))
 
 
@@ -279,7 +287,7 @@ def _to_data_uri(blob: bytes) -> str:
     return f"data:{mime};base64,{base64.b64encode(blob).decode('ascii')}"
 
 
-def bind_signatures(store: SignatureStore, flow: list[dict] | None, *, tpl=None) -> dict[str, str]:
+def bind_signatures(store: SignatureStoreLike, flow: list[dict] | None, *, tpl=None) -> dict[str, str]:
     """Fetch only nodes needed by this template when its slots are supplied."""
     paths = collect_signature_paths(flow)
     if tpl is not None:
@@ -291,5 +299,5 @@ __all__ = [
     "SIG_TTL_DAYS",
     "collect_signature_paths", "signature_slots", "reached_nodes", "unresolved_image_slots", "cache_key",
     "SignatureCoverage", "check_signature_coverage",
-    "SignatureStore", "bind_signatures",
+    "SignatureStore", "SignatureStoreLike", "bind_signatures",
 ]

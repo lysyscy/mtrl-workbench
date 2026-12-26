@@ -48,9 +48,6 @@ default = true
 package = false
 required-version = ">=0.13.15"
 
-[tool.ty]
-baseline = "ty-baseline.json"
-
 [tool.ty.rules]
 non-exhaustive-match = "error"
 pydantic-discarded-extra-argument = "error"

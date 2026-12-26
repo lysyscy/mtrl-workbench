@@ -167,7 +167,7 @@ _NON_LEAF_REGISTRIES: frozenset[str] = frozenset({"models_registry.py"})
 
 RE = APP / "report_export"
 #: 「直查业务包的表」的形态：`app.modNN_xxx.repository`（含它的子模块）
-_BAD_REPO_RE = re.compile(r"^app\.mod\d+_[a-z_]+\.repository($|\.)")
+_BAD_REPO_RE = re.compile(r"^app\.mod\d+_[a-z0-9_]+\.repository($|\.)")
 
 _BAD_TOP = "app.mod"
 
@@ -322,7 +322,7 @@ def test_B3_业务按名取的每个名字都必须在绑定表里():
 # ------------------------------------------------------------------------- 规则 C（一般式）
 
 #: 「翻别人账本」的形态：`app.modNN_xxx.repository`（含它的子模块）
-_BAD_CROSS_REPO_RE = re.compile(r"^app\.mod\d+_[a-z_]+\.repository($|\.)")
+_BAD_CROSS_REPO_RE = re.compile(r"^app\.mod\d+_[a-z0-9_]+\.repository($|\.)")
 
 _ALLOW_C_BY_DESIGN: dict[tuple[str, str], str] = {
     ("mod14_config/jc_ignore_api.py", "app.mod11_jc.repository"):
@@ -390,6 +390,8 @@ def test_C_按设计的例外必须带理由():
 #: 包间出口的**取样表**：`(出口所在模块, 出口函数名, 它该转发到的仓储模块)`。
 #: ⭐ **新增出口 ⇒ 往本表加一行**（表里每条都会被"打桩"验一次）。
 _EXPORT_SMOKE: tuple[tuple[str, str, str], ...] = (
+    ("app.mod02_i8.service", "create_run_record", "app.mod02_i8.repository"),
+    ("app.mod02_i8.service", "finish_run_record", "app.mod02_i8.repository"),
     ("app.mod06_proc.service", "load_inv_rows", "app.mod06_proc.repository"),
     ("app.mod06_proc.service", "load_mech", "app.mod06_proc.repository"),
     ("app.mod06_proc.service", "load_history", "app.mod06_proc.repository"),
@@ -433,7 +435,13 @@ def test_包间出口必须真转发_打得着桩():
         sentinel = object()
         setattr(repo, fn_name, lambda *args, result=sentinel, **kwargs: result)
         try:
-            got = getattr(svc, fn_name)(None)
+            call = getattr(svc, fn_name)
+            if fn_name == "create_run_record":
+                got = call(None, run_type="fetch", target="test", started_at=None)
+            elif fn_name == "finish_run_record":
+                got = call(None, object(), status="success", success=1, fail=0, detail={})
+            else:
+                got = call(None)
         except Exception as exc:                      # 绑死的那种会把真函数跑起来 ⇒ 在这儿炸
             got = f"<炸了：{type(exc).__name__}>"
         finally:

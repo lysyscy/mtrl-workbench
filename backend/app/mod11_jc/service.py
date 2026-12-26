@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.errors import MustReportError
 from app.mod11_jc import domain as D
 from app.mod11_jc import repository as R
 from app.mod11_jc.models import (
@@ -108,7 +109,7 @@ def payment_display_rows(s: Session, payments: list[dict]) -> list[dict]:
     ids = [int(p["notice_id"]) for p in payments if p["source"] == SRC_NOTICE and p["notice_id"] is not None]
     by_notice: dict[int, list] = {}
     for f in flows.flows_of_notices(s, ids):
-        if f.status == "effective":
+        if f.status == "effective" and f.notice_id is not None:
             by_notice.setdefault(f.notice_id, []).append(f)
     out = []
     for p in payments:
@@ -132,6 +133,8 @@ def notice_payment_effect(s: Session, notice_id: int) -> dict | None:
     if link is None:
         return None
     c = R.contract_of(s, link.contract_id)
+    if c is None:
+        raise MustReportError("关联的集采合同不存在，请刷新页面")
     amounts = D.contract_amounts(trade_co=c.trade_co, invoices=R.invoices_of(s, c.id),
                                  payments=R.payments_of(s, c.id))
     return {"contract_id": c.id, "pay_sum": amounts["pay_sum"]}
@@ -398,7 +401,7 @@ def _remember(s: Session, *, key: str, action: str, result: dict, fields: dict,
     R.insert_subtable_operation(
         s, request_id=key, account=subtable_account(), action=action,
         contract_id=int((contract if contract_id is None else contract_id) or 0),
-        row_id=int(fields.get("row_id") if row_id is None else row_id),
+        row_id=int(fields["row_id"] if row_id is None else row_id),
         request_hash=D.request_hash(action=action, **fields), result=result)
 
 
@@ -684,6 +687,7 @@ def auto_link_plan(
         warehouse_key = keys.get(notice.ownership_id, "") if notice else ""
         outcome = blockers[nid]
         if outcome is None:
+            notice = found[nid]
             outcome = D.match_notice_contract(
                 amount=notice.amount_approved, project_key=warehouse_key, supplier=notice.jc_supplier,
                 title=title, remark=str(fields.get("Remark") or ""), contracts=contracts[warehouse_key],
@@ -717,10 +721,11 @@ def act_auto_link(s: Session, selections: list[LinkSelection]) -> dict:
         key = keys.get(notice.ownership_id, "") if notice else ""
         blocker = _link_blocker(notice, key, links)
         contract = contracts.get(selection.contract_id)
+        linked = None
         reason = ""
         if blocker:
             reason = blocker.reason
-        elif (notice.amount_approved, notice.jc_supplier, key) != (
+        elif notice is None or (notice.amount_approved, notice.jc_supplier, key) != (
             selection.expected_amount, selection.expected_jc_supplier, selection.expected_warehouse_key,
         ):
             reason = "通知书金额、供应商或项目已变化，请重新预览"
@@ -732,11 +737,12 @@ def act_auto_link(s: Session, selections: list[LinkSelection]) -> dict:
             reason = "合同供应商与预览或已填供应商不一致，请重新预览"
         else:
             _insert_notice_link(s, notice, contract)
+            linked = contract
             links[notice.id] = [contract.id]
         rows.append({
             "notice_id": selection.notice_id, "code": (notice.bill_no or str(notice.id)) if notice else str(selection.notice_id),
-            "contract_id": None if reason else contract.id,
-            "contract_no": "" if reason else contract.contract_no,
+            "contract_id": linked.id if linked is not None else None,
+            "contract_no": linked.contract_no if linked is not None else "",
             "reason": reason or "已关联",
         })
     return {"ok": True, "linked": sum(row["contract_id"] is not None for row in rows), "rows": rows}
@@ -769,7 +775,6 @@ def act_unlink_notice(s: Session, *, notice_id: int) -> dict:
 def export_print_xlsx(s: Session, *, projects: list[str]) -> bytes:
     """独立打印版：项目全部纳入合同，判版依据项目所有合同。"""
     from app import export_registry as EXP
-    from app.core.errors import MustReportError
 
     selected = list(dict.fromkeys(str(key).strip() for key in projects if str(key).strip()))
     if not selected:

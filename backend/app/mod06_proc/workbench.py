@@ -127,6 +127,7 @@ def row_net(row):
         return row['sourceNet']
     if ordinary:
         return gross
+    assert match is not None
     return format(to_money(Decimal(gross) / (1 + Decimal(match[1]) / 100)), '.2f')
 
 
@@ -446,7 +447,7 @@ def merge_rows(baseline, incoming, current):
             chosen = present
         elif present == before or new == present:
             chosen = new
-        elif None in (before, new, present):
+        elif before is None or new is None or present is None:
             conflict_id = row_id + ':__row__'
             conflicts.append({'id': conflict_id, 'row_id': row_id, 'field': '__row__',
                               'baseline': before, 'incoming': new, 'current': present})

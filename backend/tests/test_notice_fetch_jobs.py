@@ -15,6 +15,7 @@ from app.core.db import session_scope
 from app.core.errors import ExternalServiceError
 from app.core.session import set_current_name
 from app.main import _install_error_handlers
+from app.mod01_projects.deletion import delete_project
 from app.mod01_projects.models import Project
 from app.mod02_i8.models import RunRecord
 from app.mod03_notice import fetch_jobs, notice_executors
@@ -124,7 +125,7 @@ def test_fetched_batch_matches_new_and_existing_eligible_notices(job_api, monkey
         local_id, exact_id = local.id, exact.id
         s.add(Project(name_full="待指定小微", project_type="shell"))
     rows = [
-        fetched_row("LOCAL", "CGHT100材料款"),
+        fetched_row("LOCAL", "CGHT100材料款", biz_type="付劳务公司款"),
         fetched_row("AMOUNT", "甲钢材款"),
         fetched_row("NEWLY", "甲钢材款"),
         fetched_row("OLD", "CGHT1材料款"),
@@ -132,7 +133,7 @@ def test_fetched_batch_matches_new_and_existing_eligible_notices(job_api, monkey
         fetched_row("LINKED", "CGHT100材料款"),
         fetched_row("REVOKED", "CGHT1材料款"),
         fetched_row("UNAPPROVED", "CGHT1材料款", approve_status="未批"),
-        fetched_row("EXCLUDED", "CGHT1材料款", biz_type="付劳务公司款"),
+        fetched_row("EXCLUDED", "CGHT1材料款", project="集团公司第四分公司机关工程"),
         fetched_row("NO_AMOUNT", "CGHT1材料款", amount_approved="0"),
         fetched_row("MATERIAL", "CGHT1材料款", payee="普通材料"),
         fetched_row("REVIEW", "普通钢材款", amount_approved="99.01"),
@@ -161,6 +162,7 @@ def test_fetched_batch_matches_new_and_existing_eligible_notices(job_api, monkey
     assert result["manual_review_items"][0]["candidates"] and not result["payable_source_failed"]
     with session_scope() as s:
         stored = {n.id: n for n in s.scalars(select(PaymentNotice))}
+        assert next(n for n in stored.values() if n.ph_id == "EXCLUDED").excluded
         assert {stored[nid].ph_id: ids for nid, ids in jc.links_by_notice(s, list(stored)).items()} == {
             "LOCAL": [local_id], "AMOUNT": [exact_id], "NEWLY": [exact_id], "OLD": [exact_id], "LINKED": [exact_id],
         }
@@ -226,8 +228,9 @@ def test_monthly_refetch_resolves_old_notice_by_payable_and_keeps_skips_out_of_r
     assert len(reads) == 1
     with session_scope() as s:
         assert jc.links_by_notice(s, list(ids.values())) == {ids["OLD"]: [target_id], ids["LINKED"]: [other_id]}
-        assert s.get(PaymentNotice, ids["OLD"]).jc_supplier == supplier
-        assert s.get(PaymentNotice, ids["UNBOUND"]).jc_auto_link_blocked
+        old_row, unbound_row = s.get(PaymentNotice, ids["OLD"]), s.get(PaymentNotice, ids["UNBOUND"])
+        assert old_row is not None and old_row.jc_supplier == supplier
+        assert unbound_row is not None and unbound_row.jc_auto_link_blocked
 
 
 def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_api, monkeypatch):
@@ -294,10 +297,11 @@ def test_fetch_change_pages_match_receipt_and_keep_original_rule_evidence(job_ap
     assert api.get(changes_path, params={"group": "updated", "limit": 201}).status_code == 422
     with session_scope() as s:
         raw = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "RAW"))
-        assert raw.fields == {"Remark": "原始备注变了", "BillName": "原单据名"}
+        assert raw is not None and raw.fields == {"Remark": "原始备注变了", "BillName": "原单据名"}
         reordered = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "REORDERED"))
-        assert list(reordered.fields) == ["Remark", "BillName"]
+        assert reordered is not None and list(reordered.fields) == ["Remark", "BillName"]
         saved = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == "UPDATED"))
+        assert saved is not None
         assert (str(saved.amount_approved), str(saved.stat_settle), str(saved.stat_paid)) == ("80.00", "90.00", "100.01")
 
 
@@ -358,6 +362,7 @@ def test_stale_job_recovery_and_account_scoped_ack(job_api, monkeypatch, checkpo
     assert api.post(job_path + "/ack").status_code == 409
     with session_scope() as s:
         stored = s.get(NoticeFetchJob, job["id"])
+        assert stored is not None
         if checkpoint:
             stored.stage = "matching_jc"
             stored.result_json = {"year_month": MONTH, "fetched": 2, "upserted": 1, "saved": 2, "notices_saved": True}
@@ -445,7 +450,7 @@ def test_daemon_job_reports_stages_and_concurrent_start_reuses_it(monkeypatch):
             run_id = result["result"]["receipt"]["id"]
             with session_scope() as s:
                 nid = s.scalar(select(PaymentNotice.id).where(PaymentNotice.ph_id == prefix))
-                assert jc.payment_of_notice(s, nid) is not None
+                assert nid is not None and jc.payment_of_notice(s, nid) is not None
             with session_scope() as s:
                 s.execute(delete(RunRecord).where(RunRecord.id == run_id))
     finally:
@@ -457,4 +462,4 @@ def test_daemon_job_reports_stages_and_concurrent_start_reuses_it(monkeypatch):
             s.execute(delete(NoticeFetchJob).where(NoticeFetchJob.account == prefix))
             s.execute(delete(PaymentNotice).where(PaymentNotice.ph_id == prefix))
             s.execute(delete(JcContract).where(JcContract.project_id == pid))
-            s.delete(s.get(Project, pid))
+            delete_project(s, pid)

@@ -106,15 +106,8 @@ def fetch_record_payload(
     }
 
 
-def assert_single_external_source() -> None:
-    """**防回归**：外部数据源只能是 i8（001-08）。"""
-    if EXTERNAL_SOURCES != ("i8",):
-        raise AssertionError(f"外部数据源被改动：{EXTERNAL_SOURCES}（应为仅 i8）")
-
-
 __all__ = [
     "EXTERNAL_SOURCES",
     "CONFIRM_TOKEN", "KICK_WARNING",
     "build_fetch_params", "degrade_to_excel", "fetch_record_payload",
-    "assert_single_external_source",
 ]

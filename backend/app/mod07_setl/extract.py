@@ -142,6 +142,7 @@ def month_in_period(ym: str, period: str) -> bool:
     start, end = period_range(period)
     if start is None:
         return True
+    assert end is not None
     return start[:7] <= str(ym or "") <= end[:7]
 
 

@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, Index, String, delete, event, select, text
+from sqlalchemy import BigInteger, DateTime, Index, String, delete, event, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from app.core.db import Base
 
 AUDIT_EXCLUDED_TABLES: frozenset[str] = frozenset({
-    "audit_log", "operation_history", "oil_invoice_original", "user_account",
+    "audit_log", "oil_invoice_original", "user_account",
     "oil_delivery_link", "inv_detail", "setl_detail", "run_record", "app_setting_log",
     "flow_revoke_log", "notice_stat_log", "project_field_log", "notice_fetch_job",
     "jc_subtable_operation", "oil_invoice_retirement", "alembic_version",
@@ -34,7 +34,7 @@ class AuditLog(Base):
     route: Mapped[str] = mapped_column(String(256))
     before_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     after_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), index=True)
 
 
 actor_context: ContextVar[str] = ContextVar("audit_actor", default="")
@@ -83,10 +83,6 @@ def apply_connection_audit_context(connection: Connection) -> None:
         return
     connection.execute(_SET_AUDIT_CONFIG_SQL, _audit_params())
     connection.info["_audit_context_dirty"] = has_ctx
-
-
-def apply_session_audit_context(session: Session) -> None:
-    apply_connection_audit_context(session.connection())
 
 
 @event.listens_for(Session, "after_begin")

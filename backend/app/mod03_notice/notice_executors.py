@@ -26,6 +26,7 @@ from app.mod02_i8.client import I8Client, I8OnlineConflictError, serialize_fetch
 from app.mod02_i8.fetch_receipt import fetch_receipt
 from app.mod02_i8.notice_source import NoticeDetailFetcher, NoticeFetcher
 from app.mod02_i8.payable_source import fetch_payables
+from app.mod02_i8.service import create_run_record, finish_run_record
 from app.mod03_notice.domain import StatTrace
 from app.mod03_notice.classify import DEFAULT_RULES, Placement, decide_placement, rows_needing_ownership
 from app.mod03_notice.fetch_changes import (
@@ -36,9 +37,7 @@ from app.mod03_notice.merge import MergePlan, apply_placement_to_new, plan_merge
 from app.mod03_notice.models import PaymentNotice
 from app.mod03_notice.notice_manual_actions import is_manual_row
 from app.mod03_notice.repository import (
-    create_run_record,
     fetch_detail,
-    finish_run_record,
     lock_fetched_notices,
     get_notices_by_ids,
     notice_as_dict,

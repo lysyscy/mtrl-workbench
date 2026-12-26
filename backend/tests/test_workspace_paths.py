@@ -40,7 +40,6 @@ def test_output_rejects_path_traversal(tmp_path, monkeypatch):
 
 def test_runtime_paths_are_absolute_and_separate(monkeypatch, tmp_path):
     from app.core.config import Settings
-    from app.core import preview_store
     from app.mod02_i8 import cookie_store, source_cache, wh_cache
     monkeypatch.chdir(tmp_path)
     for name in ('LOGS_DIR', 'ARTIFACTS_DIR'):
@@ -50,7 +49,6 @@ def test_runtime_paths_are_absolute_and_separate(monkeypatch, tmp_path):
     assert settings.exports_path == root / 'exports'
     assert settings.logs_path == root / 'var/log'
     assert settings.artifacts_path == root / 'var/data'
-    assert preview_store.PREVIEW_DIR == root / 'var/state/import_preview'
     assert cookie_store.CACHE_DIR == root / 'var/state/i8_cookie'
     assert source_cache.DIR == root / 'var/data/i8_source'
     assert wh_cache.CACHE_DIR == root / 'var/cache/i8_warehouse'

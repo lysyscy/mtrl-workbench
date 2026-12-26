@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -53,16 +54,16 @@ class SetlDetail(Base):
     spec: Mapped[str] = mapped_column(String(128), default="")                         # 规格型号
     unit: Mapped[str] = mapped_column(String(32), default="")                          # 计量单位
     material_property: Mapped[str] = mapped_column(String(32), index=True, default="")  # 物料性质
-    begin_qty: Mapped[float] = mapped_column(MONEY, default=0)      # 期初数量
-    begin_amt: Mapped[float] = mapped_column(MONEY, default=0)      # 期初金额
-    in_qty: Mapped[float] = mapped_column(MONEY, default=0)         # 收数量
-    in_price: Mapped[float] = mapped_column(MONEY, default=0)       # 收单价
-    in_amt: Mapped[float] = mapped_column(MONEY, default=0)         # 收金额
-    out_qty: Mapped[float] = mapped_column(MONEY, default=0)        # 发数量
-    out_price: Mapped[float] = mapped_column(MONEY, default=0)      # 发单价
-    out_amt: Mapped[float] = mapped_column(MONEY, default=0)        # 发金额
-    end_qty: Mapped[float] = mapped_column(MONEY, default=0)        # 结存数量
-    end_amt: Mapped[float] = mapped_column(MONEY, default=0)        # 结存金额
+    begin_qty: Mapped[Decimal] = mapped_column(MONEY, default=0)      # 期初数量
+    begin_amt: Mapped[Decimal] = mapped_column(MONEY, default=0)      # 期初金额
+    in_qty: Mapped[Decimal] = mapped_column(MONEY, default=0)         # 收数量
+    in_price: Mapped[Decimal] = mapped_column(MONEY, default=0)       # 收单价
+    in_amt: Mapped[Decimal] = mapped_column(MONEY, default=0)         # 收金额
+    out_qty: Mapped[Decimal] = mapped_column(MONEY, default=0)        # 发数量
+    out_price: Mapped[Decimal] = mapped_column(MONEY, default=0)      # 发单价
+    out_amt: Mapped[Decimal] = mapped_column(MONEY, default=0)        # 发金额
+    end_qty: Mapped[Decimal] = mapped_column(MONEY, default=0)        # 结存数量
+    end_amt: Mapped[Decimal] = mapped_column(MONEY, default=0)        # 结存金额
     source: Mapped[str] = mapped_column(String(8), index=True, default=SOURCE_AUTO)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
@@ -88,7 +89,7 @@ class WeldGasBalance(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     kind: Mapped[str] = mapped_column(String(16), index=True, default="")              # 取值域 = extract.KINDS
     warehouse_name: Mapped[str] = mapped_column(String(128), index=True, default="")   # 键 = 仓库名（§2.7.4）
-    amount: Mapped[float] = mapped_column(MONEY, default=0)                            # 结余（元 · 2 位小数）
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                            # 结余（元 · 2 位小数）
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
@@ -148,10 +149,10 @@ class AnalysisBigManual(Base):
         nullable=True, index=True,
     )                                                                                  # 档案 id（可空：陌生仓库）
     open_ym: Mapped[str | None] = mapped_column(String(7), nullable=True)              # 开工时间 `YYYY-MM`
-    mech_est: Mapped[float | None] = mapped_column(MONEY, nullable=True)               # 机械费测算
-    contract_price: Mapped[float | None] = mapped_column(MONEY, nullable=True)         # 合同（预估）价
-    output_cum: Mapped[float | None] = mapped_column(MONEY, nullable=True)             # 产值累计（含税）
-    oil: Mapped[float | None] = mapped_column(MONEY, nullable=True)                    # 旧完整总额，仅供明确接续核对
+    mech_est: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)               # 机械费测算
+    contract_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)         # 合同（预估）价
+    output_cum: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)             # 产值累计（含税）
+    oil: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)                    # 旧完整总额，仅供明确接续核对
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)               # 备注
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

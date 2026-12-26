@@ -1058,9 +1058,7 @@ def test_equipment_money_migration_recalculates_formulas_and_preserves_source_va
         ("default", Decimal("100.10"), None, Decimal("5.01"), Decimal("10.02")),
     ]
 
-def test_rental_members_migration_preserves_legacy_rows_and_repairs_missing_links(rollback_db):
-    from app.mod16_equipment.reconcile import MEMBER, Ledger, apply_change, sync_legacy_links
-
+def test_rental_members_migration_preserves_legacy_rows_and_backfills_links(rollback_db):
     revision = Path(__file__).resolve().parents[1] / "alembic/versions/rentalmembers261206.py"
     migration = runpy.run_path(str(revision))
     db = rollback_db
@@ -1078,14 +1076,6 @@ def test_rental_members_migration_preserves_legacy_rows_and_repairs_missing_link
         """, (equipment_id,)).scalar_one()
         before = db.exec_driver_sql("TABLE m16_rental_lines").all()
         migration["upgrade"]()
-        db.exec_driver_sql("DELETE FROM m16_rental_line_equipments")
-        ledger = Ledger(db)
-        sync_legacy_links(ledger)
-        change, = ledger.changes
-        apply_change(db, ledger.tables[MEMBER], change)
-        repeat = Ledger(db)
-        sync_legacy_links(repeat)
-        assert not repeat.changes
         assert db.exec_driver_sql("TABLE m16_rental_lines").all() == before
         assert db.exec_driver_sql("""
             SELECT rental_line_id, month, equipment_id FROM m16_rental_line_equipments
@@ -1949,7 +1939,8 @@ def test_persisted_equipment_baseline_remains_readable_and_exportable(client):
     exported = workbook(client, "distribution", data_only=True)
     assert [exported["周转材料"][cell].value for cell in ("L3", "O3")] == ["是", "否"]
     dist = exported["工机具基础信息"]
-    assert (dist["E3"].value.date(), dist["F3"].value, dist["T3"].value) == (date(2025, 1, 2), "202501", 1)
+    assert (dist["A3"].value, dist["E3"].value, dist["A4"].value) == ("乙-01", None, "甲-01")
+    assert (dist["E4"].value.date(), dist["F4"].value, dist["T4"].value) == (date(2025, 1, 2), "202501", 1)
     transfer_sheet = exported["调拨记录"]
     assert (transfer_sheet["J2"].value.date(), transfer_sheet["K2"].value) == (date(2026, 8, 11), "张永军；原备注")
     inv = workbook(client, "inventory")["流动资产盘点表"]

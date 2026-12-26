@@ -80,7 +80,7 @@ def parse_period(value: str) -> tuple[str, str]:
     raise MustReportError(f"时间范围取值格式非法：「{value}」（应为 YYYY-MM / YYYY-MM~YYYY-MM / YYYY / 空）")
 
 
-def period_range(value: str) -> tuple[str | None, str | None]:
+def period_range(value: str) -> tuple[str, str] | tuple[None, None]:
     """时间范围 → **闭区间** ISO 起止日期 `(start, end)`（001-03 / 001-04）。
 
     - 单月 → 该月 1 日 ~ 该月最后一日
@@ -112,7 +112,7 @@ def in_period(row_date: str | None, value: str) -> bool:
     if not row_date:
         return False
     start, end = period_range(value)
-    if start is None:
+    if start is None or end is None:
         return True
     d = str(row_date)[:10]
     return start <= d <= end

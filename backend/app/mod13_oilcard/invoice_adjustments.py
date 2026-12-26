@@ -173,7 +173,7 @@ def correct(session, key, values, *, credit=False):
     _check_version(row, values['version'])
     require_editable(row)
     if row.status == 'voided':
-        raise MustReportError('这张票已登记作废，请先通过操作历史核对并撤销作废。')
+        raise MustReportError('这张票已登记作废，请核对发票状态，无法继续调整。')
     if row.manual_request_id and not row.invoice_no:
         raise MustReportError('请通过修改手工登记补填真实票号。')
     if not values['note'].strip():

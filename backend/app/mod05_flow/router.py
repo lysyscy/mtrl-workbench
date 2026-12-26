@@ -314,6 +314,8 @@ def api_revoke(
         result["notice_id"] = flow.notice_id
         if before:
             after = jc.notice_payment_effect(s, nid)
+            if after is None:
+                raise MustReportError("集采合同关联已变化，请刷新页面")
             result["jc_effect"] = {"contract_id": before["contract_id"],
                                    "before": str(before["pay_sum"]), "after": str(after["pay_sum"]),
                                    "protected": protected and stat_choice != "auto"}

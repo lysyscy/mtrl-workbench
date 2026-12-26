@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -334,7 +335,7 @@ class PaymentStatView:
 
 
 def payment_stats(
-    rows: list[PaymentStatView], *, granularity: str = GRAN_WEEK, buckets: list[str] | None = None
+    rows: list[PaymentStatView], *, granularity: str = GRAN_WEEK, buckets: Collection[str] | None = None
 ) -> dict:
     """付款统计：`{项目: {桶: Σ有效流水实际付款金额}}`。"""
     grid: dict = {}

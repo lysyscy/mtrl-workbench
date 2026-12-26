@@ -33,6 +33,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, false,
@@ -102,14 +103,14 @@ class JcContract(Base):
     bill_name: Mapped[str] = mapped_column(String(255), default="")                     # i8 单据名原文
     material_name: Mapped[str] = mapped_column(String(128), index=True, default="")     # 材料名（抓取）
     supplier: Mapped[str] = mapped_column(String(128), index=True, default="")          # 供应商（抓取）
-    contract_amt: Mapped[float] = mapped_column(MONEY, default=0)                       # 合同金额（唯一可抓的金额）
+    contract_amt: Mapped[Decimal] = mapped_column(MONEY, default=0)                       # 合同金额（唯一可抓的金额）
     #: ⭐ **甲方单位**（i8 的 `PhidCustomerEnt_EXName`）—— 用户 2026-09-20 口径的**判据列**。
     #:   ⚠️ 它**只在贸易公司合同上决定 `contract_amt` 是谁的价**（见 `KIND_PARTY_*` 那段）。
     #:   ⚠️ 人**不手改**它（i8 的事实）⇒ 在 `FETCH_COLS` 里、重抓刷新。
     #:   ⚠️ 存量行**必须带 `server_default=''`**（已有数据的库加 `NOT NULL` 列会 NotNullViolation —— 2026-09-19 踩过）。
     party_name: Mapped[str] = mapped_column(String(128), default="", server_default="", index=True)
     trade_co: Mapped[str | None] = mapped_column(String(128), nullable=True)            # 贸易公司名（手工 · 可空）
-    trade_contract_amt: Mapped[float | None] = mapped_column(MONEY, nullable=True)      # 贸易公司合同金额（可空）
+    trade_contract_amt: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)      # 贸易公司合同金额（可空）
     tag: Mapped[str] = mapped_column(String(8), index=True, default=TAG_IN)             # 两态（默认「纳入台账」）
     arch: Mapped[str] = mapped_column(String(8), default="")                            # 合同存档情况（手工）
     arch_no: Mapped[str] = mapped_column(String(64), default="")                        # 合同存档号（手工）
@@ -149,7 +150,7 @@ class JcInvoice(Base):
     )
     kind: Mapped[str] = mapped_column(String(8), index=True, default=KIND_SUPPLIER)      # supplier | trade
     invoice_date: Mapped[str] = mapped_column(String(10), default="")                    # 发票日期（必填 · 域层校验）
-    amount: Mapped[float] = mapped_column(MONEY, default=0)                              # 金额（> 0 · 不设上限）
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                              # 金额（> 0 · 不设上限）
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -173,7 +174,7 @@ class JcPayment(Base):
         ForeignKey("jc_contract.id", ondelete="CASCADE", name="fk_jc_payment_contract"), index=True
     )
     pay_date: Mapped[str] = mapped_column(String(10), default="")                        # 付款日期
-    amount: Mapped[float] = mapped_column(MONEY, default=0)                              # 付款金额
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                              # 付款金额
     source: Mapped[str] = mapped_column(String(8), index=True, default=SRC_MANUAL)       # manual | notice
     notice_id: Mapped[int | None] = mapped_column(
         # ⚠️ 命名外键；通知书被删 ⇒ 置空（但保留这条付款事实，⛔ 不跟着删）

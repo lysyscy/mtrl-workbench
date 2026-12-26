@@ -162,6 +162,8 @@ def start_job(account: str, request: FetchRequest) -> FetchJobOut:
         except RuntimeError as exc:
             with session_scope() as session:
                 job = session.get(NoticeFetchJob, initial.id)
+                if job is None:
+                    raise
                 _fail(job, human_reason("无法启动付款通知书抓取任务", exc))
                 return _snapshot(job)
         resources.pop_all()  # The worker now owns the client.

@@ -35,6 +35,8 @@ from zipfile import ZipFile
 class Formula(str):
     """An Excel formula with its independently computed initial display value."""
 
+    result: Decimal | int | float | str | None
+
     def __new__(cls, expression, result):
         value = super().__new__(cls, expression)
         if not expression.startswith('='):

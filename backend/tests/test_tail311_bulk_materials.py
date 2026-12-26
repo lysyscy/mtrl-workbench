@@ -23,8 +23,11 @@ def sample(monkeypatch):
     with Session(get_engine(), autoflush=False) as s:
         assert s.execute(text('select current_database()')).scalar_one() == 'mtrl_workbench_test'
         token = uuid4().hex
-        projects = [_project(s, f'__自检仓_311_{token}_{i}__') for i in range(3)]
-        a, b, empty = [p.warehouse_name for p in projects]
+        a, b, empty = [f'__自检仓_311_{token}_{i}__' for i in range(3)]
+        # 建档时已有旧用油金额的仓库保留手填带入，其他仓库自动启用联动。
+        s.add(AnalysisBigManual(ym='2026-09', warehouse_name=a, oil=Decimal('0'), note='311带入'))
+        s.flush()
+        projects = [_project(s, warehouse) for warehouse in (a, b, empty)]
         rows = [JcContract(project_id=p.id, material_name='311材料', trade_co=trade,
                            tag=tag, contract_date='2020-01-01')
                 for p, trade, tag in [(projects[0], '', TAG_IN),
@@ -37,7 +40,6 @@ def sample(monkeypatch):
             for kind, amount in [('supplier', supplier), ('trade', trade)]:
                 s.add(JcInvoice(contract_id=c.id, kind=kind, invoice_date='2025-01-01',
                                 amount=Decimal(amount)))
-        s.add(AnalysisBigManual(ym='2026-09', warehouse_name=a, oil=Decimal('0'), note='311带入'))
         s.flush()
         monkeypatch.setattr(big.P1S, 'all_projects', lambda session: projects)
         monkeypatch.setattr(order, 'load_order', lambda session: [b, a, empty])
@@ -74,6 +76,7 @@ def test_owner_matches_list_and_big_sees_uncommitted_invoice(sample, monkeypatch
     assert [r['derived']['mat_cum'] for r in data['rows']] == [
         Decimal('7.25'), Decimal('132.01'), Decimal('0.00')]
     assert data['totals']['mat_cum'] == Decimal('139.26')
+    assert [r['oil_linked'] for r in data['rows']] == [True, False, True]
     assert data['rows'][1]['manual']['oil'] == {'value': Decimal('0.00'), 'from': '2026-09'}
     assert data['rows'][1]['manual']['note']['value'] == '311带入'
 
@@ -105,6 +108,7 @@ def test_owner_fixed_query_count_and_empty_set(sample):
 def test_big_calls_port_once_same_session_and_none_error(sample, monkeypatch):
     s, keys, _ = sample
     original = big.MAIN_MATERIAL_PORT
+    assert original is not None
     calls = []
     def spy(session, warehouse_keys):
         assert session is s and warehouse_keys == set(keys)

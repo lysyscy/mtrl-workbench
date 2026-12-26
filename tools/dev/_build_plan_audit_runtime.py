@@ -37,13 +37,14 @@ def constants(path, names):
 def build():
     direct = ['app/core/errors.py', 'app/core/money.py', 'app/core/payment_contracts.py', 'app/mod04_plan/domain.py']
     sources = direct+['app/mod04_plan/models.py','app/mod05_flow/models.py']
-    files = {name:(ROOT/'backend'/name).read_bytes() for name in direct}
+    source_bytes = {name: (ROOT/'backend'/name).read_bytes().replace(b'\r\n', b'\n') for name in sources}
+    files = {name: source_bytes[name] for name in direct}
     files['app/mod04_plan/models.py'] = constants(ROOT/'backend/app/mod04_plan/models.py',
         ['MATCH_MATCHED','MATCH_UNMATCHED','MATCH_AMBIGUOUS','EDITABLE_COLUMNS'])
     files['app/mod05_flow/models.py'] = b'from app.core.payment_contracts import PAY_METHODS as PAY_METHODS\n'
     for pkg in ('app','app/core','app/mod04_plan','app/mod05_flow'):
         files[pkg+'/__init__.py'] = b''
-    files['manifest.json'] = json.dumps({p:sha256((ROOT/'backend'/p).read_bytes()).hexdigest()
+    files['manifest.json'] = json.dumps({p:sha256(source_bytes[p]).hexdigest()
                                          for p in sources},sort_keys=True,indent=2).encode('utf-8')
     TARGET.parent.mkdir(parents=True,exist_ok=True)
     with ZipFile(TARGET,'w') as out:

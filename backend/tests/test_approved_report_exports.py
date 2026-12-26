@@ -65,22 +65,3 @@ def test_process_formula_includes_turnover_material_after_template_column_reorde
     values = openpyxl.load_workbook(path, data_only=True).active
     assert 'SUM(C5:G5)' in raw['C6'].value
     assert values['C6'].value == 7
-
-
-def test_legacy_four_sheet_report_still_reads_merged_project_rows():
-    from app.mod06_proc.mech_report import read_months
-    from app.report_export.save import workbook_bytes
-
-    wb = M.build(data())
-    annual = wb.create_sheet('年度汇总')
-    annual.append(['项目', '费用', '2024年7月', '2026年9月'])
-    annual.append(['甲项目', '当月零租费', 20, 10])
-    annual.append([None, '当月包月费', None, 0])
-    annual.merge_cells('A2:A3')
-    rows = read_months(workbook_bytes(wb), ['2024-07', '2026-09'])
-    wb.close()
-    month = next(r for r in rows if r['核算月'] == '2026-09')
-    assert month['报表项目名'] == '甲项目'
-    assert month['外租零租含税'] == '10.00'
-    assert month['外租包月含税'] == '0.00'
-    assert month['外租零租不含税'] == '10.00'

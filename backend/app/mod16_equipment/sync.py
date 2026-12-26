@@ -195,6 +195,7 @@ class I8CustomFormEquipmentAdapter:
             row["u_msunit"] = unit_id
         version = None
         if original is not None:
+            assert before is not None
             changes = {key: value for key, value in row.items()
                        if not _field_matches(key, before.get(key), value)}
             if not changes:
@@ -233,6 +234,7 @@ class I8CustomFormEquipmentAdapter:
                                      project_id=origin)
         if stop:
             return stop
+        assert before is not None
         destination = self.project_ids.get(to_project) if to_project_phid is None else to_project_phid
         if not origin or not destination:
             return SyncResult("pending", "缺少 i8 项目映射，调拨待同步", before)

@@ -202,8 +202,6 @@ def application(args, run, env, owner, version, browser_notice_check=None):
     cookie_store.CACHE_DIR = private / 'i8_cookie'
     source_cache.DIR = settings().artifacts_path / 'i8_source'
     wh_cache.CACHE_DIR = settings().artifacts_path / 'i8_warehouse'
-    from app.core import preview_store
-    preview_store.PREVIEW_DIR = private / 'import_preview'
     from app.report_export import service as exports
     exports.EXPORT_ROOT = run / 'exports'
     from app.main import create_app

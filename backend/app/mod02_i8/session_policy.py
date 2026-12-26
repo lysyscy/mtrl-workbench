@@ -7,7 +7,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from threading import Lock
-from typing import Iterator
+from typing import Generator
 
 from app.core.config import get_settings, i8_base_of
 from app.core.errors import MustReportError, NotConfiguredError
@@ -54,7 +54,7 @@ def revoke_kick_token(token: str, *, owner: str) -> None:
 @contextmanager
 def unified_i8_session(
     payload: object, *, owner: str, operation: str, scope: dict,
-) -> Iterator[None]:
+) -> Generator[None]:
     """Run the operation using clients from `open_i8_client` and server-owned scope values.
 
     HTTP binds the actual destination and credentials for the entire operation.

@@ -35,7 +35,7 @@ import base64
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
+from typing import Generator
 from urllib.parse import urlsplit
 
 import httpx
@@ -366,7 +366,7 @@ _relay_scope: ContextVar[tuple[str, str, ConnectionInfo | None]] = ContextVar(
 
 
 @contextmanager
-def relay_scope(mode: str, device_id: str = "", *, owner: str | None = None) -> Iterator[None]:
+def relay_scope(mode: str, device_id: str = "", *, owner: str | None = None) -> Generator[None]:
     """Hold the confirmed browser connection for the duration of an operation."""
     mode = resolve_mode(mode)
     device = str(device_id or "")

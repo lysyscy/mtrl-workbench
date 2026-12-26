@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 from sqlalchemy import JSON, Numeric, any_, create_engine, literal
@@ -66,7 +66,7 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 @contextmanager
-def session_scope() -> Iterator[Session]:
+def session_scope() -> Generator[Session]:
     """短事务：正常退出提交、异常回滚。
 
     ⚠️ 长耗时任务（抓取 / 渲染 / 打包）**先取完数据、关掉写事务再做**，不得持写事务。

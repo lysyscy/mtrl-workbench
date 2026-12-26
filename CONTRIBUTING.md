@@ -23,8 +23,6 @@ uv run --directory backend --locked prek run
 
 类型检查无需连接数据库。自动运行条件见[后端 CI](.github/workflows/backend-checks.yml)。
 
-`backend/ty-baseline.json` 记录存量诊断，未匹配基线的类型错误会使检查失败。修复存量问题或重命名相关文件后，先核对检查结果。需要更新基线时，在命令末尾添加 `--update-baseline`，查看差异后复跑检查。ty 的基线格式仍处于预览阶段，升级 ty 时核对基线兼容性。
-
 ## 够用即止：按影响选测
 
 用户 2026-10-22 确认本项目为个人 Agent 开发、少量账号（大概率两个用户名），按实际发生可能性、业务后果与维护执行成本选保障。

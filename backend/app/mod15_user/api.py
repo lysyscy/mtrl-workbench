@@ -203,8 +203,8 @@ def api_do_login(account: str = Form(""), password: str = Form(""),
     return resp
 
 
-@router.post("/api/m15/logout")
-def api_logout(request: Request) -> dict:  # noqa: ARG001 —— 与别的写动作同形
+@router.post("/api/m15/logout", response_model=dict)
+def api_logout(request: Request) -> Response:  # noqa: ARG001 —— 与别的写动作同形
     """**登出**（§1.5.1）—— ⚠️ 只清 cookie，**不碰任何业务数据**（"退出后业务数据不受影响"）。
 
     ⚠️ 返回 `{ok, message}` 同本模块其它写动作；⭐ **清 cookie 由本端点自己做**
@@ -225,7 +225,7 @@ def _palette(name: str) -> dict:
 
     ⚠️⚠️ 取值一律从 `page.render_theme(name)` 里**解析**（唯一真源），
        ⛔ **不在这里、也不在壳里写死任何色值** —— 主题名的合法性、取值都只有一处主人
-       （`mod03_notice.page`，`ACC-UI-THEME-001/001-03`「单一真源」钉着它）。
+       （`core.ui_theme`，`ACC-UI-THEME-001/001-03`「单一真源」钉着它）。
     ⚠️ 为什么要给这么几个角色（而不是只给主色）：用户 2026-09-21 反馈「换主题**感觉不到颜色变化**」——
        真因是**浅色系那几套只差一个主色**，在满屏表格里看不出来。
        ⇒ 让每一套用它**自己的一小片配色**（底色 / 表面 / 边框 / 文字）画一张卡，
@@ -441,7 +441,7 @@ def api_set_i8(req: I8In) -> dict:
             who = u.name or u.account
             if (u.i8_user or "").strip():
                 return f"{who} 的 i8 绑定已保存：账号「{u.i8_user}」" + (
-                    "" if (u.i8_password or "") else
+                    "" if u.i8_password else
                     "（i8 密码为空 —— 抓取时会拿它去登录 i8，登录会失败）")
             return (f"{who} 的 i8 绑定已清空 —— 之后抓取会被拦下并提示先填"
                     "（不会改用共享账号顶掉别人的会话，§7.8 · 2026-09-30 起）")
@@ -521,6 +521,7 @@ def api_delete(req: IdIn) -> dict:
             # ⚠️ ⛔ **不要**再写 `actor or R.ensure_seeded(s)` 那种兜底 ——
             #    那会在"取不到当前登录用户"时**悄悄拿首个管理员顶替**，
             #    于是刚加的那道 `assert_is_admin` **等于没有**（兜底把闸口绕过去了）。
+            assert actor is not None
             u = R.soft_delete(s, _uid(req.id), actor=actor)
             return f"账号 {u.name or u.account} 已删除（软删）· 账号名保留，历史留痕里仍能认出这个人"
     return _run(go)
@@ -544,6 +545,7 @@ def api_transfer(req: IdIn) -> dict:
         with session_scope() as s:
             actor = _me(s)
             D.assert_is_admin(actor)          # ⚠️ 同样⛔ 不用 `or ensure_seeded` 兜底（会把闸口绕过去）
+            assert actor is not None
             target = R.get(s, _uid(req.id))
             if target is None:
                 raise AppError(f"账号不存在：id={req.id!r}")

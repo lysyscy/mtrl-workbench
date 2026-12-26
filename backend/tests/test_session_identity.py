@@ -163,7 +163,7 @@ def test_login_uses_own_preferences_i8_and_display_name(isolated_identity):
     worker = create("worker", name="Same display")
     login(client, worker)
     assert client.post("/api/m15/ui-scale", json={"ui_scale": "large"}).json()["ok"]
-    from app.mod03_notice.page import theme_names
+    from app.core.ui_theme import theme_names
 
     theme = list(theme_names())[0]
     assert client.post("/api/m15/theme", json={"theme": theme}).json()["ok"]
@@ -172,7 +172,9 @@ def test_login_uses_own_preferences_i8_and_display_name(isolated_identity):
         assert session.get(UserAccount, admin.id).ui_scale != "large"
         assert session.get(UserAccount, worker.id).theme == theme
         assert session.get(UserAccount, admin.id).theme != theme
-        assert R.theme_by_account(session, SESS.read(client.cookies.get(SESS.COOKIE_NAME))) == theme
+        account = SESS.read(client.cookies.get(SESS.COOKIE_NAME))
+        assert account is not None and account == worker.account
+        assert R.theme_by_account(session, account) == theme
     probe = client.get("/__identity_probe").json()
     assert probe == {"account": worker.account, "operator": "Same display",
                      "i8": ["fake-i8-worker", "fake-i8-password-worker"]}
@@ -261,7 +263,8 @@ def test_internal_label_matches_once_and_disabled_session_policy_is_unchanged(is
     client, create, scope, prefix = isolated_identity
     worker = create("worker", name=prefix + "worker")
     with scope() as session:
-        assert R.by_identity(session, worker.account).id == worker.id
+        account = R.by_identity(session, worker.account)
+        assert account is not None and account.id == worker.id
     login(client, worker)
     with scope() as session:
         session.get(UserAccount, worker.id).status = D.STATUS_DISABLED

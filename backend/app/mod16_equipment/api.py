@@ -1,6 +1,6 @@
 """设备台账（mod16）HTTP 接口：守卫 /api/m16 路由、事务边界与三套 Excel 导出出口。"""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/m16", tags=["设备台账"])
 
 
 @contextmanager
-def i8_adapter(session_mode: str, device_id: str) -> Iterator[I8CustomFormEquipmentAdapter | None]:
+def i8_adapter(session_mode: str, device_id: str) -> Generator[I8CustomFormEquipmentAdapter | None]:
     settings = get_settings()
     owner = current_name()
     if not settings.m16_i8_sync_enabled or not owner:

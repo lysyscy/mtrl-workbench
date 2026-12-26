@@ -40,7 +40,7 @@ from app.mod02_i8 import fetch_task, report_export, source_cache
 from app.mod02_i8.client import I8OnlineConflictError, serialize_fetch
 from app.mod02_i8.browser_relay import open_i8_client
 from app.mod02_i8.browser_session import StrictSessionStopped
-from app.mod02_i8.repository import save_run_record
+from app.mod02_i8.service import save_run_record
 from app.mod02_i8.fetch_receipt import fetch_receipt
 from app.mod02_i8.sources import load_warehouse_rows
 from app.mod08_inv import importer

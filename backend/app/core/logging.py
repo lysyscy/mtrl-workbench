@@ -11,10 +11,14 @@ from __future__ import annotations
 
 import re
 import sys
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from app.core.config import get_settings
+
+if TYPE_CHECKING:
+    from loguru import Record
 
 _SENSITIVE_KEYS = (
     "password",
@@ -41,7 +45,7 @@ def redact(text: str) -> str:
     return _BEARER_RE.sub(lambda m: f"{m.group(1)} ***", text)
 
 
-def _patcher(record: dict) -> None:
+def _patcher(record: Record) -> None:
     record["message"] = redact(record["message"])
 
 

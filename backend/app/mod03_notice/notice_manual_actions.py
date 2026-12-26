@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from app.core.errors import MustReportError
 from app.core.money import MoneyError, require_non_negative, to_money
-from app.mod03_notice.models import EXCLUDE_NONE
+from app.mod03_notice.models import EXCLUDE_NONE, PaymentNotice
 from app.mod03_notice.notice_actions import (
     CATEGORY_CHOICES, MechanicalCleanupRequired, category_name, detach_mechanical_notices,
 )
@@ -228,7 +228,7 @@ def manual_project_options(projects) -> list[dict]:
 
 
 def apply_manual_save(session, *, row_id: str = "", entered_by: str, fields: dict,
-                      confirm_mechanical_cleanup: bool = False) -> tuple[object, str]:
+                      confirm_mechanical_cleanup: bool = False) -> tuple[PaymentNotice, str]:
     """**手动行新增 / 编辑**（§4.2.6）的**唯一出口** —— PRG（`POST /m03/notices/save`）与 JSON API
     （`POST /api/m03/actions/manual-save`）**共用这一份**：⛔ 不许两份校验、不许两份文案。
 
@@ -335,7 +335,7 @@ def manual_delete_impact(session, notice_id: int) -> dict:
     }
 
 
-def apply_manual_delete(session, notice_id: int, *, confirm_mechanical_cleanup: bool = False) -> tuple[object, str]:
+def apply_manual_delete(session, notice_id: int, *, confirm_mechanical_cleanup: bool = False) -> tuple[PaymentNotice, str]:
     """**删除一条手动行**（§4.2.6）的**唯一出口** —— PRG（`POST /m03/notices/delete`）与 JSON API
     （`POST /api/m03/actions/manual-delete`）**共用这一份**：⛔ 不许两份校验、不许两份文案。
 

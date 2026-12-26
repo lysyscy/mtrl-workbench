@@ -14,7 +14,7 @@ from sqlalchemy import delete
 
 from app.core.db import session_scope
 from app.core.errors import ExternalServiceError
-from app.mod01_projects.models import Project
+from app.mod01_projects.deletion import delete_project
 from app.mod02_i8.payable_source import fetch_payables
 from app.mod03_notice.models import PaymentNotice
 from app.mod11_jc import api, domain as D, repository as R, service as S
@@ -131,8 +131,9 @@ def test_preview_reads_payables_once_and_confirm_uses_local_facts_only(rollback_
     with session_scope() as s:
         assert R.links_by_notice(s, ids) == {ids[0]: [target_id], ids[1]: [target_id],
                                             ids[2]: [other_id], ids[3]: [other_id]}
-        assert s.get(PaymentNotice, ids[1]).jc_supplier == "甲"
-        assert s.get(PaymentNotice, ids[2]).jc_supplier == "乙"
+        n1, n2 = s.get(PaymentNotice, ids[1]), s.get(PaymentNotice, ids[2])
+        assert n1 is not None and n1.jc_supplier == "甲"
+        assert n2 is not None and n2.jc_supplier == "乙"
 
 
 @pytest.mark.parametrize("title", ["甲与乙钢材款", "钢材款"])
@@ -162,7 +163,8 @@ def test_preview_requests_payables_when_only_notice_supplier_is_unresolved(rollb
     assert reads == {"sessions": 1, "payables": 1}
     with session_scope() as s:
         assert R.links_by_notice(s, [nid]) == {nid: [cid]}
-        assert s.get(PaymentNotice, nid).jc_supplier == "甲"
+        saved = s.get(PaymentNotice, nid)
+        assert saved is not None and saved.jc_supplier == "甲"
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -182,18 +184,21 @@ def test_confirm_skips_preview_stale_local_facts(rollback_db, matching_api, chan
     row = client.post("/api/m11/auto-link-preview", json={"notice_ids": [nid]}).json()["rows"][0]
     assert row["bucket"] == "auto_ready"
     with session_scope() as s:
+        notice_row = s.get(PaymentNotice, nid)
+        contract_row = s.get(JcContract, cid)
+        assert notice_row is not None and contract_row is not None
         if change == "amount":
-            s.get(PaymentNotice, nid).amount_approved = Decimal("101.01")
+            notice_row.amount_approved = Decimal("101.01")
         elif change == "supplier":
-            s.get(PaymentNotice, nid).jc_supplier = "乙"
+            notice_row.jc_supplier = "乙"
         elif change == "project":
-            s.get(PaymentNotice, nid).ownership_id = other_pid
+            notice_row.ownership_id = other_pid
         elif change == "tag":
-            s.get(JcContract, cid).tag = D.TAG_OUT
+            contract_row.tag = D.TAG_OUT
         elif change == "contract_supplier":
-            s.get(JcContract, cid).supplier = "乙"
+            contract_row.supplier = "乙"
         elif change == "contract_project":
-            s.get(JcContract, cid).project_id = other_pid
+            contract_row.project_id = other_pid
         else:
             S.act_link_notice(s, notice_id=nid, contract_id=other_cid)
             if change == "unbound":
@@ -295,7 +300,7 @@ def test_unresolved_supplier_requires_one_project_wide_payable_pair(
         assert outcome.bucket == "needs_review" and outcome.target is None
         assert {c.contract_id for c in outcome.candidates} == {1, 2, 3}
     else:
-        assert outcome.bucket == "auto_ready" and outcome.target.contract_id == target_id
+        assert outcome.bucket == "auto_ready" and outcome.target is not None and outcome.target.contract_id == target_id
         assert outcome.payable_codes == [p["code"] for p in payables]
 
 
@@ -385,13 +390,16 @@ def test_manual_link_clears_unbind_protection(rollback_db, matching_api):
     preview = client.post("/api/m11/auto-link-preview", json={"notice_ids": [nid]}).json()
     assert preview["rows"][0]["rule_code"] == "manually_unlinked"
     with session_scope() as s:
-        assert s.get(PaymentNotice, nid).jc_auto_link_blocked is True
-        assert s.get(PaymentNotice, nid).jc_supplier == "甲"
+        saved = s.get(PaymentNotice, nid)
+        assert saved is not None and saved.jc_auto_link_blocked is True
+        assert saved.jc_supplier == "甲"
         assert R.payment_of_notice(s, nid) is None
     assert client.post("/api/m11/link", json={"notice_id": nid, "contract_id": cid}).json()["ok"]
     with session_scope() as s:
-        assert s.get(PaymentNotice, nid).jc_auto_link_blocked is False
-        assert R.payment_of_notice(s, nid).contract_id == cid
+        saved = s.get(PaymentNotice, nid)
+        assert saved is not None and saved.jc_auto_link_blocked is False
+        pay = R.payment_of_notice(s, nid)
+        assert pay is not None and pay.contract_id == cid
     assert reads == {"sessions": 0, "payables": 0}
 
 
@@ -422,7 +430,7 @@ def test_concurrent_confirmations_link_the_notice_once(matching_api):
         with session_scope() as s:
             s.execute(delete(PaymentNotice).where(PaymentNotice.id == nid))
             s.execute(delete(JcContract).where(JcContract.id == cid))
-            s.execute(delete(Project).where(Project.id == pid))
+            delete_project(s, pid)
 
 
 def test_source_pagination_and_money():

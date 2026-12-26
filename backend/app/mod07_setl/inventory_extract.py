@@ -1,9 +1,18 @@
 """焊材/气体库存年度汇总：统一读取原单入库金额，复用分类规则及按年聚合。"""
 from decimal import Decimal
+from typing import TypedDict
 from sqlalchemy.orm import Session
 from app.core.money import sum_money
 from app.mod07_setl import extract as X
 from app.mod08_inv.service import load_original_inbound
+
+
+class _AnnualRow(TypedDict):
+    warehouse: str
+    prior: Decimal
+    cells: list[Decimal | None]
+    balance: Decimal | None
+    total: Decimal
 
 
 def load_amounts(s: Session) -> dict:
@@ -18,7 +27,7 @@ def annual_grid(amounts, kind: str, *, warehouses, year: str, balances=None) -> 
     months = X.month_columns(year)
     template = X.extract_template_grid(amounts, kind, warehouses=warehouses, year=year, balances=balances)
     by_wh = {row["warehouse"]:row for row in template["rows"]}
-    rows = []
+    rows: list[_AnnualRow] = []
     for warehouse in warehouses:
         values = amounts.get(kind, {}).get(warehouse, {})
         prior = sum_money([value for ym,value in values.items() if ym < months[0]])

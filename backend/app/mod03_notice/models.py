@@ -22,11 +22,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, JSON_DOC, MONEY
+from app.mod03_notice.schemas import FetchJobStage, FetchJobStatus
 
 # 剔除来源（§4.2.2）
 EXCLUDE_NONE = ""                 # 未剔除
@@ -53,8 +55,8 @@ class PaymentNotice(Base):
     bill_type: Mapped[str] = mapped_column(String(32), index=True, default="material")
     project_name: Mapped[str] = mapped_column(String(255), default="")
     approve_status: Mapped[str] = mapped_column(String(32), default="")
-    amount_approved: Mapped[float] = mapped_column(MONEY, default=0)
-    amount_paid: Mapped[float] = mapped_column(MONEY, default=0)
+    amount_approved: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    amount_paid: Mapped[Decimal] = mapped_column(MONEY, default=0)
     fields: Mapped[dict] = mapped_column(JSON_DOC, default=dict)
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
@@ -78,8 +80,8 @@ class PaymentNotice(Base):
     #    唯一 i8 源字段 = `amount_approved`（审批金额，见上）；不要再加回这个字段。
     # 两个**旁路统计**字段（可手改、上限 = 审批金额、留痕、不被导入覆盖）
     #   ⭐ 「统计付款金额」默认值 = **已付金额（有效流水汇总）**（§4.4.7）
-    stat_settle: Mapped[float] = mapped_column(MONEY, default=0)
-    stat_paid: Mapped[float] = mapped_column(MONEY, default=0)
+    stat_settle: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    stat_paid: Mapped[Decimal] = mapped_column(MONEY, default=0)
 
     # i8 已撤单（§4.2.7）：保留可查 + 退出全部统计 + 默认隐藏；**有牵涉则硬拦**（不许静默退出）
     i8_revoked: Mapped[bool] = mapped_column(Boolean, index=True, default=False)
@@ -114,8 +116,8 @@ class NoticeFetchJob(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account: Mapped[str] = mapped_column(String(64))
     year_month: Mapped[str] = mapped_column(String(32))
-    status: Mapped[str] = mapped_column(String(16))
-    stage: Mapped[str] = mapped_column(String(24))
+    status: Mapped[FetchJobStatus] = mapped_column(String(16))
+    stage: Mapped[FetchJobStage] = mapped_column(String(24))
     stage_label: Mapped[str] = mapped_column(String(64))
     boot_id: Mapped[str] = mapped_column(String(32))
     result_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
@@ -142,8 +144,8 @@ class NoticeStatLog(Base):
         ForeignKey("payment_notice.id", ondelete="CASCADE"), index=True
     )
     field: Mapped[str] = mapped_column(String(32), index=True)      # stat_settle / stat_paid / stat_paid_auto（恢复事件）
-    before_amount: Mapped[float] = mapped_column(MONEY, default=0)  # 改前值
-    after_amount: Mapped[float] = mapped_column(MONEY, default=0)   # 改后值
+    before_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)  # 改前值
+    after_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)   # 改后值
     changed_by: Mapped[str] = mapped_column(String(64), default="")  # 改动人
     changed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)   # 时间
     note: Mapped[str] = mapped_column(String(512), default="")

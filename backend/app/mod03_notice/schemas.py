@@ -13,6 +13,11 @@ from pydantic import BaseModel, Field
 from app.core.schema_types import ApiResponseBase, MoneyStr
 
 
+PrintMode = Literal["print", "pdf"]
+PrintStage = Literal["connecting", "preparing", "dispatching", "done"]
+PrintStatus = Literal["running", "ready", "failed", "complete"]
+
+
 class BatchRequest(BaseModel):
     """批量操作请求。
 
@@ -21,7 +26,7 @@ class BatchRequest(BaseModel):
     """
 
     ids: list[int] = Field(..., min_length=1, description="系统内勾选的单据 id（单选或多选）")
-    mode: Literal["print", "pdf"] = Field("print", description="print=批量打印；pdf=只导出 PDF")
+    mode: PrintMode = Field("print", description="print=批量打印；pdf=只导出 PDF")
     session_mode: str = ""
     device_id: str = ""
     kick_token: str = ""
@@ -37,7 +42,6 @@ class DeliveryAttemptOut(BaseModel):
 
 
 class DeliveryFields(BaseModel):
-    delivery_status: Literal["pending", "accepted", "failed", "unknown"] = "pending"
     channel: str = ""
     job_id: int | None = None
     job_state: int | None = None
@@ -45,6 +49,7 @@ class DeliveryFields(BaseModel):
 
 
 class ItemOutcomeOut(DeliveryFields):
+    delivery_status: Literal["pending", "accepted", "failed", "unknown"] = "pending"
     notice_id: int
     bill_no: str
     ok: bool
@@ -102,10 +107,10 @@ class PrintBatchExportOut(BaseModel):
 
 class PrintBatchOut(BaseModel):
     batch_id: str
-    mode: Literal["print", "pdf"]
+    mode: PrintMode
     ids: tuple[int, ...]
-    stage: Literal["connecting", "preparing", "dispatching", "done"]
-    status: Literal["running", "ready", "failed", "complete"]
+    stage: PrintStage
+    status: PrintStatus
     total: int
     prepared_count: int
     dispatch_processed_count: int

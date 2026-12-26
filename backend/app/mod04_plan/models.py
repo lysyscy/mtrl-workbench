@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -41,8 +42,8 @@ class PlanRow(Base):
     match_candidates: Mapped[int] = mapped_column(Integer, default=0)  # 命中条数（重名 N 条）
 
     doc_no: Mapped[str] = mapped_column(String(64), index=True, default="")  # 单据号（**允许为空**）
-    flow_amount: Mapped[float] = mapped_column(MONEY, default=0)      # 该流程金额
-    planned_amount: Mapped[float] = mapped_column(MONEY, default=0)   # 本月预付款金额
+    flow_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)      # 该流程金额
+    planned_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)   # 本月预付款金额
 
     pay_date: Mapped[str] = mapped_column(String(32), default="")     # 可手改
     pay_method: Mapped[str] = mapped_column(String(32), default="")   # 可手改（现汇/银行承兑/商业承兑/供应链/其他）

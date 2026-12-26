@@ -128,7 +128,8 @@ def test_display_projection_keeps_historical_names_and_full_rule_input(rollback_
         sources = []
         for i, fields in enumerate([{}, {"BillName": None}, {"BillName": False}, {"BillName": 17},
                                     {"BillName": ["甲", 2]}, {"BillName": {"乙": 2, "甲": 1}},
-                                    {"BillName": "规则用单据"}, {"BillName": "旧" + chr(0) + "名称"}, {"unused": "旧" + chr(0) + "字段"}]):
+                                    {"BillName": "规则用单据"}, {"BillName": r"旧\u0000名称"},
+                                    {"unused": r"旧\u0000字段"}, {"BillName": "旧\u0001名称"}]):
             raw = {**fields, "source_only": "完整原始字段"}
             row = PaymentNotice(ph_id=f"test-display-name-{i}", doc_date="9999-12-31", fields=raw,
                                 excluded=i == 6, exclude_source=EXCLUDE_BY_RULE if i == 6 else "")
@@ -143,4 +144,4 @@ def test_display_projection_keeps_historical_names_and_full_rule_input(rollback_
         assert actual == expected
         assert [actual[r.id].bill_name for r in sources] == [str((r.fields or {}).get("BillName") or "") for r in sources]
         # The narrow projection must not replace any source entity held by this session.
-        assert all(s.get(PaymentNotice, r.id).fields["source_only"] == "完整原始字段" for r in sources)
+        assert all((row := s.get(PaymentNotice, r.id)) is not None and row.fields["source_only"] == "完整原始字段" for r in sources)

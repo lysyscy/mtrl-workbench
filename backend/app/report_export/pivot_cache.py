@@ -37,6 +37,7 @@ def rebuild_cache_def(tpl_pcd, data, num_cols, field_count, empty_fields=()):
                 col_vals.append(nv if nv is not None else '')
             else:
                 col_vals.append(str(v) if v is not None and str(v).strip() != '' else '')
+        seen: list[str | float]
         if not seen0:
             if any(v != '' for v in col_vals):
                 typ = 'n' if is_num else 's'
@@ -114,6 +115,8 @@ def rebuild_cache_def(tpl_pcd, data, num_cols, field_count, empty_fields=()):
         m = re.search(r'name="([^"]*)"', a)
         names.append(m.group(1) if m else 'f')
     m = re.search(r'<cacheFields count="\d+">(.*?)</cacheFields>', tpl_pcd, re.S)
+    if m is None:
+        raise ValueError('模板缺少 cacheFields')
     new_cd = (tpl_pcd[:m.start()]
               + '<cacheFields count="%d">' % field_count
               + ''.join('<cacheField name="%s" numFmtId="0">%s</cacheField>'
@@ -178,7 +181,7 @@ def verify_cache(out_path, data, verify_rules, empty_fields=()):
         if si is not None:
             for ch in si:
                 if ch.tag.endswith('n'):
-                    vals.append(float(ch.get('v')))
+                    vals.append(float(ch.attrib['v']))
                 else:
                     vals.append(str(ch.get('v')))
         fvals.append(vals)

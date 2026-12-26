@@ -117,26 +117,26 @@ class ProcHistorySnapshot(Base):
 
     # 材料 10 列：`in_0..in_4` = 入库 5 类 · `out_0..out_4` = 出库 5 类
     # （下标与 `domain.CATEGORIES` 一一对应；列数由测试钉住）
-    in_0: Mapped[float] = mapped_column(MONEY, default=0)
-    in_1: Mapped[float] = mapped_column(MONEY, default=0)
-    in_2: Mapped[float] = mapped_column(MONEY, default=0)
-    in_3: Mapped[float] = mapped_column(MONEY, default=0)
-    in_4: Mapped[float] = mapped_column(MONEY, default=0)
-    out_0: Mapped[float] = mapped_column(MONEY, default=0)
-    out_1: Mapped[float] = mapped_column(MONEY, default=0)
-    out_2: Mapped[float] = mapped_column(MONEY, default=0)
-    out_3: Mapped[float] = mapped_column(MONEY, default=0)
-    out_4: Mapped[float] = mapped_column(MONEY, default=0)
+    in_0: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    in_1: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    in_2: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    in_3: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    in_4: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    out_0: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    out_1: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    out_2: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    out_3: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    out_4: Mapped[Decimal] = mapped_column(MONEY, default=0)
 
     # 机械 6 列（下标与 `domain.MECH_COLUMNS` 一一对应；2026-09-26 补，迁移 `f3a7c1e5b9d2`）
     # ⚠️ `server_default="0"` 是**迁移给的**（往有行的表加非空列必须给默认值）—— 模型这行
     #    **必须一起声明**，否则 `alembic check` 天天报 `modify_default`（`TAIL-102` 的教训）。
-    mech_0: Mapped[float] = mapped_column(MONEY, default=0, server_default="0")   # 租分公司设备
-    mech_1: Mapped[float] = mapped_column(MONEY, default=0, server_default="0")   # 内租设备
-    mech_2: Mapped[float] = mapped_column(MONEY, default=0, server_default="0")   # 外租零租含税
-    mech_3: Mapped[float] = mapped_column(MONEY, default=0, server_default="0")   # 外租包月含税
-    mech_4: Mapped[float] = mapped_column(MONEY, default=0, server_default="0")   # 外租零租不含税
-    mech_5: Mapped[float] = mapped_column(MONEY, default=0, server_default="0")   # 外租包月不含税
+    mech_0: Mapped[Decimal] = mapped_column(MONEY, default=0, server_default="0")   # 租分公司设备
+    mech_1: Mapped[Decimal] = mapped_column(MONEY, default=0, server_default="0")   # 内租设备
+    mech_2: Mapped[Decimal] = mapped_column(MONEY, default=0, server_default="0")   # 外租零租含税
+    mech_3: Mapped[Decimal] = mapped_column(MONEY, default=0, server_default="0")   # 外租包月含税
+    mech_4: Mapped[Decimal] = mapped_column(MONEY, default=0, server_default="0")   # 外租零租不含税
+    mech_5: Mapped[Decimal] = mapped_column(MONEY, default=0, server_default="0")   # 外租包月不含税
 
 
 class ProcMaterialManual(Base):
@@ -150,7 +150,7 @@ class ProcMaterialManual(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey('project.id', ondelete='SET NULL'), nullable=True, index=True)
     ym: Mapped[str] = mapped_column(String(7), nullable=False)
     column_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    amount: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
 
 
 class ProcCutoff(Base):
@@ -174,7 +174,7 @@ class ProcMechImportChange(Base):
     warehouse_name: Mapped[str] = mapped_column(String(128))
     ym: Mapped[str] = mapped_column(String(7))
     column_key: Mapped[str] = mapped_column(String(16))
-    before_amount: Mapped[float] = mapped_column(MONEY)
+    before_amount: Mapped[Decimal] = mapped_column(MONEY)
     before_batch: Mapped[str] = mapped_column(String(64), default="")
 
 

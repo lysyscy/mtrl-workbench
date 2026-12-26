@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, false, func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
@@ -92,7 +92,7 @@ def list_contracts(
         stmt = stmt.where(JcContract.supplier.contains(str(supplier).strip()))
     if str(project_key or "").strip():
         project = projects.get(str(project_key).strip())
-        stmt = stmt.where(JcContract.project_id == project.id) if project else stmt.where(False)
+        stmt = stmt.where(JcContract.project_id == project.id) if project else stmt.where(false())
     # ⭐ 默认行序 = **合同日期从早到晚、同一天按录入先后、无日期放最后**（用户 2026-11-03 口径）。
     # ⚠️ `contract_date` 是 `String(10)` 且 **NOT NULL**（无日期 = 空串，⛔ 不是 SQL NULL）
     #    ⇒ 后置只能靠"空串排最后"这个布尔序，⛔ 别写 `NULLS LAST`（这里根本没有 NULL）。

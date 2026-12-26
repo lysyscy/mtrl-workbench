@@ -67,14 +67,14 @@ def _extract_amounts(s: Session) -> dict:
     return I.load_amounts(s)
 
 
-def _mech_amounts(s: Session) -> dict[str, dict[str, dict[str, object]]]:
+def _mech_amounts(s: Session) -> dict[str, dict[str, list[Decimal | None]]]:
     """机械：`{仓库: {月份: [6 列]}}`（过程资料机械 6 列的手录旁路表，§5.2.5）。
 
     ⚠️ 只取 `with_sources=False` 的原值：本表装配只要 warehouse / ym / mech_0..5，
     默认出口另附的 `sources` ＋ `effective_signature`（每行整包来源副本与 sha256）
     在这里**一律被丢弃**，却要按行现算——2026-11 实测 205 行时它占 `_amounts` 的大头。
     """
-    out: dict[str, dict[str, list]] = {}
+    out: dict[str, dict[str, list[Decimal | None]]] = {}
     for row in P6S.load_mech(s, with_sources=False):
         wh = str(row.get("warehouse") or "")
         ym = str(row.get("ym") or "")

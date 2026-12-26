@@ -41,17 +41,21 @@ def server():
         def do_GET(self):
             if self.headers.get('Cookie') != 'mw_session=test-cookie':
                 self.send_response(401)
+                self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
             if self.path == '/redirect':
                 self.send_response(303)
+                self.send_header('Content-Length', '0')
                 self.send_header('Location', 'http://127.0.0.1:1/never-send-cookie')
                 self.end_headers()
                 return
+            body = json.dumps({'schema': 1, 'ok': True}).encode()
             self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
-            self.wfile.write(json.dumps({'schema': 1, 'ok': True}).encode())
+            self.wfile.write(body)
 
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = Thread(target=httpd.serve_forever, daemon=True)
@@ -99,7 +103,7 @@ def test_packaged_rules_match_canonical_and_run_without_repo_or_database(tmp_pat
     with ZipFile(skill/'resources/audit-runtime.zip') as archive:
         manifest = json.loads(archive.read('manifest.json'))
         for path, digest in manifest.items():
-            assert sha256((repo/'backend'/path).read_bytes()).hexdigest() == digest
+            assert sha256((repo/'backend'/path).read_bytes().replace(b'\r\n', b'\n')).hexdigest() == digest
         assert not any('db.py' in name or 'config.py' in name for name in archive.namelist())
     program = '''
 import sys

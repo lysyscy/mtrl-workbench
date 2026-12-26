@@ -257,7 +257,7 @@ def verify_display(out_path, displays):
         vals = []
         if si is not None:
             for ch in si:
-                vals.append(float(ch.get('v')) if ch.tag.endswith('n') else str(ch.get('v')))
+                vals.append(float(ch.attrib['v']) if ch.tag.endswith('n') else str(ch.get('v')))
         fvals.append(vals)
         fg = f.find('{%s}fieldGroup' % NS)
         # ⚠️ 模板里**基础字段自己**也带 `<fieldGroup par="N"/>`（空壳，只是"我属于 N 这个分组"）
@@ -268,8 +268,8 @@ def verify_display(out_path, displays):
             fgrp.append(None)
         else:
             fgrp.append({'items': [c.get('v') for c in gi],
-                         'map': [int(c.get('v')) for c in dd],
-                         'base': int(fg.get('base'))})
+                         'map': [int(c.attrib['v']) for c in dd],
+                         'base': int(fg.attrib['base'])})
     cr = ET.fromstring(zf.read('xl/pivotCache/pivotCacheRecords1.xml'))
     recs = []
     for r in cr.findall('{%s}r' % NS):

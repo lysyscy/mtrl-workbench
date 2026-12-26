@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -48,7 +49,7 @@ class FeeManualItem(Base):
         ForeignKey("project.id", ondelete="CASCADE"), index=True
     )
     item_name: Mapped[str] = mapped_column(String(128), default="")               # 项名（可改、可重名）
-    amount: Mapped[float] = mapped_column(MONEY, default=0)                      # 金额（允许 0 与负数）
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                      # 金额（允许 0 与负数）
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -73,7 +74,7 @@ class LegacyFeeManualItem(Base):
     ym: Mapped[str] = mapped_column(String(7), index=True, default="")
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
     item_name: Mapped[str] = mapped_column(String(128), default="")
-    amount: Mapped[float] = mapped_column(MONEY, default=0)
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
 

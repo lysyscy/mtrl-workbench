@@ -160,13 +160,13 @@ class I8BrowserSessionClient(I8Client):
         self._login_blocked += 1
         raise StrictSessionEnded(_STOP_SESSION_ENDED)
 
-    def _resolve_target(self, path: str) -> str:
+    def _resolve_target(self, path: str, session: httpx.Client) -> str:
         """算出这条请求真正的目的地（绝对地址原样用；相对地址按会话站点拼）。"""
         text = str(path)
         parsed = _parse_url(text)
         if parsed is not None:
             return text
-        return str(self._session.base_url.join(text))
+        return str(session.base_url.join(text))
 
     def _assert_allowed(self, target: str) -> None:
         """目的地不是配置的 i8 站点 ⇒ 一条请求都不发就停止。"""
@@ -175,22 +175,22 @@ class I8BrowserSessionClient(I8Client):
 
     # —— 请求 / 解析 ————————————————————————————————————————————————
 
-    def request(self, method: str, path: str, **kwargs: object) -> httpx.Response:
+    def request(self, method: str, path: str, *, retry_expired: bool = True, **kwargs: object) -> httpx.Response:
         # 先过站点校验（不一致就此停止，**一条请求都不发**）；通过后才记一次"真的发出去了"。
-        self._ensure_session()
-        self._assert_allowed(self._resolve_target(path))
+        session = self._ensure_session()
+        self._assert_allowed(self._resolve_target(path, session))
         self._attempts += 1
-        resp = super().request(method, path, **kwargs)
+        resp = super().request(method, path, retry_expired=retry_expired, **kwargs)
         if resp.status_code in _REDIRECT_STATUSES or resp.is_redirect:
             self._redirect_blocked += 1
             raise StrictRedirectStopped(_STOP_REDIRECT)
         return resp
 
-    def get_json(self, path: str, **kwargs: object) -> object:
-        return self._json_or_stop(self.request("GET", path, **kwargs))
+    def get_json(self, path: str, *, retry_expired: bool = True, **kwargs: object) -> object:
+        return self._json_or_stop(self.request("GET", path, retry_expired=retry_expired, **kwargs))
 
-    def post_json(self, path: str, **kwargs: object) -> object:
-        return self._json_or_stop(self.request("POST", path, **kwargs))
+    def post_json(self, path: str, *, retry_expired: bool = True, **kwargs: object) -> object:
+        return self._json_or_stop(self.request("POST", path, retry_expired=retry_expired, **kwargs))
 
     @staticmethod
     def _json_or_stop(resp: httpx.Response) -> object:

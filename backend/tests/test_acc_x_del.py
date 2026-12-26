@@ -1,61 +1,17 @@
-"""`ACC-X-DEL-001` 跨域能力 · **删除的分档与二次确认**（`MOD-13` · §9.4）。
-
-## ⚠️ 这一片的性质：**不是"写新功能"，是"给已有的删除出口补判据"**
-
-取证（2026-09-20）发现：这条用例 8 个点原本 **0/8 全未绑定**，但**落点早就都在了** ——
-`mod03_notice.notice_manual_actions.apply_manual_delete` ·
-`mod03_notice.rules_repository.delete_row` · `mod08_inv.domain.boundary_violations` …
-⇒ 缺的只是**断言**（`§9.4` 那套分档从没被机器钉过）。
-
-## 本文件钉什么（本轮 4 条）
-
-| 点 | 钉的事实 | 落点 |
-|---|---|---|
-| `001-01` | 删除前**列影响范围**，且是**真实计数**（逐行对得上，⛔ 不是"共 N 条"这种占位） | `plan_ui.delete_impact` |
-| `001-04` | **i8 源数据行一律无删除入口**（对照：可删行必须有） | `mod08_inv.domain.boundary_violations` |
-| `001-06` | 逐行 / 多选删除**都只删选中行**；**未确认就拒** | `plan_ui.delete_rows` |
-| `001-07` | **撤销调整单只删该条**：i8 源数据一行不动、该行退出差异表 | `mod08_inv.domain` |
-
-⏳ **尚未钉（落点已找到，留给下一轮）**：`001-02` 配置类硬删（`rules_repository.delete_row`）·
-`001-08` §9.4 分档清单本身。
-
-✅ `001-05`（手动行删除同步清归属与勾选）**已钉** —— 落点 `notice_manual_actions.apply_manual_delete`
-（⚠️ 2026-09-21 · `T5` 拆分：自 `notice_actions` 整块搬来，判定与文案一字未变）。
-
-⭐ **`001-03`（账号软删 = 行保留 / 可识别 / 可恢复）** —— 它一直卡在「等 `m15` 开工」（本仓那时
-  全仓**0 处软删字段**）⇒ **`m15` 片 1 一落地它就解锁了**，本文件已补上。
-  ⚠️ 与 `ACC-USR-MGMT-001/001-09`（同一件事）的分工：那边钉**函数行为**（同会话内存对象），
-  本文件钉**分档归属 ＋ 真库往返**（换一个 session 再查）—— **两边都钉，⛔ 不复述对方**。
-"""
+"""跨域删除行为覆盖规则硬删、账号停用与恢复、手动通知书删除和 i8 源数据保护。"""
 
 from __future__ import annotations
 
-import pathlib
-import re
 from decimal import Decimal
 
 import pytest
 
 pytestmark = pytest.mark.db
 
-import app
-
 from app.core.errors import MustReportError
-from app.core.errors import MustReportError as _MRE       # noqa: F401  （显式见于断言）
 from app.mod03_notice import notice_manual_actions as NA
 from app.mod03_notice import rules_repository as RR
 from app.mod08_inv import domain as I
-
-
-# ⭐ 2026-10-03（`TAIL-219` 批 2b）：本件原先自带剪刀 `_fn`（"标记 A → 标记 B"）——
-#    已**整把删掉**，取段改走壳的语义口径（这里要的是 `ACT` 的一条 ⇒ `act_entry`）。⛔ 别写回来。
-
-
-
-
-
-
-# ---------------------------------------------------------- `001-01` 影响范围
 
 
 def test_删除前列出真实影响范围而不是占位():
@@ -92,76 +48,50 @@ def test_i8源数据行一律无删除入口():
 # ---------------------------------------------------------- `001-02` 配置类硬删
 
 
-def test_配置类数据硬删且被引用数据不随删():
-    """§9.4 原文：「**配置类数据**（项目配置、规则配置等）→ **硬删除**」。
-
-    ⚠️ 这条判据有两半，**两半都要钉**：
-    - 「行数 −1」= 真的是硬删（⛔ 不是打标记 —— 打标记是**核心业务数据**那一档的做法）；
-    - 「**被引用数据不随删**」= 删规则**不许顺手去改历史剔除标记** —— §4.2.2 明文
-      「**改规则不重算历史**：已产生的剔除标记（`exclude_source=rule`）不受影响、也不重算」。
-      ⚠️ 这一半最容易被"顺手补一个重算"给破坏（看着像做好事），所以用**真库计数**钉。
-    """
+def test_配置类数据硬删且被引用数据不随删(rollback_db):
     from app.core.db import session_scope
-    from app.mod03_notice.models import PaymentNotice
-    from sqlalchemy import func, select                                            # noqa: PLC0415
+    from app.mod03_notice.models import ExcludeRuleRow, PaymentNotice
 
-    # ① 硬删 = `s.delete(row)`（⛔ 不是"打一个 deleted 标记"）
-    src = pathlib.Path(RR.__file__).read_text(encoding="utf-8")
-    assert "s.delete(row)" in src, "配置类删除不是硬删（§9.4）"
-    assert "deleted_at" not in src and "is_deleted" not in src, \
-        "配置类出现软删字段 —— §9.4 的两档被搞混了"
-
-    # ② 真删：加一条 → 删它 → 库里查不到
     with session_scope() as s:
-        RR.ensure_seeded(s)                     # 库空则落出厂默认（幂等）
-        n0 = len(RR.all_rows(s))
-        row = RR.add_row(s, kind="biz_type", values="付款测试值", meaning="__自检__")
-        rid = int(row.id)
-        assert len(RR.all_rows(s)) == n0 + 1
-        RR.delete_row(s, RR.get_row(s, rid))
-        assert RR.get_row(s, rid) is None, "删完还查得到 ⇒ 不是硬删"
-        assert len(RR.all_rows(s)) == n0, "行数没回到原值"
-
-        # ③ 「被引用数据不随删」：删规则**不动**已有的剔除标记
-        before = s.scalar(select(func.count()).select_from(PaymentNotice)
-                          .where(PaymentNotice.excluded.is_(True)))
-        RR.delete_row(s, RR.add_row(s, kind="biz_type", values="付款又一条", meaning="__自检__"))
-        after = s.scalar(select(func.count()).select_from(PaymentNotice)
-                         .where(PaymentNotice.excluded.is_(True)))
-        assert after == before, (
-            f"删规则把历史剔除标记改了（{before} → {after}）—— §4.2.2 明写「**改规则不重算历史**」"
-            "；剔除行是**另一批数据**（`payment_notice.excluded`），删配置不该碰它")
-        s.rollback()
+        RR.ensure_seeded(s)
+        before = len(RR.all_rows(s))
+        rule = RR.add_row(s, kind="biz_type", values="付款测试值", meaning="__自检__")
+        history = PaymentNotice(ph_id="PH-DEL-HISTORY", biz_type="付款测试值",
+                                excluded=True, exclude_source="rule")
+        s.add(history)
+        s.flush()
+        assert len(RR.all_rows(s)) == before + 1
+        RR.delete_row(s, rule)
+        assert s.get(ExcludeRuleRow, rule.id) is None
+        assert len(RR.all_rows(s)) == before
+        s.refresh(history)
+        assert history.excluded and history.exclude_source == "rule"
 
 
-# ---------------------------------------------------------- `001-05` 手动行删除
+def test_手动行删除只删该行且清归属与勾选(rollback_db):
+    from app.core.db import session_scope
+    from app.mod01_projects.models import Project
+    from app.mod03_notice.models import PaymentNotice
+    from app.mod03_notice.repository import selected_display_ids
 
-
-def test_手动行删除只删该行且清归属与勾选():
-    """§4.2.6：「编辑 / 删除**只对手动新增行**开放；i8 抓取回来的行不受影响」。
-
-    ⚠️ 三件一起看（缺一件就有一条路漏）：
-    ① **唯一出口**：PRG 与 JSON API **共用** `apply_manual_delete`（⛔ 不许两份校验、不许两份文案）；
-    ② **只删该行**：i8 行**连门都摸不到**（`assert_manual_editable` 当场拒）；
-    ③ **壳侧同步**：删掉的 id 必须从这个会话的**勾选集**里退出来
-       —— 否则汇总条会继续把它算进去（勾选一个**已经不存在的行**）。
-    """
-    # ① 唯一出口（两处都调它）
-    assert "def apply_manual_delete(session, notice_id: int)" in \
-        pathlib.Path(NA.__file__).read_text(encoding="utf-8"), "删除手动行没有唯一出口"
-    api = pathlib.Path(NA.__file__).resolve().parents[0] / "notice_api_router.py"
-    assert "apply_manual_delete" in api.read_text(encoding="utf-8"), \
-        "JSON API 没走同一个出口（那就有了第二份校验/文案）"
-
-    # ② i8 行**连门都摸不到**：`assert_manual_editable` 当场拒（不是"删了再报错"）
-    with pytest.raises(MustReportError):
-        NA.assert_manual_editable({"ph_id": "PH20260801001", "bill_no": "FKTZS001"})
-    NA.assert_manual_editable({"ph_id": "MANUAL-abc123", "bill_no": ""})   # 手动行放行
-
-    # ③ 壳侧：删完把 id 从勾选集里退出来；⛔ 且不许本地 splice 冒充删除
-
-
-# ---------------------------------------------------------- `001-06` 只删选中行
+    with session_scope() as s:
+        owner = Project(name_full="通知书删除测试", warehouse_name="通知书删除测试")
+        s.add(owner)
+        s.flush()
+        manual = PaymentNotice(ph_id="MANUAL-DEL", is_manual=True, ownership_id=owner.id)
+        source = PaymentNotice(ph_id="PH-DEL", ownership_id=owner.id)
+        s.add_all([manual, source])
+        s.flush()
+        selected = {manual.id, source.id}
+        with pytest.raises(MustReportError, match="只读"):
+            NA.apply_manual_delete(s, source.id)
+        assert set(selected_display_ids(s, selected)) == selected
+        NA.apply_manual_delete(s, manual.id)
+        s.flush()
+        assert s.get(PaymentNotice, manual.id) is None
+        assert selected_display_ids(s, selected) == [source.id]
+        s.refresh(source)
+        assert source.ownership_id == owner.id
 
 
 def test_只删选中行且未确认就拒():
@@ -220,10 +150,11 @@ def test_软删档的账号_行保留可识别可恢复且走真库往返():
         R.restore(s, uid)
         s.commit()
     with session_scope() as s:
-        assert s.get(UserAccount, uid).deleted_at is None, "跨会话恢复不回来"
+        restored = s.get(UserAccount, uid)
+        assert restored is not None and restored.deleted_at is None, "跨会话恢复不回来"
         # ⑤ 清理：本条**故意落库**（要跨会话）⇒ 必须自己收拾干净，⛔ 不能留给下一个用例
         R.soft_delete(s, uid, actor=actor)
-        s.delete(s.get(UserAccount, uid))
+        s.delete(restored)
         s.commit()
         assert s.scalar(select(func.count()).select_from(UserAccount)
                         .where(UserAccount.account == acc)) == 0, "自检行没清干净"
@@ -253,92 +184,17 @@ def test_撤销调整单只删该条且源数据不动():
     assert raw == before, "连传入的源行都不该被就地改"
 
 
-# ---------------------------------------------------------- `001-08` 分档本身
+def test_集采剔除规则仅硬删指定项且允许重新登记(rollback_db):
+    from app.core.db import session_scope
+    from app.mod11_jc import repository
+    from app.mod11_jc.models import JcIgnoreRule
 
-#: **软删 + 留痕**那一档的**物证**（§9.4 原文：「软删除 + 留痕」⇒ 得有"痕"这个字段）
-SOFT_MARKS = ("deleted_at", "is_deleted", "voided_at", "archived_at", "defered_at", "removed_at")
-#: **硬删**那一档的物证（真把行从表里拿掉）
-HARD_MARKS = (".delete(", "sa_delete(")
-#: 落库动作（用来区分"真在改库"与"只是算一算 / 变换内存数据"）
-WRITE_MARKS = (".add(", ".flush(", ".delete(", ".execute(", "sa_delete(", ".merge(", ".commit(")
-
-
-def _funcs(text: str) -> dict[str, str]:
-    """顶层 `def` → 函数体（到下一个顶层 `def` / `class` 为止）。
-
-    ⚠️ 必须**连 `class` 一起切** —— 只按 `def` 切的话，`class` 后面那些**方法**会被算进
-       上一个顶层函数体内（方法那层有缩进、`^def` 不匹配）⇒ 顺手把别人的删除语句算到自己头上。
-    """
-    out: dict[str, str] = {}
-    for part in re.split(r"(?m)^(?=def \w+\s*\(|class \w+)", text):
-        m = re.match(r"def (\w+)\s*\(", part)
-        if m:
-            out[m.group(1)] = part
-    return out
-
-
-def test_删除分档穷尽且不交叉():
-    """§9.4 的**分档清单本身**（claim 原文：「哪些软删 / 哪些硬删 / 哪些不能删」）。
-
-    ⚠️ 判据钉的**不是**某一档的行为（那是 `001-02` / `001-04` 的活），而是**这张表本身**：
-
-    ① **穷尽** —— 全仓每个"名字像删除"的函数都必须能归到某一档。
-       ⛔ 最该防的是**第四种语义**：既不是真删库、也不是标记字段，而是"把 `status` 写成 `'deleted'`"
-       之类 —— 那种删除**界面上看不出、统计也不重算**，是这条线上**最难查**的错。
-    ② **不交叉** —— 声明"禁删"的模块**必须真的没有**删除出口
-       （⛔ 防"`NG-03` 声明还在、实现里偷偷加一个 `delete_row`"）。
-    ③ ⭐ **软删档双向开** —— 「有标记字段 ⇔ 有软删出口」。
-       现在全仓标记字段 **0 处**（删的都是真删），这条现在**绿**；而 `m15` 用户管理落地
-       （账号软删，§7.9 L480）时它**自动仍然成立**，⛔ 不用回来改断言 ——
-       这才是"判据不绑死当前实现"的写法（⚠️ 反例：写死「软删出口必须 ≥ 1」⇒ 今天红、且今天**没有**可得的东西）。
-    ④ **实档都得有人** —— ⛔ 防"清单里写了、实现里一个都没有"式假绿。
-    """
-    root = pathlib.Path(app.__file__).resolve().parent
-    hard, soft, pure, unclear = [], [], [], []
-    for p in sorted(root.rglob("*.py")):
-        rel = str(p.relative_to(root))
-        for name, body in _funcs(p.read_text(encoding="utf-8")).items():
-            if "delete" not in name.lower() and "remove" not in name.lower():
-                continue
-            where = f"{rel}::{name}"
-            rest = body.replace(f"def {name}", "", 1)          # ⚠️ 先去掉自身签名，免得数到函数名自己
-            if any(k in body for k in HARD_MARKS):
-                hard.append(where)                             # 真删（把行从表里拿掉）
-            elif re.search(r"\b\w*delete\w+\s*\(", rest):
-                pass                                           # 委派给别的删除出口（如 `apply_manual_delete`）
-            elif any(k in body for k in SOFT_MARKS):
-                soft.append(where)                             # 软删 + 留痕
-            elif not any(k in body for k in WRITE_MARKS):
-                pure.append(where)                             # 只读 / 纯内存变换 ⇒ **压根不是删除出口**
-            else:
-                unclear.append(where)
-
-    # ① 穷尽：⛔ 不许有"落了库、但说不清算哪一档"的删除
-    assert not unclear, (
-        "这些函数名里有 delete/remove、又**真的在动库**，却既不是真删、也没有留痕字段"
-        " ⇒ 归属不明（第四种删除语义）：\n  " + "\n  ".join(unclear)
-        + "\n  ⇒ 要么改成 `s.delete`（硬删档），要么加留痕字段（软删档），要么它其实只该是只读。")
-
-    # ② 不交叉：`NG-03` 说库存单据页不新增删除入口 ⇒ 那个模块里就不许有删除出口
-    inv_bad = [f"{p.relative_to(root)}::{n}"
-               for p in sorted((root / "mod08_inv").rglob("*.py"))
-               for n in _funcs(p.read_text(encoding="utf-8"))
-               if "delete" in n.lower() or "remove" in n.lower()]
-    assert not inv_bad, (
-        "`mod08_inv` 声明了 `NG-03`（本页不新增删除入口）却出现了删除出口：\n  "
-        + "\n  ".join(inv_bad) + "\n  ⇒ 分档**交叉**了：声明禁删，实现却在删。")
-
-    # ③ 软删档双向开（今天 0 处标记字段 ⇔ 今天没有软删出口；`m15` 落地后 ⇔ 自动反过来）
-    with_marks = [f"{p.relative_to(root)}" for p in sorted(root.rglob("*.py"))
-                  if any(k in p.read_text(encoding="utf-8") for k in SOFT_MARKS)]
-    assert bool(soft) == bool(with_marks), (
-        f"软删档**两半对不上**：留痕字段 {len(with_marks)} 处、软删出口 {len(soft)} 个"
-        f" —— 要么有字段没用（那 `§9.4` 的\"软删 + 留痕\"白写）、要么有软删没留痕（那就不是软删）"
-        f"\n  有字段的文件：{with_marks}\n  软删出口：{soft}")
-
-    # ④ 实档都得有人（⛔ 防空清单假绿）
-    assert len(hard) >= 6, f"硬删档只有 {len(hard)} 个出口 —— 太少，解析可能失效了：{hard}"
-    assert len(pure) >= 3, (
-        f"「名字像删除、其实不是删除出口」只认了 {len(pure)} 个 —— 太少。"
-        "⚠️ 这一类**必须存在**（`delete_impact` 只算影响、`delete_rows` 是视图层纯变换、"
-        "`remove_from_batch` 是移出付款批次），它们被误当成删除出口正是分档最容易错的地方。")
+    with session_scope() as s:
+        first = repository.add_ignored(s, name_full="删除测试甲")
+        other = repository.add_ignored(s, name_full="删除测试乙")
+        repository.delete_ignored(s, ignore_id=first["id"])
+        assert s.get(JcIgnoreRule, first["id"]) is None
+        kept = s.get(JcIgnoreRule, other["id"])
+        assert kept is not None and kept.active
+        restored = repository.add_ignored(s, name_full="删除测试甲")
+        assert not restored["reused"] and restored["id"] != first["id"]

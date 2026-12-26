@@ -1,9 +1,8 @@
-"""付款通知书 / 运行记录 仓储（切片 1 最小）。
+"""付款通知书仓储（切片 1 最小）。
 
 依据：
 - 工程坑 1.2-5：schema 经迁移；**落库走 ORM**，不手建表。
 - 幂等：取数按 `ph_id` upsert（再次导入合并，§9.5）。
-- 运行记录属**技术台账**，不参与业务统计。
 """
 
 from __future__ import annotations
@@ -16,10 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
-from app.mod02_i8.repository import (  # noqa: F401  ← 运行记录仓储归 MOD-02，此处再导出
-    create_run_record as create_run_record,
-    finish_run_record as finish_run_record,
-)
+from app.core.errors import MustReportError
 from app.mod03_notice.domain import StatTrace, adjust_stat
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, NoticeStatLog, PaymentNotice
 
@@ -179,20 +175,22 @@ def adjust_notice_stat(
     返回 `None` 表示**值没变、什么都没做**（§4.2.7：不做无意义的重算，也不产生空留痕）。
     四种拒绝（非法金额 / 非旁路字段 / 超上限 / 值没变）里前三种由 `adjust_stat` **显式抛出**。
     """
-    notice = session.get(PaymentNotice, int(notice.id),
-                         with_for_update={"key_share": True}, populate_existing=True)
+    notice_id = int(notice.id)
+    locked = get_notice(session, notice_id, with_for_update={"key_share": True}, populate_existing=True)
+    if locked is None:
+        raise MustReportError(f"通知书 {notice_id} 不存在")
     trace = adjust_stat(
-        notice_id=int(notice.id),
+        notice_id=notice_id,
         field=field,
         value=value,
-        approved=notice.amount_approved,
-        before=getattr(notice, field),
+        approved=locked.amount_approved,
+        before=getattr(locked, field),
         changed_by=changed_by,
         note=note,
     )
     if trace is None:
         return None
-    setattr(notice, field, trace.after)
+    setattr(locked, field, trace.after)
     add_stat_trace(session, trace)
     session.flush()
     return trace
@@ -362,11 +360,6 @@ def upsert_notice(session: Session, *, ph_id: str, **fields) -> PaymentNotice:
     existing.fetched_at = datetime.now()
     session.flush()
     return existing
-
-
-# ⚠️ 运行记录（RunRecord）的读写已归 MOD-02（`app.mod02_i8.repository`），
-#    本文件顶部已**再导出** `create_run_record` / `finish_run_record`，调用方无需改。
-
 
 
 def restore_stat_paid_auto(session: Session, notice: PaymentNotice, *, changed_by: str, total) -> None:

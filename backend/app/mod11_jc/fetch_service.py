@@ -47,7 +47,7 @@ from app.mod02_i8.browser_relay import open_i8_client
 from app.mod02_i8.browser_session import StrictSessionStopped
 from app.mod02_i8.contract_source import ContractFetcher
 from app.mod02_i8.notice_source import APPROVE_STATUS_DONE, APPROVE_STATUS_OTHER
-from app.mod02_i8.repository import save_run_record
+from app.mod02_i8.service import save_run_record
 from app.mod02_i8.sources import CommonProjectSource, load_warehouse_rows
 from app.mod11_jc import repository as R
 from app.mod11_jc.models import KIND_PARTY_UNKNOWN
@@ -92,7 +92,7 @@ def match_projects(rows: list[dict], projects: list) -> dict:
             doc_name=str((row.get("fields") or {}).get("BillName") or ""),
             projects=index,
         )
-        if not d.settled:
+        if not d.settled or d.target_id is None:
             if d.kind == "needs_choice":
                 multi += 1
             unmatched.append({**row, "unsettled_kind": d.kind, "unsettled_reason": d.reason})

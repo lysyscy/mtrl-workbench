@@ -1,4 +1,5 @@
 """空档案可删，任何关联和查询失败均拒删；只使用回滚测试库。"""
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -10,6 +11,7 @@ from app.core.db import Base, session_scope
 from app.core.errors import MustReportError
 from app.mod01_projects import deletion as D
 from app.mod01_projects.models import Project
+from app.mod06_proc.workbench_models import MechanicalMonthOffset, MechanicalNoticeMatch
 
 
 def project(s, **kw):
@@ -60,7 +62,7 @@ REFERENCES = [
 def test_each_reference_refuses_without_loss(rollback_db, table, key):
     with session_scope() as s:
         p = project(s, status='archived')
-        model = next(m.class_ for m in Base.registry.mappers if m.local_table.name == table)
+        model = next(m.class_ for m in Base.registry.mappers if getattr(m.local_table, 'name', None) == table)
         values = {key: p.id if key.endswith('_id') else p.warehouse_name}
         # Fill only mandatory non-default fields; the real model keeps its own defaults.
         for c in model.__table__.columns:
@@ -84,6 +86,26 @@ def test_each_reference_refuses_without_loss(rollback_db, table, key):
             D.delete_project(s, p.id)
         assert s.get(Project, p.id) is p
         assert s.execute(select(model)).scalars().all().count(row) == 1
+
+
+@pytest.mark.parametrize('model,fields', [
+    (MechanicalNoticeMatch, dict(selection=['2026-01'], notice_ids=[123], note='历史对平')),
+    (MechanicalMonthOffset, dict(relation='report', negative_ym='2026-01',
+                                 positive_ym='2026-02', amount=Decimal('8.00'))),
+])
+def test_mechanical_reconciliation_alone_prevents_cascade_delete(rollback_db, model, fields):
+    with session_scope() as s:
+        p = project(s)
+        row = model(project_id=p.id, **fields)
+        s.add(row)
+        s.flush()
+        preview = D.impact(s, p.id)
+        assert not preview['can_delete']
+        group = next(g for g in preview['groups'] if g['table'] == model.__tablename__)
+        assert group['count'] == 1 and group['rows'] == [{'id': row.id, 'project_id': p.id}]
+        with pytest.raises(MustReportError, match='不能删除'):
+            D.delete_project(s, p.id)
+        assert s.scalar(select(model).where(model.project_id == p.id)) is row
 
 
 def test_hierarchy_recheck_and_read_failure(rollback_db, monkeypatch):

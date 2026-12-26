@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -44,11 +45,11 @@ class InvDetail(Base):
     material_property: Mapped[str] = mapped_column(String(32), index=True, default="")
     spec: Mapped[str] = mapped_column(String(128), default="")
     unit: Mapped[str] = mapped_column(String(32), default="")
-    qty: Mapped[float] = mapped_column(MONEY, default=0)
-    price_excl: Mapped[float] = mapped_column(MONEY, default=0)                   # 不含税单价
-    price_incl: Mapped[float] = mapped_column(MONEY, default=0)                   # 含税单价
-    amount: Mapped[float] = mapped_column(MONEY, default=0)                       # 金额（i8 原始值）
-    tax_total: Mapped[float] = mapped_column(MONEY, default=0)                    # 价税合计
+    qty: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    price_excl: Mapped[Decimal] = mapped_column(MONEY, default=0)                   # 不含税单价
+    price_incl: Mapped[Decimal] = mapped_column(MONEY, default=0)                   # 含税单价
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                       # 金额（i8 原始值）
+    tax_total: Mapped[Decimal] = mapped_column(MONEY, default=0)                    # 价税合计
     biz_type: Mapped[str] = mapped_column(String(64), default="")
     vendor: Mapped[str] = mapped_column(String(128), default="")                  # 供应商 / 班组
     doc_date: Mapped[str] = mapped_column(String(32), index=True, default="")     # 单据日期
@@ -75,8 +76,8 @@ class InvAdjustment(Base):
     row_id: Mapped[int] = mapped_column(
         ForeignKey("inv_detail.id", ondelete="CASCADE"), index=True
     )
-    before_amount: Mapped[float] = mapped_column(MONEY, default=0)   # 改前（i8 原始金额）
-    amount: Mapped[float] = mapped_column(MONEY, default=0)          # 改后（调整后金额，≥ 0）
+    before_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)   # 改前（i8 原始金额）
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=0)          # 改后（调整后金额，≥ 0）
     overrides: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)  # NULL preserves legacy amount-only adjustments
     before_values: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     remark: Mapped[str] = mapped_column(String(512), default="")     # ⚠️ 必填（为什么调）

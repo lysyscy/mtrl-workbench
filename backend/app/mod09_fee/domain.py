@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import TypedDict
 
 from app.core.money import ZERO, amount_text, sum_money, to_money
 from app.core.period import default_period
@@ -60,9 +61,26 @@ def amount_problem(raw) -> str | None:
 # ---------------------------------------------------------------- 取数（自动项 / 手填项）
 
 
+class _AnnualAmounts(TypedDict):
+    item: str
+    business_key: str
+    manual: bool
+    prior: Decimal | None
+    months: list[Decimal | None]
+
+
+class _AnnualBucket(_AnnualAmounts):
+    periods: set[str]
+
+
+class _AnnualRow(_AnnualAmounts):
+    periods: list[str]
+    total: Decimal
+
+
 def annual_rows(*, year: str, project_key: str, items: list[dict], inv_rows: list[dict]) -> dict:
     """按原始项名汇总；空月与真实零分开，累计只加往年及所选年。"""
-    rows = {AUTO_NAME: {"item": AUTO_NAME, 'business_key': AUTO_NAME, "manual": False, "prior": ZERO,
+    rows: dict[str, _AnnualBucket] = {AUTO_NAME: {"item": AUTO_NAME, 'business_key': AUTO_NAME, "manual": False, "prior": ZERO,
                         "months": [ZERO for _ in range(12)], "periods": set()}}
 
     def add(name, ym, amount, manual, key=None):
@@ -85,11 +103,10 @@ def annual_rows(*, year: str, project_key: str, items: list[dict], inv_rows: lis
             add(AUTO_NAME, str(r.get("ym") or ""), r.get("amount"), False)
     for r in items:
         add(str(r.get("name") or ""), str(r.get("ym") or ""), r.get("amount"), r.get('manual', True), r.get('key'))
-    result = []
+    result: list[_AnnualRow] = []
     for row in rows.values():
-        row["total"] = (row["prior"] or ZERO) + sum((v or ZERO for v in row["months"]), ZERO)
-        row["periods"] = sorted(row["periods"])
-        result.append(row)
+        total = (row["prior"] or ZERO) + sum((v or ZERO for v in row["months"]), ZERO)
+        result.append({**row, "periods": sorted(row["periods"]), "total": total})
     return {"rows": result, "prior": sum((r["prior"] or ZERO for r in result), ZERO),
             "months": [sum((r["months"][i] or ZERO for r in result), ZERO) for i in range(12)],
             "total": sum((r["total"] for r in result), ZERO)}

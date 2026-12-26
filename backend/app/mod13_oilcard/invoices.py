@@ -263,7 +263,7 @@ def invoices(session):
 
 def require_editable(row):
     if row.deleted:
-        raise MustReportError('这张发票已从本地台账删除，请先通过操作历史撤销删除。')
+        raise MustReportError('这张发票已从本地台账删除，请重新读取台账并核对发票状态。')
 
 
 def save_remark(session, invoice_id, values):
