@@ -10,18 +10,13 @@
 4. 按下节风险选择验证。命令从仓根运行；Python版本、依赖和pytest配置以backend/pyproject.toml、uv.lock及pytest.ini为准，复用现有backend/.venv。需要数据库、浏览器或专项工具时，直接读[验证参考](docs/guides/development-and-verification.md)的对应分支。
 5. 核实际结果、相关旧内容与退出去向，再按本文保存；运行产物和工作树分别核验。本任务工作树按下文完成退出或明确保留。用途不明的先查实际消费者、活动任务与恢复依据；没有核实就明确保留，不按目录名或年龄删除。
 
-常用入口如下；后端命令只在已核专用测试目标运行，不能借正式库：
+数据库测试只在已核专用目标运行，不能借正式库。
 
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/backend_verify.py --source-env <明确来源.env> --test <backend内测试文件或节点> -- <pytest选项>
-uv run --directory backend --locked prek run
 ```
 
-## 后端类型检查
-
-在 Windows 上从仓根运行 `uv run --directory backend --locked --managed-python --isolated ty check`。uv 在独立的临时环境中使用 `backend/.python-version` 和 `backend/uv.lock` 指定的版本。工作台运行中的虚拟环境可以继续使用。
-
-类型检查无需连接数据库。自动运行条件见[后端 CI](.github/workflows/backend-checks.yml)。
+其他常用命令见 [AGENTS](AGENTS.md#从仓根验证)。Windows 类型检查使用隔离环境，避免占用运行中的虚拟环境。
 
 ## 够用即止：按影响选测
 
@@ -47,8 +42,6 @@ uv run --directory backend --locked prek run
 - **收尾受阻**：归属、内容吸收、消费者、链接边界或授权无法核清，保留相关现场并报告具体阻碍；不能将资源收尾报完成。
 
 执行移除前重新核绝对路径、全部本地状态和消费者；Junction/符号链接按链接本身处置，不递归进入共享目标。Windows 上独立安装的前端依赖可能含长路径；满足上述退出条件后，从主检出运行 `git -c core.longpaths=true worktree remove <工作树绝对路径>`，核实登记和目录均已退出。源码工作树、预览进程、数据库及证据各按自身用途退出；必要证据按需保留在主检出 `.scratch/run-<id>/` 或归档回现行文档，不为释放工作树复制整棵现场，也不把未知历史目录交给通用清理器。
-
-附加工作树新开的默认开发运行直接写入主检出的 `.scratch/run-<id>/`。
 
 ## 保存与操作权限
 

@@ -4,7 +4,7 @@
 
 ## 后端隔离验证参数
 
-backend_verify从仓根调用，--test可重复，测试路径相对backend，--之后支持`-q/-v/-x/-k/-m/--maxfail/--tb/--durations/--disable-warnings`和清空默认参数的`-o addopts=`，不能追加收集路径；仅在已核专用测试库创建独占临时schema，升级后运行明确节点，成功或测试失败均退出自有schema。pytest临时目录由入口在本run/work内独立分配，以独立argv参数传入，正常、非零或异常退出均回收；无需经PYTEST_ADDOPTS手工指定。报告分别记录schema与临时目录清理结果。不启动HTTP预览，不停止现有8065，也不复制/改写正式业务数据。pytest从启动起DATABASE_URL就是测试目标，MTRL_TEST_SOURCE_ENV仅供守卫读取明确来源身份；同库、不同目标和错缓存仍拒绝。默认沿workspace_paths归档日志与JSON报告，含源提交/dirty、测试选择、退出码及清理结果，不记录DSN或凭据。
+backend_verify从仓根调用，--test可重复，测试路径相对backend，--之后支持`-q/-v/-x/-k/-m/--maxfail/--tb/--durations/--disable-warnings`和清空默认参数的`-o addopts=`，不能追加收集路径；仅在已核专用测试库创建独占临时schema，升级后运行明确节点，成功或测试失败均退出自有schema。入口在系统临时目录分配 pytest 工作区，退出时尝试清理。报告分别记录schema与临时目录清理结果。不启动HTTP预览，不停止现有8065，也不复制/改写正式业务数据。pytest从启动起DATABASE_URL就是测试目标，MTRL_TEST_SOURCE_ENV仅供守卫读取明确来源身份；同库、不同目标和错缓存仍拒绝。默认沿workspace_paths归档日志与JSON报告，含源提交/dirty、测试选择、退出码及清理结果，不记录DSN或凭据。
 
 明确来源文件必须同时声明原库与测试库。父入口在连接、复制或建schema前比较文件声明与有效Settings的两侧数据库身份，并沿用默认检出原库的同库拒绝；环境覆盖指向别的库时先纠正环境，不以子pytest稍后拒绝代替保护。非空`PYTEST_ADDOPTS`或`PYTEST_PLUGINS`会在准备schema前明确拒绝；用上述显式参数选择测试，不静默忽略继承配置。
 
@@ -32,14 +32,13 @@ React 实现与交互约束回 [frontend-design](frontend-design.md)。旧 HTML/
 
 纯工具pytest放在`backend/tool_tests`，仓根运行`backend/.venv/Scripts/python.exe -B -X utf8 -m pytest -c backend/pytest.ini backend/tool_tests`，不经过业务conftest或数据库验证器。数据库配置/引擎保护与业务回滚夹具仍归`backend/tests`。
 
-工具用途及边界读 tools/README.md。prek 内置检查、凭据文件名与业务原件保护在真实 pre-commit 执行，不能跳钩子。前端源码、配置、单测或依赖变化由.github/workflows/frontend-checks.yml在push/PR运行锁定依赖安装、lint、typecheck和test:unit；纯Markdown变化不触发，检查无需数据库或浏览器。
+操作前核对[工具边界](../../tools/README.md)，提交时不得跳过钩子。
 
-默认新运行由 `tools/dev/workspace_paths.py` 统一写入主检出 `.scratch/run-<run-id>/<kind>`；路径以回执为准。后端 pytest 中间件用系统 TEMP，日志和报告留在本轮 `.scratch/run-<run-id>/`；预览候选使用本轮 `work/`，成功关闭后自动释放 `work/`，失败保留现场待查。生产发布回执写入 `var/state/frontend-release/current.json`。`.scratch/` 结论归位后及时清空，闲置超过 14 天的目录自动移入 `D:\_quarantine` 留存 14 天后清理。删除/移动仍核绝对路径、链接边界、实际用途与恢复依据。
+默认新运行由 `tools/dev/workspace_paths.py` 统一写入主检出 `.scratch/run-<run-id>/<kind>`；路径以回执为准。后端隔离验证的日志和报告留在本轮 `.scratch/run-<run-id>/`；预览候选使用本轮 `work/`，成功关闭后自动释放 `work/`，失败保留现场待查。生产发布回执写入 `var/state/frontend-release/current.json`。`.scratch/` 结论归位后及时清空，闲置超过 14 天的目录自动移入 `D:\_quarantine` 留存 14 天后清理。删除/移动仍核绝对路径、链接边界、实际用途与恢复依据。
 
+[暂存检查](../../AGENTS.md#从仓根验证)首次运行会为 Betterleaks 下载并构建 Go 依赖，Windows 需要 Git Bash。修复器改动文件后，核对差异并重新暂存。
 
-在仓根运行 uv run --directory backend --locked prek run 检查暂存内容。首次运行会为 Betterleaks 下载并构建 Go 依赖，Windows 需要 Git Bash。修复器改动文件后，核对差异并重新暂存。
-
-发布恢复的隔离回归在仓根运行 `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -q tests/test_frontend_operations.py`，以临时私有配置/资源和隔离服务边界验证失败码、恢复及资源核验；它不启停正式服务、不装配业务库。实际布局采集另按预览指南，在已核可丢弃副本执行。临时目录可由本轮`MTRL_TEST_WORK`指定，均由测试退出时清理。
+发布恢复的隔离回归在仓根运行 `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -q tests/test_frontend_operations.py`，以临时私有配置/资源和隔离服务边界验证失败码、恢复及资源核验；它不启停正式服务、不装配业务库。实际布局采集另按预览指南，在已核可丢弃副本执行。
 
 ## 前端工作树依赖
 

@@ -106,7 +106,6 @@ Spacing: group-small 8px, group 16px, section 24px
 Radius: input var(--radius-input, 6px), card var(--radius-card, 8px), inner var(--radius-inner, 6px), tag 4px
 North Star: "材料科专业案台"
 Rules:
-- The 单一主题来源 Rule. 色值由[主题主人](backend/app/core/ui_theme.py)维护，同时服务整页和主题预览；新组件引用角色，不在业务CSS复制配色表。
 - The 语义稳定 Rule. 成功、警告、危险、信息和类别各自使用专用角色。重要状态同时通过文字、位置或形状表达。
 - The 完整数值 Rule. 不借字号、排版或省略改变金额精度、单位和业务口径；自动布局保护完整金额/合计及指定标识，用户主动手调列宽的例外按原规范执行。
 - The 平稳表面 Rule. 普通背景、边界和间距负责分组，浮层用层叠、边界及必要阴影区分前后关系，不给每张业务卡片增加独立悬浮层。

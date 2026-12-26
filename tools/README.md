@@ -9,11 +9,10 @@
 | React布局采集 | dev/frontend_layout.py；指定本任务run并核唯一最新可丢弃副本，从真实导航采目标视口/字号与可见网格，未就绪/空样本/溢出非零；见预览指南布局入口。 |
 | React 副本预览与复制 | dev/frontend_preview.py、dev/frontend_preview_copy.py，配套模块为 dev/frontend_preview_server.py 和 dev/frontend_preview_runtime.py。操作与保护见[预览指南](../docs/guides/frontend-preview.md)。 |
 | 预览通知单专项核验 | dev/frontend_preview_browser_check.py 仅在单独授权的全新可丢弃副本上运行。 |
-| 暂存检查 | ops/hooks/pre-commit 调用 prek。规则见仓根 .pre-commit-config.yaml，含凭据与业务原件保护、基础校验、Ruff 和 Betterleaks。 |
-| 运行输出路径 | dev/workspace_paths.py 统一将自动工具运行输出写入主检出 `.scratch/run-<id>/`，子进程继承父轮，成功关闭释放 `work/` |
+| 开发工具路径 | 仓根复用 `tools.dev.workspace_paths.ROOT`。运行产物见[工具与产物](../docs/guides/development-and-verification.md#工具与产物)。 |
 | 付款计划核对 | dev/_build_plan_audit_runtime.py 打包局域网客户端使用的核对规则。 |
 | 单据渲染与打印 | probe/print_bills.py 按单据号登录 i8 取数，可能强踢现有会话。默认提交真实打印作业，传 `--no-print` 可跳过打印。登录和打印均需明确授权。 |
 
-历史工具通过 Git 追溯。油卡首次接续的回执和恢复入口见[油卡需求](../docs/requirements/oil-cards.md#首次接续)。可弃的一次性脚本使用系统临时目录；跨进程或需留证时放登记run的work，独有实现先保留或归正式工具。用途结束按消费者释放，不为同义检查建通用治理平台。
+一次性脚本放在 `.scratch/`，独有实现先保留或归正式工具。油卡首次接续的回执和恢复入口见[油卡需求](../docs/requirements/oil-cards.md)。
 
 命令、隔离及产物路径见docs/guides/development-and-verification.md，服务/备份脚本在ops。

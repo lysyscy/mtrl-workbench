@@ -27,7 +27,7 @@ Impeccable 提供通用设计方法，本工作台采用 Operate 取向；项目
 
 ## 共用样式与首次显示
 
-React 样式由 `apps/frontend/src/app/styles.css` 按固定顺序一次载入（`style.css` → `ui.css` → `page-layout.css` → 页面 CSS → `business-modal.css` → `ui-theme.css`），业务 JS 按路由懒加载；页面不得借首次进入追加 CSS 破坏覆盖顺序。登录页与工作台共用系统字体栈 `'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Segoe UI',system-ui,sans-serif`（Windows 优先 Microsoft YaHei UI，400/500 常规，600–700 粗体，数字 `tabular-nums` 实测 0–9 宽差 0px；Excel/PDF/打印沿各自模板字体）。
+调整 [styles.css](../../apps/frontend/src/app/styles.css) 时保留覆盖顺序，避免首次进入页面时改变其他页面的样式。登录页与工作台共用系统字体栈 `'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Segoe UI',system-ui,sans-serif`（Windows 优先 Microsoft YaHei UI，400/500 常规，600–700 粗体，数字 `tabular-nums` 实测 0–9 宽差 0px；Excel/PDF/打印沿各自模板字体）。
 
 页面根节点配对声明 `data-page-layout` 与 `page-shell--*`：
 

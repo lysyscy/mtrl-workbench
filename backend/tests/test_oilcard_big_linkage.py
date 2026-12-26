@@ -101,6 +101,20 @@ def extra(client, current, amount, remark=''):
     return result.json()['item']
 
 
+def test_big_custom_zero_stops_carry_and_clear_restores_prior_snapshot(scene):
+    client, (project, _) = scene
+    enable(client, project)
+    enable_big(client, project)
+    extra(client, row(client, project), '75', '十月')
+    november = extra(client, row(client, project, '2026-11'), '0', '暂停')
+    december = row(client, project, '2026-12')['big']
+    assert (december['amount'], december['source_ym'], december['remark']) == ('0.00', '2026-11', '暂停')
+
+    extra(client, november, '')
+    december = row(client, project, '2026-12')['big']
+    assert (december['amount'], december['source_ym'], december['remark']) == ('75.00', '2026-10', '十月')
+
+
 def test_promotion_does_not_detach_existing_custom_oil(scene):
     client, _ = scene
     name = '__placeholder_with_custom_' + uuid4().hex
