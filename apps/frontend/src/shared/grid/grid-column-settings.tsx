@@ -18,7 +18,7 @@ import {
 } from './grid-column-settings-state';
 import type { ColumnMeta, ColumnPinState, ColumnSettingEntry } from './grid-column-settings-state';
 
-export interface GridColumnSettingsController<T = unknown> {
+interface GridColumnSettingsController<T = unknown> {
   enabled: boolean;
   hasGroups: boolean;
   metas: readonly ColumnMeta[];

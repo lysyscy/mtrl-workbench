@@ -1,8 +1,8 @@
 import { cents, decimal } from '@/shared/api/api';
 
-export type OverageSide = 'supplier' | 'trade';
+type OverageSide = 'supplier' | 'trade';
 
-export interface SubtableOverage {
+interface SubtableOverage {
   /** 已保存累计超过 110% 阈值（严格 >110%，恰好 110% 不算超） */
   over: boolean;
   /** 合同额缺失/非正/不可解析：此时 over 恒为 false */

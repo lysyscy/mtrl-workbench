@@ -1,11 +1,11 @@
 import Decimal from 'decimal.js';
 import type { Choice, Pending, RentGroup, RentalLine } from './equipment-api';
 
-export type PendingMeta = {
+type PendingMeta = {
   from_project: string | null; to_project: string | null; transfer_date: string | null;
   suggested_side: 'from_project' | 'to_project' | null; purchase_date: string | null; scrap_date: string | null; queue: unknown[];
 };
-export type PendingGroup = { key: string; kind: Exclude<Pending, 'none'>; name: string; spec: string | null; lines: RentalLine[]; suggestedChoice: Choice | null; hasQueue: boolean; summary: string };
+type PendingGroup = { key: string; kind: Exclude<Pending, 'none'>; name: string; spec: string | null; lines: RentalLine[]; suggestedChoice: Choice | null; hasQueue: boolean; summary: string };
 
 export function parsePendingMeta(line: Pick<RentalLine, 'pending_meta_json'>): PendingMeta {
   let value: Record<string, unknown> = {};
@@ -43,7 +43,7 @@ export function suggestedPendingBatch(lines: RentalLine[]) {
   return lines.flatMap(line => { const choice = suggestedPendingChoice(line); return choice ? [{ line_id: line.id, choice }] : []; });
 }
 
-export type RentalEditableField = 'quantity' | 'custom_unit_price' | 'distribution_note';
+type RentalEditableField = 'quantity' | 'custom_unit_price' | 'distribution_note';
 export type RentalInlineField = 'distribution_note';
 export type RentalEditField = RentalInlineField | 'billing';
 export type RentalEditingRow = { projectKey: string; lineId: number; field: RentalEditField };

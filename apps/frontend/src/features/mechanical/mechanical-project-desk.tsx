@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Input, Popconfirm } from 'antd';
-import type { NoticeTarget, ReconciliationState, ReconciliationMode } from './mechanical-api';
+import type { NoticeTarget, ReconciliationState, ReconciliationMode, WorkWrite } from './mechanical-api';
 import { mechanicalMoney as money, noticeStartMonth } from './mechanical-api';
 import { MonthlyComparison, NoticeMatched, NoticeTotalComparison } from './mechanical-months';
-import type { WorkWrite } from './mechanical-months';
 import { ItemEditor, ItemLedger, PermanentReasonForm } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
 import { Amount, validMonth } from './mechanical-fields';

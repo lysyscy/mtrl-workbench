@@ -80,7 +80,6 @@
   .contract-chrome-actions { margin-inline-start: 0; }
 }
 .contract-form-grid label,.contract-field,.contract-remark { display: flex; flex-direction: column; gap: 6px; color: var(--tx2); }
-.contract-feedback { margin: 0; color: var(--tx2); }
 .contracts-grid {
   border-block-start: 1px solid var(--bd);
   border-radius: 0 0 var(--radius-card) var(--radius-card);
@@ -200,7 +199,7 @@
 .project-dialog .contract-remark{margin:0 0 16px}
 .contract-editor .dialog-close-heading{margin-block-end:calc(12px * var(--fscale))}
 .business-modal .contract-editor-discard,.business-modal .contract-tool-discard{width:min(calc(420px * var(--fscale)),calc(100vw - 24px))}
-@media(max-width:700px){.contract-form-grid,.contract-evidence{grid-template-columns:1fr}}
+@media(max-width:700px){.contract-form-grid{grid-template-columns:1fr}}
 
 .business-modal .contract-remark-editor{width:min(calc(640px * var(--fscale)),calc(100vw - 24px))}
 .contract-remark-editor textarea.ant-input{height:min(calc(240px * var(--fscale)),40dvh);min-height:calc(120px * var(--fscale));font-size:inherit;line-height:1.6;resize:vertical}

@@ -5,7 +5,7 @@ import { oilArchiveOrder } from './oilcard-api';
 import type { OilArchives } from './oilcard-api';
 
 export type OilOrderScope = { kind: 'account' | 'primary'; parentId: null } | { kind: 'secondary'; parentId: number | null };
-export type OilOrderChange = OilOrderScope & { previous: number[]; order: number[] };
+type OilOrderChange = OilOrderScope & { previous: number[]; order: number[] };
 export const primaryOrder = { kind: 'primary', parentId: null } satisfies OilOrderScope;
 export const accountOrder = { kind: 'account', parentId: null } satisfies OilOrderScope;
 

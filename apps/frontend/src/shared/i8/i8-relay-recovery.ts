@@ -2,7 +2,7 @@ import { ApiError } from '@/shared/api/api';
 import { bindBrowserIdentity, connectBrowser, isTransientRelayError, readBrowserIdentity, readBrowserState, runBrowserRelay } from './i8-browser-relay';
 import type { BrowserRelayState } from './i8-browser-relay';
 
-export type RelayConnectionUpdate =
+type RelayConnectionUpdate =
   | {phase: 'connecting' | 'retrying' | 'stopped'; message: string; code?: string; origin?: string}
   | {phase: 'connected'; state: BrowserRelayState; message: string};
 

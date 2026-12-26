@@ -1,6 +1,6 @@
 import { ApiError, body, cents, confirmWrite, decimal, record, requestJson } from '@/shared/api/api';
 
-export interface OilBigMonth { enabled: boolean; can_enable: boolean; recharge_amount: string; fee_custom_amount: string; own_amount: string | null; extra_amount: string | null; remark: string; version: string | null; source_ym: string | null; source_version: string | null; amount: string }
+interface OilBigMonth { enabled: boolean; can_enable: boolean; recharge_amount: string; fee_custom_amount: string; own_amount: string | null; extra_amount: string | null; remark: string; version: string | null; source_ym: string | null; source_version: string | null; amount: string }
 export interface OilFeeMonth { project_id: number; ym: string; enabled: boolean; can_enable: boolean; recharge_amount: string; custom_amount: string | null; remark: string; fee_amount: string; version: string | null; big: OilBigMonth }
 export interface OilLinkage { ym: string; rows: OilFeeMonth[] }
 const amount = (value: unknown): value is string => typeof value === 'string' && /^-?\d+(?:\.\d{1,2})?$/.test(value);

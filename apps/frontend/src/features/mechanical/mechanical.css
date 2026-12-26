@@ -1,6 +1,5 @@
 /* Mechanical report surfaces share the account theme and the standard grid geometry. */
 .mechanical-card{overflow:visible;font-size:calc(var(--font-ui-size) * 1px * var(--fscale))}
-.mechanical-card .card-head{flex-wrap:wrap}
 .mechanical-toolbar,.mechanical-edit-tools,.mechanical-summary-tools{border-bottom:1px solid var(--bd2)}
 .mechanical-rental-warning{margin:0;padding:calc(8px * var(--fscale)) calc(16px * var(--fscale));background:var(--wn-l);color:var(--wn-d);overflow-wrap:anywhere}
 .mechanical-toolbar .filters{padding:0;margin:0;border:0}
@@ -9,9 +8,9 @@
 .mechanical-toolbar .business-time-picker .ant-picker{height:calc(32px * var(--fscale));min-height:calc(32px * var(--fscale))}
 .mechanical-toolbar input[type=month]{width:10em}
 .mechanical-card .ag-cell .ant-btn{height:var(--control-sm);min-height:var(--control-sm);padding-inline:calc(8px * var(--fscale))}
-.mechanical-boundary,.mechanical-feedback{margin:calc(12px * var(--fscale)) calc(16px * var(--fscale));color:var(--tx2);font-size:calc(12px * var(--fscale))}
+.mechanical-feedback{margin:calc(12px * var(--fscale)) calc(16px * var(--fscale));color:var(--tx2);font-size:calc(12px * var(--fscale))}
 .mechanical-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8px * var(--fscale));overflow-wrap:anywhere}
-.mechanical-locate label,.mechanical-edit-tools label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
+.mechanical-edit-tools label{display:flex;align-items:center;gap:calc(8px * var(--fscale))}
 .mechanical-card:has(>.mechanical-grid){display:flex;flex-direction:column;height:auto;min-height:0}
 .mechanical-card:has(>.mechanical-grid)>:not(.mechanical-grid){flex-shrink:0}
 .mechanical-grid{flex:none;height:calc(300px * var(--fscale));min-height:0;width:100%;min-width:0}
@@ -50,7 +49,7 @@
 .mechanical-dialog label>select{display:block;margin-block:.5em}
 .mechanical-dialog details{margin:calc(12px * var(--fscale)) 0;border:1px solid var(--bd2);border-radius:var(--radius-inner);padding:calc(12px * var(--fscale))}
 .mechanical-dialog summary{cursor:pointer;font-weight:500;line-height:1.6}
-@media(max-width:740px){.mechanical-toolbar .filters{max-width:100%}.mechanical-locate label{max-width:100%;flex-wrap:wrap}.business-modal .mechanical-dialog{padding:calc(16px * var(--fscale))}}
+@media(max-width:740px){.mechanical-toolbar .filters{max-width:100%}.business-modal .mechanical-dialog{padding:calc(16px * var(--fscale))}}
 
 .mechanical-work small,.mechanical-dialog small { display:block; color:var(--tx2); font-weight:400; white-space:normal; }
 .mechanical-reduction-fields { display:grid; gap:calc(8px * var(--fscale)); margin-top:calc(12px * var(--fscale)); }
@@ -348,7 +347,6 @@ details.recon-notice-matched > summary { padding: .65rem .75rem; }
 .recon-editor { margin-block: .5rem; padding: .85rem 1rem; background: var(--sf2); border-block: 1px solid var(--bd); }
 .recon-editor > :is(.recon-fields, .recon-preview) { max-width: 68rem; }
 .recon-item-editor h4 { margin: 0; }
-.recon-ctx-tag { padding: .15rem .45rem; border: 1px solid var(--bd2); border-radius: var(--radius-input); background: var(--sf); color: var(--tx2); font-size: .9rem; }
 .recon-reason-form > .ant-input { width: min(100%, 16rem); }
 .recon-fields { align-items: start; margin-block: .65rem .9rem; }
 .recon-field { display: grid; align-content: start; gap: .25rem; min-width: 0; text-align: start; }
@@ -380,7 +378,6 @@ details.recon-notice-matched > summary { padding: .65rem .75rem; }
   color: var(--tx2);
 }
 .recon-preview-warn { border-color: var(--wn-bd); background: var(--wn-l); color: var(--wn-d); }
-.recon-preview-values { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: .3rem; }
 .recon-clearing { padding: .4rem 0 .2rem; }
 @container recon-work (width <= max(900px, 52rem)) {
   .recon-shell { grid-template-columns: minmax(0, 1fr); }

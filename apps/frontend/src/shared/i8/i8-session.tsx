@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { ApiError } from '@/shared/api/api';
 import {
   SESSION_MODE_BROWSER, SESSION_MODE_HTTP, checkBrowserReadiness, deviceId, disconnectBrowser, readBrowserIdentity, readBrowserState,
-  relayAvailable, relayConnectionWanted, relayMode, requestBrowserPermission, resetBrowserRelay, setRelayConnectionWanted,
+  relayAvailable, relayConnectionWanted, relayMode, requestBrowserPermission, setRelayConnectionWanted,
   setRelayMode, unbindBrowserIdentity,
 } from './i8-browser-relay';
 import type { BrowserRelayState, SessionChoice, SessionMode } from './i8-browser-relay';
@@ -17,7 +17,7 @@ interface BrowserWaiter {
   finish: (ready: boolean) => void;
 }
 
-export interface I8SessionValue {
+interface I8SessionValue {
   mode: SessionMode;
   state: BrowserRelayState | null;
   connected: boolean;
@@ -254,5 +254,3 @@ export function I8SessionProvider({blocked, owner, children}: {blocked: boolean;
     requestPermission, waitForBrowser]);
   return <I8SessionContext.Provider value={value}>{children}</I8SessionContext.Provider>;
 }
-
-export {resetBrowserRelay};

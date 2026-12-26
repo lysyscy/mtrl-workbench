@@ -34,7 +34,7 @@ const invoiceSchema = valibot.looseObject({
 const manualFields = valibot.looseObject({
   manual_request_id: nullableText, manual_date_text: nullableText, manual_cutoff_ym: nullableText,
 });
-export function readOilOriginal(value: unknown): OilInvoiceOriginal {
+function readOilOriginal(value: unknown): OilInvoiceOriginal {
   if (!valibot.is(originalSchema, value)) throw new ApiError('发票原件回执不完整，请重读核对。');
   return value;
 }
@@ -101,7 +101,7 @@ export async function saveOilInvoiceRemark(row: OilInvoice, remark: string, sign
   return saved;
 }
 
-export type OilAllocationFields = Pick<OilInvoiceAllocation, 'project_id' | 'account_id' | 'amount'>;
+type OilAllocationFields = Pick<OilInvoiceAllocation, 'project_id' | 'account_id' | 'amount'>;
 function checkParts(saved: OilInvoice, parts: OilAllocationFields[]) {
   return saved.allocations.length === parts.length && parts.every(p => saved.allocations.some(a => a.project_id === p.project_id && a.account_id === p.account_id && cents(a.amount) === cents(p.amount)));
 }

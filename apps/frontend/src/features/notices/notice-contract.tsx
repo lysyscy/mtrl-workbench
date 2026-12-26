@@ -15,7 +15,6 @@ import { body, cents, money, receipt } from './notices-api';
 import type { NoticeRow } from './notices-api';
 import { SupplierStep } from './notice-supplier-step';
 import type { Candidate } from './notice-contract-types';
-export type { Candidate } from './notice-contract-types';
 const textSchema = v.string();
 const nullableText = v.nullable(textSchema);
 const candidateResponse = v.looseObject({

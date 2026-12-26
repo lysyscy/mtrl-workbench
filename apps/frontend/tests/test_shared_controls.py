@@ -1,4 +1,4 @@
-"""Browser regressions for shared dialog, table and operation-history controls."""
+"""Browser regressions for shared dialog and table controls."""
 
 import re
 
@@ -188,6 +188,7 @@ def test_contract_grid_caret_and_party_select_keep_control_keys(
     if row["tag"] != "纳入台账":
         pick_option(page, "纳入状态", "全部")
     page.get_by_role("textbox", name="搜索", exact=True).fill(label)
+    page.get_by_role("button", name=re.compile(r"^" + re.escape(f"编辑{label} 账期") + r"( |$)")).click()
     field = page.get_by_label(label + " 账期", exact=True)
     field.fill("12")
     field.press("ArrowLeft")

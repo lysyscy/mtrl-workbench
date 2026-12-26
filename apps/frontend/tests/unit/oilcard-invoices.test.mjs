@@ -236,7 +236,7 @@ test('原登记重试收到冲突，重新读回和确认前保持锁定，缺�
   ledger.failRead = false;
   assert.equal(await queue.reread(), true);
   assert.equal(ledger.readback.status, 'missing');
-  assert.match(ledger.readback.message, /冲突.*核对操作历史/);
+  assert.match(ledger.readback.message, /冲突.*刷新核对当前台账/);
   assert.equal(registration.open(), undefined);
   queue.confirm(); registration.confirmRead();
   assert.equal(queue.getSnapshot().uncertain, false);

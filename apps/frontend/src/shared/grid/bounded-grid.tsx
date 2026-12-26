@@ -13,7 +13,7 @@ export interface BoundedGridMetrics {
 
 type ReadGridBaseProps<T> = Omit<Parameters<typeof ReadGrid<T>>[0], 'domLayout'>;
 
-export interface BoundedGridProps<T> extends ReadGridBaseProps<T> {
+interface BoundedGridProps<T> extends ReadGridBaseProps<T> {
   /** Minimum readable data rows when height is constrained (default 4). */
   minRows?: number;
   /** Optional CSS max-height cap for scroll-body modals or page sections. */

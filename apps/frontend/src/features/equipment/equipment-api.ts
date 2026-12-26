@@ -6,9 +6,9 @@ import type { SessionChoice } from '@/shared/i8/i8-browser-relay';
 
 export type ItemCategory = 'equipment' | 'turnover';
 export type InventoryCategory = 'tool' | 'turnover';
-export type Scope = 'current_asset' | 'fixed_asset' | 'off_book';
-export type RentalFlag = 'yes' | 'no' | 'pending';
-export type Status = 'in_use' | 'damaged' | 'pending_scrap';
+type Scope = 'current_asset' | 'fixed_asset' | 'off_book';
+type RentalFlag = 'yes' | 'no' | 'pending';
+type Status = 'in_use' | 'damaged' | 'pending_scrap';
 export type SyncStatus = 'synced' | 'pending' | 'conflict' | 'failed' | 'not_applicable';
 export type Pending = 'none' | 'transfer_attribution' | 'new_purchase_start' | 'scrap_stop';
 export type Billing = 'normal' | 'skip_month' | 'stopped' | 'blank';
@@ -180,7 +180,7 @@ const transferDeleteResult = schema.object({
 const scrapRow = schema.object({ ...equipmentScrap.entries, ...identityFields });
 export type TransferRow = schema.InferOutput<typeof transferRow>;
 export type ScrapRow = schema.InferOutput<typeof scrapRow>;
-export type Preview = Pick<EquipmentItem, 'name' | 'quantity' | 'item_category'> & { purchase_date: string };
+type Preview = Pick<EquipmentItem, 'name' | 'quantity' | 'item_category'> & { purchase_date: string };
 export type EquipmentPatch = Partial<
   Pick<
     EquipmentItem,

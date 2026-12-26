@@ -74,11 +74,11 @@
             ],
             "patterns": [
               {
-                "group": ["@/features/*", "@/features/**", "**/features/*"],
+                "group": ["@/features/*", "@/features/**", "**/features/*", "**/features/**"],
                 "message": "架构边界红线：src/shared/ 禁止导入 src/features/*。"
               },
               {
-                "group": ["@/app/*", "@/app/**", "**/app/*"],
+                "group": ["@/app/*", "@/app/**", "**/app/*", "**/app/**"],
                 "message": "架构边界红线：src/shared/ 禁止导入 src/app/*。"
               }
             ]
@@ -101,7 +101,7 @@
             ],
             "patterns": [
               {
-                "group": ["@/app/*", "@/app/**", "**/app/*"],
+                "group": ["@/app/*", "@/app/**", "**/app/*", "**/app/**"],
                 "message": "架构边界红线：src/features/* 禁止反向导入 src/app/*。"
               }
             ]

@@ -65,7 +65,7 @@ export class OilManualRegistration {
     if (!row) {
       let message = '';
       if (editing) message = '台账中未读到这条手工登记，请核对当前台账。';
-      else if (recovery?.canRetry === false) message = '原登记重试发生冲突，当前台账未找到此行。请先核对操作历史，避免重复登记。';
+      else if (recovery?.canRetry === false) message = '原登记重试发生冲突，当前台账未找到此行。请先刷新核对当前台账，避免重复登记。';
       readback = { status: 'missing', message };
     } else if (matchesManualOilInvoice(row, identity, fields)) {
       readback = { status: 'matched', id: row.id, message: editing ? '已在发票台账读到本次修改。' : '已在发票台账读到本次手工登记。' };

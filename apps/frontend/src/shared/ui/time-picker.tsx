@@ -3,7 +3,6 @@ import { PageActivity } from './page-activity';
 import { MotionAccess } from './workspace-motion';
 import { currentMonth } from '@/shared/api/business-time';
 export { timeRange, timeMatches } from '@/shared/api/business-time';
-export type { TimeRange } from '@/shared/api/business-time';
 import DatePicker from 'antd/es/date-picker';
 import Select from 'antd/es/select';
 import Button from 'antd/es/button';
@@ -14,8 +13,8 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 dayjs.locale('zh-cn');
 
-export type TimeMode = '月' | '跨月' | '年' | '季度' | '周' | '全部';
-export interface TimePickerProps {
+type TimeMode = '月' | '跨月' | '年' | '季度' | '周' | '全部';
+interface TimePickerProps {
   value: string;
   onChange: (value: string) => void;
   modes: readonly TimeMode[];

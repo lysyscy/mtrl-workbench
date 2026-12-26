@@ -1,11 +1,11 @@
-export interface BoundedGridEstimateInput {
+interface BoundedGridEstimateInput {
   rowCount: number;
   pinnedBottomCount?: number;
   scale?: number;
   hasHorizontalScroll?: boolean;
 }
 
-export interface BoundedGridMinInput {
+interface BoundedGridMinInput {
   minRows: number;
   rowCount: number;
   pinnedBottomCount?: number;
@@ -13,7 +13,7 @@ export interface BoundedGridMinInput {
   hasHorizontalScroll?: boolean;
 }
 
-export interface BoundedPaneSpec {
+interface BoundedPaneSpec {
   id: string;
   naturalHeight: number;
   minHeight: number;

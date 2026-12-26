@@ -3,12 +3,12 @@ import { ApiError, body, cents, confirmWrite, decimal, record, requestJson } fro
 
 export const kinds = ['焊材', '气体'] as const;
 export type ExtractKind = typeof kinds[number];
-export type Amount = string | null;
+type Amount = string | null;
 export interface SettlementRow { id: string; name: string; rows: number; begin: string; in: string; out: string; end: string }
-export interface Settlement { ym: string; rows: SettlementRow[]; counts: { warehouses: number; rows: number; files: number }; balance_ok: boolean }
+interface Settlement { ym: string; rows: SettlementRow[]; counts: { warehouses: number; rows: number; files: number }; balance_ok: boolean }
 export interface AnnualRow { warehouse: string; prior: Amount; balance: Amount; total: Amount; cells: Amount[] }
 export interface AnnualGrid { kind: ExtractKind; year: string; months: string[]; rows: AnnualRow[]; sum_row: Amount[] }
-export interface ExtractData { annual: Record<ExtractKind, AnnualGrid>; balances: Record<ExtractKind, Record<string, Amount>> }
+interface ExtractData { annual: Record<ExtractKind, AnnualGrid>; balances: Record<ExtractKind, Record<string, Amount>> }
 const numeric = (v: unknown): v is string => typeof v === 'string' && /^-?\d+(?:\.\d{1,2})?$/.test(v);
 const amount = (v: unknown): v is Amount => v === null || numeric(v);
 const invalid = () => new ApiError('报表读取不完整，请重读。');
@@ -35,12 +35,12 @@ const extract = v.looseObject({
   annual: v.objectWithRest(v.entriesFromList(kinds, annualGrid), v.unknown()),
   balances: v.objectWithRest(v.entriesFromList(kinds, v.record(v.string(), amountSchema)), v.unknown()),
 });
-export function readSettlement(value: unknown, ym: string): Settlement {
+function readSettlement(value: unknown, ym: string): Settlement {
   if (!v.is(settlement, value) || value.ym !== ym || value.rows.some(row => row.name !== row.id) ||
       new Set(value.rows.map(row => row.id)).size !== value.rows.length) throw invalid();
   return value;
 }
-export function readExtract(value: unknown, year: string): ExtractData {
+function readExtract(value: unknown, year: string): ExtractData {
   if (!v.is(extract, value)) throw invalid();
   for (const kind of kinds) {
     const grid = value.annual[kind];

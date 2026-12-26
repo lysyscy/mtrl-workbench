@@ -6,9 +6,9 @@ interface ArchiveDeleteStatus { deletable?: boolean; delete_block_reason?: strin
 export interface OilCard extends ArchiveDeleteStatus { id: number; request_id: string; card_no: string | null; kind: 'primary' | 'secondary'; parent_card_id: number | null; holder: string; status: 'active' | 'reclaimed' | 'archived'; remark: string; version: string }
 export interface OilAccount extends ArchiveDeleteStatus { id: number; request_id: string; name: string; project_id: number; card_id: number | null; status: 'active' | 'archived'; remark: string; version: string }
 export interface OilArchives { cards: OilCard[]; accounts: OilAccount[] }
-export type OilOrderKind = 'account' | 'primary' | 'secondary';
-export interface OilAssignment { id: number; account_id: number; project_id: number; card_id: number | null; previous_card_id: number | null; change_kind: 'assignment' | 'replacement'; request_id: string | null; changed_by: string; changed_at: string }
-export interface OilCardCustodyEvent { id: number; card_id: number; event_kind: 'reclaimed' | 'dispatched'; account_id: number | null; project_id: number | null; changed_by: string; changed_at: string }
+type OilOrderKind = 'account' | 'primary' | 'secondary';
+interface OilAssignment { id: number; account_id: number; project_id: number; card_id: number | null; previous_card_id: number | null; change_kind: 'assignment' | 'replacement'; request_id: string | null; changed_by: string; changed_at: string }
+interface OilCardCustodyEvent { id: number; card_id: number; event_kind: 'reclaimed' | 'dispatched'; account_id: number | null; project_id: number | null; changed_by: string; changed_at: string }
 export type CardFields = Pick<OilCard, 'card_no' | 'kind' | 'parent_card_id' | 'holder' | 'status' | 'remark'>;
 export type AccountFields = Pick<OilAccount, 'name' | 'project_id' | 'card_id' | 'status' | 'remark'>;
 const id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -28,11 +28,11 @@ const account = v.looseObject({
   ...archiveFields, name: v.pipe(v.string(), v.check(name => !!name.trim())),
   project_id: archiveFields.id, card_id: v.nullable(archiveFields.id),
 });
-export function readOilCard(value: unknown): OilCard {
+function readOilCard(value: unknown): OilCard {
   if (!v.is(card, value)) throw new ApiError('实体油卡读取不完整，请重读核对。');
   return value;
 }
-export function readOilAccount(value: unknown): OilAccount {
+function readOilAccount(value: unknown): OilAccount {
   if (!v.is(account, value)) throw new ApiError('用卡账户读取不完整，请重读核对。');
   return value;
 }

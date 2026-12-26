@@ -6,7 +6,7 @@ export const jcRuleKinds = {
   keyword: '项目内单据名关键词',
 } as const;
 export type JcRuleKind = keyof typeof jcRuleKinds;
-export interface JcCondition { kind: JcRuleKind; name_full: string; contract_no: string; bill_name_keyword: string }
+interface JcCondition { kind: JcRuleKind; name_full: string; contract_no: string; bill_name_keyword: string }
 export interface JcRule extends JcCondition { id: number; reason: string; operator: string; created_at: string }
 
 export const jcRulesPath = '/api/m14/jc-ignore';

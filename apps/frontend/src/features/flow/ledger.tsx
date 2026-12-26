@@ -81,7 +81,7 @@ function syncDeleteCell(gui: HTMLDivElement, { data: row, context, node }: ICell
   const button = child instanceof HTMLButtonElement ? child : document.createElement('button');
   if (button !== child) gui.replaceChildren(button);
   syncNativeButton(button, { text: '删除', className: 'ledger-delete', disabled: context.actions.current.busy(),
-    title: '删除历史行，可撤销', onClick: () => context.actions.current.remove(context.scope, row) });
+    title: '删除历史行', onClick: () => context.actions.current.remove(context.scope, row) });
   button.type = 'button';
 }
 const DeleteCell = createDomCellRenderer({ render: syncDeleteCell, update: syncDeleteCell });

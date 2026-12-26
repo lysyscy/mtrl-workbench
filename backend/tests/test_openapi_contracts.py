@@ -192,7 +192,7 @@ def test_openapi_spec_exposes_all_whitelisted_module_contracts(tmp_path: Path) -
     committed_snapshot = repo_root / "apps" / "frontend" / "openapi.json"
     assert out1.read_bytes() == committed_snapshot.read_bytes(), (
         "apps/frontend/openapi.json 与实时 FastAPI OpenAPI 导出漂移，请重跑 "
-        "tools/dev/export_openapi.py 与 pnpm --dir apps/frontend openapi:types"
+        "tools/dev/export_openapi.py"
     )
 
 

@@ -1,16 +1,16 @@
 import * as v from 'valibot';
 import { ApiError, body, confirmWrite, record, requestJson } from '@/shared/api/api';
 
-export const manualKeys = ['open_ym','mech_est','contract','output_cum','oil','note'] as const;
+const manualKeys = ['open_ym','mech_est','contract','output_cum','oil','note'] as const;
 export type ManualKey = typeof manualKeys[number];
 export type EditableManualKey = Exclude<ManualKey, 'oil'>;
-export const autoKeys = ['hw_cum','hw_mon','qt_cum','qt_mon','rent_cum','rent_mon','lease_cum','lease_mon'] as const;
+const autoKeys = ['hw_cum','hw_mon','qt_cum','qt_mon','rent_cum','rent_mon','lease_cum','lease_mon'] as const;
 export type AutoKey = typeof autoKeys[number];
-export const derivedKeys = ['total_cum','use_rate','output_rate','mat_cum'] as const;
+const derivedKeys = ['total_cum','use_rate','output_rate','mat_cum'] as const;
 export type DerivedKey = typeof derivedKeys[number];
-export const totalKeys = [...autoKeys,'total_cum','mech_est','contract','output_cum','mat_cum','oil'] as const;
+const totalKeys = [...autoKeys,'total_cum','mech_est','contract','output_cum','mat_cum','oil'] as const;
 export type TotalKey = typeof totalKeys[number];
-export type Amount = string | null;
+type Amount = string | null;
 export interface BigRow {
   seq: number; warehouse: string; display: string; carry_n: number; oil_linked: boolean;
   manual: Record<ManualKey, { value: Amount; from: string }>;
@@ -41,7 +41,7 @@ const bigSchema = v.looseObject({
   manual_keys: v.array(v.string()), manual_fmts: v.array(v.string()),
   mat_available: v.boolean(), empty_text: v.string(),
 });
-export function readBig(value: unknown, ym: string): BigData {
+function readBig(value: unknown, ym: string): BigData {
   if (!v.is(bigSchema, value) || value.month !== ym ||
       !(value.selection.source === 'legacy' || value.selection.source === 'default' || month(value.selection.source) && value.selection.source <= ym) ||
       (value.selection.fixed && value.selection.source !== ym) ||

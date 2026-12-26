@@ -70,7 +70,7 @@ export function MissingRowDrafts<D>({ drafts, rowKeys, draftRowKey, label, disab
   });
 }
 
-export interface ReadModeCellEditor {
+interface ReadModeCellEditor {
   value: string;
   label: string;
   invalid: boolean;

@@ -14,7 +14,6 @@
 .oilcard-total-export .notice { max-width: 32ch; margin: 8px 0 0; }
 .oilcard-toolbar { justify-content: space-between; padding: calc(3px * var(--fscale)) calc(16px * var(--fscale)); min-height: 0; }
 .oilcard-toolbar h2 { font-size: calc(14px * var(--fscale, 1)); font-weight: 600; margin: 0; }
-.oilcard-toolbar + .grid-frame { margin-top: 12px; }
 .oilcard-flow-sheet { padding-inline: calc(16px * var(--fscale)); padding-block-end: calc(12px * var(--fscale)); }
 .oilcard-flow-sheet > .oilcard-toolbar { padding-inline: 0; }
 .oilcard-row-actions, .oilcard-opening-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

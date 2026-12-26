@@ -144,7 +144,7 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
   return { text: signals.length > 2 ? `${signals.slice(0, 2).join('，')} 等 ${signals.length} 项` : full, full };
 }
 
-export function noticeOverdueSignal(relation: NoticeRelation) {
+function noticeOverdueSignal(relation: NoticeRelation) {
   return relation.notice_tier === 1 ? `超期未出通知 ${mechanicalMoney(relation.overdue_amount)}` : '';
 }
 

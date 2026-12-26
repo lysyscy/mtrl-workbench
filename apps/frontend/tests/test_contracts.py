@@ -321,7 +321,6 @@ def test_real_contract_inline_typing_and_readback_keep_next_input_stable(server,
     with page.expect_request('**/api/m11/fields'):
         remark = open_inline(page, label, '备注')
         remark.fill('保留下一格输入')
-    expect(page.locator('.contract-feedback')).to_have_count(0)
     expect(page.locator('.ant-message-notice')).to_have_count(0)
     current=grid.bounding_box()
     assert all(abs(current[key]-before[key])<1 for key in ('y','height'))

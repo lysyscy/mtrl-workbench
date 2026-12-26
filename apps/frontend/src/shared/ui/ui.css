@@ -53,8 +53,8 @@ html{--control-h:calc(32px * var(--fscale));--control-sm:calc(28px * var(--fscal
 .ag-header-cell,.ag-header-group-cell{padding-inline:calc(4px * var(--fscale))}
 .workspace .page-view .ag-cell{padding-inline:calc(4px * var(--fscale))}
 @media(min-width:801px) and (max-width:2000px){.workspace .page-view,.workspace .main>header{padding-inline:calc(16px * var(--fscale))}}
-.workspace .page-view :is(.notice-grid,.contracts-grid,.flow-grid,.ledger-grid,.inventory-grid,.process-grid,.settlement-grid,.big-grid,.fees-grid,.mechanical-grid,.mechanical-detail-grid) .ag-cell{padding-block:calc(2px * var(--fscale));line-height:1.5}
-.workspace .page-view :is(.notice-grid,.contracts-grid,.flow-grid,.ledger-grid,.inventory-grid,.process-grid,.settlement-grid,.big-grid,.fees-grid,.mechanical-detail-grid) :is(.ant-input,.ant-select){height:var(--control-sm);min-height:var(--control-sm);padding-block:0}
+.workspace .page-view :is(.notice-grid,.contracts-grid,.flow-grid,.ledger-grid,.inventory-grid,.process-grid,.settlement-grid,.big-grid,.fees-grid,.mechanical-grid) .ag-cell{padding-block:calc(2px * var(--fscale));line-height:1.5}
+.workspace .page-view :is(.notice-grid,.contracts-grid,.flow-grid,.ledger-grid,.inventory-grid,.process-grid,.settlement-grid,.big-grid,.fees-grid) :is(.ant-input,.ant-select){height:var(--control-sm);min-height:var(--control-sm);padding-block:0}
 .workspace .page-view .mechanical-grid .mechanical-internal-input{height:var(--control-sm);min-height:0;padding-block:0}
 .workspace .page-view .contracts-grid .ant-btn{padding-block:0}
 

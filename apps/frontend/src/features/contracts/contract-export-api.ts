@@ -1,5 +1,4 @@
-import { ApiError, decodeBase64, record, requestJson } from '@/shared/api/api';
-import { body } from '@/shared/api/api';
+import { ApiError, body, decodeBase64, record, requestJson } from '@/shared/api/api';
 
 export async function loadContractExport(kind: 'ordinary' | 'print', selection: number[] | string[], signal: AbortSignal) {
   const value = await requestJson(`/api/m11/${kind === 'print' ? 'print-export' : 'export'}`, {

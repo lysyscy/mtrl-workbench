@@ -3,13 +3,14 @@ import Decimal from 'decimal.js';
 import { ApiError, record } from '@/shared/api/api';
 
 export type Category = 'zero' | 'monthly';
+export type WorkWrite = (action: string, payload: Record<string, unknown>, message: string, after?: () => void) => void;
 export interface DetailRow { id: string; [field: string]: unknown }
 export interface Detail { warehouse: string; ym: string; category: Category; revision: number; rows: DetailRow[]; totals: { gross: string | null; net: string | null }; issues: { id: string; fields: string[] }[] }
 export interface DetailDraft {
   warehouse: string; ym: string; category: Category; revision: number; rows: DetailRow[];
   version: number; error: string; conflicted?: boolean;
 }
-export interface Effective { warehouse: string; ym: string; signature: string; values: Record<string, string | null>; sources: Record<string, { mode: string }> }
+interface Effective { warehouse: string; ym: string; signature: string; values: Record<string, string | null>; sources: Record<string, { mode: string }> }
 export type InternalColumn = 'mech_1';
 export function internalAmount(value: string): string | null {
   const normalized = normalizeAmountInput(value);
@@ -24,12 +25,12 @@ export function readInternalSave(value: unknown, warehouse: string, ym: string, 
   if (!v.is(effective, value) || value.ok !== true || value.warehouse !== warehouse || value.ym !== ym || !value.signature || typeof value.values[column] !== 'string' || internalAmount(value.values[column]) !== expected) throw new ApiError('内租保存回执不完整，请重新读取核对。', 0, 'invalid_receipt');
   return value;
 }
-export interface SourceRow { id: string; bill?: string | null; title?: string | null; periodName?: string | null; periodKey?: string | null; amount?: string | null; approval?: string | null }
-export interface Relation { warehouse: string; relation: string; left: string | null; right: string | null; pending: string | null; raw: string | null; ignored: string; revision: number; i8_revision: number; i6: string | null; fetched_at?: string; recorded_total:string|null; recorded_months:string[]; i8_usage:string|null; missing_reasons:string[]; i8_checked_at?:string|null; i8_source_status?:string|null }
-export interface BillDifference extends SourceRow { warehouse: string; document_id: string; fact: string; month?: string; settlement: string; difference: string; ignored: boolean; revision: number }
-export interface Matter { id: string; warehouse: string; text: string; completed: boolean; revision: number; metadata: Record<string,unknown> }
-export interface I8Snapshot { warehouse: string; sources: Record<string,SourceRow[]>; totals: Record<string,string | null>; scope?: unknown }
-export interface WorkbenchSummary { warehouse:string; ym:string; cumulative:Record<string,string|null>; note?:string }
+interface SourceRow { id: string; bill?: string | null; title?: string | null; periodName?: string | null; periodKey?: string | null; amount?: string | null; approval?: string | null }
+interface Relation { warehouse: string; relation: string; left: string | null; right: string | null; pending: string | null; raw: string | null; ignored: string; revision: number; i8_revision: number; i6: string | null; fetched_at?: string; recorded_total:string|null; recorded_months:string[]; i8_usage:string|null; missing_reasons:string[]; i8_checked_at?:string|null; i8_source_status?:string|null }
+interface BillDifference extends SourceRow { warehouse: string; document_id: string; fact: string; month?: string; settlement: string; difference: string; ignored: boolean; revision: number }
+interface Matter { id: string; warehouse: string; text: string; completed: boolean; revision: number; metadata: Record<string,unknown> }
+interface I8Snapshot { warehouse: string; sources: Record<string,SourceRow[]>; totals: Record<string,string | null>; scope?: unknown }
+interface WorkbenchSummary { warehouse:string; ym:string; cumulative:Record<string,string|null>; note?:string }
 export interface HistoryBase { warehouse:string; revision:number; signature:string; can_initialize:boolean; base_month:string; category_totals:Record<string,string|null>; i6:string|null; note:string }
 export interface HistoryBaseDraft { base_month:string; zero:string; monthly:string; internal:string; i6:string; note:string }
 export function historyInitialization(base:HistoryBase|undefined,draft:HistoryBaseDraft):Record<string,unknown>|null {
@@ -37,8 +38,8 @@ export function historyInitialization(base:HistoryBase|undefined,draft:HistoryBa
   if(!base?.can_initialize||base.revision!==0||!base.signature||!/^\d{4}-(0[1-9]|1[0-2])$/.test(draft.base_month)||[zero,monthly,internal,i6].some(value=>value===null)||!draft.note.trim())return null;
   return {warehouse:base.warehouse,revision:0,effective_signature:base.signature,base_month:draft.base_month,category_totals:{zero,monthly,internal,weekly:null,company:null},i6,note:draft.note.trim()};
 }
-export interface Workbench { months: string[]; shown: string[]; warehouses: string[]; details: Detail[]; effective: Effective[]; relations: Relation[]; billDifferences: BillDifference[]; matters: Matter[]; i8: I8Snapshot[]; histories: Record<string,unknown>[]; history_bases:HistoryBase[]; summary:WorkbenchSummary[]; settings: { revision: number; plate_keywords: string[] } }
-export interface CompanyRow { warehouse: string; values: (string | null)[] }
+interface Workbench { months: string[]; shown: string[]; warehouses: string[]; details: Detail[]; effective: Effective[]; relations: Relation[]; billDifferences: BillDifference[]; matters: Matter[]; i8: I8Snapshot[]; histories: Record<string,unknown>[]; history_bases:HistoryBase[]; summary:WorkbenchSummary[]; settings: { revision: number; plate_keywords: string[] } }
+interface CompanyRow { warehouse: string; values: (string | null)[] }
 const alertCount = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const companyRentalAlerts = v.object({
   month_opened: v.boolean(),
@@ -91,9 +92,9 @@ export function reconcileDetailDraft(current: DetailDraft, submitted: DetailDraf
   if (current.version === submitted.version) return undefined;
   return { ...current, revision: saved.revision, conflicted: false, error: '已保存本次提交，后续输入已保留，可重试保存。' };
 }
-export interface ReportCell { value: string; rowspan: number; colspan: number; column: number }
-export interface ReportSheet { name: string; rows: ReportCell[][]; project_rows: { warehouse: string; row: number }[] }
-export interface MechanicalReport { ym: string; sheets: ReportSheet[] }
+interface ReportCell { value: string; rowspan: number; colspan: number; column: number }
+interface ReportSheet { name: string; rows: ReportCell[][]; project_rows: { warehouse: string; row: number }[] }
+interface MechanicalReport { ym: string; sheets: ReportSheet[] }
 const sheetNames = ['工程公司汇总表', '零租设备月报表', '包月外租设备月报'];
 const invalid = () => new ApiError('机械报表结果不完整，请重新读取；仍失败请联系维护人员。');
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');

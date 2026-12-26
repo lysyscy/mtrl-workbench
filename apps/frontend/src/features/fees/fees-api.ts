@@ -11,7 +11,7 @@ export async function feeWrite(action: string, payload: unknown, signal: AbortSi
 }
 
 export interface FeeYearRow { item: string; business_key?: string; item_id?: number; manual: boolean; prior: string | null; months: (string | null)[]; total: string; periods: string[] }
-export interface FeeYearRecord { ym: string; id: number; index: number; item: string; amount: string }
+interface FeeYearRecord { ym: string; id: number; index: number; item: string; amount: string }
 export interface FeeYearData { auto_name: string; records: FeeYearRecord[]; year: string; project: string; project_display: string; can_edit: boolean; rows: FeeYearRow[]; prior: string; months: string[]; total: string }
 const moneySchema = v.custom<string>(moneyText);
 const feeYear = v.looseObject({

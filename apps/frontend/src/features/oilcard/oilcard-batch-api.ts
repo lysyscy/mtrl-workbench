@@ -1,7 +1,7 @@
 import * as v from 'valibot';
 import { ApiError, body, confirmWrite, record, requestJson } from '@/shared/api/api';
 
-export type DeliveryStatus = 'queued' | 'working' | 'uncertain' | 'success' | 'duplicate' | 'pending' | 'deleted' | 'failed';
+type DeliveryStatus = 'queued' | 'working' | 'uncertain' | 'success' | 'duplicate' | 'pending' | 'deleted' | 'failed';
 export interface DeliveryItem { id: number; position: number; invoice_id: number | null; original_id: number | null; status: DeliveryStatus; message: string; can_run: boolean }
 export interface DeliveryBatch { id: number; request_id: string; created_at: string; items: DeliveryItem[] }
 const id = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;

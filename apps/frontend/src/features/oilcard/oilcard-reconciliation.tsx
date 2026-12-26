@@ -16,7 +16,6 @@ import { accountOrder, primaryOrder, useOilArchiveOrder } from './oilcard-order'
 import type { OilOrderScope, SaveOilOrder } from './oilcard-order';
 import { ReadPlaceholder, ReadStatusLane, readPhase } from '@/shared/ui/read-region';
 import type { OilScope as Scope, OilScopeFilter } from './oilcard-scope-types';
-export type { OilScopeFilter } from './oilcard-scope-types';
 type AccountLine = { account: OilAccount; card: OilCard | undefined; row: OilReconciliationRow; project: string };
 const allScope: Scope = { kind: 'all' };
 const tail = (card?: OilCard) => card?.card_no ? `尾号 ${card.card_no.slice(-4)}` : card ? `卡号待补 #${card.id}` : '未关联卡片';

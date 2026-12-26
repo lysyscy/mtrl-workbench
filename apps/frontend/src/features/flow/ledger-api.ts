@@ -1,6 +1,6 @@
 import { ApiError, body, confirmWrite, record, requestFile, requestJson } from '@/shared/api/api';
 
-export type Category = 'material' | 'mechanical';
+type Category = 'material' | 'mechanical';
 export type Field = 'month' | 'other_expense' | 'payment' | 'remark';
 export interface LedgerRow {
   key: string; category: Category; seq: number; month: string; month_label: string;
@@ -12,7 +12,7 @@ export interface LedgerSide { category: Category; label: string; rows: LedgerRow
 export interface Ledger { project_id: number; sides: LedgerSide[] }
 const money = /^-?\d+\.\d{2}$/;
 const invalid = () => new ApiError('台账结果不完整，请刷新重试；仍失败请联系维护人员。');
-export function readLedger(value: unknown, project: number): Ledger {
+function readLedger(value: unknown, project: number): Ledger {
   if (!record(value) || value.project_id !== project || !Array.isArray(value.sides) || value.sides.length !== 2) throw invalid();
   const sides = value.sides.map((side: unknown): LedgerSide => {
     if (!record(side) || (side.category !== 'material' && side.category !== 'mechanical') || typeof side.label !== 'string' || !Array.isArray(side.rows)) throw invalid();
@@ -40,7 +40,7 @@ export async function loadLedger(project: number, end: string, signal: AbortSign
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
   return result;
 }
-export function payload(project: number, row: LedgerRow) {
+function payload(project: number, row: LedgerRow) {
   return { id: row.record_id, project_id: project, category: row.category,
     entry_kind: row.row_kind === 'manual' ? 'manual' : 'month', cutoff_ym: row.month,
     settle_amount: row.other_expense, paid_amount: row.payment, remark: row.remark, token: row.token };

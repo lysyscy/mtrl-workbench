@@ -38,7 +38,7 @@ export function receiptRelations(archives: OilArchives, cardNo: string | null) {
   return { primary, cards, candidates };
 }
 
-export function OilCardRelationsTable({ archives, projects, cards }: {
+function OilCardRelationsTable({ archives, projects, cards }: {
   archives: OilArchives; projects: Project[]; cards: OilCard[];
 }) {
   if (!cards.length) return <p className="state">此主卡暂无副卡。</p>;
@@ -51,7 +51,7 @@ export function OilCardRelationsTable({ archives, projects, cards }: {
   </table></div>;
 }
 
-export function canConfirmOilAttribution(invoice: OilInvoice) {
+function canConfirmOilAttribution(invoice: OilInvoice) {
   return invoice.status === 'pending' && invoice.kind === 'normal' && !invoice.deleted &&
     Boolean(invoice.invoice_no && invoice.invoice_date && invoice.amount && cents(invoice.amount) > 0n);
 }

@@ -7,7 +7,7 @@ const channels = new Map<string, Channel>();
 export function gridWidthKey(owner: string, table: string) {
   return `mtrl:grid-widths:v1:${JSON.stringify([owner, table])}`;
 }
-export function readGridWidths(storage: Storage, key: string): Widths {
+function readGridWidths(storage: Storage, key: string): Widths {
   const text = storage.getItem(key);
   if (!text) return {};
   const saved: unknown = JSON.parse(text);

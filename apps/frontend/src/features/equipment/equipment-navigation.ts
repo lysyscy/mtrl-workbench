@@ -2,11 +2,6 @@ export type RentalTarget = { equipmentId: number; projectId: number | null; proj
 
 export const equipmentFlashDuration = 1500;
 
-export function scrollToEquipmentTarget(target: HTMLElement, block: ScrollLogicalPosition = 'start') {
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block, inline: 'nearest' });
-}
-
 export function whenEquipmentTargetReady(root: HTMLElement, locate: () => boolean) {
   let frame = 0;
   function schedule() {

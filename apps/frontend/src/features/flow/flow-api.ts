@@ -30,7 +30,7 @@ const supplierDebtSchema = v.object({
   hidden_zero_count: count,
 });
 export type PaymentBar = v.InferOutput<typeof barSchema>;
-export type PaymentStats = v.InferOutput<typeof statsSchema>;
+type PaymentStats = v.InferOutput<typeof statsSchema>;
 export function readPaymentStats(value: unknown): PaymentStats {
   const invalid = () => new ApiError('付款统计读取不完整，请重试。');
   if (!v.is(statsSchema, value) || value.buckets.length !== value.right.length || value.buckets.length !== value.counts.length) throw invalid();

@@ -135,7 +135,7 @@ function noticeCategoryCell(control: () => NoticeRenderState, activate: (editor:
   });
 }
 
-export interface NoticeAmountsContextValue {
+interface NoticeAmountsContextValue {
   cells: StatCells;
   published: ReadonlyMap<number, NoticeRow>;
   canAdjust: boolean;

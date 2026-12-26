@@ -400,7 +400,7 @@ export function OilLedgerSheet({ me, archives, projects, active, blocked, scale,
         const project = projects.find(item => item.id === row.project_id), account = archives.accounts.find(item => item.id === row.account_id);
         return <p key={row.id}>{oilEntryKindLabels[row.kind]} · {project ? projectLabel(project) : `项目 #${row.project_id}`} / {account?.name ?? `账户 #${row.account_id}`} · {money(row.amount)}{row.date_text && ` · ${row.date_text}`}</p>;
       })}
-      <p>{deletion.row.transfer_id ? '转出与转入会同时移除。' : '该记录将从台账和累计金额中移除。'}可通过操作历史撤销。</p>
+      <p>{deletion.row.transfer_id ? '转出与转入会同时移除。' : '该记录将从台账和累计金额中移除。'}</p>
     </OilDeleteDialog>}</DialogPresence>
   </div>;
 }

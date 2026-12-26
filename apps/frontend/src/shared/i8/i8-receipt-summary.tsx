@@ -1,4 +1,4 @@
-export interface ReceiptCount {
+interface ReceiptCount {
   label: string;
   value: number | null;
   unit?: string;

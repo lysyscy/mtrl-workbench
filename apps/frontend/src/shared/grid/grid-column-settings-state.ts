@@ -8,7 +8,7 @@ export interface ColumnSettingEntry {
   pinned: ColumnPinState;
 }
 
-export interface SavedColumnSettings {
+interface SavedColumnSettings {
   version: 1;
   columns: ColumnSettingEntry[];
 }
@@ -37,13 +37,13 @@ export function gridColumnSettingsKey(owner: string, table: string): string {
   return `mtrl:grid-columns:v1:${JSON.stringify([owner, table])}`;
 }
 
-export function getColumnId<T>(column: ColDef<T>): string {
+function getColumnId<T>(column: ColDef<T>): string {
   if (column.colId !== undefined && column.colId !== '') return column.colId;
   if (column.field !== undefined) return String(column.field);
   return '';
 }
 
-export function normalizePin(pinned: ColDef['pinned']): ColumnPinState {
+function normalizePin(pinned: ColDef['pinned']): ColumnPinState {
   if (pinned === 'left' || pinned === true) return 'left';
   if (pinned === 'right') return 'right';
   return null;
@@ -53,7 +53,7 @@ export function hasGroupedHeaders<T>(columns: readonly (ColDef<T> | ColGroupDef<
   return columns.some(column => 'children' in column && Array.isArray(column.children));
 }
 
-export function isProtectedColumn<T>(column: ColDef<T>): boolean {
+function isProtectedColumn<T>(column: ColDef<T>): boolean {
   const colId = getColumnId(column);
   if (!colId) return true;
   if (colId === 'ag-Grid-SelectionColumn') return true;
@@ -114,7 +114,7 @@ export function parseGridColumnSettings(raw: string | null): { entries: ColumnSe
   }
 }
 
-export function readGridColumnSettings(storage: StorageLike, key: string): { entries: ColumnSettingEntry[] | null; invalid: boolean } {
+function readGridColumnSettings(storage: StorageLike, key: string): { entries: ColumnSettingEntry[] | null; invalid: boolean } {
   try {
     return parseGridColumnSettings(storage.getItem(key));
   } catch {
@@ -122,7 +122,7 @@ export function readGridColumnSettings(storage: StorageLike, key: string): { ent
   }
 }
 
-export function canonicalizeEntries(entries: readonly ColumnSettingEntry[]): ColumnSettingEntry[] {
+function canonicalizeEntries(entries: readonly ColumnSettingEntry[]): ColumnSettingEntry[] {
   const left: ColumnSettingEntry[] = [];
   const center: ColumnSettingEntry[] = [];
   const right: ColumnSettingEntry[] = [];
@@ -134,7 +134,7 @@ export function canonicalizeEntries(entries: readonly ColumnSettingEntry[]): Col
   return [...left, ...center, ...right];
 }
 
-export function defaultConfigurableEntries(metas: readonly ColumnMeta[]): ColumnSettingEntry[] {
+function defaultConfigurableEntries(metas: readonly ColumnMeta[]): ColumnSettingEntry[] {
   const configurable = metas.filter(meta => !meta.locked);
   return canonicalizeEntries(configurable.map(meta => ({
     colId: meta.colId,

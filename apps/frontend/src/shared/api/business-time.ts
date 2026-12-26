@@ -4,7 +4,7 @@ export function currentMonth(date = new Date()): string {
   return `${parts.find(part => part.type === 'year')!.value}-${parts.find(part => part.type === 'month')!.value}`;
 }
 
-export interface TimeRange { dateFrom: string; dateTo: string }
+interface TimeRange { dateFrom: string; dateTo: string }
 const pad = (n: number) => String(n).padStart(2, '0');
 const dateText = (date: Date) => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 const monthEnd = (month: string) => dateText(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)));

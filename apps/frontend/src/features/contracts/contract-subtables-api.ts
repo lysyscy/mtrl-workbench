@@ -4,9 +4,9 @@ import { body, cents } from '@/shared/api/api';
 
 export type SubtableKind = 'supplier' | 'trade' | 'payment';
 export interface InvoiceRow { id: number; kind: 'supplier' | 'trade'; date: string; amount: string }
-export interface PaymentRow { id: number; date: string; amount: string; source: 'manual' | 'notice'; notice_id: number | null }
+interface PaymentRow { id: number; date: string; amount: string; source: 'manual' | 'notice'; notice_id: number | null }
 export interface PaymentDisplayRow extends PaymentRow { display_kind: 'manual' | 'flow' | 'stat'; flow_id?: number; mismatch?: boolean }
-export interface SubtableDetail {
+interface SubtableDetail {
   id: number; supplier: string; trade_co: string | null; inv_sum: string; trade_inv_sum: string; settle: string; pay_sum: string; debt: string;
   supplier_invoices: InvoiceRow[]; trade_invoices: InvoiceRow[]; payments: PaymentRow[]; payment_display_rows: PaymentDisplayRow[];
 }
@@ -26,7 +26,7 @@ function isPaymentDisplay(value: unknown): value is PaymentDisplayRow {
   return value.source === 'manual' && value.display_kind === 'manual' ||
     value.source === 'notice' && (value.display_kind === 'flow' && id(value.flow_id) || value.display_kind === 'stat' && value.mismatch === true);
 }
-export function readSubtables(value: unknown, contractId: number): SubtableDetail {
+function readSubtables(value: unknown, contractId: number): SubtableDetail {
   const d = record(value) ? value.data : undefined;
   if (!record(d) || d.id !== contractId || typeof d.supplier !== 'string' ||
       !(d.trade_co === null || typeof d.trade_co === 'string') || !amount(d.inv_sum) ||
@@ -68,7 +68,7 @@ export async function writeSubtable(contractId: number, kind: SubtableKind, draf
 }
 
 /** 按稳定编号查询单次写操作的结果；不猜、不重投。 */
-export type SubtableOperationLookup = { status: 'completed'; result: Record<string, unknown> } | { status: 'not_found' };
+type SubtableOperationLookup = { status: 'completed'; result: Record<string, unknown> } | { status: 'not_found' };
 export async function readSubtableOperation(requestId: string, signal?: AbortSignal): Promise<SubtableOperationLookup> {
   const value = await requestJson(`/api/m11/subtable-operation?request_id=${encodeURIComponent(requestId)}`, { signal: signal ?? null });
   if (!record(value) || value.ok !== true) throw new ApiError('保存结果查询未确认，请稍后刷新页面核对。');

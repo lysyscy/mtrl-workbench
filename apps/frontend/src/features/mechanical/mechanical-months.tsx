@@ -2,13 +2,11 @@ import { Fragment, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Checkbox, Input } from 'antd';
 import { detailSum, mechanicalMoney, noticeStartMonth } from './mechanical-api';
-import type { MonthComparison, MonthlyBreakdown, NoticeComparison, NoticeTarget, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { MonthComparison, MonthlyBreakdown, NoticeComparison, NoticeTarget, ReconciliationMode, ReconciliationState, WorkWrite } from './mechanical-api';
 import { Amount, MonthPicker, validMonth } from './mechanical-fields';
 import { PermanentReasonForm } from './mechanical-items';
 import { gapClass, monthGap, monthOffsetSelection, noticeSelection, reconciliationLabels, signedMoney, unmappedCycleGroups } from './mechanical-work-model';
 
-import type { WorkWrite } from './mechanical-types';
-export type { WorkWrite } from './mechanical-types';
 const kinds = {usage:'班组使用', project:'项目结算', team:'班组审批'} as const;
 const categories = {zero:'零租', monthly:'包月', internal:'内租'} as const;
 const sourceKinds = ['usage','project','team'] as const;

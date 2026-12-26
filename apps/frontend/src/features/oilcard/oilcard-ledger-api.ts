@@ -10,13 +10,13 @@ export const isOilTransfer = (row: OilEntry) => row.kind === 'transfer_out' || r
 export interface OilLedger { entries: OilEntry[]; total_amount: string }
 export interface OilOpening { id: number; project_id: number; account_id: number; date_text: string; cutoff_ym: string; amount: string; remark: string; source_note: string }
 export interface OilReconciliationRow { account_id: number; project_id: number; card_id: number | null; primary_card_id: number | null; current: boolean; recharge_amount: string; opening_amount: string; total_amount: string; invoiced_amount: string; difference_amount: string }
-export interface OilReconciliation { rows: OilReconciliationRow[]; total_amount: string; invoiced_amount: string; difference_amount: string }
+interface OilReconciliation { rows: OilReconciliationRow[]; total_amount: string; invoiced_amount: string; difference_amount: string }
 export type EntryFields = Pick<OilEntry, 'kind' | 'project_id' | 'account_id' | 'date_text' | 'amount' | 'remark'>;
 const id = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 const nullableId = (v: unknown) => v === null || id(v);
 const moneyText = (v: unknown): v is string => typeof v === 'string' && /^-?\d+\.\d{2}$/.test(v);
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
-export function readOilEntry(v: unknown): OilEntry {
+function readOilEntry(v: unknown): OilEntry {
   if (!record(v) || !id(v.id) || !uuid(v.request_id) || !uuid(v.version) || !id(v.project_id) || !id(v.account_id) || !nullableId(v.card_id) || !nullableId(v.related_entry_id) ||
     typeof v.date_text !== 'string' || !(v.entry_date === null || typeof v.entry_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.entry_date)) || !moneyText(v.amount) || typeof v.remark !== 'string' ||
     (v.kind !== 'recharge' && v.kind !== 'adjustment' && v.kind !== 'refund' && v.kind !== 'transfer_out' && v.kind !== 'transfer_in') ||
@@ -45,7 +45,7 @@ function readOilTransferPair(rows: OilEntry[]): [OilEntry, OilEntry] {
     out.account_id === incoming.account_id || cents(out.amount) + cents(incoming.amount) !== 0n) throw new ApiError('转账两端未能一致核对，请重读，勿重复转账。');
   return [out, incoming];
 }
-export function readOilReconciliation(v: unknown): OilReconciliation {
+function readOilReconciliation(v: unknown): OilReconciliation {
   if (!record(v) || !Array.isArray(v.rows) || !moneyText(v.total_amount) || !moneyText(v.invoiced_amount) || !moneyText(v.difference_amount) || !v.rows.every(row => record(row) && id(row.account_id) && id(row.project_id) && nullableId(row.card_id) && nullableId(row.primary_card_id) && typeof row.current === 'boolean' && moneyText(row.recharge_amount) && moneyText(row.opening_amount) && moneyText(row.total_amount) && moneyText(row.invoiced_amount) && moneyText(row.difference_amount) && cents(row.recharge_amount) + cents(row.opening_amount) === cents(row.total_amount) && cents(row.total_amount) - cents(row.invoiced_amount) === cents(row.difference_amount))) throw new ApiError('账户充值与开票核对读取不完整，请重读。');
   const rows = v.rows as OilReconciliationRow[];
   if (new Set(rows.map(row => `${row.account_id}:${row.project_id}:${row.card_id}`)).size !== rows.length || rows.reduce((total, row) => total + cents(row.total_amount), 0n) !== cents(v.total_amount) || rows.reduce((total, row) => total + cents(row.invoiced_amount), 0n) !== cents(v.invoiced_amount) || cents(v.total_amount) - cents(v.invoiced_amount) !== cents(v.difference_amount)) throw new ApiError('账户累计未能核对，请重读。');

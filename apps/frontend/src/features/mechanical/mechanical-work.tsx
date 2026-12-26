@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { App, Button, Checkbox, Input, Segmented } from 'antd';
-import { requestJson } from '@/shared/api/api';
+import { body, requestJson } from '@/shared/api/api';
 import type { Identity } from '@/shared/api/api';
 import { BoundedGrid } from '@/shared/grid/bounded-grid';
 import { numberColumnWidth } from '@/shared/grid/grid';
 import { layoutCallback } from '@/shared/grid/grid-layout-callback';
 import { I8FetchActions, I8FetchStatus, useI8FetchAction } from '@/shared/i8/i8-fetch';
 import { historyInitialization, internalAmount, mechanicalMoney as money, readI8Preview, readWorkResult, reconciliationModes } from './mechanical-api';
-import type { HistoryBase, HistoryBaseDraft, I8Preview, ReconciliationMode, ReconciliationState } from './mechanical-api';
+import type { HistoryBase, HistoryBaseDraft, I8Preview, ReconciliationMode, ReconciliationState, WorkWrite } from './mechanical-api';
 import { MechanicalDialog } from './mechanical-details';
 import { I8Review } from './mechanical-i8-review';
 import { MonthPicker, ReconField, RequiredMark, useReconValidation, validMonth } from './mechanical-fields';
-import type { WorkWrite } from './mechanical-months';
 import { ProjectDesk, ProjectQueue } from './mechanical-project-desk';
 import type { ConfirmDraftChange } from './mechanical-project-desk';
 import { countPendingByMode, projectRelationTier, reconciliationLabels } from './mechanical-work-model';
-import { body } from '@/shared/api/api';
 import { randomUUID } from '@/shared/api/random-id';
 import { DialogPresence } from '@/shared/ui/workspace-motion';
 

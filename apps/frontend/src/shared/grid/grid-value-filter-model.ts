@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 export type ValueFilterKind = 'text' | 'date' | 'number';
 export type FilterValue = string | number | null | undefined;
 export interface ValueFilterModel { readonly values: readonly string[] }
-export interface ValueCandidate { key: string; label: string; count: number }
+interface ValueCandidate { key: string; label: string; count: number }
 export interface ValueFilterNode { key: string; label: string; count: number; values: string[]; search: string; children?: ValueFilterNode[] }
 
 const calendarDates = new Map<string, boolean>();

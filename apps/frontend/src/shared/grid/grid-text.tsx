@@ -16,7 +16,7 @@ function clipped(root: HTMLElement | null) {
   return text.scrollWidth > text.clientWidth + 1;
 }
 
-export function TextPreview({text, children}: {text: string; children: ReactNode}) {
+function TextPreview({text, children}: {text: string; children: ReactNode}) {
   const root = useRef<HTMLSpanElement>(null), timer = useRef(0), tooltipId = useId();
   const touch = useRef<{id:number; x:number; y:number} | null>(null);
   const [preview, setPreview] = useState<'unused' | 'open' | 'closed'>('unused');

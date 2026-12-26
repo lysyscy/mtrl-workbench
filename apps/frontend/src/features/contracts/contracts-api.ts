@@ -40,10 +40,10 @@ const listSchema = v.object({
   tags: v.array(v.string()), payment_methods: v.array(v.string()),
   fetch_default_since: v.optional(v.string()),
 });
-export type ContractBase = v.InferOutput<typeof contractSchema>;
+type ContractBase = v.InferOutput<typeof contractSchema>;
 export type ContractRow = ContractBase & v.InferOutput<typeof rowFields>;
-export type ContractDetail = ContractBase & v.InferOutput<typeof detailFields>;
-export type ContractList = Omit<v.InferOutput<typeof listSchema>, 'rows'> & { rows: ContractRow[] };
+type ContractDetail = ContractBase & v.InferOutput<typeof detailFields>;
+type ContractList = Omit<v.InferOutput<typeof listSchema>, 'rows'> & { rows: ContractRow[] };
 function contractRow(value: unknown): ContractBase {
   if (record(value) && value.ret_date === null) value = { ...value, ret_date: '' };
   if (!record(value) || !v.is(contractSchema, value)) throw new ApiError('合同读取不完整，请重读。');
