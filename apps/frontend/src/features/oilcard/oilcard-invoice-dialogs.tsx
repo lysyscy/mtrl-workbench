@@ -15,7 +15,7 @@ import type { OilInvoice, OilInvoiceOriginal, OilManualInvoiceFields } from './o
 
 export type InvoiceAction = 'edit' | 'resolve' | 'delete';
 type Part = { key: string; project_id: number; account_id: number; amount: string };
-export const invoiceAmountText = (value: string) => value.replace(/[¥￥,，\s]/g, '');
+const invoiceAmountText = (value: string) => value.replace(/[¥￥,，\s]/g, '');
 function draftCents(value: string): bigint | null {
   try { return cents(invoiceAmountText(value)); }
   catch { return null; }

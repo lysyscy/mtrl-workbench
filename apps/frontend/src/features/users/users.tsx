@@ -19,7 +19,7 @@ function readMessage(value: unknown, fallback: string): string {
 
 export interface UserRow { id: number; account: string; name: string; role: string; state: string; i8User: string; lastLogin: string }
 export interface UsersData { me: UserRow | null; users: UserRow[]; counts: { active: number; disabled: number; deleted: number } }
-export function readUsers(value: unknown): UsersData {
+function readUsers(value: unknown): UsersData {
   if (!record(value) || !Array.isArray(value.users) || !record(value.counts)) throw new ApiError('账号列表读取不完整，请重试；仍失败请联系维护人员。');
   const row = (item: unknown): UserRow => {
     if (!record(item) || typeof item.id !== 'number' || !Number.isInteger(item.id) || typeof item.account !== 'string' || typeof item.name !== 'string' || typeof item.role !== 'string' || typeof item.state !== 'string' || typeof item.i8_user !== 'string' || typeof item.last_login_at !== 'string') throw new ApiError('账号列表读取不完整，请重试；仍失败请联系维护人员。');

@@ -40,6 +40,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Lint
         run: pnpm lint
+      - name: Check unused files, exports, and dependencies
+        run: pnpm knip
       - name: Check types
         run: pnpm typecheck
       - name: Run unit tests

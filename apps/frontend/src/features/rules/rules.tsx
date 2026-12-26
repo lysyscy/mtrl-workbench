@@ -26,15 +26,15 @@ function readMessage(value: unknown, fallback: string): string {
     ? plain(value.message).replace(`（${NO_RECOMPUTE}）`, '') : fallback;
 }
 
-export interface RuleRow { id: number; kind: string; kindLabel: string; values: string; meaning: string }
-export interface RuleKind { kind: string; label: string }
+interface RuleRow { id: number; kind: string; kindLabel: string; values: string; meaning: string }
+interface RuleKind { kind: string; label: string }
 export interface RulesData { sourceLabel: string; rules: RuleRow[]; kinds: RuleKind[] }
 type RuleDraft = { id: number | null; kind: string; values: string; meaning: string };
 type AdditionRecovery =
   | { state: 'unknown'; draft: RuleDraft; kindLabel: string; beforeIds: ReadonlySet<number>; matches: number | null; readFailed: boolean; reviewing: boolean }
   | { state: 'confirmed-read-failed' };
 
-export function readRules(value: unknown): RulesData {
+function readRules(value: unknown): RulesData {
   if (!record(value) || !Array.isArray(value.rules) || !Array.isArray(value.kinds) || typeof value.source_label !== 'string') throw new ApiError('剔除规则读取不完整，请重试；仍失败请联系维护人员。');
   const rules = value.rules.map((row: unknown) => {
     if (!record(row) || typeof row.id !== 'number' || !Number.isInteger(row.id) || typeof row.kind !== 'string' || typeof row.kind_label !== 'string' || typeof row.values !== 'string' || typeof row.meaning !== 'string') throw new ApiError('剔除规则读取不完整，请重试；仍失败请联系维护人员。');

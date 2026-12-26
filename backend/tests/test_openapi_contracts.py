@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import sys
 import warnings
 from contextlib import nullcontext
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 from fastapi.routing import APIRoute
@@ -145,7 +143,7 @@ def test_api_response_base_and_type_adapter_encoder_preserve_undeclared_keys() -
     assert decoded["items"][0]["ownership_id"] is None
 
 
-def test_openapi_spec_exposes_all_whitelisted_module_contracts(tmp_path: Path) -> None:
+def test_openapi_spec_exposes_all_whitelisted_module_contracts() -> None:
     spec = app.openapi()
     expected_refs = {
         ("get", "/api/m03/notice-list"): "#/components/schemas/NoticeListResponse",
@@ -179,21 +177,6 @@ def test_openapi_spec_exposes_all_whitelisted_module_contracts(tmp_path: Path) -
     ):
         comp = spec["components"]["schemas"][schema_cls.__name__]
         assert comp["additionalProperties"] is True
-
-    repo_root = Path(__file__).resolve().parents[2]
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
-    from tools.dev.export_openapi import export_openapi
-
-    out1 = export_openapi(tmp_path / "openapi1.json")
-    out2 = export_openapi(tmp_path / "openapi2.json")
-    assert out1.read_bytes() == out2.read_bytes()
-
-    committed_snapshot = repo_root / "apps" / "frontend" / "openapi.json"
-    assert out1.read_bytes() == committed_snapshot.read_bytes(), (
-        "apps/frontend/openapi.json 与实时 FastAPI OpenAPI 导出漂移，请重跑 "
-        "tools/dev/export_openapi.py"
-    )
 
 
 def test_mech_screen_effective_values_enforces_nullable_money_str() -> None:

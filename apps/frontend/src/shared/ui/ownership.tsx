@@ -49,7 +49,7 @@ export function useContractOwnershipPending(runId: number, enabled: boolean) {
   };
 }
 
-export async function refreshNoticeOwnershipPending(client: QueryClient) {
+async function refreshNoticeOwnershipPending(client: QueryClient) {
   await client.cancelQueries({ queryKey: noticePending.queryKey, exact: true });
   return client.fetchQuery({ ...noticePending, staleTime: 0 });
 }

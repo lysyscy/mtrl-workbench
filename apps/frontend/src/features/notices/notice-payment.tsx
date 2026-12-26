@@ -38,20 +38,6 @@ export function validatePaymentAmount(raw: string, due: string): { amount: strin
   if (cents(normalized) > cents(due)) return { amount: null, error: `付款金额不能超过 ${money(due)} 元。` };
   return { amount: normalized };
 }
-export function PayAmountCell({ row, override, draft, disabled, change, edit }: { row: NoticeRow; override: PayOverride | undefined; draft: PayOverride | undefined; disabled: boolean; change: (row: NoticeRow, value: string) => void; edit: (row: NoticeRow, value: string | null) => void }) {
-  const shown = override?.basis === basis(row) ? override.value : row.pay_amount;
-  const draftValue = draft?.basis === basis(row) ? draft.value : shown;
-  const errorId = useId();
-  const [value,setValue] = useState(draftValue), [error,setError] = useState('');
-  useEffect(() => { setValue(draftValue);setError(''); }, [shown,row.amount_approved,row.amount_paid]);
-  function commit() {
-    const parsed = value.trim() ? amount(value) : decimal(cents(row.amount_approved)-cents(row.amount_paid));
-    if (parsed === null) { setError('金额不合法，请修改'); return; }
-    setError('');setValue(parsed);edit(row,null);
-    if (parsed !== shown) change(row,parsed);
-  }
-  return <span><input data-pay-notice={row.notice_id} aria-label={`${row.bill_no}付款金额`} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} inputMode="decimal" title="仅本次会话有效；清空恢复审批金额减已付金额" disabled={disabled} value={value} onChange={e => { setValue(e.target.value);setError('');edit(row,e.target.value); }} onBlur={commit} onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter') { e.preventDefault();commit(); } if (e.key === 'Escape') { setValue(shown);setError('');edit(row,null); } }} />{error && <small id={errorId} role="alert">{error}</small>}</span>;
-}
 const emptyMethods: string[] = [];
 interface PaymentDraft { amount: string; pay_method: string }
 interface FlowReceipt { notice_id: number; flow_no: string; amount: string; pay_date: string; pay_method: string; remark: string }

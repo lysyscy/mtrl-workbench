@@ -2,7 +2,7 @@ import Button from 'antd/es/button';
 import { Component } from 'react';
 import type { ReactNode } from 'react';
 
-export function WorkspaceReloadButton({ children }: { children: ReactNode }) {
+function WorkspaceReloadButton({ children }: { children: ReactNode }) {
   return <Button onClick={() => window.location.reload()}>{children}</Button>;
 }
 
