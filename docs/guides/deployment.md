@@ -64,7 +64,7 @@ i8 会话桥的浏览器安装、更新与连接核对见[扩展说明](../../ap
 
 ## React正式入口与界面回退
 
-`FRONTEND_APP_DIR`指向完整的`/app/`生产构建目录时，FastAPI在`/app`及其深链提供React，`/api`、登录、主题与字体出口保持。旧壳已退役：该配置为空时只提供API及可选的隔离预览，`/app`返回404。配置在新进程加载，不在运行实例上改指针试切。`FRONTEND_PREVIEW_DIR`只管理`/preview`，不构成正式切换。完整候选的构建用`MTRL_FRONTEND_BASE=/app/`；预览构建保持默认`/preview/`，两种构建不可混用，启动检查入口基址及首页引用资源。
+`FRONTEND_APP_DIR`指向完整的`/app/`生产构建目录时，FastAPI在`/app`及其深链提供React，`/api`、登录与主题出口保持。旧壳已退役：该配置为空时只提供API及可选的隔离预览，`/app`返回404。配置在新进程加载，不在运行实例上改指针试切。`FRONTEND_PREVIEW_DIR`只管理`/preview`，不构成正式切换。完整候选的构建用`MTRL_FRONTEND_BASE=/app/`；预览构建保持默认`/preview/`，两种构建不可混用，启动检查入口基址及首页引用资源。
 
 发布前记录全部构建文件散列，使用正式检出内稳定的`var/frontend/releases/<版本>`目录，一次交付完整目录。界面回退切换到上一套完整React发布资源，保持已核后端、当前数据库和正常业务写入。清空`FRONTEND_APP_DIR`不再提供旧版界面；不能回退旧后端或恢复旧库快照覆盖正常新写入。
 

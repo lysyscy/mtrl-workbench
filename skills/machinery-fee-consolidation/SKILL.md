@@ -78,8 +78,6 @@ python -X utf8 scripts/extract_reports.py --plan 本批计划.json --output 新�
 
 无名称但有金额的行会列为待核。逐行确认它是合计或旧记录后，可在该页计划中用 `"exclude_rows": {"31": "已确认的原表合计行"}` 排除；理由随来源记录保存，不把首批行号当成通用删除规则。
 
-需要核对首批样本覆盖和真实限制时，阅读 [验证记录](references/validation.md)。它记录已做的检查，不承诺未验证格式自动适用。
-
 ## 保真修订辅助脚本
 
 对已完成四页文件做明确单元格修订时，可用 `scripts/apply_template_edits.py`。计划列出底稿哈希、来源哈希和表2/3要改的单元格、值、类型、理由。类型为 `text`、`number` 或仅更新已独立复核结果的 `formula_cache`；已有公式保持原表达。该工具保留ZIP包内未改部分及改单元格以外的XML。

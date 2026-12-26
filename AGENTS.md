@@ -39,7 +39,7 @@ FastAPI 后端和 React 前端共用 OpenAPI 契约。接手时先核对原需�
 | 开发实施、工程验证、提交或开发环境操作 | [CONTRIBUTING.md](CONTRIBUTING.md)；改代码时读[编码规范](CODING_STANDARDS.md) |
 | 代码或文档审查 | [CONTRIBUTING.md](CONTRIBUTING.md)、[编码规范](CODING_STANDARDS.md)；分别核对原需求与本次差异 |
 | 改业务、金额、归属或权限 | [当前需求](docs/requirements.md) |
-| 改共享结构、写入/撤销或刷新链 | [架构](docs/architecture.md) |
+| 改共享结构、写入/审计或刷新链 | [架构](docs/architecture.md) |
 | 改界面与文案 | [前端设计](docs/guides/frontend-design.md) |
 | React 构建、启动、更新、核验或退出预览 | [预览指南](docs/guides/frontend-preview.md)与活动规格；先核在用资源与目标 schema |
 | 已选定数据库、浏览器或专项检查，查询参数与隔离 | [验证参考](docs/guides/development-and-verification.md) |

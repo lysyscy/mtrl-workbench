@@ -11,10 +11,10 @@
 
 ## 仓库地图
 
-`backend/app`、`backend/tests`、`backend/alembic` 是现有 Python 组件；运行模板在 `backend/app/resources/templates`，网页字体在 `backend/app/web/fonts`。`ops` 放部署/服务/备份与提交钩子，`tools` 放仍有用途的开发工具，`skills` 放业务技能。实际依赖以 `backend/pyproject.toml`、`backend/uv.lock` 为准。
+`backend/app`、`backend/tests`、`backend/alembic` 是现有 Python 组件；运行模板在 `backend/app/resources/templates`。`ops` 放部署/服务/备份与提交钩子，`tools` 放仍有用途的开发工具，`skills` 放业务技能。实际依赖以 `backend/pyproject.toml`、`backend/uv.lock` 为准。
 
 正式 React 前端源码在 `apps/frontend`，源码、测试、依赖声明与 pnpm 锁由组件持有；隔离构建、启动与清理见[预览指南](docs/guides/frontend-preview.md)，正式服务装配见[架构](docs/architecture.md)。本地提交不代表服务已加载。
 
 `docs` 只保当前知识；`.scratch/` 是全仓唯一的本地临时工作区（已 Git 忽略，存放临时探索与 `.scratch/run-<id>/` 工具运行输出，结论归位后及时清空）。已结束且无活动消费者的历史材料通过 Git 读取，例如 `git log --all -- <原路径>`、`git show <提交>:<原路径>`。不复制另一套历史目录。
 
-用户原件在 `data/source`，成品在 `exports`；正式前端构建在 `var/frontend/releases`，技能打包时可按需重建 `dist`。`var` 下 data/state/cache/log/tmp/backups 各按运行职责保存。`.codex-attachments` 保存本机用户附件，`.github` 保存持续集成配置；实际模板、字体及授权文件由运行资源目录持有。
+用户原件在 `data/source`，成品在 `exports`；正式前端构建在 `var/frontend/releases`，技能打包时可按需重建 `dist`。`var` 下 data/state/cache/log/tmp/backups 各按运行职责保存。`.codex-attachments` 保存本机用户附件，`.github` 保存持续集成配置；实际模板及授权文件由运行资源目录持有。
