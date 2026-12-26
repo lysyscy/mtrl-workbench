@@ -81,7 +81,7 @@ def test_大表零行时给后端那句空态而不是只剩三级表头():
     """
     # ⭐ 2026-09-29（`TAIL-64` P2③）：表外壳抽进统一件 `TBL` ⇒ 原写法（钉 `if(!rs.length) return EMPTYROW(...)`）
     #   **当场假红**。⇒ 改钉**意图**（⛔ 别退回钉字面）：空态行**挂在 `TBL` 的 `empty` 通道上** ＋
-    #   跨列数走 `thCols` ＋ 文案取 `BIG_EMPTY`。自证 = `tools/mut/_mut_tbl.py` 的 M6（去掉这处委托 ⇒ 必须红）。
+    #   跨列数走 `thCols` ＋ 文案取 `BIG_EMPTY`。
     # ⚠️ 文案对错**调函数看返回值**判（⛔ 不抠源码：文件里那段注释**引述**了旧写法作留痕 ⇒ 抠源码必假红）
     from app.mod07_setl import big_domain as BD
     txt = BD.empty_text("2026-08")

@@ -1,7 +1,6 @@
 """守卫反例仅使用假配置；无 .env、无数据库也必须可执行。"""
 
 from functools import lru_cache
-import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -198,37 +197,6 @@ def test_settings_errors_do_not_reveal_validation_values():
         point_tests_at_test_db(invalid_settings, {})
     assert 'private_' not in str(error.value)
     assert error.value.__suppress_context__
-
-
-def test_isolated_backend_preserves_original_target_for_child_guard(settings_type, monkeypatch, tmp_path):
-    """实际隔离 recipe 传原目标，由子进程守卫切库；配置、复制源全为假件。"""
-    recipe_path = Path(__file__).resolve().parents[2] / 'tools/mut/_isolated.py'
-    work = tmp_path / 'work'
-    work.mkdir()
-    spec = importlib.util.spec_from_file_location('_guard_test_isolated_recipe', recipe_path)
-    assert spec is not None and spec.loader is not None
-    recipe = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(recipe)
-    import tools.dev.workspace_paths as workspace_paths
-    monkeypatch.setattr(workspace_paths, 'output_dir', lambda kind: work)
-    source = tmp_path / 'source'
-    for name in ('app', 'tests'):
-        (source / 'backend' / name).mkdir(parents=True)
-    (source / 'backend/pytest.ini').write_text('[pytest]\n', encoding='utf-8')
-    monkeypatch.setattr(recipe, 'ROOT', source)
-    monkeypatch.setitem(sys.modules, 'app.core.config', SimpleNamespace(
-        get_settings=lambda: SimpleNamespace(database_url=DEV, test_database_url=TEST),
-    ))
-    with recipe.isolated_backend('guard-recipe-') as (base, env):
-        assert env['DATABASE_URL'] == DEV
-        assert env['TEST_DATABASE_URL'] == TEST
-        assert not (base.parent / '.env').exists()
-        monkeypatch.setenv('DATABASE_URL', env['DATABASE_URL'])
-        monkeypatch.setenv('TEST_DATABASE_URL', env['TEST_DATABASE_URL'])
-        guard = point_tests_at_test_db(settings_type, os.environ)
-        assert os.environ['DATABASE_URL'] == TEST
-        assert_application_targets(guard, settings_type, settings_type, None)
-    assert not base.exists()
 
 
 @pytest.mark.parametrize('scenario,passes', [

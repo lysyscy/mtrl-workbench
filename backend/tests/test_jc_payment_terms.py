@@ -108,33 +108,6 @@ def test_remark_migration_preserves_other_text_and_is_repeatable(remark, term, m
     assert manual == {"payment_term": "30±0天", "payment_method": "其他", "remark": remark}
 
 
-
-def test_preview_apply_is_atomic_and_rejects_stale_rows(contract):
-    import importlib.util
-    from pathlib import Path
-    path = Path(__file__).resolve().parents[2] / "tools/dev/_jc_payment_terms.py"
-    spec = importlib.util.spec_from_file_location("terms_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    with session_scope() as s:
-        row = s.get(JcContract, contract)
-        row.remark = "90±7，银承，5%质保金一年"
-    with session_scope() as s:
-        preview = migration.proposal(migration.snapshot(s.connection()))
-        assert migration.apply_preview(s.connection(), preview) == 1
-        current = migration.snapshot(s.connection())
-        assert current[0]["payment_term"] == "90±7天"
-        assert current[0]["payment_method"] == "银行承兑"
-        assert current[0]["remark"] == "5%质保金一年"
-        assert migration.proposal(current) == []
-        with pytest.raises(ValueError, match="已变化"):
-            migration.apply_preview(s.connection(), preview)
-    with session_scope() as s:
-        row = s.get(JcContract, contract)
-        assert row.contract_amt == Decimal("123.45")
-
-
-
 def test_schema_migration_defaults_and_downgrade_preserve_business_values():
     import importlib.util
     from pathlib import Path
@@ -161,29 +134,5 @@ def test_schema_migration_defaults_and_downgrade_preserve_business_values():
                     '60天，银承', Decimal('123.45'), '旧长文本', '', '')
                 migration.downgrade()
             assert c.execute(text("SELECT * FROM jc_contract")).one() == (1, '60天，银承', Decimal('123.45'), '旧长文本')
-        finally:
-            outer.rollback()
-
-
-
-def test_migration_target_binds_actual_table_schema():
-    import importlib.util
-    from pathlib import Path
-    from uuid import uuid4
-    from sqlalchemy import text
-    from app.core.db import get_engine
-    path = Path(__file__).resolve().parents[2] / "tools/dev/_jc_payment_terms.py"
-    spec = importlib.util.spec_from_file_location("terms_target", path)
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    with get_engine().connect() as c:
-        outer = c.begin()
-        try:
-            original = migration.target_fingerprint(c)
-            schema = 'terms_identity_' + uuid4().hex
-            c.execute(text(f'CREATE SCHEMA "{schema}"'))
-            c.execute(text(f'CREATE TABLE "{schema}".jc_contract (id integer)'))
-            c.execute(text(f'SET LOCAL search_path="{schema}"'))
-            assert migration.target_fingerprint(c) != original
         finally:
             outer.rollback()

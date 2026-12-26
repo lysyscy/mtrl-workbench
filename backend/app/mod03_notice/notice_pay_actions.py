@@ -12,7 +12,6 @@
 ⚠️ **2026-09-21（`T5` 拆分）**：本件自 `notice_actions.py`（614 行）整块搬出（那两个出口原住
   `notice_pay.py` / `notice_http.py` 这类**会被删的页面件**，2026-09-19 先搬进 `notice_actions`，
   再于本日挪到本件 —— 落脚点变了，**判定一行没变**）。
-  ⛔ 别再搬回去：`tools/mut/_mut_m03pay.py`（反向灵敏度）按**本件路径**定位变异点，搬动会静默失效。
 """
 
 from __future__ import annotations

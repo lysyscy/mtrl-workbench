@@ -301,7 +301,7 @@ def test_用户可见串里不许拼异常正文():
     —— `mech_ui.parse_mech_values` 抛的是**我们自己写的人话**（`「辅材」不是数字：'abc'`）。
 
     ⚠️ **能证伪**：任一处 `except Exception as exc:` 里写 `f"失败：{exc}"` ⇒ 本件必红；
-       而写在 `except MustReportError` / `error_message=` 那一行 ⇒ **不红**（自证 = `tools/mut/_归档-20261009/_mut_exctext.py`）。
+       而写在 `except MustReportError` / `error_message=` 那一行 ⇒ **不红**。
     """
     import ast
     import re as _re

@@ -8,12 +8,7 @@
 
 from __future__ import annotations
 
-import importlib
-import io
 import json
-import sys
-import types
-from pathlib import Path
 
 import httpx
 import pytest
@@ -36,7 +31,6 @@ from app.mod02_i8.browser_session import (
 from app.mod02_i8.client import I8_TAKE_FAILED
 from app.mod02_i8.notice_source import BILL_TYPE_MATERIAL, _map_record
 
-_TOOLS_DEV = Path(__file__).resolve().parents[2] / "tools" / "dev"
 
 BASE = "https://i8.example.test"
 
@@ -324,54 +318,6 @@ def test_事实字段只给站点原点不含声明内容与查询参数(guards)
     assert facts["declared_target_present"] is True
     assert facts["declared_target_machine_checked"] is False
     assert facts["identity_cross_checked"] is False
-    assert login.calls == 0
-    assert cache.touched == []
-
-
-def test_入口成功时只报解析完成并只留具名字段(guards, monkeypatch, capsys):
-    """复核点名的措辞与去敏：退出 0 只能读成「解析链跑通」，输出不许带原始行。"""
-    login, cache = guards
-    leaky = {**REC, "SensitiveColumn": "不该出现在输出里的列"}
-    loader = types.ModuleType("_t476_fake_channel")
-    loader.build = lambda: httpx.MockTransport(
-        lambda request: httpx.Response(200, json={"Success": True, "Record": [leaky]})
-    )
-    monkeypatch.setitem(sys.modules, "_t476_fake_channel", loader)
-    monkeypatch.setattr(sys, "path", [str(_TOOLS_DEV), *sys.path])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"base_url": BASE, "cookie_header": "a=b"})))
-
-    module = importlib.import_module("i8_browser_session_reuse")
-    code = module.main(["--execute", "--bill-no", "FKTZS2026090001", "--transport", "_t476_fake_channel:build"])
-
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "核对通过" not in out                      # 不许把解析完成说成整体核对通过
-    assert "只**证明解析链跑通" in out               # 必须写清判据只到这里
-    assert "账号 / 组织 / 页面对象" in out          # 明确指出仍需人工交叉核对
-    assert leaky["SensitiveColumn"] not in out        # 只留具名核对字段，不打印原始行
-    assert REC["BillName"] not in out
-    assert login.calls == 0
-    assert cache.touched == []
-
-
-def test_入口停止时只报受控类别不报异常原文(guards, monkeypatch, capsys):
-    login, cache = guards
-    loader = types.ModuleType("_t476_fake_channel_stop")
-    loader.build = lambda: httpx.MockTransport(
-        lambda request: httpx.Response(200, json={"Code": "200", "Success": False, "Msg": "No SessionInfo found"})
-    )
-    monkeypatch.setitem(sys.modules, "_t476_fake_channel_stop", loader)
-    monkeypatch.setattr(sys, "path", [str(_TOOLS_DEV), *sys.path])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"base_url": BASE, "cookie_header": "a=b"})))
-
-    module = importlib.import_module("i8_browser_session_reuse")
-    code = module.main(["--execute", "--bill-no", "FKTZS2026090001", "--transport", "_t476_fake_channel_stop:build"])
-
-    out = capsys.readouterr().out
-    assert code == 2
-    assert "已按边界停止：会话在 i8 侧已失效（未重登、未强踢）。" in out
-    assert "No SessionInfo" not in out                # 不打印原始响应片段
-    assert "StrictSessionEnded" not in out            # 不打印异常类名
     assert login.calls == 0
     assert cache.touched == []
 

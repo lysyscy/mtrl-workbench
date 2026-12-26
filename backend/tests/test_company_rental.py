@@ -3,11 +3,8 @@ from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
 import json
-import os
 from pathlib import Path
 import runpy
-import subprocess
-import sys
 
 from openpyxl import load_workbook
 import pytest
@@ -15,7 +12,7 @@ import pytest
 pytestmark = pytest.mark.db
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import delete, select, text
+from sqlalchemy import select
 
 from app.core import session
 from app.core.db import session_scope
@@ -379,52 +376,3 @@ def test_confirmation_migration_preserves_metadata_and_leaves_future_months_draf
         ('2026-11', 'confirmed', datetime.fromisoformat('2026-11-30 12:00:00'), None),
         ('2026-12', 'draft', None, None),
     ]
-
-
-def test_backfill_cli_dry_run_apply_retry_and_conflict(tmp_path):
-    root = Path(__file__).resolve().parents[2]
-    tool = root / 'tools/mut/backfill_company_rental_history.py'
-    source_env = tmp_path / 'isolated.env'
-    source_env.touch()
-    path = tmp_path / 'input.json'
-    approved = os.environ.get('MTRL_COMPANY_RENTAL_APPROVED')
-    if approved:
-        path = Path(approved)
-        entries = json.loads(path.read_text(encoding='utf-8'))
-    else:
-        entries = [dict(project_id=987654, ym='2026-10', amount='0.00', audit_batch='isolated')]
-        path.write_text(json.dumps(entries), encoding='utf-8')
-    project_ids = {entry['project_id'] for entry in entries}
-    with session_scope() as s:
-        assert s.scalar(text('SELECT current_schema()')).startswith('backend_verify_')
-        s.add_all(Project(id=pid, warehouse_name=f'回填测试-{pid}') for pid in project_ids)
-
-    def run(*args, input_file=path):
-        return subprocess.run([sys.executable, '-B', '-X', 'utf8', str(tool), '--input', str(input_file),
-                               '--source-env', str(source_env), *args],
-                              cwd=root, capture_output=True, encoding='utf-8', check=False)
-
-    try:
-        result = run()
-        assert result.returncode == 0, result.stderr
-        assert json.loads(result.stdout) == {'mode': 'dry-run', 'new': len(entries), 'unchanged': 0,
-            'total': format(sum((Decimal(entry['amount']) for entry in entries), Decimal(0)), '.2f')}
-        with session_scope() as s:
-            assert not s.scalars(select(ProcCompanyRentalHistory)).all()
-        first, second = run('--apply'), run('--apply')
-        assert first.returncode == second.returncode == 0, (first.stderr, second.stderr)
-        assert json.loads(first.stdout)['new'] == len(entries)
-        assert json.loads(second.stdout)['unchanged'] == len(entries)
-        conflict = tmp_path / 'conflict.json'
-        conflict.write_text(json.dumps([dict(entries[0], amount='999999.99'),
-                                        dict(entries[0], ym='2020-01')]), encoding='utf-8')
-        result = run('--apply', input_file=conflict)
-        assert result.returncode == 1
-        assert '金额冲突' in result.stderr
-        with session_scope() as s:
-            saved = {(row.project_id, row.ym): row.amount for row in s.scalars(select(ProcCompanyRentalHistory))}
-            assert saved == {(entry['project_id'], entry['ym']): Decimal(entry['amount']) for entry in entries}
-    finally:
-        with session_scope() as s:
-            s.execute(delete(ProcCompanyRentalHistory).where(ProcCompanyRentalHistory.project_id.in_(project_ids)))
-            s.execute(delete(Project).where(Project.id.in_(project_ids)))

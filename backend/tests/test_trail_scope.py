@@ -12,8 +12,6 @@
 
 ⚠️ 本件**刻意不绑契约面**（`@acc()` 空参 · 同 `TAIL-192` 的先例）：守的是**工程侧的可操作性**
 （"这一改留没留下据"），不对应"用户看得见的行为" ⇒ **四态条数不因此变**（现值看 `acc_report` 输出，⛔ 别手抄数字 —— 手抄必漂，本仓栽过多次）。
-⚠️ 反向灵敏度 = `tools/mut/_mut_trailscope.py`（三个靶：往 `set_disp` 里塞留痕 · 摘掉 `rename_full`
-的留痕 · 在别处直造 `ProjectFieldLog`）。
 """
 from __future__ import annotations
 
@@ -71,7 +69,7 @@ def test_改展示名与关键词不写留痕():
     """展示名 = **显示别名**、关键词 = **匹配用** ⇒ 都不是"业务事实" ⇒ 改它们**不产生留痕**。
 
     ⚠️ **能证伪**：任一处改成"顺手记一条"（在 `set_disp` / `set_keywords` 里调 `log_field`）⇒
-    本件必红（反灵敏度 = `_mut_trailscope.py` 的 `M1`）。
+    本件必红。
     """
     p = make_project(1, name_full="甲项目", warehouse="甲仓", disp="甲仓")
     s = _sess(p)
@@ -87,8 +85,7 @@ def test_改展示名与关键词不写留痕():
 def test_改全名与状态各写一条留痕且字段名在白名单里():
     """⭐ 「是否手改」的**唯一事实来源 = 留痕** ⇒ 该留痕的两类必须**真留下**，且字段名在白名单里。
 
-    ⚠️ **能证伪**：摘掉 `rename_full` / `set_status` 里的 `log_field` 调用 ⇒ 本件必红
-    （反灵敏度 = `_mut_trailscope.py` 的 `M2`）。
+    摘掉 `rename_full` / `set_status` 里的 `log_field` 调用会使测试失败。
     """
     p = make_project(1, name_full="甲项目", warehouse="甲仓", disp="甲仓")
     s = _sess(p)
@@ -111,8 +108,7 @@ def test_改全名与状态各写一条留痕且字段名在白名单里():
 def test_ProjectFieldLog只许在唯一出口里构造():
     """绕过白名单**直写**留痕 = 范围失控（今天改一处、明天别处偷偷写）⇒ 构造点只许**一处**。
 
-    ⚠️ **能证伪**：在别的件里直造一个 `ProjectFieldLog(...)`（或在 `log_field` 之外造）⇒ 本件必红
-    （反灵敏度 = `_mut_trailscope.py` 的 `M3`）。
+    在 `log_field` 之外直接构造 `ProjectFieldLog(...)` 会使测试失败。
     """
     hits: list[str] = []
     for f in sorted((ROOT / "backend" / "app").rglob("*.py")):

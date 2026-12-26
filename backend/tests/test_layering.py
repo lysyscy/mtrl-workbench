@@ -24,8 +24,6 @@
 ⚠️ **每条规则都带"扫到的件太少 ⇒ 判据自己坏了"的断言**（⛔ 别让"扫到空集"伪装成"没有违规"）。
 ⚠️ 规则 **B** 只管 `app/mod*/`；**测试**（`backend/tests/**`）直接 import `app.report_export` 是**正当的**
    （测试不在应用的依赖图里，它就该直接调被测件）。
-
-反向灵敏度：`tools/mut/_mut_layering.py`（每条规则各一靶 ⇒ 必红）。
 """
 
 from __future__ import annotations
