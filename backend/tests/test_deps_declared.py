@@ -27,10 +27,19 @@ DISTRIBUTION_OF = {
 }
 
 
+def _normalize_dep(item: str) -> str:
+    return re.split(r"[<>=!~;\[]", item, maxsplit=1)[0].strip().lower().replace("_", "-")
+
+
 def _declared() -> set[str]:
     dependencies = tomllib.loads(PROJECT.read_text(encoding="utf-8"))["project"]["dependencies"]
-    return {re.split(r"[<>=!~;\[]", item, maxsplit=1)[0].strip().lower().replace("_", "-")
-            for item in dependencies}
+    return {_normalize_dep(item) for item in dependencies}
+
+
+def _declared_with_dev() -> set[str]:
+    data = tomllib.loads(PROJECT.read_text(encoding="utf-8"))
+    dev = data.get("dependency-groups", {}).get("dev", [])
+    return _declared() | {_normalize_dep(item) for item in dev}
 
 
 def _scan_dirs() -> list[pathlib.Path]:
@@ -41,14 +50,14 @@ def _scan_dirs() -> list[pathlib.Path]:
     return [d for d in dirs if d.is_dir()]
 
 
-def _imported() -> dict[str, list[str]]:
+def _imported(dirs: list[pathlib.Path] | None = None) -> dict[str, list[str]]:
     """共享 `backend/.venv` 的运行源码（`backend/app`、`ops`、`skills/*/scripts`）import 到的第三方模块。
 
     函数内的 import 也纳入检查；跳过 `test_*.py` 与技能目录内同级模块。
     """
     stdlib = set(sys.stdlib_module_names)
     out: dict[str, list[str]] = {}
-    for base in _scan_dirs():
+    for base in _scan_dirs() if dirs is None else dirs:
         siblings = {p.stem for p in base.glob("*.py")} if base != APP else set()
         for py in sorted(base.rglob("*.py")):
             if py.name.startswith("test_"):
@@ -95,3 +104,31 @@ def test_老xls台账的读表件在依赖清单里():
     """机械费技能用后端虚拟环境读取旧 .xls 报表。"""
     assert "xlrd" in _declared(), (
         "旧 .xls 机械费报表需要 xlrd，请在 backend/pyproject.toml 声明该依赖。")
+
+
+def test_tools_脚本依赖都在清单里():
+    """共享 `backend/.venv` 的 `tools/` 脚本也不得使用未声明的第三方依赖。"""
+    tools_dir = REPO_ROOT / "tools"
+    assert tools_dir.is_dir()
+    declared = _declared_with_dev()
+    missing: dict[str, list[str]] = {}
+    for mod, files in _imported([tools_dir]).items():
+        dist = DISTRIBUTION_OF.get(mod, mod)
+        if dist.lower().replace("_", "-") not in declared:
+            missing[mod] = files
+    assert not missing, (
+        "`tools/` import 了未在 `backend/pyproject.toml` 声明的第三方库："
+        + "；".join(f"`{m}`（{', '.join(f[:2])}）" for m, f in sorted(missing.items()))
+    )
+
+
+def test_ty_配置不得回退引入基线文件():
+    """`backend/ty-baseline.json` 已清零退役，禁止重新引入类型错误基线隐藏类型债。"""
+    baseline = BACKEND / "ty-baseline.json"
+    assert not baseline.exists(), (
+        "`backend/ty-baseline.json` 已在 Plane 4 退役清零，请直接修复 `ty check` 诊断而非新建基线文件。"
+    )
+    ty_cfg = tomllib.loads(PROJECT.read_text(encoding="utf-8")).get("tool", {}).get("ty", {})
+    assert "baseline" not in ty_cfg, (
+        "`backend/pyproject.toml` 的 `[tool.ty]` 禁止重新配置 `baseline`，请直接修复类型错误。"
+    )

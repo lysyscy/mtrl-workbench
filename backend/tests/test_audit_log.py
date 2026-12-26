@@ -4,8 +4,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-
-pytestmark = pytest.mark.db
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session
 
@@ -13,7 +11,6 @@ import app.models_registry  # noqa: F401
 from app.core import audit, db
 from app.core import session as SESS
 from app.core.db import Base
-from app.main import create_app
 from app.mod01_projects.models import Project
 from app.mod03_notice.models import PaymentNotice
 from app.mod06_proc.models import ProcCompanyRentalHistory
@@ -34,9 +31,19 @@ def _reset_audit_context():
 
 def test_every_orm_table_is_classified():
     audit.refresh_audit_tables()
-    assert not (set(Base.metadata.tables) - (set(audit.AUDIT_TABLES) | set(audit.AUDIT_EXCLUDED_TABLES)))
+    orm_tables = set(Base.metadata.tables)
+    unclassified = sorted(orm_tables - (set(audit.AUDIT_TABLES) | set(audit.AUDIT_EXCLUDED_TABLES)))
+    assert not unclassified, (
+        f"ORM 表未归类到审计或排除清单：{unclassified}（请核对 backend/app/core/audit.py）"
+    )
+    stale_excluded = sorted(set(audit.AUDIT_EXCLUDED_TABLES) - orm_tables - {"alembic_version"})
+    assert not stale_excluded, (
+        f"AUDIT_EXCLUDED_TABLES 残留已退役/不存在的表：{stale_excluded}"
+        "（请从 backend/app/core/audit.py 的 AUDIT_EXCLUDED_TABLES 删除）"
+    )
 
 
+@pytest.mark.db
 def test_audited_tables_and_trigger_pk_args_match_orm_metadata(rollback_db):
     audit.refresh_audit_tables()
     rows = rollback_db.execute(text("""
@@ -78,6 +85,7 @@ def test_audited_tables_and_trigger_pk_args_match_orm_metadata(rollback_db):
     assert legacy_json_cols == []
 
 
+@pytest.mark.db
 def test_row_changes_capture_context_and_skip_noop(rollback_db):
     audit.set_audit_context(actor="audit-test", request_id="req-audit", route="/audit-test")
     with db.session_scope() as session:
@@ -108,6 +116,7 @@ def test_row_changes_capture_context_and_skip_noop(rollback_db):
     assert logs[2].txid
 
 
+@pytest.mark.db
 def test_update_on_table_with_json_column_and_sql_noop(rollback_db):
     audit.set_audit_context(actor="audit-json", request_id="req-json", route="/audit-json")
     with db.session_scope() as session:
@@ -151,6 +160,7 @@ def test_update_on_table_with_json_column_and_sql_noop(rollback_db):
     assert logs[2].after_data["fields"] == {"raw": "changed", "nested": [1, 2, 3]}
 
 
+@pytest.mark.db
 def test_non_id_single_and_composite_primary_key_row_pk(rollback_db):
     audit.set_audit_context(actor="audit-pk", request_id="req-pk", route="/audit-pk")
     setting_key = f"__audit_pk_{uuid4().hex[:8]}"
@@ -204,6 +214,7 @@ def test_non_id_single_and_composite_primary_key_row_pk(rollback_db):
     assert all(entry.row_pk == expected_comp_pk for entry in comp_logs)
 
 
+@pytest.mark.db
 def test_same_session_multi_transaction_refreshes_audit_context(rollback_db):
     token = uuid4().hex[:8]
     wh = f"__audit_multitx_{token}"
@@ -249,7 +260,10 @@ def test_same_session_multi_transaction_refreshes_audit_context(rollback_db):
             cleanup.commit()
 
 
+@pytest.mark.db
 def test_http_request_id_and_actor_propagate_to_audit_log(rollback_db):
+    from app.main import create_app
+
     token = uuid4().hex[:8]
     key = f"__audit_http_{token}"
     with db.session_scope() as session:
@@ -309,12 +323,14 @@ def test_http_request_id_and_actor_propagate_to_audit_log(rollback_db):
     assert logs[explicit_id].route == "/api/m11/add"
 
 
+@pytest.mark.db
 def test_excluded_tables_have_no_audit_trigger(rollback_db):
     with Session(rollback_db) as session:
         names = set(session.scalars(text("SELECT tgname FROM pg_trigger WHERE tgrelid = 'user_account'::regclass")))
     assert not any(name.startswith("audit_") for name in names)
 
 
+@pytest.mark.db
 def test_purge_expired_audit_logs(rollback_db):
     with Session(rollback_db, autoflush=False) as session:
         session.add_all([
@@ -327,6 +343,7 @@ def test_purge_expired_audit_logs(rollback_db):
         rows = list(session.scalars(select(audit.AuditLog).where(audit.AuditLog.row_pk.in_(["old", "new"]))))
     assert [row.row_pk for row in rows] == ["new"]
 
+@pytest.mark.db
 def test_oil_retirement_uses_thirty_day_grace(rollback_db):
     with Session(rollback_db, autoflush=False) as session:
         session.add_all([

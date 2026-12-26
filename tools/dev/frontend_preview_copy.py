@@ -2,7 +2,6 @@
 from __future__ import annotations
 import hashlib
 import json
-from pathlib import Path
 import re
 from sqlalchemy import MetaData, Table, create_engine, inspect, literal, select, text
 from sqlalchemy.engine import make_url
@@ -226,8 +225,7 @@ def source_revision(source_url):
     """Inspect the read-only source before preparing a compatible target."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
-    from pathlib import Path
-    root = next(p for p in Path(__file__).resolve().parents if (p / 'backend' / 'pyproject.toml').is_file())
+    from tools.dev.workspace_paths import ROOT
     engine = create_engine(source_url, isolation_level='REPEATABLE READ', hide_parameters=True)
     try:
         with engine.connect() as connection, connection.begin():
@@ -235,8 +233,8 @@ def source_revision(source_url):
             if connection.exec_driver_sql('SELECT current_database()').scalar_one() != make_url(source_url).database:
                 raise RuntimeError('Source database identity differs')
             revision = connection.exec_driver_sql('SELECT version_num FROM public.alembic_version').scalar_one()
-        config = Config(str(root / 'backend/alembic.ini'))
-        config.set_main_option('script_location', str(root / 'backend/alembic'))
+        config = Config(str(ROOT / 'backend/alembic.ini'))
+        config.set_main_option('script_location', str(ROOT / 'backend/alembic'))
         script = ScriptDirectory.from_config(config)
         heads = script.get_heads()
         if len(heads) != 1 or revision not in {node.revision for node in script.iterate_revisions(heads[0], 'base')}:
@@ -297,9 +295,11 @@ def upgrade_table_expectations(from_revision: str, to_revision: str = 'head') ->
     """Return (dropped_tables, migrated_tables) declared for revisions traversed in (from_revision, to_revision]."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
+    from tools.dev.workspace_paths import ROOT
 
-    root = Path(__file__).resolve().parents[2]
-    script = ScriptDirectory.from_config(Config(str(root / 'backend/alembic.ini')))
+    config = Config(str(ROOT / 'backend/alembic.ini'))
+    config.set_main_option('script_location', str(ROOT / 'backend/alembic'))
+    script = ScriptDirectory.from_config(config)
     target = script.get_current_head() if to_revision == 'head' else to_revision
     if not target or from_revision == target:
         return set(), set()

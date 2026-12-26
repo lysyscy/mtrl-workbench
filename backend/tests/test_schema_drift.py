@@ -25,12 +25,11 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
 import pytest
-
-pytestmark = pytest.mark.db
 
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -53,36 +52,70 @@ def _code_lines(path: Path) -> list[str]:
     return out
 
 
+def _base_model_modules() -> list[tuple[str, str]]:
+    """AST 扫描 `backend/app/**/*.py` 里全部继承 `Base` 的 ORM 模型模块（含 `*_models.py`）。"""
+    found: list[tuple[str, str]] = []
+    for py in sorted(APP.rglob("*.py")):
+        if "__pycache__" in py.parts:
+            continue
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        has_base_subclass = any(
+            isinstance(node, ast.ClassDef)
+            and any(
+                (isinstance(b, ast.Name) and b.id == "Base")
+                or (isinstance(b, ast.Attribute) and b.attr == "Base")
+                for b in node.bases
+            )
+            for node in ast.walk(tree)
+        )
+        if has_base_subclass:
+            rel = py.relative_to(APP)
+            pkg = ".".join(("app", *rel.parts[:-1]))
+            found.append((pkg, rel.stem))
+    return found
+
+
 def test_每一个_models_模块都登记进了模型注册表():
     """⭐ 漏登记一个 ⇒ `alembic autogenerate` 判成"**要删掉这张表**"（破坏性、且没人拦）。
 
-    对照（真实事故 · 2026-09-26 `TAIL-102`）：`mod15_user` 漏登记 ⇒ `alembic check` 报
-    `remove_table user_account`；而登录体系一直在跑 ⇒ 一份模型、一份库，**两处说法不一致**。
+    覆盖 `mod*/models.py` 与非 `models.py` 命名的模型模块（如 `mod06_proc/workbench_models.py`、`core/audit.py`）。
     """
-    mods = sorted(p.parent.name for p in APP.glob("mod*/models.py"))
-    assert mods, "一条 `app/mod*/models.py` 都没扫到 —— 是测试自己坏了（路径变了？）"
-    code = "\n".join(_code_lines(REGISTRY))
-    missing = [m for m in mods if f"from app.{m} import models" not in code]
+    model_mods = _base_model_modules()
+    assert len(model_mods) >= 12, "扫到的 ORM 模型模块过少 —— 路径或基类变了，守卫失效"
+
+    reg_tree = ast.parse(REGISTRY.read_text(encoding="utf-8"))
+    imported: set[tuple[str, str]] = set()
+    for node in ast.walk(reg_tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                imported.add((node.module, alias.name))
+                # 也兼容 `from app.core.audit import AuditLog` 这类从模型模块内直接导入类
+                if "." in node.module:
+                    parent, _, leaf = node.module.rpartition(".")
+                    imported.add((parent, leaf))
+
+    missing = [f"{pkg}.{mod}" for pkg, mod in model_mods if (pkg, mod) not in imported]
     assert not missing, (
-        "这些模块的模型**没登记**进 `app/models_registry.py`："
+        "这些 ORM 模型模块**没登记**进 `app/models_registry.py`："
         + "、".join(f"`{m}`" for m in missing)
-        +         "。\n  ⇒ `alembic autogenerate` 看不见它们，会把库里**已有的表判成「要删除」**"
-          "（下一个人跑 `--autogenerate` 就会生成删表迁移）。\n"
-          "  ⇒ 修法：在 `models_registry.py` 里**取消注释/补上** `from app.<mod> import models as _x  # noqa: F401`，"
-          "然后跑一次 `alembic check` 确认元数据与库对得上。"
+        + "。\n  ⇒ `alembic autogenerate` 看不见它们，会把库里**已有的表判成「要删除」**。\n"
+          "  ⇒ 修法：在 `backend/app/models_registry.py` 导入该模块，并运行 `alembic check` 确认元数据一致。"
     )
 
 
 def test_注册表里的导入都指向真实存在的模块():
     """反向那一半：登记表里**不许留有幽灵**（模块被删/改名后忘了改这一行 ⇒ 启动期才炸）。"""
     for ln in _code_lines(REGISTRY):
-        m = re.match(r"from (app\.[\w.]+) import models", ln)
+        m = re.match(r"from (app\.[\w.]+) import ([\w]+)", ln)
         if not m:
             continue
-        target = APP.parent / Path(*m.group(1).split(".")) / "models.py"
-        assert target.exists(), f"`models_registry.py` 里这行指向的模块已不存在：{ln}"
+        pkg_path = APP.parent / Path(*m.group(1).split("."))
+        mod_file = pkg_path / f"{m.group(2)}.py"
+        pkg_file = pkg_path.with_suffix(".py")
+        assert mod_file.exists() or pkg_file.exists(), f"`models_registry.py` 里这行指向的模块已不存在：{ln}"
 
 
+@pytest.mark.db
 def test_元数据与测试库没有分叉():
     """⭐ 判据与 `alembic check` **同源**（同两个开关）—— 差异必须为 **0**。
 

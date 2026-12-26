@@ -3,15 +3,48 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-
-pytestmark = pytest.mark.db
 from sqlalchemy import inspect, select, text
 
+import app.models_registry  # noqa: F401
+from app import project_lifecycle_bindings, project_lifecycle_registry
+from app.core import references as core_references
 from app.core.db import Base, session_scope
 from app.core.errors import MustReportError
 from app.mod01_projects import deletion as D
-from app.mod01_projects.models import Project
+from app.mod01_projects.models import Project, ProjectFieldLog
 from app.mod06_proc.workbench_models import MechanicalMonthOffset, MechanicalNoticeMatch
+
+
+def test_all_project_referencing_orm_tables_covered_offline(monkeypatch):
+    """无库校验：凡带 warehouse_name/project_key 或指向 project 外键的 ORM 表，均须纳入项目删除保护。"""
+    project_lifecycle_bindings.register_all()
+    expected = {
+        name
+        for name, table in Base.metadata.tables.items()
+        if ({c.name for c in table.columns} & {"warehouse_name", "project_key"})
+        or any(fk.target_fullname.partition(".")[0] == "project" for fk in table.foreign_keys)
+    }
+    assert len(expected) >= 20, "扫到的项目关联表数量异常，元数据加载可能失效"
+
+    covered: set[str] = {ProjectFieldLog.__tablename__, "project"}
+
+    def _record(_session, models, _project_id, _warehouse, *, lock=False, filters=None):
+        _ = (lock, filters)
+        for model, _label in models:
+            covered.add(model.__tablename__)
+        return []
+
+    monkeypatch.setattr(core_references, "project_references", _record)
+    project_lifecycle_registry.collect_project_references(None, 1, "__offline__", lock=False)
+
+    missing = sorted(expected - covered)
+    assert not missing, (
+        f"新增或遗漏了未受项目安全删除保护的关联表：{missing}\n"
+        "  ⇒ 请在表所属业务包的 service.py::project_references() 中登记该模型，"
+        "并在 project_lifecycle_bindings.py 确认已挂载。"
+    )
+    stale = sorted(covered - set(Base.metadata.tables))
+    assert not stale, f"project_references() 中残留已退役表：{stale}"
 
 
 def project(s, **kw):
@@ -22,6 +55,7 @@ def project(s, **kw):
     return p
 
 
+@pytest.mark.db
 def test_empty_delete_only_selected_and_tables_match_actual_schema(rollback_db):
     with session_scope() as s:
         p, other = project(s), project(s)
@@ -58,6 +92,7 @@ REFERENCES = [
 ]
 
 
+@pytest.mark.db
 @pytest.mark.parametrize('table,key', REFERENCES)
 def test_each_reference_refuses_without_loss(rollback_db, table, key):
     with session_scope() as s:
@@ -88,6 +123,7 @@ def test_each_reference_refuses_without_loss(rollback_db, table, key):
         assert s.execute(select(model)).scalars().all().count(row) == 1
 
 
+@pytest.mark.db
 @pytest.mark.parametrize('model,fields', [
     (MechanicalNoticeMatch, dict(selection=['2026-01'], notice_ids=[123], note='历史对平')),
     (MechanicalMonthOffset, dict(relation='report', negative_ym='2026-01',
@@ -108,6 +144,7 @@ def test_mechanical_reconciliation_alone_prevents_cascade_delete(rollback_db, mo
         assert s.scalar(select(model).where(model.project_id == p.id)) is row
 
 
+@pytest.mark.db
 def test_hierarchy_recheck_and_read_failure(rollback_db, monkeypatch):
     from app.mod07_setl import service
     from app.mod09_fee.models import FeeItem, FeeManualItem
@@ -134,6 +171,7 @@ def test_hierarchy_recheck_and_read_failure(rollback_db, monkeypatch):
         assert s.get(Project, empty.id) is empty
 
 
+@pytest.mark.db
 def test_text_key_insert_cannot_race_delete_check(rollback_db):
     from sqlalchemy import insert
     from sqlalchemy.exc import OperationalError
@@ -151,6 +189,7 @@ def test_text_key_insert_cannot_race_delete_check(rollback_db):
         assert D.delete_project(s, p.id)['ok']
 
 
+@pytest.mark.db
 def test_empty_shell_without_warehouse_can_delete(rollback_db):
     with session_scope() as s:
         p = Project(name_full='__empty_shell_' + uuid4().hex, project_type='shell', warehouse_name=None)
@@ -161,6 +200,7 @@ def test_empty_shell_without_warehouse_can_delete(rollback_db):
         assert s.get(Project, p.id) is None
 
 
+@pytest.mark.db
 def test_delete_api_requires_confirmation(rollback_db):
     from app.mod01_projects.router import delete_project
 

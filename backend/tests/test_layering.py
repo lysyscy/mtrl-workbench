@@ -591,3 +591,56 @@ def test_E2_业务包依赖方向遵守四层拓扑():
         "检测到低层业务包反向依赖高层业务包（违反 4 层拓扑）：\n  "
         + "\n  ".join(violations)
     )
+
+
+_APP_ENTRYPOINTS: frozenset[str] = frozenset({"app.main", "app.models_registry"})
+
+
+def _referenced_app_modules() -> set[str]:
+    """扫描生产代码根（app/、alembic/、ops/、tools/、skills/，跳过 test_*.py）对 `app.*` 的引用。"""
+    repo_root = APP.parent.parent
+    roots = (APP, APP.parent / "alembic", repo_root / "ops", repo_root / "tools", repo_root / "skills")
+    refs: set[str] = set()
+    for base in roots:
+        if not base.is_dir():
+            continue
+        for py in _py_files(base):
+            if py.name.startswith("test_"):
+                continue
+            if py.resolve().is_relative_to(APP.resolve()):
+                for _, cands in _import_targets(py):
+                    refs.update(cands)
+                continue
+            tree = ast.parse(py.read_text(encoding="utf-8-sig"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    refs.update(a.name for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    refs.add(node.module)
+                    refs.update(f"{node.module}.{a.name}" for a in node.names)
+    return refs
+
+
+def test_F_后端模块不得零引用孤立():
+    """`backend/app/` 下每个模块（除明确入口）都须被生产代码引用；仅被墓碑测试引用不算存活。"""
+    all_mods: dict[str, str] = {}
+    for py in _py_files(APP):
+        if py.name == "__init__.py":
+            continue
+        dotted = ".".join(py.relative_to(APP.parent).with_suffix("").parts)
+        all_mods[dotted] = py.relative_to(APP).as_posix()
+    assert len(all_mods) >= 100, f"规则 F 只扫到 {len(all_mods)} 个模块 —— 扫描面可能失效"
+
+    refs = _referenced_app_modules()
+    dead = sorted(
+        rel
+        for mod, rel in all_mods.items()
+        if mod not in _APP_ENTRYPOINTS
+        and mod not in refs
+        and not any(r.startswith(f"{mod}.") for r in refs)
+    )
+    assert not dead, (
+        "检测到未被生产代码引用的后端孤立模块（仅被测试引用也不算存活）：\n  "
+        + "\n  ".join(dead)
+        + "\n  ⇒ 请将其接入生产调用链，或连同专属测试一并退役删除。"
+    )

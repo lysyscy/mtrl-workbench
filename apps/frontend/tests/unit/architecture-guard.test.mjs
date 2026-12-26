@@ -173,3 +173,25 @@ test('architecture guard: notices.tsx stays within 400 lines after hotspot split
   const lines = fs.readFileSync(noticesPath, 'utf8').split(/\r?\n/).length;
   assert.ok(lines <= 400, `notices.tsx has ${lines} lines (limit: 400)`);
 });
+
+test('architecture guard: every src module is reachable from app/main.tsx', () => {
+  const entry = 'app/main.tsx';
+  assert.ok(moduleSet.has(entry), `Missing frontend entry module: ${entry}`);
+  const reachable = new Set([entry]);
+  const queue = [entry];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    for (const next of graph.get(current) ?? []) {
+      if (!reachable.has(next)) {
+        reachable.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  const unreachable = modules.filter(rel => !reachable.has(rel));
+  assert.deepEqual(
+    unreachable,
+    [],
+    `Unreachable frontend modules (wire into app/main.tsx graph or delete dead files/scaffolds):\n${unreachable.join('\n')}`,
+  );
+});

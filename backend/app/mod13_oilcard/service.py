@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
 from app.core.money import ZERO, sum_money
-from app.core.references import project_references as collect_references
 from app.mod01_projects import service as projects
 from .models import (OilAccount, OilAccountAssignment, OilCard, OilCardCustodyEvent, OilEntry, OilOpeningBalance,
     OilInvoice, OilInvoiceAllocation, OilInvoiceOriginal, OilFeeCustom, OilBigCustom)
@@ -410,6 +409,8 @@ def assignment_data(row):
 
 
 def project_references(session, project_id, warehouse_name, *, lock=False):
+    from app.core.references import project_references as collect_references
+
     return collect_references(session, ((OilAccount, '用卡账户'),
         (OilAccountAssignment, '油卡关联历史'), (OilCardCustodyEvent, '油卡回收发放记录'),
         (OilEntry, '油卡充值与调整'), (OilOpeningBalance, '油卡期初依据'),
