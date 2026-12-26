@@ -58,7 +58,7 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: mtrl_ci_test
+          POSTGRES_DB: mtrl_workbench_test
         ports:
           - 5432:5432
         options: >-
@@ -68,8 +68,6 @@ jobs:
           --health-retries 5
     env:
       PYTHONUTF8: '1'
-      DATABASE_URL: 'postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_ci'
-      TEST_DATABASE_URL: 'postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_ci_test'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,11 +77,19 @@ jobs:
           enable-cache: true
           working-directory: backend
       - run: uv sync --directory backend --locked --managed-python
-      - name: Migrate isolated CI test database
-        env:
-          DATABASE_URL: 'postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_ci_test'
-        run: uv run --directory backend --no-sync alembic upgrade head
-      - name: Run PostgreSQL backend tests
+      - name: Run PostgreSQL backend tests via isolated backend_verify
         run: |
-          export SESSION_SECRET="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-ephemeral"
-          uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q -m "db and not browser and not slow"
+          cat > /tmp/ci-source.env <<'EOF'
+          DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_workbench
+          TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_workbench_test
+          EOF
+          set +e
+          uv run --directory backend --no-sync python -B -X utf8 ../tools/dev/backend_verify.py \
+            --source-env /tmp/ci-source.env \
+            --test tests \
+            -- -q -m "db and not browser and not slow"
+          rc=$?
+          for log in .scratch/run-*/logs/backend-verify.log; do
+            [ -f "$log" ] && tail -n 120 "$log"
+          done
+          exit "$rc"
