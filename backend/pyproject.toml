@@ -22,7 +22,7 @@ dependencies = [
     "xlsxwriter",
     "playwright",
     "loguru",
-    "pywin32",
+    "pywin32; sys_platform == 'win32'",
     "pypdf>=7.2.0,<8",
     "typst==0.15.2",
 ]

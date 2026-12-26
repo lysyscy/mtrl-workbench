@@ -8,7 +8,6 @@ on:
       - 'skills/**'
       - 'tools/**'
       - 'apps/**/*.py'
-      - 'apps/frontend/openapi.json'
       - 'ruff.toml'
       - '.gitignore'
       - '.gitattributes'
@@ -20,7 +19,6 @@ on:
       - 'skills/**'
       - 'tools/**'
       - 'apps/**/*.py'
-      - 'apps/frontend/openapi.json'
       - 'ruff.toml'
       - '.gitignore'
       - '.gitattributes'
@@ -50,3 +48,42 @@ jobs:
         run: uv run --project backend --no-sync ruff check --config ruff.toml .
       - name: Run DB-free backend and tool tests
         run: uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q -m "not db and not browser"
+
+  backend-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: mtrl_ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PYTHONUTF8: '1'
+      DATABASE_URL: 'postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_ci'
+      TEST_DATABASE_URL: 'postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_ci_test'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b79b9ad29c4740201527659e873129d9e1991 # v10.4.2
+        with:
+          enable-cache: true
+          working-directory: backend
+      - run: uv sync --directory backend --locked --managed-python
+      - name: Migrate isolated CI test database
+        env:
+          DATABASE_URL: 'postgresql+psycopg://postgres@127.0.0.1:5432/mtrl_ci_test'
+        run: uv run --directory backend --no-sync alembic upgrade head
+      - name: Run PostgreSQL backend tests
+        run: |
+          export SESSION_SECRET="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-ephemeral"
+          uv run --directory backend --no-sync pytest -c pytest.ini -p no:cacheprovider -q -m "db and not browser and not slow"
