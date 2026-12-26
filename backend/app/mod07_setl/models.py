@@ -94,23 +94,8 @@ class WeldGasBalance(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
-class AnalysisBigProject(Base):
-    """旧全局名单与顺序，只读兼容基线；无真实月份依据，不迁成历史月配置。"""
-
-    __tablename__ = "analysis_big_project"
-    __table_args__ = (
-        UniqueConstraint("warehouse_name", name="uq_big_project_wh"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    warehouse_name: Mapped[str] = mapped_column(String(128), index=True, default="")   # 键 = 仓库名（§2.7.4）
-    seq: Mapped[int] = mapped_column(Integer, default=0)                              # 大表自己的顺序
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
-
-
 class AnalysisBigMonthProject(Base):
-    """按月固定的大表名单；旧全局配置保留在 AnalysisBigProject 作只读基线。"""
+    """按月固定的大表名单。"""
 
     __tablename__ = "analysis_big_month_project"
     __table_args__ = (
@@ -169,5 +154,5 @@ class BigOilBinding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
-__all__ = ["SetlDetail", "WeldGasBalance", "AnalysisBigProject", "AnalysisBigMonthProject", "AnalysisBigManual",
+__all__ = ["SetlDetail", "WeldGasBalance", "AnalysisBigMonthProject", "AnalysisBigManual",
            "SOURCE_AUTO", "NUMERIC_COLUMNS"]

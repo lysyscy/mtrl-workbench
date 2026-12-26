@@ -43,7 +43,7 @@ const bigSchema = v.looseObject({
 });
 function readBig(value: unknown, ym: string): BigData {
   if (!v.is(bigSchema, value) || value.month !== ym ||
-      !(value.selection.source === 'legacy' || value.selection.source === 'default' || month(value.selection.source) && value.selection.source <= ym) ||
+      !(value.selection.source === 'default' || month(value.selection.source) && value.selection.source <= ym) ||
       (value.selection.fixed && value.selection.source !== ym) ||
       value.manual_keys.join(',') !== manualKeys.join(',') ||
       value.manual_fmts.join(',') !== 'ym,money,money,money,money,text') throw invalid();

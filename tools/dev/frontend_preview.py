@@ -108,13 +108,13 @@ def isolated_database(source_env: Path | None = None, *, copy_source: bool = Fal
             env['PGAPPNAME'] = schema
         migrate(env, revision, log=log)
         if copy_source:
-            from tools.dev.frontend_preview_copy import clone_from_source, schema_fingerprints, schema_columns
+            from tools.dev.frontend_preview_copy import assert_upgrade_preserved, clone_from_source, schema_columns, schema_fingerprints
             clone_from_source(source_url, guard.test_url, schema)
             columns = schema_columns(guard.test_url, schema)
             before = schema_fingerprints(guard.test_url, schema, columns=columns)
             migrate(env, 'head', log=log)
-            after = schema_fingerprints(guard.test_url, schema, tables=before.keys(), columns=columns)
-            if before != after:
+            check = assert_upgrade_preserved(guard.test_url, schema, before=before, columns=columns, from_revision=revision)
+            if not check['preserved']:
                 raise RuntimeError('目标升级改变了已复制业务数据；保留失败证据')
         if preview:
             scoped = create_engine(guard.test_url, connect_args={'options': env['PGOPTIONS']})

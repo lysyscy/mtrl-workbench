@@ -66,7 +66,7 @@ def test_copy_preview_blocks_external_and_unrelated_writes():
 def test_old_revision_copy_then_target_upgrade_preserves_rows():
     """DB-only contract; neither synthetic schema is ever served to a browser."""
     from tools.dev.frontend_preview import migrate
-    from tools.dev.frontend_preview_copy import schema_columns, schema_fingerprints
+    from tools.dev.frontend_preview_copy import assert_upgrade_preserved, schema_columns, schema_fingerprints
     import subprocess
     import sys
     source_path=Path(os.environ['MTRL_PREVIEW_SOURCE_ENV'])
@@ -86,7 +86,8 @@ def test_old_revision_copy_then_target_upgrade_preserves_rows():
             columns = schema_columns(dst_env['DATABASE_URL'], ds)
             before = schema_fingerprints(dst_env['DATABASE_URL'], ds, columns=columns)
             migrate(dst_env, 'head')
-            assert schema_fingerprints(dst_env['DATABASE_URL'], ds, tables=before, columns=columns) == before
+            check = assert_upgrade_preserved(dst_env['DATABASE_URL'], ds, before=before, columns=columns, from_revision='c432261023')
+            assert check['preserved'] and check['after'] == check['expected']
             assert 'jc_auto_link_blocked' in schema_columns(dst_env['DATABASE_URL'], ds)['payment_notice']
             with se.connect() as source:
                 assert source.exec_driver_sql('SELECT version_num FROM alembic_version').scalar_one()=='c432261023'

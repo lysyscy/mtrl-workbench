@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import json
+from pathlib import Path
 import re
 from sqlalchemy import MetaData, Table, create_engine, inspect, literal, select, text
 from sqlalchemy.engine import make_url
@@ -280,3 +281,41 @@ def schema_fingerprints(url, schema, *, tables=None, columns=None):
             return result
     finally:
         engine.dispose()
+
+
+_UPGRADE_DROPPED_TABLES: dict[str, set[str]] = {
+    'jcundo261202': {'jc_import_undo'},
+    'auditlog261223': {'operation_history'},
+    'retirelegacy261225': {'analysis_big_project'},
+}
+_UPGRADE_MIGRATED_TABLES: dict[str, set[str]] = {
+    'retirelegacy261225': {'mechanical_workbench_record'},
+}
+
+
+def upgrade_table_expectations(from_revision: str, to_revision: str = 'head') -> tuple[set[str], set[str]]:
+    """Return (dropped_tables, migrated_tables) declared for revisions traversed in (from_revision, to_revision]."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    root = Path(__file__).resolve().parents[2]
+    script = ScriptDirectory.from_config(Config(str(root / 'backend/alembic.ini')))
+    target = script.get_current_head() if to_revision == 'head' else to_revision
+    if not target or from_revision == target:
+        return set(), set()
+    traversed = {node.revision for node in script.iterate_revisions(target, from_revision)}
+    dropped = {table for rev in traversed for table in _UPGRADE_DROPPED_TABLES.get(rev, ())}
+    migrated = {table for rev in traversed for table in _UPGRADE_MIGRATED_TABLES.get(rev, ())}
+    return dropped, migrated
+
+
+def assert_upgrade_preserved(url: str, schema: str, *, before: dict, columns: dict, from_revision: str, to_revision: str = 'head') -> dict:
+    dropped, migrated = upgrade_table_expectations(from_revision, to_revision)
+    after_columns = schema_columns(url, schema)
+    still_present = sorted(dropped & set(after_columns))
+    if still_present:
+        raise RuntimeError(f'预期退役表未删除: {", ".join(still_present)}')
+    preserved_tables = sorted(set(before) - dropped - migrated)
+    after = schema_fingerprints(url, schema, tables=preserved_tables, columns=columns)
+    expected = {name: before[name] for name in preserved_tables}
+    return {'preserved': expected == after, 'expected': expected, 'after': after}

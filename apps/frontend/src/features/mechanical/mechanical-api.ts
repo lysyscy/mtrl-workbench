@@ -137,7 +137,7 @@ const clearing = v.object({
 });
 const itemFields = {
   id, warehouse: id, relation: relationKind, revision: natural, origin_month: optionalMonth,
-  note: v.string(), aging_months: natural, overdue: v.boolean(), legacy_id: v.optional(id),
+  note: v.string(), aging_months: natural, overdue: v.boolean(),
   metadata: v.optional(v.record(v.string(), v.unknown())),
 };
 const itemSchema = v.variant('kind', [
@@ -350,8 +350,7 @@ export function readReconciliationState(value: unknown): ReconciliationState {
 function itemReceipt(value: Record<string,unknown>, action: string, payload: Record<string,unknown>) {
   if (action === 'reconciling-item-delete') return value.deleted === true && value.id === payload.id && value.revision === Number(payload.revision) + 1;
   if (!v.is(itemSchema, value)) return false;
-  const migrated = typeof payload.id === 'string' && payload.id.startsWith('legacy-') && value.legacy_id === payload.id && value.id !== payload.id;
-  if ((payload.id && value.id !== payload.id && !migrated) || value.revision !== (migrated ? 1 : Number(payload.revision) + 1)) return false;
+  if ((payload.id && value.id !== payload.id) || value.revision !== Number(payload.revision) + 1) return false;
   if (action === 'reconciling-item-save') {
     return (['warehouse','relation','kind','origin_month'] as const).every(field => payload[field] === undefined || value[field] === payload[field])
       && (payload.completed === undefined || (value.kind === 'clue' && value.completed === payload.completed))
@@ -395,10 +394,8 @@ export function readWorkResult(value: unknown, action: string, payload: Record<s
       && value.positive_ym === payload.positive_ym && value.amount === payload.amount
     : action === 'i8-period-map' ? mappingReceipt(value,payload)
     : action === 'i8-confirm' ? strings(warehouses) && strings(payload.warehouses) && payload.warehouses.every(wh => warehouses.includes(wh))
-    : action === 'ignore' ? revision(value.revision) && amount(value.amount)
     : action === 'document-ignore' ? revision(value.revision) && value.ignored === !payload.undo
     : action === 'settings' ? revision(value.revision) && strings(value.shown_projects) && strings(value.plate_keywords)
-    : action === 'matter-save' ? matter(value) && value.warehouse === payload.warehouse && value.text === String(payload.text).trim() && value.completed === payload.completed && (!payload.id || value.id === payload.id)
     : action === 'history-initialize' ? payload.revision === 0 && value.revision === 1 && value.warehouse === payload.warehouse
     : false;
   if (!valid) throw receiptInvalid();

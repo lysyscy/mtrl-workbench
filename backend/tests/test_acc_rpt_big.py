@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -33,7 +34,7 @@ CASE = "ACC-RPT-BIG-001"
 # ============================================================ 桩
 
 
-def _session(order=None) -> FakeSession:
+def _session(order=None) -> Any:
     return FakeSession(dataset(order=order))
 
 
@@ -178,7 +179,7 @@ def test_主材累计取集采结算额_只计纳入台账(monkeypatch):
         assert s is session and ids == [1, 2, 4]
         return {i: invoices[i] for i in ids}
     monkeypatch.setattr(repo, "invoices_of_many", batch)
-    assert contracts.settlement_totals_by_project(session, {WH_A, WH_B, WH_D}) == {
+    assert contracts.settlement_totals_by_project(cast(Any, session), {WH_A, WH_B, WH_D}) == {
         WH_A: Decimal("120.50"), WH_B: Decimal("7.00"), WH_D: Decimal("0.00")}
     assert S.MAIN_MATERIAL_PORT is not None
 
@@ -342,11 +343,10 @@ def test_项目集合与顺序_候选在建非壳_顺序由大表自己定():
 
 
 def test_monthly_selection_reads_without_writes_and_inherits_nearest_even_when_empty():
-    from app.mod07_setl.models import AnalysisBigMonthProject, AnalysisBigProject
+    from app.mod07_setl.models import AnalysisBigMonthProject
 
-    s = _session(order=make_order([WH_C, WH_A]))
-    baseline = [(r.id, r.warehouse_name, r.seq) for r in s.by_model[AnalysisBigProject]]
-    assert _data(s)['selection'] == {'fixed': False, 'source': 'legacy'}
+    s = _session()
+    assert _data(s)['selection'] == {'fixed': False, 'source': 'default'}
     assert not s.by_model.get(AnalysisBigMonthProject)
     S.save_selection(s, [WH_A, WH_C], month=YM_PREV)
     assert _data(s)['selected'] == [WH_A, WH_C]
@@ -356,18 +356,18 @@ def test_monthly_selection_reads_without_writes_and_inherits_nearest_even_when_e
     assert _data(s)['selected'] == [WH_C]
     assert _data(s, month='2026-09')['selected'] == [WH_C]
     assert _data(s, month=YM_PREV)['selected'] == []
-    # 未配置的更早月份只读旧基线；未来配置不得倒灌。
-    assert _data(s, month=YM_EARLIER)['selected'] == [WH_C, WH_A]
+    # 未配置的更早月份回退默认候选；未来配置不得倒灌。
+    assert _data(s, month=YM_EARLIER)['selection'] == {'fixed': False, 'source': 'default'}
+    assert _data(s, month=YM_EARLIER)['selected'] == list(DEFAULT_ORDER)
     S.save_selection(s, [], month='2026-09')
     assert _data(s, month='2026-11')['selected'] == []
     assert _data(s, month='2026-11')['selection'] == {'fixed': False, 'source': '2026-09'}
-    assert [(r.id, r.warehouse_name, r.seq) for r in s.by_model[AnalysisBigProject]] == baseline
 
 
 def test_fixed_month_keeps_archived_and_editable_while_inheritance_excludes_it_and_new_projects():
     from app.mod01_projects.models import Project, STATUS_ARCHIVED
 
-    s = _session(order=make_order([WH_C, WH_A]))
+    s = _session()
     S.save_selection(s, [WH_C, WH_A], month=YM_PREV)
     next(p for p in s.by_model[Project] if p.warehouse_name == WH_C).status = STATUS_ARCHIVED
     s.add(Project(id=99, project_type='normal', name_full='新项目', warehouse_name='新仓', disp='新增', ord=1))
@@ -394,7 +394,7 @@ def test_only_valid_month_and_valid_cell_materialize_selection_and_legacy_reques
         S.save_manual_cell(s, month='', warehouse=WH_A, key='oil', raw='1')
     for model in (CellRequest, SelectionRequest):
         with pytest.raises(ValidationError):
-            model()
+            model.model_validate({})
     assert S.save_manual_cell(s, month=YM_NOW, warehouse=WH_A, key='mech_est', raw='0')['ok']
     assert _data(s)['selection'] == {'fixed': True, 'source': YM_NOW}
     assert _rows(_data(s))[WH_A]['manual']['mech_est'] == {'value': Decimal('0.00'), 'from': ''}
@@ -428,7 +428,7 @@ def test_出纸走按模板导出_且没有打印通道入口():
     # 导出入口在不在，以及 `NAV` 里有没有 `/m07/big`；旧页删除（授权 `D18`）后形态搬到壳 ——
     # `test_wired_m07.py::test_壳里出纸走按模板导出且没有打印通道`（壳的 `bigExport` ＋「Excel 打印」
     # ＋ ⛔ 无 A3 ＋ 新壳侧栏里有本页 ✓）。下面这条**路由层面**的守卫是实质（API 侧不许有 print/a3）：
-    assert B.PRINT_CHANNEL and "Excel 打印" in B.PRINT_CHANNEL, "域内核里的出纸口径丢了"
+    assert "Excel 打印" in B.PRINT_CHANNEL, "域内核里的出纸口径丢了"
     from app.main import create_app
 
     paths = [p for p in create_app().openapi()["paths"] if "big" in p]

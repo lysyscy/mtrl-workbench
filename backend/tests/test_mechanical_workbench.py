@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 pytestmark = pytest.mark.db
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.core import db
@@ -22,7 +22,7 @@ from app.mod06_proc import workbench as W
 def session(rollback_db, monkeypatch):
     assert rollback_db.dialect.name == 'postgresql'
     for model in (MechanicalWorkbenchPreview, MechanicalWorkbenchRecord, ProcMechManual):
-        rollback_db.execute(model.__table__.delete())
+        rollback_db.execute(delete(model))
     from app.mod01_projects import service as projects
     original_all, original_index = projects.all_projects, projects.warehouse_index
     def owned(wh):
@@ -258,7 +258,10 @@ def test_i8_single_project_independent_ignores_and_missing_old_project(session):
     internal = next(r for r in checks if r['relation'] == 'internal')
     assert internal['raw'] == '-0.12'
     assert bills[0]['difference'] == '-0.08'
-    W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 0})
+    W.action(session, 'reconciling-item-save', {
+        'warehouse': '甲', 'relation': 'internal', 'kind': 'permanent',
+        'original_amount': '-0.12', 'note': '小数尾差', 'revision': 0,
+    })
     assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '0.00'
     assert not W.reconciliations(session, ['甲'])[1][0]['ignored']
     W.document_ignore(session, {'warehouse': '甲', 'document_id': 't', 'revision': 0})
@@ -302,18 +305,19 @@ def test_existing_history_delta_is_replacement_and_matter_does_not_change_amount
         'reference_months': {'2026-08': {'mech_1': '14000.00', 'mech_2': '5000.00', 'mech_3': '0.00'}},
         'effective_base': {'2026-08':W.effective(session,'甲','2026-08')['values']}}
     W.write(session,W.key('history','甲'),{'warehouse':'甲',**history},0)
-    W.matter_save(session,{'id':'guofeng','warehouse':'甲','revision':0,'text':'下月少做500，未执行',
-                          'metadata':{'original':'4500','adopted':'5000'}})
+    clue = W.action(session, 'reconciling-item-save', {
+        'warehouse': '甲', 'relation': 'report', 'kind': 'clue', 'revision': 0,
+        'note': '下月少做500，未执行', 'metadata': {'original': '4500', 'adopted': '5000'},
+    })
     assert W.report_total(session, '甲') == '20000.00'
     current = W.effective(session, '甲', '2026-08')
     W.internal_save(session, {'warehouse': '甲', 'ym': '2026-08', 'values': {'mech_1': '14500'}, 'effective_signature': current['signature']})
     assert W.report_total(session, '甲') == '20500.00'
     W.repo.save_mech(session, ym='2026-08', warehouse='甲', values={'mech_2': Decimal('4500')})
     assert W.report_total(session, '甲') == '20000.00'
-    matter = W.state(session)['matters'][0]
-    W.matter_save(session, {**matter, 'completed': True})
+    updated = W.action(session, 'reconciling-item-save', {'id': clue['id'], 'revision': clue['revision'], 'completed': True})
     assert W.report_total(session, '甲') == '20000.00'
-    assert W.state(session)['matters'][0]['metadata']['adopted'] == '5000'
+    assert updated['completed'] is True and updated['metadata']['adopted'] == '5000'
 
 
 def test_initial_monthly_annual_conflict_does_not_rewrite_cumulative(session):
@@ -336,20 +340,6 @@ def test_old_quantity_text_and_precision_survive_roundtrip(session):
     assert saved['rows'][0]['plan'] == '2小时'
     assert saved['rows'][0]['used'] == '0.111428571428571'
     assert saved['totals']['gross'] == '103.00'
-
-
-def test_ignore_negative_change_zero_and_undo_no_automatic_tolerance(session):
-    adopt_i8(session, [i8_project(usage='99.88')])
-    W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 0})
-    adopt_i8(session, [i8_project(usage='0.88')], 'lower', allow_reduction=True, reduction_reason='核实减少')
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.00'
-    with pytest.raises(MustReportError, match='已变化'):
-        W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 1, 'raw': '0.12'})
-    W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 1, 'undo': True})
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '99.12'
-    W.ignore(session, {'warehouse': '甲', 'relation': 'internal', 'revision': 2})
-    adopt_i8(session, [i8_project(usage='100.00')], 'matched')
-    assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '-99.12'
 
 
 def test_i8_preview_shows_same_amount_replacement_but_ignores_order(session):

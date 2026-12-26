@@ -200,7 +200,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
           const text = amount==null && (pinned||pending)?'':money(String(amount));
           return measure.text(text,{tabular:true,weight:pinned?600:400})+(pending?measure.text(' '+oilPendingLabel):0);
         }),
-        cellRenderer:(p:ICellRendererParams<BigGridRow>)=>p.node.rowPinned ? p.value==null?'':money(String(p.value)) : p.data && 'oil_linked' in p.data && p.data.oil_linked ? money(String(p.value)) : <span title="旧用油完整总额，待接续核对；请在油卡管理查看">{p.value==null?'':money(String(p.value))}<span className="muted"> {oilPendingLabel}</span></span>}),boundary(manual('note')),
+        cellRenderer:(p:ICellRendererParams<BigGridRow>)=>p.node.rowPinned ? p.value==null?'':money(String(p.value)) : p.data && 'oil_linked' in p.data && p.data.oil_linked ? money(String(p.value)) : <span title="未启用油卡联动；请在油卡管理设置">{p.value==null?'':money(String(p.value))}<span className="muted"> {oilPendingLabel}</span></span>}),boundary(manual('note')),
     ];
   },[noteMinimum]);
   const total=useMemo<BigSummaryRow[]>(() => query.data?.rows.length ? [{warehouse:'__total',display:'合计',totals:query.data.totals}] : [],[query.data]);
@@ -216,7 +216,7 @@ function BigMonth({ym,me,blocked,active,projects,projectsRead,keepGrid,work,note
   const presentation = useGridPresentation({table: 'monthly-big', root, active, rows, totals: total, columns, rowId: bigRowId, scale,
     contentWidths, measurement, scope: ym, identity: ym});
   return <>
-    <div data-page-chrome className="wb-toolbar big-toolbar"><div className="big-project-state"><span className="big-count">{query.data ? `${query.data.rows.length} 个项目` : readState === 'error' ? '项目数尚未读取' : readState === 'reading' ? '正在读取项目数…' : '尚未读取项目数'}</span>{query.data && <span className="big-selection-source">{query.data.selection.fixed ? `${ym} 名单已固定` : query.data.selection.source === 'legacy' ? '沿用原项目名单，待固定' : query.data.selection.source === 'default' ? '默认项目名单，待固定' : `名单沿用 ${query.data.selection.source}，待固定`}</span>}</div><div className="big-export-actions wb-toolbar-actions">
+    <div data-page-chrome className="wb-toolbar big-toolbar"><div className="big-project-state"><span className="big-count">{query.data ? `${query.data.rows.length} 个项目` : readState === 'error' ? '项目数尚未读取' : readState === 'reading' ? '正在读取项目数…' : '尚未读取项目数'}</span>{query.data && <span className="big-selection-source">{query.data.selection.fixed ? `${ym} 名单已固定` : query.data.selection.source === 'default' ? '默认项目名单，待固定' : `名单沿用 ${query.data.selection.source}，待固定`}</span>}</div><div className="big-export-actions wb-toolbar-actions">
       <Button htmlType="button" disabled={controlsDisabled || !!projectsError || !query.data} onClick={()=>setPicking(true)}>选择项目与排序…</Button>
       <SettlementExport method="POST" onSettled={reconcileExport} scope={`${ym} 月度会大表`} url={`/api/m07/big/export?${new URLSearchParams({period:ym})}`} paused={!active || blocked} disabled={controlsDisabled || !query.data?.rows.length}>
         <p>{ym}，{query.data?.rows.length} 个项目，原模板 Excel</p><ol className="big-export-list" ref={markExportDialog}>{query.data?.rows.map(r=><li key={r.warehouse}>{r.display}</li>)}</ol>

@@ -306,7 +306,7 @@ def test_大表手填与结余写端点经服务层校验并落盘(monkeypatch):
 
     from app.mod01_projects.models import Project
     from app.mod07_setl import api as m07_api
-    from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject, AnalysisBigProject, WeldGasBalance
+    from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject, WeldGasBalance
     from app.mod07_setl.repository import load_balances
     from tests.m01_helpers import make_project
     from tests.m08_helpers import FakeSession
@@ -314,7 +314,6 @@ def test_大表手填与结余写端点经服务层校验并落盘(monkeypatch):
     money_key = next(k for k, fmt in B.MANUAL_FMT.items() if fmt == "money" and k != "oil")
     sess = FakeSession({
         Project: [make_project(1, name_full="甲项目", warehouse="甲仓")],
-        AnalysisBigProject: [],
         AnalysisBigMonthProject: [],
         AnalysisBigManual: [],
         WeldGasBalance: [],

@@ -51,7 +51,7 @@ REFERENCES = [
     ('proc_history_batch', 'warehouse_name'), ('proc_history_snapshot', 'warehouse_name'),
     ('proc_cutoff', 'warehouse_name'), ('proc_mech_import_change', 'warehouse_name'),
     ('setl_detail', 'warehouse_name'), ('weldgas_balance', 'warehouse_name'),
-    ('analysis_big_project', 'warehouse_name'), ('analysis_big_manual', 'warehouse_name'),
+    ('analysis_big_month_project', 'warehouse_name'), ('analysis_big_manual', 'warehouse_name'),
     ('inv_detail', 'warehouse_name'), ('fee_manual_item', 'project_id'),
     ('fee_item', 'project_id'), ('fee_monthly_amount', 'project_id'),
     ('jc_contract', 'project_id'), ('jc_import_batch', 'project_key'),

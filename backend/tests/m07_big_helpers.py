@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from app.mod01_projects.models import STATUS_ARCHIVED, TYPE_SHELL, Project
 from app.mod06_proc.models import ProcMechManual
-from app.mod07_setl.models import AnalysisBigManual, AnalysisBigProject, SetlDetail
+from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject, SetlDetail
 from app.mod08_inv.models import InvDetail
 from tests.m07_helpers import inventory_rows
 from tests.m08_helpers import FakeSession  # noqa: F401  —— 会话桩共用（不另写一份）
@@ -134,9 +134,9 @@ def make_manual() -> list[AnalysisBigManual]:
     return list(key_row.values())
 
 
-def make_order(warehouses=DEFAULT_ORDER) -> list[AnalysisBigProject]:
-    """大表自己的顺序（**空列表 = 库里没有选题记录** ⇒ 默认 = 全部候选）。"""
-    return [AnalysisBigProject(id=i + 1, warehouse_name=w, seq=i) for i, w in enumerate(warehouses)]
+def make_order(warehouses=DEFAULT_ORDER, *, ym: str = YM_NOW) -> list[AnalysisBigMonthProject]:
+    """大表按月顺序（空列表 = 库里没有选题记录 ⇒ 默认 = 全部候选）。"""
+    return [AnalysisBigMonthProject(id=i + 1, ym=ym, warehouse_name=w, seq=i) for i, w in enumerate(warehouses)]
 
 
 def dataset(*, order=None) -> dict:
@@ -147,7 +147,7 @@ def dataset(*, order=None) -> dict:
         InvDetail: inventory_rows(make_setl()),
         ProcMechManual: make_mech(),
         AnalysisBigManual: make_manual(),
-        AnalysisBigProject: list(order or []),
+        AnalysisBigMonthProject: list(order or []),
     }
 
 

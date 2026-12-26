@@ -635,42 +635,77 @@ def test_permanent_explains_only_original_amount_and_aging_changes_priority(sess
     assert W.page_state(s, '2024-01')['reconciliations'][0]['pending'] == '-0.01'
 
 
-def test_legacy_bridge_conversion_withdrawal_and_conflicts(session):
+def test_retired_legacy_actions_are_rejected(session):
     s = session
     opening(s)
     usage(s, '10')
-    W.action(s, 'ignore', {'warehouse': '甲', 'relation': 'report', 'revision': 0})
-    W.action(s, 'matter-save', {'id': 'm1', 'warehouse': '甲', 'text': '待核票号', 'metadata': {'凭据': ['A']}})
-    legacy = W.reconciliation_state(s)
-    row = report(legacy)
-    assert Decimal(row['unexplained']) == Decimal(row['raw']) - Decimal(row['ignored']) == 0
-    ignore, clue = sorted(legacy['reconciling_items'], key=lambda i: i['legacy_kind'])
-    assert (ignore['id'], ignore['kind'], ignore['note'], ignore['original_amount']) == (
-        'legacy-ignore:甲:report', 'permanent', '历史存量忽略', '10.00')
-    assert (clue['id'], clue['relation'], clue['original_amount']) == ('legacy-matter:m1', 'report', None)
-    assert legacy['projects'][0]['tier_label'] == 'attention'
+    with pytest.raises(MustReportError, match='不支持的机械费操作'):
+        W.action(s, 'ignore', {'warehouse': '甲', 'relation': 'report', 'revision': 0})
+    with pytest.raises(MustReportError, match='不支持的机械费操作'):
+        W.action(s, 'matter-save', {'id': 'm1', 'warehouse': '甲', 'text': '待核票号'})
+    clue = W.action(s, 'reconciling-item-save', {
+        'warehouse': '甲', 'relation': 'report', 'kind': 'clue', 'note': '待核票号',
+        'revision': 0, 'metadata': {'凭据': ['A']},
+    })
+    assert clue['kind'] == 'clue' and clue['metadata'] == {'凭据': ['A']}
     finished = change(s, 'save', clue, completed=True)
-    assert W.state(s)['matters'][0]['completed']
+    assert finished['completed'] is True
     assert finished['metadata'] == {'凭据': ['A']}
-    native = change(s, 'save', ignore, note='已核历史依据')
-    assert native['id'] != ignore['id']
-    assert native['original_amount'] == '10.00'
-    with pytest.raises(MustReportError):
-        change(s, 'delete', ignore)
-    assert W.read(s, W.key('ignore', '甲', 'report'))[0]['amount'] == '0.00'
-    assert len(W.reconciliation_state(s)['reconciling_items']) == 2
-    recovered = change(s, 'save', finished, kind='permanent', original_amount='4.55', origin_month='2025-12')
-    assert recovered['origin_month'] == '2025-12'
-    assert recovered['metadata'] == {'凭据': ['A']}
-    assert not W.page_state(s, '2026-03')['matters']
-    with pytest.raises(MustReportError):
-        W.matter_save(s, {'id': 'm1', 'revision': 3, 'warehouse': '甲', 'text': '旧页面重复提交'})
-    change(s, 'delete', native)
-    cleared = W.action(s, 'ignore', {'warehouse': '甲', 'relation': 'report', 'revision': 2})
-    assert cleared['amount'] == '5.45'
-    change(s, 'delete', {**ignore, 'revision': cleared['revision']})
-    assert W.read(s, W.key('ignore', '甲', 'report'))[0]['amount'] == '0.00'
-    assert [i['id'] for i in W.reconciliation_state(s)['reconciling_items']] == [recovered['id']]
+    converted = change(s, 'save', finished, kind='permanent', original_amount='4.55', origin_month='2025-12')
+    assert converted['id'] == clue['id']
+    assert converted['origin_month'] == '2025-12'
+    assert converted['metadata'] == {'凭据': ['A']}
+    assert [i['id'] for i in W.reconciliation_state(s)['reconciling_items']] == [clue['id']]
+
+
+def test_retirelegacy261225_migrates_active_legacy_rows_and_drops_big_project_table(session):
+    import importlib.util
+    from pathlib import Path
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from sqlalchemy import inspect as sa_inspect, text
+
+    path = Path(__file__).resolve().parents[1] / 'alembic' / 'versions' / 'retirelegacy261225.py'
+    spec = importlib.util.spec_from_file_location('retirelegacy261225', path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    conn = session.connection()
+    ctx = MigrationContext.configure(conn)
+    with Operations.context(ctx):
+        mod.downgrade()
+        assert 'analysis_big_project' in sa_inspect(conn).get_table_names()
+        W.write(session, W.key('matter', 'm-active'), {
+            'id': 'm-active', 'warehouse': '甲', 'text': '9月漏做4000元压路机',
+            'completed': False, 'metadata': {'ref': 'x'},
+        }, 0)
+        W.write(session, W.key('matter', 'm-withdrawn'), {
+            'id': 'm-withdrawn', 'warehouse': '甲', 'text': '已撤回事项',
+            'completed': False, 'withdrawn': True,
+        }, 0)
+        W.write(session, W.key('ignore', '甲', 'report'), {
+            'warehouse': '甲', 'relation': 'report', 'amount': '-10.00',
+        }, 0)
+        W.write(session, W.key('ignore', '乙', 'report'), {
+            'warehouse': '乙', 'relation': 'report', 'amount': '0.00',
+        }, 0)
+        session.flush()
+        mod.upgrade()
+    assert 'analysis_big_project' not in sa_inspect(conn).get_table_names()
+    leftover = session.execute(text(
+        "SELECT count(*) FROM mechanical_workbench_record WHERE key LIKE 'matter:%' OR key LIKE 'ignore:%'"
+    )).scalar_one()
+    assert leftover == 0
+    opening(session)
+    usage(session, '10')
+    items_out = W.reconciliation_state(session)['reconciling_items']
+    by_kind = {i['kind']: i for i in items_out}
+    assert set(by_kind) == {'clue', 'permanent'}
+    assert by_kind['clue']['id'] == 'm-active'
+    assert by_kind['clue']['note'] == '9月漏做4000元压路机'
+    assert by_kind['clue']['metadata'] == {'ref': 'x'}
+    assert by_kind['permanent']['original_amount'] == '10.00'
+    assert by_kind['permanent']['note'] == '历史存量忽略'
 
 
 def test_adoption_diff_added_changed_removed_and_moved_months(session):

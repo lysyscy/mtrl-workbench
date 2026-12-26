@@ -1,4 +1,4 @@
-"""挂项的版本写入、销账流水与历史记录转换。"""
+"""挂项的版本写入与销账流水。"""
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
@@ -25,44 +25,20 @@ def reverse_item_amounts(item):
     return result
 
 
-def legacy_item(record_type, data):
-    if not data or data.get('withdrawn') or data.get('migrated_to'):
+def active_item(data):
+    if not data or data.get('withdrawn'):
         return None
-    if record_type == 'reconciling-item':
-        return reverse_item_amounts(data)
-    wh = data['warehouse']
-    if record_type == 'ignore':
-        amount = data.get('amount', '0.00')
-        if Decimal(amount) == 0:
-            return None
-        relation = data['relation']
-        return {'id': f'legacy-ignore:{wh}:{relation}', 'kind': 'permanent', 'warehouse': wh,
-                'relation': relation, 'origin_month': '', 'original_amount': reverse_amount(amount),
-                'note': '历史存量忽略', 'legacy_kind': 'ignore'}
-    return {'id': 'legacy-matter:' + data['id'], 'kind': 'clue', 'warehouse': wh, 'relation': 'report',
-            'origin_month': data.get('origin_month', ''), 'original_amount': None, 'note': data['text'],
-            'completed': data.get('completed', False), 'metadata': data.get('metadata', {}),
-            'legacy_kind': 'matter'}
+    return reverse_item_amounts(data)
 
 
 def grouped_items(records, as_of):
     result = defaultdict(list)
     for record in records.values():
-        record_type = record.key.partition(':')[0]
-        if record_type in ('reconciling-item', 'ignore', 'matter'):
-            item = legacy_item(record_type, record.payload)
+        if record.key.startswith('reconciling-item:'):
+            item = active_item(record.payload)
             if item:
                 result[item['warehouse']].append(recon.item_state({**item, 'revision': record.revision}, as_of))
     return result
-
-
-def item_record(item_id):
-    if item_id.startswith('legacy-ignore:'):
-        wh, _, relation = item_id.removeprefix('legacy-ignore:').rpartition(':')
-        return 'ignore', key('ignore', wh, relation)
-    if item_id.startswith('legacy-matter:'):
-        return 'matter', key('matter', item_id.removeprefix('legacy-matter:'))
-    return 'reconciling-item', key('reconciling-item', item_id)
 
 
 def expected_revision(data):
@@ -124,17 +100,16 @@ def item_action(s, name, data, operator):
     item_id = data.get('id', '')
     if not isinstance(item_id, str):
         raise MustReportError('挂项标识无效')
-    record_type, record_key = item_record(item_id)
+    record_key = key('reconciling-item', item_id)
     original, current = read(s, record_key)
-    old = legacy_item(record_type, original)
+    old = active_item(original)
     if revision != current or (item_id and not old) or (not item_id and name != 'reconciling-item-save'):
         raise MustReportError('挂项已变化，请刷新后重试')
     lock_mech_month(s, 'reconciliation', warehouse(s, old['warehouse'] if old else data.get('warehouse')))
     if name == 'reconciling-item-delete':
         if any(not c.get('undone_at') for c in old.get('clearings', [])):
             raise MustReportError('请先撤销有效销账再撤回')
-        tombstone = {'amount': '0.00'} if record_type == 'ignore' else {'withdrawn': True}
-        rev = write(s, record_key, {**original, **tombstone}, revision)
+        rev = write(s, record_key, {**original, 'withdrawn': True}, revision)
         return {'id': item_id, 'deleted': True, 'revision': rev}
     if name == 'reconciling-item-save':
         wh = warehouse(s, data.get('warehouse', (old or {}).get('warehouse')))
@@ -144,22 +119,10 @@ def item_action(s, name, data, operator):
         item = edit_item(old or {'warehouse': wh, 'relation': relation}, data)
     else:
         item = undo_clearing(old, data, operator or current_operator())
-    if record_type == 'matter' and item['kind'] == 'clue':
-        payload = {**original, 'text': item['note'], 'origin_month': item['origin_month'],
-                   'metadata': item['metadata'], 'completed': item['completed']}
-        revision = write(s, record_key, payload, revision)
-    else:
-        if not item_id or record_type != 'reconciling-item':
-            item['id'] = str(uuid4())
-            if record_type != 'reconciling-item':
-                item['legacy_id'] = item_id
-                item.pop('legacy_kind')
-                retired = {**original, 'migrated_to': item['id']}
-                if record_type == 'ignore':
-                    retired['amount'] = '0.00'
-                write(s, record_key, retired, revision)
-            record_key, revision = key('reconciling-item', item['id']), 0
-        revision = write(s, record_key, reverse_item_amounts(item), revision)
+    if not item_id:
+        item['id'] = str(uuid4())
+        record_key, revision = key('reconciling-item', item['id']), 0
+    revision = write(s, record_key, reverse_item_amounts(item), revision)
     return recon.item_state({**item, 'revision': revision}, recon.as_of_month())
 
 

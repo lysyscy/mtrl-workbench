@@ -1,6 +1,6 @@
-"""`MOD-07` 活动大表持久化（现行手填、只读旧oil依据与项目顺序）。
+"""`MOD-07` 活动大表持久化（现行手填与按月项目顺序）。
 
-⚠️ 旧全局名单只读；只写本月名单与手填，自动列及派生列一律现场算。
+⚠️ 只写本月名单与手填，自动列及派生列一律现场算。
 ⚠️ 列名映射**唯一处** = `big_domain.MANUAL_COLUMN`（本文件不写第二份）。
 ⚠️ **手填值不参与欠款计算**（§5.7.2）：本文件**不调用任何**付款域的重算出口。
 """
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.money import require_non_negative
 from app.mod07_setl import big_domain as B
-from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject, AnalysisBigProject
+from app.mod07_setl.models import AnalysisBigManual, AnalysisBigMonthProject
 
 
 def load_manual(s: Session) -> dict[str, dict[str, dict]]:
@@ -31,19 +31,6 @@ def load_manual(s: Session) -> dict[str, dict[str, dict]]:
 #: 选题的**标记行** —— 用来区分「**从未选题**」（⇒ 默认全部候选）与「**选了空**」（⇒ 表里 0 个项目）。
 #: ⚠️ 两者**不能靠"表里有没有行"区分**：不写标记行的话，清空之后就会被当成"从未选题"而**悄悄回到全部候选**。
 CHOICE_MARKER = "（已选题）"
-
-
-def has_choice(s: Session) -> bool:
-    """**是否已经选过题**（只看有没有行 —— 标记行也算）。"""
-    return bool(list(s.execute(select(AnalysisBigProject)).scalars()))
-
-
-def load_order(s: Session) -> list[str]:
-    """大表自己的行序（按 `seq`）—— **不含标记行**；空 = 本次没有项目。"""
-    rows = list(s.execute(select(AnalysisBigProject)).scalars())
-    rows = [r for r in rows if str(r.warehouse_name or "") != CHOICE_MARKER]
-    rows.sort(key=lambda r: (int(getattr(r, "seq", 0) or 0), int(getattr(r, "id", 0) or 0)))
-    return [str(r.warehouse_name or "") for r in rows if str(r.warehouse_name or "")]
 
 
 def _find(s: Session, ym: str, warehouse: str) -> AnalysisBigManual | None:
@@ -82,14 +69,14 @@ def save_cell(s: Session, *, ym: str, warehouse: str, key: str,
 
 
 def load_selection(s: Session, ym: str) -> dict:
-    """精确月 → 最近更早配置月（含选空）→ 旧全局基线 → 默认候选；读取不落库。"""
+    """精确月 → 最近更早配置月（含选空）→ 默认候选；读取不落库。"""
     rows = [r for r in s.execute(select(AnalysisBigMonthProject)).scalars() if r.ym <= ym]
     source = max((r.ym for r in rows), default="")
     if source:
         rows = [r for r in rows if r.ym == source and r.warehouse_name != CHOICE_MARKER]
         rows.sort(key=lambda r: (r.seq or 0, r.id or 0))
         return {"fixed": source == ym, "source": source, "order": [r.warehouse_name for r in rows]}
-    return {"fixed": False, "source": "legacy" if has_choice(s) else "default", "order": load_order(s)}
+    return {"fixed": False, "source": "default", "order": []}
 
 
 def save_order(s: Session, ym: str, warehouses) -> list[str]:
@@ -109,4 +96,4 @@ def save_order(s: Session, ym: str, warehouses) -> list[str]:
     return seq
 
 
-__all__ = ["load_manual", "load_order", "has_choice", "load_selection", "save_cell", "save_order", "CHOICE_MARKER"]
+__all__ = ["load_manual", "load_selection", "save_cell", "save_order", "CHOICE_MARKER"]

@@ -42,8 +42,7 @@ def sample(monkeypatch):
                                 amount=Decimal(amount)))
         s.flush()
         monkeypatch.setattr(big.P1S, 'all_projects', lambda session: projects)
-        monkeypatch.setattr(order, 'load_order', lambda session: [b, a, empty])
-        monkeypatch.setattr(order, 'has_choice', lambda session: True)
+        monkeypatch.setattr(order, 'load_selection', lambda session, ym: {'fixed': True, 'source': ym, 'order': [b, a, empty]})
         try:
             yield s, (a, b, empty), rows
         finally:
@@ -129,7 +128,7 @@ def test_big_calls_port_once_same_session_and_none_error(sample, monkeypatch):
     with pytest.raises(RuntimeError, match='取数失败'):
         build(s)
     # 清空选题仍装配空表，owner不查合同/发票。
-    monkeypatch.setattr(order, 'load_order', lambda session: [])
+    monkeypatch.setattr(order, 'load_selection', lambda session, ym: {'fixed': True, 'source': ym, 'order': []})
     assert build(s)['rows'] == []
 
 

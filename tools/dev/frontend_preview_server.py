@@ -143,13 +143,14 @@ def existing_environment(args, run, guard):
                 '--format=custom', '--file', str(recovery)], env=dump_env, check=True, capture_output=True)
             restore = Path(executable).with_name('pg_restore.exe' if sys.platform == 'win32' else 'pg_restore')
             subprocess.run([str(restore), '--list', str(recovery)], check=True, capture_output=True)
+            from tools.dev.frontend_preview_copy import assert_upgrade_preserved
             columns = schema_columns(guard.test_url, schema)
             before = schema_fingerprints(guard.test_url, schema, columns=columns)
             migrate(env, head)
-            after = schema_fingerprints(guard.test_url, schema, tables=before.keys(), columns=columns)
+            check = assert_upgrade_preserved(guard.test_url, schema, before=before, columns=columns, from_revision=revision, to_revision=head)
             write_json(run / 'reports/target-upgrade.json', dict(from_revision=revision, to_revision=head,
-                original_tables=before, preserved=before == after, recovery=str(recovery), recovery_sha256=hashlib.sha256(recovery.read_bytes()).hexdigest(), source_written=False))
-            if before != after:
+                original_tables=check['expected'], preserved=check['preserved'], recovery=str(recovery), recovery_sha256=hashlib.sha256(recovery.read_bytes()).hexdigest(), source_written=False))
+            if not check['preserved']:
                 raise RuntimeError('升级后已有业务数据变化，保留恢复点并停止开放')
             owner['revision'] = head
             write_json(run / 'reports/real_owner.json', owner)

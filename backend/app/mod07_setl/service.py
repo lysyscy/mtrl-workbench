@@ -206,11 +206,11 @@ __all__ = ["project_references", "parse_state", "build_page_data",
 def project_references(session, project_id, warehouse, *, lock=False):
     """项目安全删除的只读关联明细；包括停用、撤销及恢复记录。"""
     from app.core.references import project_references as read
-    from .models import SetlDetail, WeldGasBalance, AnalysisBigProject, AnalysisBigMonthProject, AnalysisBigManual, BigOilBinding
+    from .models import SetlDetail, WeldGasBalance, AnalysisBigMonthProject, AnalysisBigManual, BigOilBinding
     from .oil_linkage import historical_binding
 
     return read(session, ((SetlDetail, '收发结存'), (WeldGasBalance, '焊材气体结余'),
-        (AnalysisBigProject, '大表项目排序'), (AnalysisBigMonthProject, '大表月度项目排序'),
+        (AnalysisBigMonthProject, '大表月度项目排序'),
         (AnalysisBigManual, '大表手录'), (BigOilBinding, '大表用油接续依据')),
         project_id, warehouse, lock=lock, filters={BigOilBinding: historical_binding()})
 

@@ -428,29 +428,6 @@ def test_month_offset_and_quick_permanent_routes(api):
     assert (relation['raw'], relation['unexplained']) == ('-0.32', '0.00')
 
 
-def test_conversion_failure_rolls_back_legacy_withdrawal(api, monkeypatch):
-    from app.mod06_proc import reconciling_items
-
-    url = '/api/m06/workbench/'
-    assert api.client.post(url + 'settings', json={'shown_projects': ['甲'], 'revision': 0}).status_code == 200
-    clue = api.client.post(url + 'matter-save', json={'warehouse': '甲', 'text': '跨月', 'id': 'old',
-                           'metadata': {'source': '原单'}}).json()
-    saved = reconciling_items.write
-
-    def fail_native_insert(s, record_key, payload, revision):
-        if record_key.startswith('reconciling-item:'):
-            raise MustReportError('模拟新项写入失败')
-        return saved(s, record_key, payload, revision)
-
-    monkeypatch.setattr(reconciling_items, 'write', fail_native_insert)
-    failed = api.client.post(url + 'reconciling-item-save', json={'kind': 'permanent', 'original_amount': '0.01',
-                             'id': 'legacy-matter:old', 'revision': clue['revision']})
-    assert failed.status_code == 400
-    assert '模拟新项写入失败' in failed.json()['message']
-    rows = api.client.get(url + 'reconciliation').json()['reconciling_items']
-    assert [(r['id'], r['revision'], r['metadata']) for r in rows] == [('legacy-matter:old', 1, {'source': '原单'})]
-
-
 def test_manual_notice_match_validates_scope_undo_and_stale_sources(api):
     url = '/api/m06/workbench'
     assert api.client.post(url + '/settings', json={'shown_projects': ['甲'], 'revision': 0}).status_code == 200

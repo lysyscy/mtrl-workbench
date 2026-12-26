@@ -813,8 +813,7 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None, company_rental=None
 
 def reconciliation_items(s, records=None):
     if records is None:
-        records = {row.key: row for row in s.scalars(select(Record).where(
-            Record.key.like('ignore:%') | Record.key.like('matter:%') | Record.key.like('reconciling-item:%')))}
+        records = {row.key: row for row in s.scalars(select(Record).where(Record.key.like('reconciling-item:%')))}
     return items.grouped_items(records, recon.as_of_month())
 
 
@@ -859,8 +858,6 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
         recorded_months = sorted({r.ym for r in rows if any(getattr(r, c) is not None for c in ('mech_1', 'mech_2', 'mech_3'))})
         for relation, (baseline, comparison) in reconciliation_amounts(report_left, i6, totals).items():
             raw = recon.difference(comparison, baseline)
-            ignored, ignore_revision = read(s, key('ignore', wh, relation), records=records)
-            ignored_amount = items.reverse_amount(ignored.get('amount', '0.00'))
             account = recon.account(raw, [i for i in grouped.get(wh, []) if i['relation'] == relation])
             missing = []
             if relation == 'report':
@@ -874,8 +871,8 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
                                'i8本次取数待采用' if check.get('source_status') == 'available' else
                                '本次i8来源未齐' if check else 'i8尚未取得')
             result.append({'warehouse': wh, 'relation': relation, 'left': baseline, 'right': comparison,
-                           'raw': raw, 'ignored': ignored_amount, 'pending': account['unexplained'], **account,
-                           'revision': ignore_revision, 'i8_revision': revision,
+                           'raw': raw, 'ignored': '0.00', 'pending': account['unexplained'], **account,
+                           'revision': 0, 'i8_revision': revision,
                            'fetched_at': snapshot.get('fetched_at'), 'scope': deepcopy(snapshot.get('scope')),
                            'unknown_documents': deepcopy([view.source_row(row) for row in snapshot.get('unknown_documents', [])]
                                                          if page_only else snapshot.get('unknown_documents', [])),
@@ -898,22 +895,6 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
     return result, bill_differences
 
 
-def ignore(s, data):
-    wh = warehouse(s, data.get('warehouse'))
-    relation = data.get('relation')
-    if relation not in ('report', 'internal'):
-        raise MustReportError('核对关系不正确')
-    row = next(r for r in reconciliations(s, [wh])[0] if r['relation'] == relation)
-    if ('raw' in data and data['raw'] != row['raw']) or ('i8_revision' in data and data['i8_revision'] != row['i8_revision']):
-        raise MustReportError('核对数据已变化，请刷新后重新确认忽略')
-    if row['raw'] is None:
-        raise MustReportError('来源不完整，不能忽略未知差额')
-    amount = '0.00' if data.get('undo') else total([row['ignored'], row['unexplained']])
-    revision = write(s, key('ignore', wh, relation), {'warehouse': wh, 'relation': relation,
-                                                    'amount': items.reverse_amount(amount)}, data.get('revision', -1))
-    return {'amount': amount, 'revision': revision}
-
-
 def document_ignore(s, data):
     wh = warehouse(s, data.get('warehouse'))
     rows = reconciliations(s, [wh])[1]
@@ -922,22 +903,6 @@ def document_ignore(s, data):
         raise MustReportError('单据两额事实已变化，请刷新后确认')
     revision = write(s, key('document-ignore', wh, row['fact']), {'ignored': not bool(data.get('undo'))}, data.get('revision', -1))
     return {'revision': revision, 'ignored': not bool(data.get('undo'))}
-
-
-def matter_save(s, data):
-    wh = warehouse(s, data.get('warehouse'))
-    text = str(data.get('text') or '').strip()
-    if not text:
-        raise MustReportError('请写一句事项／处理备注')
-    matter_id = str(data.get('id') or uuid4())
-    record_key = key('matter', matter_id)
-    old, _ = read(s, record_key)
-    if old.get('migrated_to') or old.get('withdrawn'):
-        raise MustReportError('该事项已转换或撤回，请刷新后重试')
-    payload = {**old, 'id': matter_id, 'warehouse': wh, 'text': text,
-               'completed': bool(data.get('completed')), 'metadata': {**old.get('metadata', {}), **(data.get('metadata') or {})}}
-    revision = write(s, record_key, payload, data.get('revision', 0))
-    return {**payload, 'revision': revision}
 
 
 class _ReportRecord(NamedTuple):
@@ -1016,8 +981,6 @@ def state(s, ym=''):
             details.append(detail_view(s, record.payload, record.revision, keywords=config['plate_keywords']))
         elif record.key.startswith('history:'):
             histories.append({**deepcopy(record.payload), 'revision': record.revision})
-        elif record.key.startswith('matter:') and not (record.payload.get('migrated_to') or record.payload.get('withdrawn')):
-            matters.append({**deepcopy(record.payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
             snapshots.append({**deepcopy(record.payload), 'revision': record.revision})
     scopes = dict.fromkeys(cached_rows)
@@ -1075,8 +1038,6 @@ def page_state(s, ym):
             monthly = payload.get('original_months', {}).get(ym, {})
             histories.append({'warehouse': payload['warehouse'], 'revision': record.revision,
                               'original_months': {ym: {'weekly': monthly.get('weekly')}}})
-        elif record.key.startswith('matter:') and not (record.payload.get('migrated_to') or record.payload.get('withdrawn')):
-            matters.append({**deepcopy(payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
             snapshots.append({**deepcopy(view.source_payload(payload)), 'revision': record.revision})
     amounts = [repo.mech_effective(row, row.warehouse_name, ym, compact=True, company_rental=company_rental)
@@ -1244,9 +1205,8 @@ def check_notice_permanent(s, payload):
         raise MustReportError('挂项标识无效')
     old = None
     if item_id:
-        record_type, record_key = items.item_record(item_id)
-        original, _ = read(s, record_key)
-        old = items.legacy_item(record_type, original)
+        original, _ = read(s, key('reconciling-item', item_id))
+        old = items.active_item(original)
     if 'notice_target' in payload:
         if item_id or payload.get('relation') != 'notice' or payload.get('kind') != 'permanent':
             raise MustReportError('只能为通知书核对的新不再补平记录指定明细')
@@ -1423,8 +1383,7 @@ def action(s, name, payload, operator=''):
     handlers = {'i8-period-map': items.period_map_save, 'details-save': save_details, 'source-manual': source_manual,
                 'empty-month-remove': empty_month_remove,
                 'internal-save': internal_save, 'history-initialize': initialize_history, 'i8-preview': i8_preview,
-                'i8-confirm': i8_confirm, 'ignore': ignore, 'document-ignore': document_ignore,
-                'matter-save': matter_save}
+                'i8-confirm': i8_confirm, 'document-ignore': document_ignore}
     if name not in handlers:
         raise MustReportError('不支持的机械费操作')
     args = {'operator': operator} if name in ('details-save', 'source-manual', 'empty-month-remove', 'history-initialize') else {}
