@@ -334,3 +334,16 @@ POST `/JFileSrv/api/getPreviewUrl`，JSON带`asrFids`文件键数组、当前会
 - **返回结构**：`totalRows=762`，`Record` 含 `phid`、`bill_no`、`bill_name`、`bdt`、`edt`、`ctype`（`GCYEAR` / `GCMONTH` / `GCSEASON` / `GCWEEK`）与 `upphid`。机械费三类表单（`sbsy.u_orkcycle`、`xmxhd.u_workcycle`、`jxxhd.u_workcycle`）共用本表 `phid`。
 - **实测范围**：已核 2020–2030 共 132 条 `GCMONTH` 记录，各年内 12 个月主键连续，但跨年因包含 52/53 周而步进 +69 或 +70（如 `2026-12` 为 `3700000000000429`，`...0430` 为 2026 第 1 季度，`2027-01` 为 `3700000000000487`）。
 - **落地方式**：已将 2020–2030 全部 132 条 `GCMONTH` 主键静态收录至 `backend/app/mod06_proc/mech_reconciliation.py` 的 `VERIFIED_CYCLES`，无需在运行期额外请求本接口或调整浏览器扩展只读白名单；2031 年起或非月周期仍走人工按周期键/逐单归月。
+
+## 设备租入协议结算与附件发票（2026-12-28 Edge 浏览器会话只读核实）
+
+用于机械费报表归集时核查原报漏填或疑似错填的票种与税率；复用日用 Edge 登录态只读调用，不登录、不强踢、不写库，调用入口位于 `skills/machinery-fee-consolidation/scripts/check_i8_invoice_tax.py`。
+
+| 用途 | 方法及路径 | 必要参数与关键响应字段 |
+|---|---|---|
+| 当前会话身份 | `GET /sup/userProfile/info` | 无额外参数；返回当前登录用户 `userId`、`orgId`、`userName`（用于动态填报后续查询参数，不硬编码） |
+| 结算单列表 | `POST /PMS/PCM/Contract/PayM/GetCntPayMList?model=10&floatmenuCondition=` | 表单：`page`（0 起）、`start`、`limit`、`clientfilter={"IsFastLoad":"1"}`、`queryfilter`、`sortinfo`、`ng3_logid`；返回 `Record[]`（`PhId`、`BillNo`、`BillName`、`BillDt`、`PhidPc_EXName`、`PhidSettleComp_EXName`、`TotalSum`、`AsrFlag`）与 `totalRows` |
+| 结算附件目录 | `GET /JFileSrv/reactAttach/tableAttachInit` | 查询：`asrSessionGuid`、`busTypeCode=PCM_PAY10`、`asrTable=pcm3_cnt_pay_m`、`asrCode=<PhId>`、`orgId`、`asrFill`、`asrFillName`、`colAttach=0`、`uCode=0001`、`showType=1`；返回 `data.attachmentRecordList[]`（`asrFid`、`asrName`、`asrFilldt`、`asrSize`） |
+| 附件原件读取 | `GET /FilePreviewService/reactAttach/download` | 查询：`asrFid`、`asrName`、`busTypeCode=PCM_PAY10`、`loginId`、`orgId`、`asrFilldt`、`wmDisabled=0`、`editingAsrFid=`、`asrSessionGuid`；返回 200 及原件字节流（电子发票 PDF 含原生文字层，可内存解析） |
+
+- **实测范围**：2026-12-28 在第四工程公司会话下实测最近 15 条结算单、8 笔安徽国风结算及 9 份电子发票 PDF（普票 4 份、3% 专票 5 份），均无落盘完成解析；扫描件或非 PDF 附件标记人工确认，不自动猜测。未纳入浏览器扩展只读白名单，仅作技能按需只读查询。
