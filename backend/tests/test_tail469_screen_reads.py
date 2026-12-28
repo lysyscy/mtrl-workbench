@@ -13,6 +13,7 @@ pytestmark = pytest.mark.db
 
 from contextlib import contextmanager
 from decimal import Decimal
+from typing import Any
 
 from app.mod07_setl import api as setl_api
 from app.mod07_setl import domain as D
@@ -35,6 +36,10 @@ class _Recorder(FakeSession):
         return super().execute(stmt)
 
 
+def _fake(data: dict) -> Any:
+    return FakeSession(data)
+
+
 # ------------------------------------------------------------ ① 月报：按月装载 ≡ 全量装载
 
 
@@ -43,13 +48,13 @@ def test_月报按月装载的表体与合计与全量装载逐值一致():
     （桩忽略 WHERE，正好证明 `warehouse_rows`/`rows_of` 的二次月筛仍在）。"""
     for ym in ("2026-08", "2026-07", "2026-06", "2026-05"):
         st = setl.parse_state({"period": ym})
-        full = D.warehouse_rows(R.load_rows(FakeSession(dataset())), ym)
-        got = setl.build_page_data(FakeSession(dataset()), st)["rows"]
+        full = D.warehouse_rows(R.load_rows(_fake(dataset())), ym)
+        got = setl.build_page_data(_fake(dataset()), st)["rows"]
         assert [r["warehouse"] for r in got] == [r["warehouse"] for r in full], ym
         for a, b in zip(got, full, strict=True):
             assert {k: a[k] for k in ("rows", *D.AMOUNT_KEYS)} == {k: b[k] for k in ("rows", *D.AMOUNT_KEYS)}, ym
 
-    data = setl.build_page_data(FakeSession(dataset()), setl.parse_state({"period": "2026-08"}))
+    data = setl.build_page_data(_fake(dataset()), setl.parse_state({"period": "2026-08"}))
     assert [r["warehouse"] for r in data["rows"]] == indep_warehouses("2026-08")
     for key in D.AMOUNT_KEYS:
         assert data["summary"][key] == indep_amount_total("2026-08", key)
@@ -57,11 +62,11 @@ def test_月报按月装载的表体与合计与全量装载逐值一致():
 
 def test_月报装载语句按月过滤而不是全表():
     """语句本身要带核算月的等值条件（索引 `setl_detail.ym`）；否则「按月装载」名不副实。"""
-    session = _Recorder(dataset())
+    session: Any = _Recorder(dataset())
     setl.build_page_data(session, setl.parse_state({"period": "2026-08"}))
-    assert session.statements, "月报一次 SQL 都没发"
-    assert all("FROM setl_detail" in sql for sql in session.statements), session.statements
-    assert any("setl_detail.ym = " in sql and "WHERE" in sql for sql in session.statements), session.statements
+    setl_sqls = [sql for sql in session.statements if "FROM setl_detail" in sql]
+    assert setl_sqls, f"月报一次 setl_detail SQL 都没发：{session.statements}"
+    assert all("setl_detail.ym = " in sql and "WHERE" in sql for sql in setl_sqls), setl_sqls
 
 
 # ------------------------------------------------------------ ② 提取：屏幕读模型 vs 完整出口
@@ -93,9 +98,9 @@ def test_提取屏幕保留年度金额与历史结余(monkeypatch):
 def test_提取页年度网格与导出年度网格仍逐值一致且清单结余为手工录入值(monkeypatch):
     """`build_extract_data` 与 `build_extract_export` 各自算 annual（一个走复用参数、一个显式传 balances）
     ⇒ 两份必须逐值相同；「结余」只出现已录入的键（0 是合法值、未录入不出现）。"""
-    page = setl.build_extract_data(FakeSession(extract_dataset(with_balances=True)),
+    page = setl.build_extract_data(_fake(extract_dataset(with_balances=True)),
                                    setl.parse_extract_state({"status": "全部", "ext_period": "2026"}))
-    exported = setl.build_extract_export(FakeSession(extract_dataset(with_balances=True)),
+    exported = setl.build_extract_export(_fake(extract_dataset(with_balances=True)),
                                          {"status": "全部", "period": "2026"})
     assert page["annual"] == exported["annual_grids"]
     balances = page["annual"]["焊材"]["rows"]
