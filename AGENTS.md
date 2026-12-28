@@ -11,11 +11,12 @@
 |---|---|
 | 后端类型 | `uv run --directory backend --locked --managed-python --isolated ty check` |
 | 后端静态检查 | `uv run --project backend --locked ruff check --config ruff.toml .` |
-| 无库测试（快速） | `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -x -q --tb=short -m "not db and not browser and not slow"` |
+| 无库测试（快速，与 CI `backend-ty` 同源） | `uv run --directory backend --locked pytest -c pytest.ini -p no:cacheprovider -x -q --tb=short -m "not db and not browser and not slow"` |
+| 全量库测试（与 CI `backend-db` 同源） | `backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/backend_verify.py --source-env .env --test tests -- -q -m "db and not browser and not slow"` |
 | 前端 | `pnpm --dir apps/frontend lint`、`pnpm --dir apps/frontend knip`、`pnpm --dir apps/frontend typecheck`、`pnpm --dir apps/frontend test:unit` |
 | 暂存检查 | `uv run --directory backend --locked prek run` |
 
-需数据库时用 `tools/dev/backend_verify.py` 隔离运行。**前端或界面改动交付用户验看时，默认直接完成 `--list` → `--prepare-build` → `tools/dev/frontend_preview.py --print-command`（固定 8065，占口先 `--stop --port 8065`）并附上单行启动命令，无需等用户追问**（详见[预览指南](docs/guides/frontend-preview.md)）。
+需数据库时用 `tools/dev/backend_verify.py` 隔离运行；改到共享读出口、模型或主数据时，推送 `master` 前直接跑上表两套 CI 同源全量命令（推后顺手用 `gh run list --branch master --limit 3` 核结果）。**前端或界面改动交付用户验看时，默认直接完成 `--list` → `--prepare-build` → `tools/dev/frontend_preview.py --print-command`（固定 8065，占口先 `--stop --port 8065`）并附上单行启动命令，无需等用户追问**（详见[预览指南](docs/guides/frontend-preview.md)）。
 
 ## 项目约束
 

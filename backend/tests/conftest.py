@@ -11,6 +11,10 @@ import pytest
 from app.core.config import Settings, get_settings
 from tests.db_guard import assert_application_targets, point_tests_at_test_db
 
+# 测试进程默认不挂载本机 .env 指向的正式前端发布目录（与 CI 无 .env 一致，避免正式发布 ACL 阻断全量收集）。
+os.environ.setdefault("FRONTEND_APP_DIR", "")
+os.environ.setdefault("FRONTEND_PREVIEW_DIR", "")
+
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 ARTIFACTS_DIR: Path = REPO_ROOT / "var/state/verification"
 ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)

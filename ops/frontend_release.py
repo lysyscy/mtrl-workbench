@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from uuid import uuid4
 
 from dotenv import dotenv_values
 import httpx
@@ -96,7 +97,8 @@ def build_release(root: Path, sha12: str) -> Path:
         raise RuntimeError("未找到 pnpm")
     releases = root / "var/frontend/releases"
     releases.mkdir(parents=True, exist_ok=True)
-    tmp_dir = Path(tempfile.mkdtemp(prefix=f".{sha12}-build-", dir=releases))
+    tmp_dir = releases / f".{sha12}-build-{uuid4().hex[:8]}"
+    tmp_dir.mkdir(exist_ok=False)
     try:
         res = subprocess.run(
             [pnpm, "--dir", str(root / "apps/frontend"), "build", "--outDir", str(tmp_dir)],
