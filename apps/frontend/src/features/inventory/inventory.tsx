@@ -83,7 +83,11 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const query = useQuery({...listQuery, enabled:active && !blocked});
   const editSource = useQuery({...editQuery, enabled:active && !blocked && editQuery.queryKey[1] !== listQuery.queryKey[1]});
   const projects = useQuery({queryKey:['projects','active'],enabled:active && !blocked,queryFn:async({signal}) => readProjects(await requestJson('/api/m01/projects',{signal}))});
-  const warehouses = ids.map(id => projects.data?.find(p => p.id === id)?.warehouse_name ?? '__unavailable__');
+  const warehouses = ids.flatMap(id => {
+    const project = projects.data?.find(p => p.id === id);
+    if (!project?.warehouse_name) return ['__unavailable__'];
+    return [project.warehouse_name, ...(project.alias_warehouses ?? [])];
+  });
   const warehouseKey = warehouses.join('\0');
   const displayedRows=useMemo(()=>(query.data?.rows??[]).map(row=>{const values=effectiveValues(row);return {...row,...values,amount:row.amount};}),[query.data]);
   const coarse = useMemo(() => coarseRows(displayedRows,period,warehouses,direction,onlyAdjusted),[displayedRows,period,warehouseKey,direction,onlyAdjusted]);

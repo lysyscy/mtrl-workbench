@@ -4,7 +4,7 @@ from sqlalchemy import select, text
 from app import project_lifecycle_registry as LIFECYCLE
 from app.core.errors import MustReportError
 from app.core.references import project_references
-from app.mod01_projects.models import Project, ProjectFieldLog
+from app.mod01_projects.models import Project, ProjectFieldLog, ProjectWarehouseAlias
 
 
 def impact(session, project_id, *, lock=False):
@@ -16,9 +16,16 @@ def impact(session, project_id, *, lock=False):
                         .execution_options(populate_existing=True)).scalar_one_or_none()
     if p is None:
         raise MustReportError('项目档案已不存在，请刷新列表。')
-    groups = project_references(session, ((ProjectFieldLog, '项目修改留痕'),),
+    groups = project_references(session, ((ProjectFieldLog, '项目修改留痕'), (ProjectWarehouseAlias, '附属仓库')),
                                 p.id, p.warehouse_name, lock=lock)
-    groups += LIFECYCLE.collect_project_references(session, p.id, p.warehouse_name, lock=lock)
+    alias_names = list(session.execute(
+        select(ProjectWarehouseAlias.warehouse_name).where(ProjectWarehouseAlias.project_id == p.id)
+    ).scalars().all())
+    all_warehouses = tuple(dict.fromkeys(w for w in (p.warehouse_name, *alias_names) if w))
+    warehouse_scope: str | tuple[str, ...] | None = (
+        None if not all_warehouses else (all_warehouses[0] if len(all_warehouses) == 1 else all_warehouses)
+    )
+    groups += LIFECYCLE.collect_project_references(session, p.id, warehouse_scope, lock=lock)
     children = session.execute(select(Project).where(Project.parent_shell_id == p.id)).scalars().all()
     groups.append({'table': 'project', 'label': '所属小微', 'count': len(children),
                    'rows': [{'id': c.id, 'warehouse_name': c.warehouse_name, 'name_full': c.name_full}

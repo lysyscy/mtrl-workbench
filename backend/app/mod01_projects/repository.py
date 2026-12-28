@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import DataIntegrityError, MustReportError
@@ -27,6 +27,7 @@ from app.mod01_projects.models import (
     TYPE_SMALL,
     Project,
     ProjectFieldLog,
+    ProjectWarehouseAlias,
 )
 
 
@@ -62,6 +63,193 @@ def display_index(session: Session, ids=None):
 def warehouse_index(session: Session) -> dict[str, Project]:
     """仓库名→档案行；批量翻译仓库名/id共用，空仓库不入索引。"""
     return {str(p.warehouse_name): p for p in all_projects(session) if p.warehouse_name}
+
+
+def list_warehouse_aliases(
+    session: Session, *, project_id: int | None = None
+) -> list[ProjectWarehouseAlias]:
+    """附属仓库绑定列表（按 id 升序）。"""
+    stmt = select(ProjectWarehouseAlias).order_by(ProjectWarehouseAlias.id)
+    if project_id is not None:
+        stmt = stmt.where(ProjectWarehouseAlias.project_id == project_id)
+    return list(session.execute(stmt).scalars().all())
+
+
+def aliases_by_project_id(session: Session) -> dict[int, list[str]]:
+    """`project_id → [附属仓库名, ...]`（去重保序）。"""
+    out: dict[int, list[str]] = {}
+    for row in list_warehouse_aliases(session):
+        wh = str(row.warehouse_name or "").strip()
+        if not wh:
+            continue
+        bucket = out.setdefault(row.project_id, [])
+        if wh not in bucket:
+            bucket.append(wh)
+    return out
+
+
+def warehouse_alias_map(session: Session) -> dict[str, str]:
+    """附属仓库名 → 所属主仓库名（全站合账归并的唯一真源出口）。"""
+    get_bind = getattr(session, "get_bind", None)
+    bind = get_bind() if callable(get_bind) else None
+    if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+        rows = session.execute(
+            select(ProjectWarehouseAlias.warehouse_name, Project.warehouse_name)
+            .join(Project, Project.id == ProjectWarehouseAlias.project_id)
+            .where(Project.warehouse_name.is_not(None), Project.warehouse_name != "")
+            .order_by(ProjectWarehouseAlias.id)
+        ).all()
+        return {str(alias_wh): str(primary_wh) for alias_wh, primary_wh in rows if alias_wh and primary_wh}
+    aliases = list_warehouse_aliases(session)
+    if not aliases:
+        return {}
+    primary_by_id = {
+        p.id: str(p.warehouse_name)
+        for p in all_projects(session)
+        if p.warehouse_name
+    }
+    return {
+        str(a.warehouse_name): primary_by_id[a.project_id]
+        for a in aliases
+        if a.warehouse_name and a.project_id in primary_by_id
+    }
+
+
+def warehouse_group(session: Session, primary_warehouse: str) -> tuple[str, ...]:
+    """某主仓库名对应的完整物理仓库集合（主仓库在前，附属仓库按绑定序在后）。"""
+    primary = str(primary_warehouse or "").strip()
+    if not primary:
+        return ()
+    aliases = [wh for wh, target in warehouse_alias_map(session).items() if target == primary]
+    return (primary, *aliases)
+
+
+def _lock_warehouse_name(session: Session, warehouse_name: str) -> None:
+    """对目标仓库名加事务级非阻塞咨询锁，防止跨表并发（project / project_warehouse_alias）突破全局唯一。"""
+    wh = str(warehouse_name or "").strip()
+    if not wh:
+        return
+    get_bind = getattr(session, "get_bind", None)
+    if not callable(get_bind):
+        return
+    bind = get_bind()
+    if bind is None or getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        return
+    acquired = session.execute(
+        text("SELECT pg_try_advisory_xact_lock(401, hashtext(:wh))"),
+        {"wh": wh},
+    ).scalar()
+    if not acquired:
+        raise MustReportError(f"仓库「{wh}」正在被其他操作处理，请稍后刷新重试。")
+
+
+def _trail_note(action: str, wh: str, clean_note: str, *, limit: int = 255) -> str:
+    msg = f"{action}「{wh}」" + (f"：{clean_note}" if clean_note else "")
+    return msg if len(msg) <= limit else msg[: limit - 1] + "…"
+
+
+def bind_warehouse_alias(
+    session: Session,
+    project: Project,
+    warehouse_name: str,
+    *,
+    note: str = "",
+    changed_by: str = "",
+) -> ProjectWarehouseAlias:
+    """将物理仓库名绑定为项目的附属仓库，并写入字段留痕。"""
+    if project.project_type == TYPE_SHELL or not project.warehouse_name:
+        raise MustReportError("小微壳没有主仓库，不能绑定附属仓库。")
+    if project.is_placeholder:
+        raise MustReportError("占位项目还没有真实主仓库，请先扶正主仓库后再绑定附属仓库。")
+    wh = str(warehouse_name or "").strip()
+    if not wh:
+        raise MustReportError("请填写要绑定的附属仓库名。")
+    if len(wh) > 255:
+        raise MustReportError("附属仓库名不能超过 255 个字符。")
+    if wh.startswith(PLACEHOLDER_PREFIX):
+        raise MustReportError(f"占位名（{PLACEHOLDER_PREFIX}N）不能作为附属仓库绑定。")
+    clean_note = str(note or "").strip()
+    if len(clean_note) > 255:
+        raise MustReportError("备注不能超过 255 个字符。")
+    if wh == str(project.warehouse_name):
+        raise MustReportError(f"「{wh}」已是该项目的主仓库，无需重复绑定。")
+
+    _lock_warehouse_name(session, wh)
+
+    projects = all_projects(session)
+    by_id = {p.id: p for p in projects}
+    for other in projects:
+        if str(other.warehouse_name or "") == wh:
+            label = str(other.disp or other.warehouse_name or other.name_full or f"#{other.id}")
+            raise MustReportError(f"「{wh}」已是项目「{label}」的主仓库，不能绑定为附属仓库。")
+
+    existing_aliases = list_warehouse_aliases(session)
+    for row in existing_aliases:
+        if str(row.warehouse_name or "") == wh:
+            if row.project_id == project.id:
+                raise MustReportError(f"「{wh}」已绑定为该项目的附属仓库。")
+            owner = by_id.get(row.project_id)
+            label = str(owner.disp or owner.warehouse_name or owner.name_full) if owner else f"#{row.project_id}"
+            raise MustReportError(f"「{wh}」已绑定到项目「{label}」，不能重复绑定。")
+
+    before = [str(row.warehouse_name) for row in existing_aliases if row.project_id == project.id]
+    alias = ProjectWarehouseAlias(
+        project_id=project.id,
+        warehouse_name=wh,
+        note=clean_note,
+        created_by=changed_by or "",
+        created_at=datetime.now(),
+    )
+    session.add(alias)
+    session.flush()
+    after = [*before, wh]
+    log_field(
+        session,
+        project,
+        field="warehouse_alias",
+        old_value="、".join(before),
+        new_value="、".join(after),
+        changed_by=changed_by,
+        note=_trail_note("绑定附属仓库", wh, clean_note),
+    )
+    session.flush()
+    return alias
+
+
+def unbind_warehouse_alias(
+    session: Session,
+    project: Project,
+    warehouse_name: str,
+    *,
+    note: str = "",
+    changed_by: str = "",
+) -> None:
+    """解绑项目的附属仓库（不改动任何源单据），并写入字段留痕。"""
+    wh = str(warehouse_name or "").strip()
+    if not wh:
+        raise MustReportError("请指定要解绑的附属仓库名。")
+    clean_note = str(note or "").strip()
+    if len(clean_note) > 255:
+        raise MustReportError("备注不能超过 255 个字符。")
+    _lock_warehouse_name(session, wh)
+    existing = list_warehouse_aliases(session, project_id=project.id)
+    target = next((row for row in existing if str(row.warehouse_name or "") == wh), None)
+    if target is None:
+        raise MustReportError(f"附属仓库「{wh}」未绑定到该项目，请刷新后核对。")
+    before = [str(row.warehouse_name) for row in existing]
+    after = [name for name in before if name != wh]
+    session.delete(target)
+    session.flush()
+    log_field(
+        session,
+        project,
+        field="warehouse_alias",
+        old_value="、".join(before),
+        new_value="、".join(after),
+        changed_by=changed_by,
+        note=_trail_note("解绑附属仓库", wh, clean_note),
+    )
+    session.flush()
 
 
 def export_phids(session: Session) -> str:
@@ -140,6 +328,12 @@ def create_project(
 
     if project_type != TYPE_SHELL and not warehouse_name:
         warehouse_name = next_placeholder_name(session)   # 占位行（full_name 仍写全名 —— 扶正的钥匙）
+    elif warehouse_name:
+        clean_wh = str(warehouse_name).strip()
+        _lock_warehouse_name(session, clean_wh)
+        if clean_wh in warehouse_alias_map(session):
+            raise MustReportError(f"仓库「{clean_wh}」已作为附属仓库绑定到其他项目，不能单独建档。")
+        warehouse_name = clean_wh
 
     project = Project(
         project_type=project_type,
@@ -278,6 +472,9 @@ def promote_placeholder(
     real = (real_warehouse_name or "").strip()
     if not real:
         raise MustReportError("扶正目标仓库名为空 ⇒ 拒绝（不把真实名清成空）")
+    _lock_warehouse_name(session, real)
+    if real in warehouse_alias_map(session):
+        raise MustReportError(f"仓库「{real}」已作为附属仓库绑定到其他项目，不能用于扶正。")
     from app import project_lifecycle_registry as LIFECYCLE
     LIFECYCLE.run_before_promote(session, project.id, real)
     if str(project.disp or "") == old:

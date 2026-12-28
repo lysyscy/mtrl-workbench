@@ -60,13 +60,33 @@ def _require_ym(period: str) -> str:
     return ym
 
 
+def _setl_export_rows(session: Session, rows: list[SetlDetail]):
+    """导出前将附属仓库名归并为主仓库名，保留原单行与原单价，不改动 ORM 对象。"""
+    from app.mod01_projects import service as P1S
+
+    aliases = P1S.warehouse_alias_map(session)
+    if not aliases:
+        return rows
+    mapped: list[tuple[tuple[str, str, int], dict[str, object]]] = []
+    for row in rows:
+        wh = str(row.warehouse_name or "")
+        canonical = aliases.get(wh, wh)
+        rec: dict[str, object] = {
+            field: (canonical if field == "warehouse_name" else getattr(row, field, None))
+            for field, _header in setl_export.FIELD_TO_HEADER
+        }
+        mapped.append(((canonical, str(row.resource_code or ""), int(row.id or 0)), rec))
+    mapped.sort(key=lambda item: item[0])
+    return [rec for _, rec in mapped]
+
+
 def export_settlement(session: Session, period: str) -> Path:
     """导出一期**收发结存成品 zip** → 返回 zip 的绝对路径。
 
     ⚠️ 期间格式错误 ⇒ **显式报错**（⛔ 不猜一个默认月，那会导出成错月份、且看着正常）。
     """
     ym = _require_ym(period)
-    rows = setl_rows(session, ym)
+    rows = _setl_export_rows(session, setl_rows(session, ym))
     out_dir = EXPORT_ROOT / "收发结存" / ym
     return Path(setl_export.build_zip(rows, out_dir, period_label(ym)))
 

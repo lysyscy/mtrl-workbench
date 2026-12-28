@@ -133,13 +133,19 @@ export function readIdentity(value: unknown): Identity | null {
   return { id: me.id, account: me.account, name: me.name, role: me.role, ui_scale_css: me.ui_scale_css, theme: typeof me.theme === 'string' ? me.theme : '', ui_scale: typeof me.ui_scale === 'string' ? me.ui_scale : '' };
 }
 
-export interface Project { id: number; name_full: string; warehouse_name: string | null; disp: string; project_type: 'normal' | 'shell' | 'small'; status: 'active' | 'archived'; ord: number; phid: string }
+export interface Project { id: number; name_full: string; warehouse_name: string | null; disp: string; project_type: 'normal' | 'shell' | 'small'; status: 'active' | 'archived'; ord: number; phid: string; alias_warehouses?: string[] }
 export function projectLabel(project: Project): string { return project.disp.trim() || '未设置展示名'; }
 export function readProjects(value: unknown): Project[] {
   if (!Array.isArray(value)) throw new ApiError('项目列表不完整，请重试；仍失败请联系维护人员。');
   return value.map((row: unknown) => {
     if (!record(row) || typeof row.id !== 'number' || !Number.isInteger(row.id) || typeof row.name_full !== 'string' || (row.warehouse_name !== null && typeof row.warehouse_name !== 'string') || typeof row.disp !== 'string' || !['normal','shell','small'].includes(String(row.project_type)) || !['active','archived'].includes(String(row.status)) || typeof row.ord !== 'number' || typeof row.phid !== 'string') throw new ApiError('项目列表不完整，请重试；仍失败请联系维护人员。');
-    return { id: row.id, name_full: row.name_full, warehouse_name: row.warehouse_name, disp: row.disp, project_type: row.project_type as Project['project_type'], status: row.status as Project['status'], ord: row.ord, phid: row.phid };
+    if (row.alias_warehouses !== undefined && (!Array.isArray(row.alias_warehouses) || !row.alias_warehouses.every(x => typeof x === 'string'))) throw new ApiError('项目列表不完整，请重试；仍失败请联系维护人员。');
+    return {
+      id: row.id, name_full: row.name_full, warehouse_name: row.warehouse_name, disp: row.disp,
+      project_type: row.project_type as Project['project_type'], status: row.status as Project['status'],
+      ord: row.ord, phid: row.phid,
+      ...(row.alias_warehouses !== undefined ? { alias_warehouses: row.alias_warehouses as string[] } : {}),
+    };
   });
 }
 

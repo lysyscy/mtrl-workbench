@@ -82,7 +82,7 @@ def test_rows_api_and_orm_consumers_keep_values_and_query_count(monkeypatch):
         monkeypatch.setattr(router, 'session_scope', same_session)
         with selects(s) as queries:
             actual = router.api_inventory()
-        assert len(queries) == 2
+        assert len(queries) == 3
         monkeypatch.setattr(router, 'load_rows', lambda session, **kw: original)
         assert actual == router.api_inventory()  # 包含全量count/projects/分类/调整清单与行序。
 
@@ -96,7 +96,8 @@ def test_rows_api_and_orm_consumers_keep_values_and_query_count(monkeypatch):
         s.expire_all()
         changed = next(r for r in R.load_rows(s) if r['id'] == ids[0])
         assert changed['amount'] == D('11.19') and changed['adj_amount'] == D('30.29')
-        assert s.get(InvDetail, ids[0]).raw == {'source': [None, 0, '原单']}
+        saved_detail = s.get(InvDetail, ids[0])
+        assert saved_detail is not None and saved_detail.raw == {'source': [None, 0, '原单']}
         R.clear_adjustment(s, row_id=ids[0])
         assert 'adj_amount' not in next(r for r in R.load_rows(s) if r['id'] == ids[0])
         s.rollback()
@@ -128,8 +129,8 @@ def test_original_inbound_four_fields_excludes_outbound_adjustment_and_tax():
         assert amounts == extract.extract_amounts(original)
         assert amounts['焊材']['__314__'] == {'2025-11': D('10.13'), '2026-01': D('20.17')}
         assert amounts['气体']['__314__'] == {'2026-01': D('0.00')}
-        assert len(queries) == 1
-        sql = queries[0]
+        assert len(queries) == 2
+        sql = next(q for q in queries if 'FROM inv_detail' in q)
         assert sql.split('FROM')[0].count('inv_detail.') == 4
         assert 'inv_detail.raw' not in sql and 'inv_adjustment' not in sql
         assert 'WHERE inv_detail.direction =' in sql
@@ -150,7 +151,7 @@ def test_process_projection_preserves_inventory_order_amounts_and_adjustment_tra
             rows = service.load_process_rows(s)
         assert rows == expected
         assert [row["id"] for row in rows] == sorted(row["id"] for row in rows)
-        assert len(queries) == 2
+        assert len(queries) == 3
         detail_sql = next(query for query in queries if "FROM inv_detail" in query)
         assert detail_sql.split("FROM")[0].count("inv_detail.") == 9
         assert not any(isinstance(obj, InvDetail) for obj in s.identity_map.values())
@@ -180,7 +181,7 @@ def test_grouped_process_rows_bind_75000_ids_and_keep_adjusted_detail(rollback_d
             assert bind_counts[-1] <= 4
 
         rows = R.load_process_rows(s, group_unadjusted=True)
-        assert len(bind_counts) == 2
+        assert len(bind_counts) == 3
         assert [row for row in rows if row.get("id") == ids[0]] == [expected]
         totals = [(row["ym"], row["direction"], row["material_property"], row["amount"])
                   for row in rows if "id" not in row and row["warehouse"] == "__314__"]

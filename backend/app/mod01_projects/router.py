@@ -22,6 +22,7 @@ from app.mod01_projects.schemas import (
     ArchivePendingOut,
     ArchiveRowOut,
     ArchiveRowRequest,
+    BindWarehouseAliasRequest,
     CreateProjectRequest,
     OrdRequest,
     OwnershipCandidateOut,
@@ -35,6 +36,7 @@ from app.mod01_projects.schemas import (
     StatusRequest,
     TrailOut,
     UpdateProjectRequest,
+    WarehouseAliasOut,
 )
 
 #: 「项目类型」的**中文文案** —— ⚠️ 与壳的 `pjType.text`（`index.html` 的枚举表）**同一份口径**。
@@ -45,11 +47,16 @@ TYPE_TEXT = {"normal": "普通项目", "shell": "小微壳", "small": "具体小
 
 router = APIRouter(prefix="/api/m01", tags=["mod01"])
 
-# 留痕字段 → 中文列名（§9.3 的那两处 ＋ `project_type`（人工覆盖判定，`TAIL-42`）；未知字段**原样返回**、不吞）
-FIELD_LABEL = {"name_full": "项目全名", "status": "项目状态", "project_type": "项目类型"}
+# 留痕字段 → 中文列名（§9.3 的那两处 ＋ `project_type` ＋ `warehouse_alias`；未知字段**原样返回**、不吞）
+FIELD_LABEL = {
+    "name_full": "项目全名",
+    "status": "项目状态",
+    "project_type": "项目类型",
+    "warehouse_alias": "附属仓库",
+}
 
 
-def _out(p: Project) -> ProjectOut:
+def _out(p: Project, aliases: list[str] | None = None) -> ProjectOut:
     return ProjectOut(
         id=p.id,
         project_type=p.project_type,
@@ -62,6 +69,7 @@ def _out(p: Project) -> ProjectOut:
         parent_shell_id=p.parent_shell_id,
         match_keywords=list(p.match_keywords or []),
         is_placeholder=p.is_placeholder,
+        alias_warehouses=list(aliases or []),
     )
 
 
@@ -72,7 +80,8 @@ def list_projects(
 ) -> list[ProjectOut]:
     st = None if status == "all" else status
     with session_scope() as s:
-        return [_out(p) for p in repo.list_projects(s, status=st, keyword=keyword)]
+        alias_map = repo.aliases_by_project_id(s)
+        return [_out(p, alias_map.get(p.id)) for p in repo.list_projects(s, status=st, keyword=keyword)]
 
 
 @router.post("/projects/export")
@@ -169,7 +178,7 @@ def update_project(project_id: int, req: UpdateProjectRequest) -> ProjectOut:
             repo.set_disp(s, p, req.disp)
         if req.match_keywords is not None:
             repo.set_keywords(s, p, req.match_keywords)
-        return _out(p)
+        return _out(p, repo.aliases_by_project_id(s).get(p.id))
 
 
 @router.put("/projects/{project_id}/status", response_model=ProjectOut)
@@ -180,7 +189,7 @@ def set_status(project_id: int, req: StatusRequest) -> ProjectOut:
         if p is None:
             raise HTTPException(status_code=404, detail="档案行不存在")
         repo.set_status(s, p, req.status, changed_by=req.changed_by or current_operator())
-        return _out(p)
+        return _out(p, repo.aliases_by_project_id(s).get(p.id))
 
 
 @router.put("/projects/{project_id}/ord", response_model=list[ProjectOut])
@@ -192,7 +201,69 @@ def set_ord(project_id: int, req: OrdRequest) -> list[ProjectOut]:
         repo.set_ord(
             s, project_id=project_id, to_position=req.to_position, direction=req.direction
         )
-        return [_out(p) for p in repo.list_projects(s, status=None)]
+        alias_map = repo.aliases_by_project_id(s)
+        return [_out(p, alias_map.get(p.id)) for p in repo.list_projects(s, status=None)]
+
+
+@router.post("/projects/{project_id}/warehouse-aliases", response_model=WarehouseAliasOut)
+def bind_warehouse_alias(project_id: int, req: BindWarehouseAliasRequest) -> WarehouseAliasOut:
+    """将新增物理仓库绑定为项目附属仓库（一项目多仓库合账）。"""
+    with session_scope() as s:
+        row = repo.get_project(s, project_id)
+        if row is None:
+            raise MustReportError(f"档案行不存在（id={project_id}）—— 请刷新后重试")
+        want_full = (req.full_name or "").strip()
+        if want_full and norm_full_name(row.name_full) != norm_full_name(want_full):
+            raise MustReportError(
+                f"绑定的项目对不上：所选行 id={row.id} 的全名 = 「{row.name_full}」，"
+                f"而本次待处理项的全名是「{want_full}」—— 请刷新后核对"
+            )
+        alias = repo.bind_warehouse_alias(
+            s,
+            row,
+            req.warehouse_name,
+            note=req.note,
+            changed_by=current_operator(),
+        )
+        aliases = [a.warehouse_name for a in repo.list_warehouse_aliases(s, project_id=row.id)]
+        label = str(row.disp or row.warehouse_name or row.name_full)
+        return WarehouseAliasOut(
+            ok=True,
+            project_id=row.id,
+            warehouse_name=alias.warehouse_name,
+            alias_warehouses=aliases,
+            message=f"已将「{alias.warehouse_name}」绑定为「{label}」的附属仓库。",
+        )
+
+
+@router.delete("/projects/{project_id}/warehouse-aliases", response_model=WarehouseAliasOut)
+def unbind_warehouse_alias(
+    project_id: int,
+    warehouse_name: str = Query(..., description="要解绑的附属仓库名"),
+    note: str = Query("", description="可选解绑备注"),
+) -> WarehouseAliasOut:
+    """解绑项目附属仓库（不改动任何源单据）。"""
+    with session_scope() as s:
+        row = repo.get_project(s, project_id)
+        if row is None:
+            raise MustReportError(f"档案行不存在（id={project_id}）—— 请刷新后重试")
+        repo.unbind_warehouse_alias(
+            s,
+            row,
+            warehouse_name,
+            note=note,
+            changed_by=current_operator(),
+        )
+        aliases = [a.warehouse_name for a in repo.list_warehouse_aliases(s, project_id=row.id)]
+        label = str(row.disp or row.warehouse_name or row.name_full)
+        clean_wh = warehouse_name.strip()
+        return WarehouseAliasOut(
+            ok=True,
+            project_id=row.id,
+            warehouse_name=clean_wh,
+            alias_warehouses=aliases,
+            message=f"已将「{clean_wh}」从「{label}」解绑；原单据数据保持不变。",
+        )
 
 
 @router.get("/trails", response_model=list[TrailOut])

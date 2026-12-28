@@ -19,6 +19,7 @@ class ProjectOut(BaseModel):
     parent_shell_id: int | None = None
     match_keywords: list[str] = Field(default_factory=list)
     is_placeholder: bool = False
+    alias_warehouses: list[str] = Field(default_factory=list)
 
 
 class CandidateOut(BaseModel):
@@ -180,4 +181,22 @@ class ArchiveRowOut(BaseModel):
     project_type: str = ""
     type_label: str = ""
     disp: str = ""
+    message: str = ""
+
+
+class BindWarehouseAliasRequest(BaseModel):
+    """绑定附属仓库请求。"""
+
+    warehouse_name: str = Field(..., description="要绑定为附属仓库的物理仓库名")
+    note: str = Field("", description="可选备注，记录在修改留痕中")
+    full_name: str = Field("", description="待人工项一键绑定时的全名一致性守卫")
+
+
+class WarehouseAliasOut(BaseModel):
+    """绑定 / 解绑附属仓库结果。"""
+
+    ok: bool = True
+    project_id: int
+    warehouse_name: str = ""
+    alias_warehouses: list[str] = Field(default_factory=list)
     message: str = ""

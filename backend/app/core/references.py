@@ -14,8 +14,17 @@ def is_project_creation_review(reviewed_json):
     return origin.is_not_distinct_from(_PROJECT_CREATION_ORIGIN)
 
 
+def _warehouse_values(warehouse) -> tuple[str, ...]:
+    if not warehouse:
+        return ()
+    if isinstance(warehouse, str):
+        return (warehouse,)
+    return tuple(dict.fromkeys(str(w) for w in warehouse if w))
+
+
 def project_references(session, models, project_id, warehouse, *, lock=False, filters=None):
     groups = []
+    warehouses = _warehouse_values(warehouse)
     for model, label in models:
         table = model.__table__
         if lock:
@@ -25,8 +34,9 @@ def project_references(session, models, project_id, warehouse, *, lock=False, fi
         predicates = [c == project_id for c in table.columns
                       if any(f.target_fullname == 'project.id' for f in c.foreign_keys)]
         for key in ('warehouse_name', 'project_key'):
-            if warehouse and key in table.c:
-                predicates.append(table.c[key] == warehouse)
+            if warehouses and key in table.c:
+                col = table.c[key]
+                predicates.append(col == warehouses[0] if len(warehouses) == 1 else col.in_(warehouses))
         if not predicates:
             if any(key in table.c for key in ('warehouse_name', 'project_key')):
                 groups.append({'table': table.name, 'label': label, 'count': 0, 'rows': []})

@@ -11,7 +11,7 @@ from app.core import references as core_references
 from app.core.db import Base, session_scope
 from app.core.errors import MustReportError
 from app.mod01_projects import deletion as D
-from app.mod01_projects.models import Project, ProjectFieldLog
+from app.mod01_projects.models import Project, ProjectFieldLog, ProjectWarehouseAlias
 from app.mod06_proc.workbench_models import MechanicalMonthOffset, MechanicalNoticeMatch
 
 
@@ -26,7 +26,7 @@ def test_all_project_referencing_orm_tables_covered_offline(monkeypatch):
     }
     assert len(expected) >= 20, "扫到的项目关联表数量异常，元数据加载可能失效"
 
-    covered: set[str] = {ProjectFieldLog.__tablename__, "project"}
+    covered: set[str] = {ProjectFieldLog.__tablename__, ProjectWarehouseAlias.__tablename__, "project"}
 
     def _record(_session, models, _project_id, _warehouse, *, lock=False, filters=None):
         _ = (lock, filters)
@@ -78,7 +78,8 @@ def test_empty_delete_only_selected_and_tables_match_actual_schema(rollback_db):
 
 
 REFERENCES = [
-    ('project_field_log', 'project_id'), ('payment_notice', 'ownership_id'),
+    ('project_field_log', 'project_id'), ('project_warehouse_alias', 'project_id'),
+    ('payment_notice', 'ownership_id'),
     ('plan_row', 'project_id'), ('payment_flow', 'project_id'),
     ('opening_balance', 'project_id'), ('ledger_remark', 'project_id'),
     ('proc_mech_match_rule', 'warehouse_name'), ('proc_mech_manual', 'warehouse_name'),

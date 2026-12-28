@@ -75,10 +75,28 @@ def warehouse_index(session):
     return R.warehouse_index(session)
 
 
+def warehouse_alias_map(session):
+    """附属仓库名 → 所属主仓库名；全站合账归并的唯一出口。"""
+    from app.mod01_projects import repository as R
+
+    return R.warehouse_alias_map(session)
+
+
+def warehouse_group(session, primary_warehouse):
+    """主仓库名 → 完整物理仓库名元组（主仓在前、附属仓在后）。"""
+    from app.mod01_projects import repository as R
+
+    return R.warehouse_group(session, primary_warehouse)
+
+
 def promote_synced_placeholders(session, warehouse_rows):
     """仓库同步后，在原档案上扶正；不创建新项目。"""
     from app.mod01_projects import recovery
     return recovery.promote_synced_placeholders(session, warehouse_rows)
 
 
-__all__ = ["all_projects", "get_project", "list_projects", "export_phids", "create_project", "set_keywords", "warehouse_index", "promote_synced_placeholders"]
+__all__ = [
+    "all_projects", "get_project", "list_projects", "export_phids", "create_project",
+    "set_keywords", "warehouse_index", "warehouse_alias_map", "warehouse_group",
+    "promote_synced_placeholders",
+]

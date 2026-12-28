@@ -17,6 +17,8 @@ test('project pending readers keep actual empty and populated lists and reject b
     assert.throws(() => readProjectPending({ items: [null], source: {} }, kind), ApiError);
     assert.throws(() => readProjectPending({ ...populated, source: { ...source, target: {} } }, kind), ApiError);
   }
+  const mismatch = { kind: 'warehouse_mismatch', reason: '新增附属仓库', full_name: '灵宝二期全名', warehouse_name: '灵宝粗铜', candidates: [{ ...candidate, is_placeholder: false, warehouse_name: '灵宝二期' }] };
+  assert.equal(readProjectPending({ items: [mismatch], source }, 'promote').items[0].kind, 'warehouse_mismatch');
   for (const broken of [null, { ...candidate, is_placeholder: 'true' }, { ...candidate, id: '1' }]) {
     assert.throws(() => readProjectPending({ items: [{ ...promote, candidates: [broken] }], source }, 'promote'), ApiError);
   }

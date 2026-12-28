@@ -62,13 +62,34 @@ def to_row(detail: InvDetail | Row, adj: InvAdjustment | None = None) -> dict:
     return _with_adjustment(row, adj)
 
 
-def list_details(s: Session, *, ym: str | None = None, warehouse: str | None = None, through_ym: str | None = None) -> list[InvDetail]:
-    """按核算年月取明细行（`ym` 空 ⇒ 全部）。"""
+def _alias_map(s: Session) -> dict[str, str]:
+    from app.mod01_projects import service as P1S
+
+    return P1S.warehouse_alias_map(s)
+
+
+def list_details(
+    s: Session,
+    *,
+    ym: str | None = None,
+    warehouse: str | tuple[str, ...] | list[str] | None = None,
+    through_ym: str | None = None,
+) -> list[InvDetail]:
+    """按核算年月取明细行（`ym` 空 ⇒ 全部）；传主仓库名时自动覆盖其附属仓库。"""
     stmt = select(InvDetail)
     if ym:
         stmt = stmt.where(InvDetail.ym == ym)
     if warehouse is not None:
-        stmt = stmt.where(InvDetail.warehouse_name == warehouse)
+        if isinstance(warehouse, str):
+            from app.mod01_projects import service as P1S
+
+            names = P1S.warehouse_group(s, warehouse) or (warehouse,)
+        else:
+            names = tuple(dict.fromkeys(str(w) for w in warehouse if w))
+        if len(names) == 1:
+            stmt = stmt.where(InvDetail.warehouse_name == names[0])
+        elif len(names) > 1:
+            stmt = stmt.where(InvDetail.warehouse_name.in_(names))
     if through_ym is not None:
         stmt = stmt.where(InvDetail.ym <= through_ym)
     return list(s.execute(stmt.order_by(InvDetail.id)).scalars())
@@ -114,7 +135,8 @@ def load_rows(
 
 
 def load_original_inbound(s: Session, *, exact=None, keywords=None) -> list[dict]:
-    """原单入库的物料名、仓库、核算月及金额，供焊材/气体领域提取。"""
+    """原单入库的物料名、仓库、核算月及金额，供焊材/气体领域提取（附属仓库自动归并至主仓库）。"""
+    aliases = _alias_map(s)
     stmt = select(
         InvDetail.material_name, InvDetail.warehouse_name, InvDetail.ym, InvDetail.amount
     ).where(InvDetail.direction == "入库").order_by(InvDetail.id)
@@ -124,12 +146,13 @@ def load_original_inbound(s: Session, *, exact=None, keywords=None) -> list[dict
                 .where(InvDetail.direction == "入库", or_(material.in_(exact or ()),
                        *(material.contains(word, autoescape=True) for word in keywords or () if word)))
                 .group_by(material, InvDetail.warehouse_name, InvDetail.ym).order_by(func.min(InvDetail.id)))
-    return [{"resource_name": name, "warehouse": wh, "ym": ym, "in": amount}
+    return [{"resource_name": name, "warehouse": aliases.get(wh, wh), "ym": ym, "in": amount}
             for name, wh, ym, amount in s.execute(stmt)]
 
 
 def load_process_rows(s: Session, *, group_unadjusted: bool = False) -> list[dict]:
-    """过程资料归集与差异定位：只读所需九列，保行序、空值及原调整痕迹。"""
+    """过程资料归集与差异定位：只读所需九列，保行序、空值及原调整痕迹（附属仓库自动归并至主仓库）。"""
+    aliases = _alias_map(s)
     adjs = adjustments(s)
     stmt = select(
         InvDetail.id, InvDetail.ym, InvDetail.warehouse_name, InvDetail.doc_no,
@@ -145,13 +168,13 @@ def load_process_rows(s: Session, *, group_unadjusted: bool = False) -> list[dic
             is_adjusted = detail.id == any_ids(list(adjs))
             totals = totals.where(~is_adjusted)
             stmt = stmt.where(is_adjusted)
-        grouped = [{"ym": ym, "warehouse": wh, "direction": direction,
+        grouped = [{"ym": ym, "warehouse": aliases.get(wh or "", wh or ""), "direction": direction,
                     "material_property": prop, "amount": amount}
                    for ym, wh, direction, prop, amount in s.execute(totals)]
         if not adjs:
             return grouped
     return grouped + [_with_adjustment({
-        "id": row_id, "ym": ym or "", "warehouse": warehouse or "",
+        "id": row_id, "ym": ym or "", "warehouse": aliases.get(warehouse or "", warehouse or ""),
         "doc_no": doc_no or "", "seq": seq or "", "direction": direction or "",
         "material": material or "", "material_property": material_property or "", "amount": amount,
     }, adjs.get(row_id)) for row_id, ym, warehouse, doc_no, seq, direction, material, material_property, amount
@@ -159,8 +182,9 @@ def load_process_rows(s: Session, *, group_unadjusted: bool = False) -> list[dic
 
 
 def process_months(s: Session) -> set[tuple[str, str]]:
+    aliases = _alias_map(s)
     stmt = select(InvDetail.warehouse_name, InvDetail.ym).distinct()
-    return {(warehouse, ym) for warehouse, ym in s.execute(stmt) if warehouse and ym}
+    return {(aliases.get(warehouse, warehouse), ym) for warehouse, ym in s.execute(stmt) if warehouse and ym}
 
 
 def save_adjustment(

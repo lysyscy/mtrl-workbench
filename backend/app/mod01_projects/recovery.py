@@ -38,6 +38,7 @@ from app.mod01_projects.repository import (
     create_project,
     get_project,
     promote_placeholder,
+    warehouse_alias_map,
 )
 
 PLAN_KEYS: tuple[str, ...] = ("promote", "create", "unresolved")
@@ -111,6 +112,7 @@ def unknown_warehouses(session: Session, rows) -> list[str]:
     ⚠️ **唯一出口** —— 收发结存 / 库存单据两条链路共用这一份（别各写一份差集）。
     """
     known = {str(getattr(p, "warehouse_name", "") or "") for p in all_projects(session)}
+    known |= set(warehouse_alias_map(session))
     seen = {str(r.get("warehouse_name") or "") for r in (rows or ()) if r.get("warehouse_name")}
     return sorted(seen - known)
 
@@ -296,7 +298,7 @@ def promote_synced_placeholders(session: Session, warehouse_rows: list[dict]) ->
 
     projects = list(session.scalars(select(Project).order_by(Project.id).with_for_update()
                                    .execution_options(populate_existing=True)))
-    known = {p.warehouse_name for p in projects if p.warehouse_name}
+    known = {p.warehouse_name for p in projects if p.warehouse_name} | set(warehouse_alias_map(session))
     owners, warehouses_by_owner = {}, {}
     for row in warehouse_rows:
         wh = str(row.get('warehouse_name') or '').strip()

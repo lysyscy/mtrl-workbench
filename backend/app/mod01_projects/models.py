@@ -33,7 +33,7 @@ PLACEHOLDER_PREFIX = "未建仓-"
 # 留痕字段白名单（§9.3：项目全名与项目状态留痕；展示名 / ord **不留痕**）
 # ⚠️ 2026-09-18 加 `project_type`（`TAIL-42`）：**人工覆盖三类判定**这件事必须留痕 ——
 #    否则日后看不出"这一行为什么跟同名的别行不一样"（判定的口径在 §2.2.1，人工介入是例外，例外要有据）。
-LOGGED_FIELDS: tuple[str, ...] = ("name_full", "status", "project_type")
+LOGGED_FIELDS: tuple[str, ...] = ("name_full", "status", "project_type", "warehouse_alias")
 
 
 class Project(Base):
@@ -102,3 +102,21 @@ class ProjectFieldLog(Base):
     note: Mapped[str] = mapped_column(String(255), default="")  # 如「壳自动跟随归档」
     changed_by: Mapped[str] = mapped_column(String(64), default="")
     changed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class ProjectWarehouseAlias(Base):
+    """附属仓库绑定（一项目多仓库合账）：把同一 i8 项目下的新增物理仓库归并到所属主项目。"""
+
+    __tablename__ = "project_warehouse_alias"
+    __table_args__ = (
+        UniqueConstraint("warehouse_name", name="uq_project_warehouse_alias_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("project.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    warehouse_name: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    note: Mapped[str] = mapped_column(String(255), default="")
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

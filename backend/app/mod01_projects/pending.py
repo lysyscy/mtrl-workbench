@@ -33,6 +33,8 @@ from app.mod01_projects.domain import ordered
 from app.mod01_projects.models import TYPE_SHELL, TYPE_SMALL, Project
 from app.mod01_projects.recovery import (
     KIND_MULTI,
+    KIND_REAL_WAREHOUSE,
+    KIND_WAREHOUSE_MISMATCH,
     classify_hits,
     hits_of_full,
     rows_by_full,
@@ -135,17 +137,24 @@ def live_items(session: Session) -> list[dict]:
     for raw in raw_items:
         wh = str(raw.get("warehouse_name") or "")
         if wh not in still_unknown:
-            continue                      # ① 仓库已经在档案里了
+            continue                      # ① 仓库已经在档案里了（含附属仓库）
         full = str(raw.get("owner_full_name") or "")
         hits = hits_of_full(by_full, full)
-        if classify_hits(hits) != KIND_MULTI:
-            continue                      # ② 已经不是「≥2 条非壳行」那个情形了
-        out.append({
-            **raw,
-            "kind": KIND_MULTI,
-            "full_name": full,
-            "candidates": [candidate_row(p) for p in ordered(hits)],
-        })
+        kind = classify_hits(hits)
+        if kind == KIND_MULTI:
+            out.append({
+                **raw,
+                "kind": KIND_MULTI,
+                "full_name": full,
+                "candidates": [candidate_row(p) for p in ordered(hits)],
+            })
+        elif kind == KIND_REAL_WAREHOUSE:
+            out.append({
+                **raw,
+                "kind": KIND_WAREHOUSE_MISMATCH,
+                "full_name": full,
+                "candidates": [candidate_row(p) for p in ordered(hits)],
+            })
     return out
 
 

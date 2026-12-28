@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
-import { getInventory, inventoryAdjustment, inventoryQuery, readInventory, reloadInventory } from '../../src/features/inventory/inventory-api.ts';
-import { ApiError } from '../../src/shared/api/api.ts';
+import { coarseRows, getInventory, inventoryAdjustment, inventoryQuery, readInventory, reloadInventory } from '../../src/features/inventory/inventory-api.ts';
+import { ApiError, readProjects } from '../../src/shared/api/api.ts';
 
 const values = {qty:'1.00',price_excl:'2.00',price_incl:'2.00',amount:'2.00',tax_total:'2.00',material_property:'主材'};
 const row = (id, adjusted = false) => ({
@@ -82,4 +82,20 @@ test('duplicate row ids and duplicate adjustment row ids stay rejected', () => {
 test('amount and id validation still runs before the correspondence check', () => {
   assert.throws(() => readInventory({ ...payload([row(1)]), adjustments:[{ ...adjustment(1, 1), amount:'abc' }] }), /金额读取不完整/);
   assert.throws(() => readInventory({ ...payload([{ ...row(1), id:1.5 }]), adjustments:[] }), /库存读取不完整/);
+});
+
+test('projects with alias_warehouses expand inventory filter while preserving physical warehouse column', () => {
+  const [project] = readProjects([{
+    id: 12, name_full: '灵宝二期全名', warehouse_name: '灵宝二期', disp: '灵宝二期',
+    project_type: 'normal', status: 'active', ord: 1, phid: '3700000000002422',
+    alias_warehouses: ['灵宝粗铜'],
+  }]);
+  assert.deepEqual(project.alias_warehouses, ['灵宝粗铜']);
+  const rows = [
+    { ...row(1), ym: '2026-12', warehouse: '灵宝二期' },
+    { ...row(2), ym: '2026-12', warehouse: '灵宝粗铜' },
+    { ...row(3), ym: '2026-12', warehouse: '他项目仓' },
+  ];
+  const matched = coarseRows(rows, '2026-12', [project.warehouse_name, ...(project.alias_warehouses ?? [])], '全部', false);
+  assert.deepEqual(matched.map(r => [r.id, r.warehouse]), [[1, '灵宝二期'], [2, '灵宝粗铜']]);
 });

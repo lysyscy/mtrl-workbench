@@ -33,12 +33,21 @@ SOURCE_FIELDS: tuple[str, ...] = (
 )
 
 
-def to_row(d: SetlDetail) -> dict:
+def _alias_map(s: Session) -> dict[str, str]:
+    from app.mod01_projects import service as P1S
+
+    return P1S.warehouse_alias_map(s)
+
+
+def to_row(d: SetlDetail, aliases: dict[str, str] | None = None) -> dict:
     """ORM → 域内规范行（**域内 key，不是列名**；四个金额列映射到 `domain.AMOUNT_KEYS`）。"""
+    wh = str(d.warehouse_name or "")
+    if aliases:
+        wh = aliases.get(wh, wh)
     row: dict = {
         "id": d.id,
         "ym": str(d.ym or ""),
-        "warehouse": str(d.warehouse_name or ""),
+        "warehouse": wh,
         "resource_code": str(d.resource_code or ""),
         "resource_name": str(d.resource_name or ""),
         "material_property": str(d.material_property or ""),
@@ -49,8 +58,9 @@ def to_row(d: SetlDetail) -> dict:
 
 
 def load_rows(s: Session) -> list[dict]:
-    """全部**明细行**（不分月过滤：月筛在域内核 `domain.rows_of`，全站同款）。"""
-    return [to_row(d) for d in s.execute(select(SetlDetail)).scalars()]
+    """全部**明细行**（不分月过滤：月筛在域内核 `domain.rows_of`，全站同款；附属仓库归并至主仓库）。"""
+    aliases = _alias_map(s)
+    return [to_row(d, aliases) for d in s.execute(select(SetlDetail)).scalars()]
 
 
 def load_month_rows(s: Session, ym: str) -> list[dict]:
@@ -60,8 +70,9 @@ def load_month_rows(s: Session, ym: str) -> list[dict]:
        页面表体仍 = `domain.warehouse_rows(...)`（`rows_of` 会再按 `ym` 过一遍），
        取数 / 汇总 / 合计的**唯一出口**没动。
     """
+    aliases = _alias_map(s)
     want = str(ym or "")
-    return [to_row(d) for d in s.execute(select(SetlDetail).where(SetlDetail.ym == want)).scalars()]
+    return [to_row(d, aliases) for d in s.execute(select(SetlDetail).where(SetlDetail.ym == want)).scalars()]
 
 
 # ============================================================ 抓取落库（幂等刷新，§9.5）

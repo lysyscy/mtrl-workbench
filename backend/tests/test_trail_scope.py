@@ -56,17 +56,17 @@ def test_留痕白名单是_全名_状态_类型_三类():
     """`LOGGED_FIELDS` = 留痕范围的**正源** ⇒ 它**多一类 / 少一类**都必须被人看见。
 
     ⚠️ 「展示名 / 排序**不在**名单里」那半已由 `test_acc_prj_ord.py`（`ACC-PRJ-ORD-001/001-07`）守着，
-    本件**不重复**；这里钉**正向三类** ＋ 另两个"看着像业务字段、其实不在范围里"的（关键词 / 仓库名）。
+    本件**不重复**；这里钉**正向四类（全名 / 状态 / 类型 / 附属仓库）** ＋ 另两个不留痕字段（关键词 / 主仓库名）。
 
     ⚠️ **能证伪**：往 `LOGGED_FIELDS` 里加一项（或删一项）⇒ 本件必红。
     """
-    assert set(LOGGED_FIELDS) == {"name_full", "status", "project_type"}, (
-        "留痕白名单变了 —— 这是**口径**（《说明书》§9.3）、不是实现细节："
+    assert set(LOGGED_FIELDS) == {"name_full", "status", "project_type", "warehouse_alias"}, (
+        "留痕白名单变了 —— 这是**口径**（《说明书》§9.3 ＋ 附属仓库绑定留痕）、不是实现细节："
         "改它要**同批**改口径与本件（多一类 ⇒ 范围悄悄变大；少一类 ⇒ 该留痕的留不下）"
     )
     for not_logged in ("match_keywords", "warehouse_name"):
         assert not_logged not in LOGGED_FIELDS, (
-            f"{not_logged} 不该留痕（§9.3 只给 全名 / 状态 / 类型）")
+            f"{not_logged} 不该留痕（§9.3 只给 全名 / 状态 / 类型 / 附属仓库）")
 
 
 def test_改展示名与关键词不写留痕():

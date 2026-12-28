@@ -36,7 +36,7 @@ from app.core.errors import MustReportError
 from app.mod01_projects import archive as ARCHIVE      # ⚠️ 只为 `MANUAL_SHELL` 这个字面（唯一主人 = 那边）
 from app.mod01_projects.domain import DEFAULT_SMALL_KEYWORD, classify_name, norm_full_name
 from app.mod01_projects.models import Project
-from app.mod01_projects.repository import all_projects, create_project
+from app.mod01_projects.repository import all_projects, create_project, warehouse_alias_map
 
 #: 运行记录 `detail` 里放这份清单的键（**写侧唯一出口 = `record_detail`**：键名只此一处）
 RECORD_KEY = "archive_pending"
@@ -91,7 +91,7 @@ def latest_pending(session: Session) -> dict:
 def _snapshot(session: Session) -> tuple[set[str], set[str]]:
     """当前档案的两把钥匙 → `(已占用的仓库名, 已有行的全名（归一化）)`。"""
     projects = all_projects(session)
-    taken = {str(getattr(p, "warehouse_name", "") or "") for p in projects}
+    taken = {str(getattr(p, "warehouse_name", "") or "") for p in projects} | set(warehouse_alias_map(session))
     have_full = {norm_full_name(getattr(p, "name_full", "")) for p in projects}
     return taken, have_full
 

@@ -140,7 +140,11 @@ def _inventory(s, period, *, numeric_text=False) -> dict:
         }
         for a in sorted(adjs.values(), key=lambda x: x.id)
     ]
-    projects = warehouses(s) if bounds else sorted({r["warehouse"] for r in rows if r["warehouse"]})
+    from app.mod01_projects import service as P1S
+
+    aliases = P1S.warehouse_alias_map(s)
+    raw_projects = warehouses(s) if bounds else sorted({r["warehouse"] for r in rows if r["warehouse"]})
+    projects = sorted({aliases.get(w, w) for w in raw_projects if w})
     return {"rows": rows, "adjustments": payload, "count": len(rows), "projects": projects, "material_properties": list(MATERIAL_PROPERTIES)}
 
 

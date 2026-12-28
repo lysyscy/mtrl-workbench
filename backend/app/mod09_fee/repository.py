@@ -24,7 +24,8 @@ def year_facts(s: Session, *, year: str, project_id: int | None, warehouse: str)
             FeeManualItem.project_id == project_id, FeeManualItem.ym <= end, FeeItem.deleted.is_(False)
         ).order_by(FeeManualItem.id))
     ]
-    inv = [{"ym": r.ym, "warehouse": r.warehouse_name, "direction": r.direction,
+    aliases = PS.warehouse_alias_map(s)
+    inv = [{"ym": r.ym, "warehouse": aliases.get(r.warehouse_name, r.warehouse_name), "direction": r.direction,
             "cbs": r.cbs_name, "amount": r.amount}
            for r in inventory.load_original_details(s, warehouse=warehouse, through_ym=end)]
     return items, inv

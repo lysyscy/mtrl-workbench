@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 DeleteLockFn = Callable[[Any], None]
-ReferenceProviderFn = Callable[[Any, int, str, bool], list[dict[str, Any]]]
+ReferenceProviderFn = Callable[[Any, int, Any, bool], list[dict[str, Any]]]
 BeforeDeleteFn = Callable[[Any, int], None]
 AfterCreateFn = Callable[[Any, int, str], None]
 BeforePromoteFn = Callable[[Any, int, str], None]
@@ -48,7 +48,7 @@ def register_reference_provider(order: int, module_name: str, fn: ReferenceProvi
 
 
 def collect_project_references(
-    session: Any, project_id: int, warehouse_name: str, *, lock: bool = False
+    session: Any, project_id: int, warehouse_name: Any, *, lock: bool = False
 ) -> list[dict[str, Any]]:
     _ensure_registered(_REFERENCE_PROVIDERS, "reference_providers")
     groups: list[dict[str, Any]] = []

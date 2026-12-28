@@ -27,10 +27,15 @@ import { I8ConnectionWaitStatus, useI8ActionWait, useI8Session } from '@/shared/
 import { FirstReadRegion, ReadFailure, ReadPlaceholder, ReadStatusLane, readPhase } from '@/shared/ui/read-region';
 import { OwnershipReturn } from '@/shared/ui/ownership';
 
-type ArchiveProject = Project & { parent_shell_id: number | null; match_keywords: string[]; is_placeholder: boolean };
+type ArchiveProject = Project & { parent_shell_id: number | null; match_keywords: string[]; is_placeholder: boolean; alias_warehouses: string[] };
 type Impact = { can_delete: boolean; message: string; groups: { label: string; count: number; rows: Record<string, unknown>[] }[] };
 type Connection = { account: string; i8_user: string; ready: boolean; message: string };
-type DialogState = { kind: 'create' } | { kind: 'delete'; project: ArchiveProject } | { kind: 'promote' | 'archive'; item: Pending } | { kind: 'sync'; source: 'warehouses' | 'common-projects' };
+type DialogState =
+  | { kind: 'create' }
+  | { kind: 'delete' | 'aliases'; project: ArchiveProject }
+  | { kind: 'promote' | 'archive' | 'bind-alias'; item: Pending }
+  | { kind: 'sync'; source: 'warehouses' | 'common-projects' };
+const canManageAliases = (p: ArchiveProject) => p.project_type !== 'shell' && !p.is_placeholder && Boolean(p.warehouse_name);
 const typeNames = { normal: '普通项目', shell: '小微壳', small: '具体小微' };
 const label = (p: Project) => p.disp || p.name_full;
 const trailValue = (trail: Trail, value: string) => trail.field_label === '项目状态' ? ({ active: '在建', archived: '归档' } as Record<string, string>)[value] ?? value : trail.field_label === '项目类型' ? (typeNames as Record<string, string>)[value] ?? value : value;
@@ -46,7 +51,7 @@ async function archiveProjects(signal: AbortSignal): Promise<ArchiveProject[]> {
   return projects.map((project, i) => {
     const item = (raw as Record<string, unknown>[])[i]!;
     if ((item.parent_shell_id !== null && typeof item.parent_shell_id !== 'number') || !Array.isArray(item.match_keywords) || !item.match_keywords.every(x => typeof x === 'string') || typeof item.is_placeholder !== 'boolean') throw new ApiError('项目档案不完整，请重读。');
-    return { ...project, parent_shell_id: item.parent_shell_id as number | null, match_keywords: item.match_keywords as string[], is_placeholder: item.is_placeholder };
+    return { ...project, parent_shell_id: item.parent_shell_id as number | null, match_keywords: item.match_keywords as string[], is_placeholder: item.is_placeholder, alias_warehouses: project.alias_warehouses ?? [] };
   });
 }
 function OrderInput({ project, disabled, move }: { project: ArchiveProject; disabled: boolean; move: (id: number, position: number) => Promise<number | null> }) {
@@ -136,13 +141,26 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
     save: (source, _, order) => move(source.id, order.indexOf(source.id) + 1),
   });
   const ordered = rowsInOrder(all, drag.preview?.order, p => p.id);
-  const rows = ordered.filter(p => (status === 'all' || p.status === status) && (type === 'all' || p.project_type === type) && [p.disp, p.name_full, p.warehouse_name ?? ''].some(text => text.includes(keyword.trim())));
+  const rows = ordered.filter(p => (status === 'all' || p.status === status) && (type === 'all' || p.project_type === type) && [p.disp, p.name_full, p.warehouse_name ?? '', ...p.alias_warehouses].some(text => text.includes(keyword.trim())));
   const cellValue = (p: ArchiveProject, key: string) => key === 'project_type' ? typeNames[p.project_type] : key === 'status' ? (p.status === 'active' ? '在建' : '归档') : key === 'parent' ? all.find(item => item.id === p.parent_shell_id)?.name_full ?? '' : key === 'keywords' ? p.match_keywords.join('、') : String(p[key as keyof ArchiveProject] ?? '');
   if (sort) rows.sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || compareProjectText(cellValue(a, sort.key), cellValue(b, sort.key)) * (sort.descending ? -1 : 1));
   useEffect(()=>{if(!sort&&gridApi.current&&!gridApi.current.isDestroyed())gridApi.current.applyColumnState({defaultState:{sort:null}});},[sort]);
 
   async function refresh() {
-    await Promise.all([client.invalidateQueries({ queryKey: ['projects'] }), client.invalidateQueries({ queryKey: ['project-archive'] }), client.invalidateQueries({ queryKey: ['project-promote-pending'] }), client.invalidateQueries({ queryKey: ['project-archive-pending'] }), client.invalidateQueries({ queryKey: ['project-trails'] }), client.invalidateQueries({ queryKey: ['i8-records'] })]);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['projects'] }),
+      client.invalidateQueries({ queryKey: ['project-archive'] }),
+      client.invalidateQueries({ queryKey: ['project-promote-pending'] }),
+      client.invalidateQueries({ queryKey: ['project-archive-pending'] }),
+      client.invalidateQueries({ queryKey: ['project-trails'] }),
+      client.invalidateQueries({ queryKey: ['i8-records'] }),
+      client.invalidateQueries({ queryKey: ['inventory'] }),
+      client.invalidateQueries({ queryKey: ['settlement'] }),
+      client.invalidateQueries({ queryKey: ['process'] }),
+      client.invalidateQueries({ queryKey: ['big'] }),
+      client.invalidateQueries({ queryKey: ['fees'] }),
+      client.invalidateQueries({ queryKey: ['extract'] }),
+    ]);
   }
   async function run(action: () => Promise<unknown>, success: string): Promise<boolean> {
     if (blocked || !me || lock.current) return false;
@@ -248,6 +266,7 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
         if (key === 'status') return measure.px(72);
         if (key === 'project_type') return measure.text(label, { size: 12 }) + measure.px(12) + 2;
         if (key === 'warehouse_name' && p.is_placeholder) return Math.max(measure.text(label || '—'), measure.text('无仓库（历史项目）', { size: 12 }));
+        if (key === 'warehouse_name' && p.alias_warehouses.length > 0) return Math.max(measure.text(label || '—'), measure.text(`附属：${p.alias_warehouses.join('、')}`, { size: 12 }));
         if (key === 'disp' && p.project_type === 'shell') return measure.text('—');
         const editor = key === 'disp' || key === 'name_full' && !p.parent_shell_id || key === 'keywords' && p.project_type === 'small';
         return measure.text(label || '—') + (editor && label ? measure.px(12) + 2 : 0);
@@ -258,16 +277,21 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
         if(key==='project_type')return <Tag className={`enum-tag project-type project-type-${p.project_type}`}>{typeNames[p.project_type]}</Tag>;
         if(key==='disp')return p.project_type==='shell'?'—':state.fieldInput(p,'disp');
         if(key==='name_full')return p.parent_shell_id?<span title="具体小微借壳全名，不可单独修改">{p.name_full}</span>:state.fieldInput(p,'name_full');
-        if(key==='warehouse_name')return <><span>{p.warehouse_name||'—'}</span>{p.is_placeholder&&<span className="project-placeholder-label">无仓库（历史项目）</span>}</>;
+        if(key==='warehouse_name')return <><span>{p.warehouse_name||'—'}</span>{p.is_placeholder&&<span className="project-placeholder-label">无仓库（历史项目）</span>}{p.alias_warehouses.length>0&&<span className="project-alias-label" title={`已绑定附属仓库：${p.alias_warehouses.join('、')}`}>附属：{p.alias_warehouses.join('、')}</span>}</>;
         if(key==='status')return <><Select className="project-status" aria-label={`状态：${label(p)}`} aria-describedby={state.statusErrors[p.id]?`project-status-error-${p.id}`:undefined} disabled={state.unavailable} value={state.statusEdit?.id===p.id?state.statusEdit.value:p.status} onChange={value=>void state.changeStatus(p,value)} options={[{value:'active',label:'在建'},{value:'archived',label:'归档'}]} labelRender={option=><Tag className={`status-tag ${option.value==='active'?'status-info':'status-neutral'}`}>{option.label}</Tag>}/>{state.statusErrors[p.id]&&<p id={`project-status-error-${p.id}`} role="alert">{state.statusErrors[p.id]}</p>}</>;
         if(key==='keywords')return p.project_type==='small'?state.fieldInput(p,'match_keywords'):p.match_keywords.join('、')||'—';
         if(key==='parent')return state.all.find(item=>item.id===p.parent_shell_id)?.name_full||'—';
         return p.phid||'—';
       }};
     }),
-    {colId:'actions',headerName:'操作',...contentColumn<ArchiveProject>('bounded', (p, measure) =>
-      measure.buttons(p.is_placeholder && promotable.has(p.id) ? ['扶正','删除'] : ['删除'])),
-      cellRenderer:({data:p}:ICellRendererParams<ArchiveProject>)=>{if(!p)return null;const state=gridState.current,match=state.pending?.items.find(item=>item.candidates?.some(c=>c.id===p.id&&c.is_placeholder));return <div className="project-row-actions">{p.is_placeholder&&match&&<Button disabled={state.unavailable} onClick={()=>state.setModal({kind:'promote',item:match})}>扶正</Button>}<Button danger disabled={state.unavailable} onClick={()=>state.setModal({kind:'delete',project:p})}>删除</Button></div>;}}
+    {colId:'actions',headerName:'操作',...contentColumn<ArchiveProject>('bounded', (p, measure) => {
+      const labels: string[] = [];
+      if (p.is_placeholder && promotable.has(p.id)) labels.push('扶正');
+      if (canManageAliases(p)) labels.push(p.alias_warehouses.length ? `附属仓(${p.alias_warehouses.length})` : '附属仓');
+      labels.push('删除');
+      return measure.buttons(labels);
+    }),
+      cellRenderer:({data:p}:ICellRendererParams<ArchiveProject>)=>{if(!p)return null;const state=gridState.current,match=state.pending?.items.find(item=>item.kind!=='warehouse_mismatch'&&item.candidates?.some(c=>c.id===p.id&&c.is_placeholder));return <div className="project-row-actions">{p.is_placeholder&&match&&<Button htmlType="button" disabled={state.unavailable} onClick={()=>state.setModal({kind:'promote',item:match})}>扶正</Button>}{canManageAliases(p)&&<Button htmlType="button" disabled={state.unavailable} onClick={()=>state.setModal({kind:'aliases',project:p})}>{p.alias_warehouses.length?`附属仓(${p.alias_warehouses.length})`:'附属仓'}</Button>}<Button htmlType="button" danger disabled={state.unavailable} onClick={()=>state.setModal({kind:'delete',project:p})}>删除</Button></div>;}}
   ],[projectNames,promotable]);
   const projectsRead = readPhase(projects, projects.data !== undefined && rows.length === 0);
   const projectsPlaceheld = projects.data === undefined;
@@ -306,7 +330,11 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
     {[pending, archive].map((query, index) => {
       const label = index === 0 ? '待人工指认' : '待人工建档';
       if (!query.data?.items.length) return null;
-      return <div className="project-pending" key={index}><h2>{label}</h2><p className="project-source">{query.data.source.target}，{query.data.source.at}</p>{query.data.items.map((item, i) => <div className="project-task" key={`${item.full_name}:${item.warehouse_name ?? i}`}><span>{item.full_name}{item.warehouse_name ? `，${item.warehouse_name}` : ''}</span><Button htmlType="button" disabled={unavailable} onClick={() => setModal({ kind: index === 0 ? 'promote' : 'archive', item })}>{index === 0 ? '选择档案扶正' : '选择仓库建档'}</Button></div>)}</div>;
+      return <div className="project-pending" key={index}><h2>{label}</h2><p className="project-source">{query.data.source.target}，{query.data.source.at}</p>{query.data.items.map((item, i) => {
+        const isMismatch = index === 0 && item.kind === 'warehouse_mismatch';
+        const owner = isMismatch ? item.candidates?.[0] : undefined;
+        return <div className="project-task" key={`${item.full_name}:${item.warehouse_name ?? i}`}><span>{isMismatch ? `${item.full_name}，新仓库「${item.warehouse_name ?? ''}」${owner ? `（现有主仓：${owner.warehouse_name}）` : ''}` : `${item.full_name}${item.warehouse_name ? `，${item.warehouse_name}` : ''}`}</span><Button htmlType="button" disabled={unavailable} onClick={() => setModal({ kind: isMismatch ? 'bind-alias' : index === 0 ? 'promote' : 'archive', item })}>{isMismatch ? '绑定为附属仓库' : index === 0 ? '选择档案扶正' : '选择仓库建档'}</Button></div>;
+      })}</div>;
     })}
     {projectsPlaceheld ? <div className="project-table project-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={projectsRead === 'error'} /></div> : projects.data && <><p className="result project-count">共 <strong>{rows.length}</strong> 个项目</p>{!rows.length ? <p className="state">没有符合条件的项目。可调整筛选，或手工建档、同步名单。</p> : <BusinessGrid table="projects" className="project-table" label="项目列表" rows={rows} columns={columns} rowId={p=>String(p.id)} scale={scale} domLayout="normal" measurement={measurement} contentWidths={{ rows }} style={{height:archiveHeight}} grid={{...drag.grid,
       onGridReady: e => {
@@ -327,10 +355,11 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
     {(trailsRead === 'error' || trailsRead === 'stale') && <ReadStatusLane phase={trailsRead} announce="正在读取修改留痕…" className="project-read-status project-trails-status">
       {(trailsRead === 'error' || trailsRead === 'stale') && <ReadFailure read={trails} retained="修改留痕更新失败，保留上次结果。" />}
     </ReadStatusLane>}
-    {trails.data?.length ? <details className="project-trails" open><summary>修改留痕（全名 / 状态）</summary><ReadGrid table="project-trails" label="修改留痕" domLayout="autoHeight" rows={trails.data} rowId={(_row)=>String(trails.data!.indexOf(_row))} columns={[
+    {trails.data?.length ? <details className="project-trails" open><summary>修改留痕（全名 / 状态 / 附属仓库）</summary><ReadGrid table="project-trails" label="修改留痕" domLayout="autoHeight" rows={trails.data} rowId={(_row)=>String(trails.data!.indexOf(_row))} columns={[
       {field:'at',headerName:'时间'}, {field:'project',headerName:'项目'}, {field:'field_label',headerName:'字段'},
       {colId:'before',headerName:'改前值',valueGetter:layoutCallback(p=>trailValue(p.data!,p.data!.before))},
-      {colId:'after',headerName:'改后值',valueGetter:layoutCallback(p=>trailValue(p.data!,p.data!.after))}, {field:'by',headerName:'改动人'},
+      {colId:'after',headerName:'改后值',valueGetter:layoutCallback(p=>trailValue(p.data!,p.data!.after))},
+      {colId:'note',headerName:'说明',valueGetter:layoutCallback(p=>p.data?.note??'')}, {field:'by',headerName:'改动人'},
     ]}/></details> : null}
     </FirstReadRegion>
     <DialogPresence>{modal && <ProjectDialog key="project-dialog" state={modal} me={me} blocked={blocked} close={() => setModal(null)} refresh={refresh} announce={text => { void message.success(text); }} />}</DialogPresence>
@@ -338,12 +367,16 @@ export function Projects({ me, blocked }: { me: Identity | null; blocked: boolea
 }
 function ProjectDialog({ state, me, blocked, close, refresh, announce }: { state: DialogState; me: Identity | null; blocked: boolean; close: () => void; refresh: () => Promise<void>; announce: (message: string) => void }) {
   const p = 'project' in state ? state.project : null, item = 'item' in state ? state.item : null;
+  const mismatchTarget = state.kind === 'bind-alias' ? item?.candidates?.[0] ?? null : null;
   const session = useI8Session();
   const [full, setFull] = useState(p?.name_full ?? ''), [disp, setDisp] = useState(p?.disp ?? '');
   const [choice, setChoice] = useState('');
+  const [aliasName, setAliasName] = useState(''), [aliasNote, setAliasNote] = useState('');
+  const [aliases, setAliases] = useState<string[]>(p?.alias_warehouses ?? []);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [done, setDone] = useState(false), [receipt, setReceipt] = useState(''), [samples, setSamples] = useState<Record<string, unknown>[]>([]);
   const lock = useRef(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true;  return () => { mounted.current = false; }; }, []);
+  useEffect(() => { if (state.kind === 'aliases' && p) setAliases(p.alias_warehouses); }, [state.kind, p?.id, p?.alias_warehouses]);
   const impact = useQuery({ queryKey: ['project-impact', p?.id], enabled: state.kind === 'delete' && !blocked, queryFn: async ({ signal }) => object<Impact>(await requestJson(`/api/m01/projects/${p!.id}/delete-impact`, { signal }), x => typeof x.can_delete === 'boolean' && typeof x.message === 'string' && Array.isArray(x.groups)), staleTime: 0 });
   const connection = useQuery({ queryKey: ['project-sync-config'], enabled: state.kind === 'sync' && !blocked, queryFn: async ({ signal }) => object<Connection>(await requestJson('/api/m02/config', { signal }), x => typeof x.account === 'string' && typeof x.i8_user === 'string' && typeof x.ready === 'boolean' && typeof x.message === 'string'), staleTime: 0, refetchOnMount: 'always' });
   const scopeKey = JSON.stringify([
@@ -351,13 +384,32 @@ function ProjectDialog({ state, me, blocked, close, refresh, announce }: { state
   ]);
   const kick = useI8KickConfirmation(scopeKey);
   const {waiting, cancelWaiting, runWhenReady} = useI8ActionWait(scopeKey);
-  const title = state.kind === 'sync' ? `同步${state.source === 'warehouses' ? '仓库名单' : '常用项目列表'}` : ({ create: '手工建档，无仓库项目', delete: '删除项目档案', promote: '人工指认，扶正', archive: '选择仓库建档' } as const)[state.kind];
-  const initial = useRef(JSON.stringify([full,disp,choice]));
-  const closing = useDialogClose({ busy, dirty: !done && JSON.stringify([full,disp,choice]) !== initial.current, close: () => { cancelWaiting(); kick.dismiss(); close(); } });
-  const cannot = blocked || !me || busy || (state.kind === 'delete' && (!impact.data?.can_delete || impact.isFetching || impact.isError)) || (state.kind === 'sync' && (!connection.data?.ready || connection.isFetching || connection.isError || connection.data.account !== me?.account));
+  const title = state.kind === 'sync' ? `同步${state.source === 'warehouses' ? '仓库名单' : '常用项目列表'}` : ({ create: '手工建档，无仓库项目', delete: '删除项目档案', aliases: '附属仓库管理', promote: '人工指认，扶正', 'bind-alias': '绑定为附属仓库', archive: '选择仓库建档' } as const)[state.kind];
+  const initial = useRef(JSON.stringify([full,disp,choice,aliasName,aliasNote]));
+  const closing = useDialogClose({ busy, dirty: !done && JSON.stringify([full,disp,choice,aliasName,aliasNote]) !== initial.current, close: () => { cancelWaiting(); kick.dismiss(); close(); } });
+  const cannot = blocked || !me || busy || (state.kind === 'bind-alias' && !mismatchTarget) || (state.kind === 'delete' && (!impact.data?.can_delete || impact.isFetching || impact.isError)) || (state.kind === 'sync' && (!connection.data?.ready || connection.isFetching || connection.isError || connection.data.account !== me?.account));
+  async function unbindAlias(warehouseName: string) {
+    if (!p || cannot || lock.current) return;
+    lock.current = true; setBusy(true); setError('');
+    let written = false;
+    try {
+      const query = new URLSearchParams({ warehouse_name: warehouseName });
+      const result = await requestJson(`/api/m01/projects/${p.id}/warehouse-aliases?${query}`, { method: 'DELETE' });
+      written = true;
+      if (!mounted.current) return;
+      if (record(result) && Array.isArray(result.alias_warehouses) && result.alias_warehouses.every(x => typeof x === 'string')) {
+        setAliases(result.alias_warehouses as string[]);
+      }
+      announce(record(result) && typeof result.message === 'string' ? result.message : `已解绑附属仓库「${warehouseName}」。`);
+      await refresh();
+    } catch (failure) {
+      if (mounted.current) setError(written ? `已解绑，但列表暂时未更新。${messageOf(failure)}` : messageOf(failure));
+    } finally { lock.current = false; if (mounted.current) setBusy(false); }
+  }
   async function save(kickToken?: string, sessionChoice: SessionChoice = session) {
     if (cannot || lock.current || (!kickToken && kick.message)) return;
     if (state.kind === 'create' && !full.trim()) { setError('请填写项目全名。'); return; }
+    if (state.kind === 'aliases' && !aliasName.trim()) { setError('请填写要绑定的附属仓库名。'); return; }
     if ((state.kind === 'promote' || state.kind === 'archive') && !choice) { setError('请先选择一项。'); return; }
     lock.current = true; setBusy(true); setError('');
     let written = false;
@@ -365,6 +417,20 @@ function ProjectDialog({ state, me, blocked, close, refresh, announce }: { state
       let result: unknown;
       if (state.kind === 'create') result = await requestJson('/api/m01/projects', { method: 'POST', ...body({ project_type: 'normal', name_full: full.trim(), disp: disp.trim() || full.trim() }) });
       else if (state.kind === 'delete') result = await requestJson(`/api/m01/projects/${p!.id}?confirmed=true`, { method: 'DELETE' });
+      else if (state.kind === 'aliases') {
+        result = await requestJson(`/api/m01/projects/${p!.id}/warehouse-aliases`, { method: 'POST', ...body({ warehouse_name: aliasName.trim(), note: aliasNote.trim() }) });
+        written = true;
+        if (!mounted.current) return;
+        if (record(result) && Array.isArray(result.alias_warehouses) && result.alias_warehouses.every(x => typeof x === 'string')) {
+          setAliases(result.alias_warehouses as string[]);
+        }
+        setAliasName(''); setAliasNote('');
+        initial.current = JSON.stringify([full, disp, choice, '', '']);
+        announce(record(result) && typeof result.message === 'string' ? result.message : '附属仓库已绑定。');
+        await refresh();
+        return;
+      }
+      else if (state.kind === 'bind-alias') result = await requestJson(`/api/m01/projects/${mismatchTarget!.id}/warehouse-aliases`, { method: 'POST', ...body({ warehouse_name: item!.warehouse_name, full_name: item!.full_name, note: aliasNote.trim() }) });
       else if (state.kind === 'promote') result = await requestJson('/api/m01/promote', { method: 'POST', ...body({ project_id: Number(choice), warehouse_name: item!.warehouse_name, full_name: item!.full_name }) });
       else if (state.kind === 'archive') result = await requestJson('/api/m01/archive-row', { method: 'POST', ...body({ warehouse_name: choice, full_name: item!.full_name }) });
       else if (state.kind === 'sync') {
@@ -385,16 +451,18 @@ function ProjectDialog({ state, me, blocked, close, refresh, announce }: { state
     }
     finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
-  return <BusinessModal open={!blocked} layout={state.kind === 'delete' || state.kind === 'sync' ? 'scroll-body' : 'compact'} className="project-dialog project-maintenance-dialog" titleId="project-dialog-title" requestClose={closing.requestClose}><DialogContents titleId="project-dialog-title" title={title} closing={closing}><form className="dialog-form" onSubmit={e => { e.preventDefault(); if (cannot || waiting) return;
+  return <BusinessModal open={!blocked} layout={state.kind === 'delete' || state.kind === 'sync' || state.kind === 'aliases' ? 'scroll-body' : 'compact'} className="project-dialog project-maintenance-dialog" titleId="project-dialog-title" requestClose={closing.requestClose}><DialogContents titleId="project-dialog-title" title={title} closing={closing}><form className="dialog-form" onSubmit={e => { e.preventDefault(); if (cannot || waiting) return;
     if (state.kind === 'sync') void runWhenReady(choice => save(undefined, choice));
-    else void save(); }}><div className="dialog-body">{p && <p>{label(p)}</p>}{item && <p>{item.full_name}{item.warehouse_name ? `，${item.warehouse_name}` : ''}</p>}
+    else void save(); }}><div className="dialog-body">{p && <p>{label(p)}{state.kind === 'aliases' && p.warehouse_name ? `（主仓库：${p.warehouse_name}）` : ''}</p>}{item && <p>{item.full_name}{item.warehouse_name ? `，${item.warehouse_name}` : ''}</p>}
     {state.kind === 'create' && <><label>项目全名<Input aria-label="项目全名" autoFocus required value={full} disabled={busy} onChange={e => setFull(e.target.value)} /></label><label>展示名<Input aria-label="展示名" value={disp} disabled={busy} placeholder="留空取项目全名" onChange={e => setDisp(e.target.value)} /></label></>}
+    {state.kind === 'aliases' && <><p className="project-sync-summary">附属仓库用于同一项目下新开物理仓库合账；源单据仍保留真实仓库名，报表与筛选自动并入本项目。</p><div className="project-alias-list">{aliases.length === 0 ? <p className="project-alias-empty">暂无已绑定的附属仓库。</p> : aliases.map(name => <div className="project-alias-item" key={name}><span>{name}</span><Button htmlType="button" size="small" danger disabled={cannot} onClick={() => void unbindAlias(name)}>解绑</Button></div>)}</div><label>新增附属仓库名<Input aria-label="新增附属仓库名" value={aliasName} disabled={busy} placeholder="填写 i8 中的物理仓库名" onChange={e => setAliasName(e.target.value)} /></label><label>备注<Input aria-label="附属仓库备注" value={aliasNote} disabled={busy} placeholder="可选，记录在修改留痕中" onChange={e => setAliasNote(e.target.value)} /></label></>}
+    {state.kind === 'bind-alias' && <>{mismatchTarget && <dl className="project-sync-account"><div><dt>归属项目</dt><dd>{mismatchTarget.disp || mismatchTarget.warehouse_name}（主仓库：{mismatchTarget.warehouse_name}）</dd></div><div><dt>新增附属仓</dt><dd>{item!.warehouse_name}</dd></div></dl>}<p className="project-sync-summary">绑定后，过程资料、收发结存、焊材气体提取、活动大表、特殊费用与库存筛选均并入该项目；源单据与库存含透视导出保持原物理仓库名。</p><label>备注<Input aria-label="绑定备注" autoFocus value={aliasNote} disabled={busy} placeholder="可选，记录在修改留痕中" onChange={e => setAliasNote(e.target.value)} /></label></>}
     {state.kind === 'promote' && <label>指定档案<Select aria-label="指定档案" autoFocus value={choice} disabled={busy} onChange={setChoice} options={[{value:'',label:'请选择档案'},...(item!.candidates??[]).map(c=>({value:String(c.id),label:`${c.disp||c.warehouse_name}，${c.warehouse_name}${c.status==='archived'?'（归档）':''}${!c.is_placeholder?'（已有仓库，不可扶正）':''}`,disabled:!c.is_placeholder}))]}/></label>}
     {state.kind === 'archive' && <><label>仓库<Select aria-label="仓库" autoFocus value={choice} disabled={busy} onChange={setChoice} options={[{value:'',label:'请选择仓库'},...(item!.warehouses??[]).map(value=>({value,label:value}))]}/></label><p>只为选中的仓库建档，其余仓库不建行。</p></>}
-    {state.kind === 'delete' && <>{impact.isPending ? <p role="status">正在核对关联影响…</p> : impact.isError ? <p className="notice" role="alert">{impact.error.message}<Button htmlType="button" onClick={() => void impact.refetch()}>重读影响</Button></p> : <><p className={impact.data.can_delete ? 'danger' : ''}>{impact.data.message}</p>{impact.data.groups.filter(g => g.count > 0).map((g, i) => <details key={i}><summary>{g.label}：{g.count} 条（保留）</summary>{g.rows.map((row, j) => <p key={j}>{['bill_no', 'contract_no', 'batch_no', 'ym', 'year_month', 'doc_date', 'supplier', 'item_name', 'name_full'].map(key => row[key]).filter(v => typeof v === 'string' && v).join('，') || `记录 ${row.id ?? j + 1}`}</p>)}</details>)}</>}</>}
+    {state.kind === 'delete' && <>{impact.isPending ? <p role="status">正在核对关联影响…</p> : impact.isError ? <p className="notice" role="alert">{impact.error.message}<Button htmlType="button" onClick={() => void impact.refetch()}>重读影响</Button></p> : <><p className={impact.data.can_delete ? 'danger' : ''}>{impact.data.message}</p>{impact.data.groups.filter(g => g.count > 0).map((g, i) => <details key={i}><summary>{g.label}：{g.count} 条（保留）</summary>{g.rows.map((row, j) => <p key={j}>{['bill_no', 'contract_no', 'batch_no', 'ym', 'year_month', 'doc_date', 'supplier', 'item_name', 'warehouse_name', 'name_full'].map(key => row[key]).filter(v => typeof v === 'string' && v).join('，') || `记录 ${row.id ?? j + 1}`}</p>)}</details>)}</>}</>}
     {state.kind === 'sync' && <>{connection.isPending ? <p role="status">正在核对当前账号的 i8 绑定…</p> : connection.isError ? <p className="notice" role="alert">{connection.error.message}<Button htmlType="button" onClick={() => void connection.refetch()}>重读绑定</Button></p> : <><dl className="project-sync-account"><div><dt>当前账号</dt><dd>{me?.name || me?.account}</dd></div><div><dt>i8 账号</dt><dd>{connection.data.i8_user || '未绑定'}</dd></div></dl>{(!connection.data.ready || connection.data.account !== me?.account) && <p role="alert">{connection.data.message || '账号已变化，请关闭后重新打开。'}</p>}</>}{!done && <p className="project-sync-summary">{state.source === 'warehouses' ? '从 i8 读取仓库名单，将唯一匹配的占位档案扶正；保留原档案及业务关联，需人工核对的逐项列出。' : '从 i8 读取常用项目列表，更新项目档案与待建档项。'}{session.mode === SESSION_MODE_BROWSER ? '使用浏览器已有会话。' : '工作台直连遇到在线冲突时，需要另行确认是否让现有会话下线。'}</p>}{waiting && <I8ConnectionWaitStatus />}{receipt && <p role="status">{receipt}</p>}{samples.length > 0 && <details open><summary>{state.source === 'warehouses' ? '扶正与待处理明细' : '需处理项目'}</summary>{samples.map((sample, i) => <p key={i}>{['warehouse_name', 'name_full', 'owner_full_name', 'reason'].map(key => sample[key]).filter(v => typeof v === 'string' && v).join('，')}</p>)}</details>}</>}
     {error && <p className="notice" role="alert">{error}</p>}{busy && <p role="status">正在执行，请稍候…</p>}
     <div role="status" className={kick.revocationNotice ? 'notice' : undefined}>{kick.revocationNotice}</div></div>
-    {kick.message ? <I8KickConfirmationActions {...kick} disabled={cannot} /> : <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>{done ? '关闭' : '取消'}</Button>{waiting && <Button htmlType="button" onClick={cancelWaiting}>取消等待</Button>}{!done && <Button htmlType="submit" type={state.kind === 'delete' ? 'default' : 'primary'} danger={state.kind === 'delete'} disabled={cannot || waiting}>{state.kind === 'delete' ? '确认删除' : state.kind === 'sync' ? '确认同步' : '保存'}</Button>}</div>}
+    {kick.message ? <I8KickConfirmationActions {...kick} disabled={cannot} /> : <div className="dialog-actions"><Button htmlType="button" disabled={busy} onClick={closing.requestClose}>{done || state.kind === 'aliases' ? '关闭' : '取消'}</Button>{waiting && <Button htmlType="button" onClick={cancelWaiting}>取消等待</Button>}{!done && <Button htmlType="submit" type={state.kind === 'delete' ? 'default' : 'primary'} danger={state.kind === 'delete'} disabled={cannot || waiting}>{state.kind === 'delete' ? '确认删除' : state.kind === 'sync' ? '确认同步' : state.kind === 'aliases' ? '绑定附属仓库' : state.kind === 'bind-alias' ? '确认绑定' : '保存'}</Button>}</div>}
   </form></DialogContents></BusinessModal>;
 }
