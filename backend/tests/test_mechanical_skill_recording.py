@@ -18,6 +18,7 @@ from tests.test_mechanical_workbench import session  # noqa: F401
 
 SKILL = Path(__file__).resolve().parents[2] / 'skills/machinery-fee-consolidation'
 spec = importlib.util.spec_from_file_location('mechanical_skill_recording', SKILL / 'scripts/record_system.py')
+assert spec is not None and spec.loader is not None
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 
@@ -53,7 +54,7 @@ def test_skill_direct_recording_revision_and_source_guard(session, inputs):
     assert W.effective(session, '甲', '2026-10')['values']['mech_2'] == '113.00'
     assert W.record_details(session, payload, '技能录入') == receipt
     assert receipt['batches'][0]['revision'] == 1
-    saved = W.read(session, W.key('details', '甲', '2026-10', 'zero'))[0]
+    saved = W.read_detail(session, '甲', '2026-10', 'zero')
     assert len(saved['rows']) == 1
     assert W.effective(session, '甲', '2026-10')['sources']['mech_2']['mode'] == 'detail'
     W.save_details(session, {'warehouse': '甲', 'ym': '2026-10', 'category': 'zero',
@@ -62,7 +63,7 @@ def test_skill_direct_recording_revision_and_source_guard(session, inputs):
     updated = builder.build(extraction, review, W.state(session))
     assert W.row_net(updated['batches'][0]['rows'][0]) == '200.00'
     W.record_details(session, updated, '技能录入')
-    saved = W.read(session, W.key('details', '甲', '2026-10', 'zero'))[0]
+    saved = W.read_detail(session, '甲', '2026-10', 'zero')
     assert saved['rows'][0]['plate'] == '人工补充车牌'
     assert len(saved['rows']) == 1
     assert W.effective(session, '甲', '2026-10')['values']['mech_2'] == '226.00'

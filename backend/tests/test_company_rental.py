@@ -51,12 +51,14 @@ def cell_amount(value):
 
 
 def test_rental_month_values_agree_across_reports_and_exports(client, monkeypatch, tmp_path):
+    from app.mod06_proc.workbench_records import key, write
+
     wh, other = '隔离内租仓', '隔离内租空仓'
     with session_scope() as s:
         pid = project(s, wh).id
         project(s, other)
         history(s, pid, '2026-09', '12.34')
-        workbench.write(s, workbench.key('history', wh),
+        write(s, key('history', wh),
                         {'warehouse': wh, 'category_totals': {'company': '9999.00'},
                          'cumulative_at': {'2026-11': {'company': '9999.00'}}}, 0)
         for ym in ('2026-10', '2027-02'):

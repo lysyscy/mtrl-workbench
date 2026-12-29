@@ -35,7 +35,7 @@ from app.mod06_proc import reconciling_items as items
 from app.mod06_proc.month_offsets import RELATIONS as OFFSET_RELATIONS, apply_month_offsets, load_offsets, offset_limit
 from app.mod06_proc.notice_matching import manual_selection, permanent_target
 from app.mod06_proc.mech_reconciliation import total, source_totals
-from app.mod06_proc.workbench_records import key, read, write, money, warehouse
+from app.mod06_proc.workbench_records import key as _key, read as _read, write as _write, money, warehouse
 from app.mod06_proc.workbench_models import MechanicalMonthOffset, MechanicalNoticeMatch
 from app.mod06_proc.workbench_models import MechanicalWorkbenchRecord as Record
 from app.mod06_proc.workbench_models import MechanicalWorkbenchPreview as Preview
@@ -44,17 +44,17 @@ DEFAULT_KEYWORDS = ['挖机', '挖掘机', '叉车', '铲车', '压路机', '发
 CATEGORY_COLUMNS = {'zero': ('mech_2', 'mech_4'), 'monthly': ('mech_3', 'mech_5')}
 
 
-def digest(value):
+def _digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def settings(s, *, records=None):
-    data, revision = read(s, 'settings', records=records)
+    data, revision = _read(s, 'settings', records=records)
     return {'shown_projects': list(data.get('shown_projects', [])),
             'plate_keywords': list(data.get('plate_keywords', DEFAULT_KEYWORDS)), 'revision': revision}
 
 
-def monthly_args(s, data):
+def _monthly_args(s, data):
     wh = warehouse(s, data.get('warehouse'))
     ym = normalize_ym(data.get('ym'))
     category = data.get('category')
@@ -76,14 +76,14 @@ def effective(s, wh, ym, *, lock=False, cached_rows=None, company_rental=None):
     return repo.mech_effective(row, wh, ym, company_rental=company_rental)
 
 
-def check_effective(s, wh, ym, signature, *, company_rental=None):
+def _check_effective(s, wh, ym, signature, *, company_rental=None):
     current = effective(s, wh, ym, lock=True, company_rental=company_rental)
     if not signature or signature != current['signature']:
         raise MustReportError('有效月值已变化，请刷新并重新确认')
     return current
 
 
-def normalize_rows(rows):
+def _normalize_rows(rows):
     if not isinstance(rows, list) or len(rows) > 10000:
         raise MustReportError('明细格式不正确或超过10000行')
     output, ids = [], set()
@@ -165,7 +165,7 @@ def detail_view(s, payload, revision, *, keywords=None, page_only=False):
     return data
 
 
-def amount_inputs(rows, *, net=False):
+def _amount_inputs(rows, *, net=False):
     """Only monetary inputs can replace an explicit process-page manual override."""
     def canonical(value):
         return None if value is None else format(Decimal(str(value)).normalize(), 'f')
@@ -174,7 +174,7 @@ def amount_inputs(rows, *, net=False):
         for row in rows if row.get('amount') is not None])
 
 
-def apply_detail_amounts(s, payload, revision, columns, operator=''):
+def _apply_detail_amounts(s, payload, revision, columns, operator=''):
     wh, ym, cat = (payload[field] for field in ('warehouse', 'ym', 'category'))
     view = detail_view(s, payload, revision)
     current = effective(s, wh, ym)
@@ -185,7 +185,7 @@ def apply_detail_amounts(s, payload, revision, columns, operator=''):
               for column in columns}
     repo.save_mech(s, ym=ym, warehouse=wh, values=values,
                    detail_sources={column: {**basis, 'amount': value} for column, value in values.items()})
-    if not amount_inputs(payload['rows']):
+    if not _amount_inputs(payload['rows']):
         repo.source_manual(s, warehouse=wh, ym=ym, columns=columns, operator=operator)
     mark_adoption(s, wh, ym, columns)
 
@@ -204,11 +204,11 @@ def restore_missing_detail_month(s, wh, ym, operator='', *, expected_detail_sign
             expected_detail_signature != detail_signatures(s).get(wh, {}).get(ym, '')):
         raise MustReportError('明细已变化，请重新读取并核对修复范围')
     # Read both categories before creating the shared month carrier.
-    saved = [(cat, *read(s, key('details', wh, ym, cat))) for cat in CATEGORY_COLUMNS]
+    saved = [(cat, *_read(s, _key('details', wh, ym, cat))) for cat in CATEGORY_COLUMNS]
     restored = []
     for cat, payload, revision in saved:
-        if amount_inputs(payload.get('rows', [])):
-            apply_detail_amounts(s, payload, revision, list(CATEGORY_COLUMNS[cat]), operator)
+        if _amount_inputs(payload.get('rows', [])):
+            _apply_detail_amounts(s, payload, revision, list(CATEGORY_COLUMNS[cat]), operator)
             restored.append(cat)
     return restored
 
@@ -217,24 +217,24 @@ def store_details(s, wh, ym, cat, old, revision, rows, operator='', extra=None):
     payload = {**old, 'warehouse': wh, 'ym': ym, 'category': cat, 'rows': rows, **(extra or {})}
     for field in ('confirmed_signature', 'confirmation_request', 'confirmation_result', 'previous_effective'):
         payload.pop(field, None)
-    new_revision = write(s, key('details', wh, ym, cat), payload, revision)
+    new_revision = _write(s, _key('details', wh, ym, cat), payload, revision)
     view = detail_view(s, payload, new_revision)
     restored = restore_missing_detail_month(s, wh, ym, operator)
     gross, net = CATEGORY_COLUMNS[cat]
     changed = [column for column in (gross, net)
-               if amount_inputs(old.get('rows', []), net=column == net) != amount_inputs(rows, net=column == net)]
+               if _amount_inputs(old.get('rows', []), net=column == net) != _amount_inputs(rows, net=column == net)]
     if changed and cat not in restored:
-        apply_detail_amounts(s, payload, new_revision, changed, operator)
+        _apply_detail_amounts(s, payload, new_revision, changed, operator)
     return view
 
 
 def save_details(s, data, operator=''):
-    wh, ym, cat = monthly_args(s, data)
+    wh, ym, cat = _monthly_args(s, data)
     repo.lock_mech_month(s, wh, ym)
-    record_key = key('details', wh, ym, cat)
-    old, revision = read(s, record_key)
+    record_key = _key('details', wh, ym, cat)
+    old, revision = _read(s, record_key)
     return store_details(s, wh, ym, cat, old, data.get('revision', -1),
-                         normalize_rows(data.get('rows')), operator)
+                         _normalize_rows(data.get('rows')), operator)
 
 
 def detail_signatures(s):
@@ -252,7 +252,7 @@ def detail_signatures(s):
         grouped.setdefault((wh, ym), []).append([record_key, revision])
     result = {}
     for (wh, ym), revisions in grouped.items():
-        result.setdefault(wh, {})[ym] = digest(sorted(revisions))
+        result.setdefault(wh, {})[ym] = _digest(sorted(revisions))
     return result
 
 
@@ -271,7 +271,7 @@ def save_process_mech(s, *, warehouse, ym, values, confirmed=False, effective_si
     if details or any(current['sources'][column]['mode'] == 'detail' for column in changed):
         if confirmed is not True:
             raise MustReportError('同项目同月已有机械明细，请确认后保存手填金额；原明细保留。')
-        check_effective(s, warehouse, ym, effective_signature)
+        _check_effective(s, warehouse, ym, effective_signature)
         if detail_signature != details:
             raise MustReportError('机械明细已变化，请重读并重新确认金额。')
         repo.source_manual(s, warehouse=warehouse, ym=ym, columns=list(changed), operator=operator)
@@ -288,19 +288,19 @@ def source_manual(s, data, operator=''):
     reject_company_rental_write(columns)
     if data.get('confirmed') is not True:
         raise MustReportError('请明确确认切换为手填')
-    check_effective(s, wh, ym, data.get('effective_signature'))
+    _check_effective(s, wh, ym, data.get('effective_signature'))
     repo.source_manual(s, warehouse=wh, ym=ym, columns=list(dict.fromkeys(columns)), operator=operator)
     return effective(s, wh, ym)
 
 
-def rebase_empty_month(s, wh, ym, row, history):
+def _rebase_empty_month(s, wh, ym, row, history):
     """Move only this cleared month's existing delta into the active reference bases."""
     if not history:
         return history
-    history_key = key('history', wh)
-    adopted, _ = read(s, key('adoption', wh, ym))
+    history_key = _key('history', wh)
+    adopted, _ = _read(s, _key('adoption', wh, ym))
     records = {history_key: Record(key=history_key, payload=history, revision=0),
-               key('adoption', wh, ym): Record(payload=adopted, revision=0)}
+               _key('adoption', wh, ym): Record(payload=adopted, revision=0)}
     present, absent = {wh: [row]}, {wh: []}
     rebased = deepcopy(history)
     company_rental = CompanyRentalProjection()
@@ -351,7 +351,7 @@ def empty_month_remove(s, data, operator=''):
     company_rental = load_company_rental_projection(s, through=ym)
     if ym in company_rental.amounts.get(wh, {}):
         raise MustReportError('该月有工程公司内租核定记录或设备租赁明细，不能删除')
-    current = check_effective(s, wh, ym, data.get('effective_signature'), company_rental=company_rental)
+    current = _check_effective(s, wh, ym, data.get('effective_signature'), company_rental=company_rental)
     row = repo.mech_row(s, wh, ym)
     if row is None:
         raise MustReportError('该月没有可删除的机械记录')
@@ -360,7 +360,7 @@ def empty_month_remove(s, data, operator=''):
     if any(current['sources'][column].get('mode') == 'detail' for column in repo.MECH_KEYS[1:]):
         raise MustReportError('该月仍有明细确认金额，不能删除')
     details = list(s.scalars(select(Record).where(Record.key.in_(
-        [key('details', wh, ym, category) for category in CATEGORY_COLUMNS])).with_for_update()))
+        [_key('details', wh, ym, category) for category in CATEGORY_COLUMNS])).with_for_update()))
     if any(record.payload.get('rows') for record in details):
         raise MustReportError('该月仍有设备明细，不能删除')
     if any(item.get('warehouse') == wh and item.get('ym') == ym for item in repo.load_inv_rows(s)):
@@ -374,12 +374,12 @@ def empty_month_remove(s, data, operator=''):
     if any(Decimal(str(getattr(snapshot, column) or 0)) != 0
            for snapshot in snapshots for column in material_columns):
         raise MustReportError('该月仍有材料金额，不能删除')
-    history_key = key('history', wh)
+    history_key = _key('history', wh)
     history_record = s.scalar(select(Record).where(Record.key == history_key).with_for_update()
                               .execution_options(populate_existing=True))
     history = deepcopy(history_record.payload) if history_record else {}
     revision = history_record.revision if history_record else 0
-    rebased = rebase_empty_month(s, wh, ym, row, history)
+    rebased = _rebase_empty_month(s, wh, ym, row, history)
     changes = list(s.scalars(select(ProcMechImportChange).where(
         ProcMechImportChange.warehouse_name == wh, ProcMechImportChange.ym == ym).with_for_update()))
     affected = {snapshot.batch_no for snapshot in snapshots}
@@ -391,16 +391,16 @@ def empty_month_remove(s, data, operator=''):
         return json.loads(json.dumps({column.key: getattr(item, column.key)
                                       for column in item.__table__.columns}, default=str))
 
-    audit_key = key('empty-month-removal', wh, ym, str(uuid4()))
+    audit_key = _key('empty-month-removal', wh, ym, str(uuid4()))
     audit = {'warehouse': wh, 'ym': ym, 'operator': operator, 'at': datetime.now().isoformat(),
              'effective_before': current, 'mechanical_row': saved_row(row), 'history_before': history,
              'snapshots': [saved_row(snapshot) for snapshot in snapshots],
              'batches_before': [saved_row(batch) for batch in batches if batch.batch_no in affected],
              'import_changes': [saved_row(change) for change in changes]}
     with s.begin_nested():
-        write(s, audit_key, audit, 0)
+        _write(s, audit_key, audit, 0)
         if history:
-            write(s, history_key, rebased, revision)
+            _write(s, history_key, rebased, revision)
         for snapshot in snapshots:
             s.delete(snapshot)
         for batch in batches:
@@ -421,7 +421,7 @@ def internal_save(s, data):
     reject_company_rental_write(values)
     if set(values) != {'mech_1'}:
         raise MustReportError('此处仅保存租赁公司内租金额')
-    check_effective(s, wh, ym, data.get('effective_signature'))
+    _check_effective(s, wh, ym, data.get('effective_signature'))
     parsed = {k: Decimal(money(v, nullable=False)) for k, v in values.items()}
     repo.save_mech(s, ym=ym, warehouse=wh, values=parsed)
     mark_adoption(s, wh, ym, list(parsed))
@@ -429,15 +429,15 @@ def internal_save(s, data):
 
 
 def mark_adoption(s, wh, ym, columns):
-    record_key = key('adoption', wh, ym)
-    old, revision = read(s, record_key)
+    record_key = _key('adoption', wh, ym)
+    old, revision = _read(s, record_key)
     versions = {c: old.get('versions', {}).get(c, revision) for c in old.get('columns', [])}
     for column in columns:
         versions[column] = versions.get(column, 0) + 1
-    write(s, record_key, {'columns': sorted(versions), 'versions': versions}, revision)
+    _write(s, record_key, {'columns': sorted(versions), 'versions': versions}, revision)
 
 
-def merge_rows(baseline, incoming, current):
+def _merge_rows(baseline, incoming, current):
     """Stable ids only; uncertain insertion/deletion is a row-level decision."""
     b, n, c = ({r['id']: r for r in rows} for rows in (baseline, incoming, current))
     merged, conflicts = [], []
@@ -471,11 +471,11 @@ def merge_rows(baseline, incoming, current):
     return merged, conflicts
 
 
-def make_preview(s, kind, data, payload):
+def _make_preview(s, kind, data, payload):
     request_id = str(data.get('request_id') or uuid4())
-    preview_id = digest([kind, request_id])[:64]
+    preview_id = _digest([kind, request_id])[:64]
     existing = s.get(Preview, preview_id)
-    request_hash = digest(data)
+    request_hash = _digest(data)
     if existing:
         if existing.payload.get('request_hash') != request_hash:
             raise MustReportError('同一请求标识不能用于不同内容')
@@ -499,10 +499,10 @@ def record_details(s, data, operator=''):
     if not request_id or len(request_id) > 160:
         raise MustReportError('录入须提供本批请求标识')
     repo.lock_mech_month(s, 'recording', request_id)
-    request_hash = digest({**data, 'batches': [{k: v for k, v in batch.items() if k != 'revision'}
+    request_hash = _digest({**data, 'batches': [{k: v for k, v in batch.items() if k != 'revision'}
                                             for batch in data.get('batches', [])]})
-    receipt_key = key('recording', request_id)
-    receipt, _ = read(s, receipt_key)
+    receipt_key = _key('recording', request_id)
+    receipt, _ = _read(s, receipt_key)
     if receipt:
         if receipt['request_hash'] != request_hash:
             raise MustReportError('同一请求标识不能用于不同内容')
@@ -510,7 +510,7 @@ def record_details(s, data, operator=''):
     incoming = data.get('batches') or []
     if not isinstance(incoming, list) or not incoming:
         raise MustReportError('没有可录入的明细')
-    scopes = [monthly_args(s, item) for item in incoming]
+    scopes = [_monthly_args(s, item) for item in incoming]
     if len(set(scopes)) != len(scopes):
         raise MustReportError('同批项目／月份／类别重复')
     for wh, ym in sorted({(wh, ym) for wh, ym, _ in scopes}):
@@ -519,14 +519,14 @@ def record_details(s, data, operator=''):
     resolutions = data.get('resolutions') or {}
     # Resolve every scope before mutating any detail/effective record.
     for item, (wh, ym, cat) in zip(incoming, scopes, strict=False):
-        record_key = key('details', wh, ym, cat)
-        old, revision = read(s, record_key)
+        record_key = _key('details', wh, ym, cat)
+        old, revision = _read(s, record_key)
         if revision != item.get('revision'):
             raise MustReportError('明细已变化，请重新读取并核对本批')
-        rows_in = normalize_rows(item.get('rows'))
+        rows_in = _normalize_rows(item.get('rows'))
         if not rows_in or not item.get('source'):
             raise MustReportError('录入须有明细及原报来源，整类清空请在明细页办理')
-        merged, conflicts = merge_rows(old.get('baseline_rows', []), rows_in, old.get('rows', []))
+        merged, conflicts = _merge_rows(old.get('baseline_rows', []), rows_in, old.get('rows', []))
         rows = {row['id']: row for row in merged}
         for conflict in conflicts:
             choice = resolutions.get(record_key + '|' + conflict['id'], resolutions.get(conflict['id']))
@@ -549,7 +549,7 @@ def record_details(s, data, operator=''):
             'versions': [*old.get('versions', []), version]})
         results.append({k: saved[k] for k in ('warehouse', 'ym', 'category', 'revision', 'totals')})
     result = {'ok': True, 'request_id': request_id, 'batches': results}
-    write(s, receipt_key, {'request_hash': request_hash, 'result': result}, 0)
+    _write(s, receipt_key, {'request_hash': request_hash, 'result': result}, 0)
     return result
 
 
@@ -574,14 +574,14 @@ def normalize_sources(sources):
 def i8_preview(s, data):
     projects, seen = [], set()
     overrides = items.cycle_map(s)
-    grouped = reconciliation_items(s)
+    grouped = _reconciliation_items(s)
     for item in data.get('projects') or []:
         wh = warehouse(s, item.get('warehouse'))
         if wh in seen:
             raise MustReportError('同批i8项目重复')
         seen.add(wh)
         sources = normalize_sources(item.get('sources') or {})
-        old, revision = read(s, key('i8', wh))
+        old, revision = _read(s, _key('i8', wh))
         complete = all(item.get('complete', {}).get(kind) is True and kind in item.get('sources', {})
                        for kind in ('usage', 'project', 'team'))
         no_records = complete and not any(sources.values()) and (not old or item.get('source_status') == 'no-records')
@@ -589,9 +589,9 @@ def i8_preview(s, data):
         totals = source_totals(sources)
         if no_records:
             totals = dict.fromkeys(('usage', 'project', 'team'))
-        check_key = key('i8-check', wh)
-        _, check_revision = read(s, check_key)
-        write(s, check_key, {'warehouse': wh, 'projectId': str(item.get('projectId') or ''),
+        check_key = _key('i8-check', wh)
+        _, check_revision = _read(s, check_key)
+        _write(s, check_key, {'warehouse': wh, 'projectId': str(item.get('projectId') or ''),
                             'source_status': source_status, 'fetched_at': item.get('fetched_at'),
                             'scope': deepcopy(item.get('scope', data.get('scope')))}, check_revision)
         old_totals = old.get('totals', {})
@@ -605,7 +605,7 @@ def i8_preview(s, data):
             and Decimal(new_total) < Decimal(old_total) for kind, new_total in totals.items())
         changed = not no_records and (any(diff[k] for k in ('added', 'changed', 'removed'))
                                       or (complete and old_totals != totals))
-        impact = i8_preview_impact(s, wh, old_totals, totals, grouped.get(wh, [])) if complete and not no_records else None
+        impact = _i8_preview_impact(s, wh, old_totals, totals, grouped.get(wh, [])) if complete and not no_records else None
         projects.append({'warehouse': wh, 'sources': sources, 'totals': totals, 'complete': complete and not no_records,
                          'source_status': source_status,
                          'projectId': str(item.get('projectId') or ''),
@@ -635,12 +635,12 @@ def i8_preview(s, data):
                 missing_projects.append({'warehouse': old['warehouse'], 'totals': old['totals'],
                                          'fetched_at': old.get('fetched_at')})
                 if has_upstream_data:
-                    check_key = key('i8-check', old['warehouse'])
-                    _, check_revision = read(s, check_key)
-                    write(s, check_key, {'warehouse': old['warehouse'], 'projectId': str(old.get('projectId') or ''),
+                    check_key = _key('i8-check', old['warehouse'])
+                    _, check_revision = _read(s, check_key)
+                    _write(s, check_key, {'warehouse': old['warehouse'], 'projectId': str(old.get('projectId') or ''),
                                          'source_status': 'missing', 'fetched_at': fetched_at,
                                          'scope': deepcopy(data.get('scope'))}, check_revision)
-    return make_preview(s, 'i8', data, {'projects': projects, 'unmapped_projects': unmapped_projects,
+    return _make_preview(s, 'i8', data, {'projects': projects, 'unmapped_projects': unmapped_projects,
                                         'missing_projects': missing_projects})
 
 
@@ -660,7 +660,7 @@ def i8_confirm(s, data):
             raise MustReportError('本次来源无记录，不能将首次未取得的累计按0采用')
         if not item['complete']:
             raise MustReportError('三类来源未完整取得，项目旧值保持不变')
-        if read(s, key('i8', item['warehouse']))[1] != item['revision']:
+        if _read(s, _key('i8', item['warehouse']))[1] != item['revision']:
             raise MustReportError('预览后i8已更新，请重新预览')
         if item['reduction'] and not (data.get('allow_reduction') is True and reduction_reason):
             raise MustReportError('单据减少或金额降低，须核实查询范围并填写采用依据')
@@ -674,21 +674,21 @@ def i8_confirm(s, data):
         payload['reduction_reason'] = reduction_reason
         diff = {**recon.adoption_diff(wh, item['before'], payload, overrides),
                 'adopted_at': datetime.now(recon.BEIJING).isoformat()}
-        write(s, key('i8', wh), payload, item['revision'])
-        diff_key = key('i8-diff', wh)
-        write(s, diff_key, diff, read(s, diff_key)[1])
+        _write(s, _key('i8', wh), payload, item['revision'])
+        diff_key = _key('i8-diff', wh)
+        _write(s, diff_key, diff, _read(s, diff_key)[1])
     preview.result = {'ok': True, 'warehouses': sorted(selected | adopted)}
     s.flush()
     return deepcopy(preview.result)
 
 
 def history_basis(s, wh, *, records=None, manual_rows=None):
-    history, revision = read(s, key('history', wh), records=records)
+    history, revision = _read(s, _key('history', wh), records=records)
     rows = (list(s.scalars(select(ProcMechManual).where(ProcMechManual.warehouse_name == wh)))
             if manual_rows is None else manual_rows.get(wh, []))
     values = {r.ym: {f'mech_{i}': money(getattr(r, f'mech_{i}')) for i in range(6)} for r in rows}
-    adoptions = {r.ym: adoption_versions(s, wh, r.ym, records=records) for r in rows}
-    return {'warehouse': wh, 'revision': revision, 'signature': digest([values, adoptions]), 'can_initialize': not revision,
+    adoptions = {r.ym: _adoption_versions(s, wh, r.ym, records=records) for r in rows}
+    return {'warehouse': wh, 'revision': revision, 'signature': _digest([values, adoptions]), 'can_initialize': not revision,
             'base_month': history.get('base_month', ''), 'category_totals': deepcopy(history.get('category_totals', {})),
             'i6': history.get('i6'), 'note': str(history.get('source', {}).get('note') or '')}
 
@@ -705,7 +705,7 @@ def initialize_history(s, data, operator='', *, reference_months=None, source=No
     # change is then a delta, never swallowed by a second read into the opening.
     rows = list(s.scalars(select(ProcMechManual).where(ProcMechManual.warehouse_name == wh)))
     records = {r.key: r for r in s.scalars(select(Record).where(
-        (Record.key == key('history', wh)) | Record.key.like('adoption:%')))}
+        (Record.key == _key('history', wh)) | Record.key.like('adoption:%')))}
     basis = history_basis(s, wh, records=records, manual_rows={wh: rows})
     if not basis['can_initialize'] or data.get('revision') != 0:
         raise MustReportError('已有累计起点，不能重复初始化或覆盖原历史参考')
@@ -733,27 +733,27 @@ def initialize_history(s, data, operator='', *, reference_months=None, source=No
     payload = {'warehouse': wh, 'base_month': month, 'category_totals': amounts, 'i6': i6,
                'report_total': total(amounts[k] for k in ('zero', 'monthly', 'internal')),
                'reference_months': refs, 'effective_base': initial,
-               'adoption_base': {r.ym: adoption_versions(s, wh, r.ym, records=records) for r in rows},
+               'adoption_base': {r.ym: _adoption_versions(s, wh, r.ym, records=records) for r in rows},
                'source': {**deepcopy(source or {}), 'kind': 'cumulative-opening', 'note': note,
                           'operator': operator, 'confirmed_at': datetime.now().isoformat()}}
-    revision = write(s, key('history', wh), payload, 0)
+    revision = _write(s, _key('history', wh), payload, 0)
     return {'warehouse': wh, 'revision': revision}
 
 
-def adoption_versions(s, wh, ym, *, records=None):
-    adopted, revision = read(s, key('adoption', wh, ym), records=records)
+def _adoption_versions(s, wh, ym, *, records=None):
+    adopted, revision = _read(s, _key('adoption', wh, ym), records=records)
     return {c: adopted.get('versions', {}).get(c, revision) for c in adopted.get('columns', [])}
 
 
-def adopted_after_history(s, history, wh, ym, column, *, records=None):
-    versions = adoption_versions(s, wh, ym, records=records)
+def _adopted_after_history(s, history, wh, ym, column, *, records=None):
+    versions = _adoption_versions(s, wh, ym, records=records)
     if history.get('source', {}).get('kind') == 'cumulative-opening':
         return versions.get(column, 0) != history.get('adoption_base', {}).get(ym, {}).get(column, 0)
     return column in versions
 
 
 def report_total(s, wh, *, records=None, manual_rows=None):
-    history, _ = read(s, key('history', wh), records=records)
+    history, _ = _read(s, _key('history', wh), records=records)
     rows = (list(s.scalars(select(ProcMechManual).where(ProcMechManual.warehouse_name == wh)))
             if manual_rows is None else manual_rows.get(wh, []))
     if not history:
@@ -769,7 +769,7 @@ def report_total(s, wh, *, records=None, manual_rows=None):
             current = money(getattr(row, column))
             initial = history.get('effective_base', {}).get(row.ym, {}).get(column)
             if (row.ym <= str(history.get('base_month') or '') and current == initial
-                    and not adopted_after_history(s, history, wh, row.ym, column, records=records)):
+                    and not _adopted_after_history(s, history, wh, row.ym, column, records=records)):
                 continue
             if reference is None:
                 if history.get('source', {}).get('kind') == 'cumulative-opening':
@@ -783,7 +783,7 @@ def report_total(s, wh, *, records=None, manual_rows=None):
 
 
 def cumulative(s, wh, ym, *, records=None, manual_rows=None, company_rental=None):
-    history, _ = read(s, key('history', wh), records=records)
+    history, _ = _read(s, _key('history', wh), records=records)
     reference = history.get('cumulative_at', {}).get(ym, {})
     if not reference and ym >= str(history.get('base_month') or '~'):
         reference = history.get('category_totals', {})
@@ -804,7 +804,7 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None, company_rental=None
                 old = refs.get(row.ym, {}).get(column)
                 initial = history.get('effective_base', {}).get(row.ym, {}).get(column)
                 if (money(getattr(row, column)) == initial
-                        and not adopted_after_history(s, history, wh, row.ym, column, records=records)):
+                        and not _adopted_after_history(s, history, wh, row.ym, column, records=records)):
                     continue
                 if old is not None:
                     amount += Decimal(str(getattr(row, column) or 0)) - Decimal(str(old))
@@ -819,23 +819,23 @@ def cumulative(s, wh, ym, *, records=None, manual_rows=None, company_rental=None
     return result
 
 
-def reconciliation_items(s, records=None):
+def _reconciliation_items(s, records=None):
     if records is None:
         records = {row.key: row for row in s.scalars(select(Record).where(Record.key.like('reconciling-item:%')))}
     return items.grouped_items(records, recon.as_of_month())
 
 
-def reconciliation_amounts(report, i6, totals):
+def _reconciliation_amounts(report, i6, totals):
     usage, project, team = (totals.get(k) for k in recon.KINDS)
     return {'report': (report, total([i6, usage])), 'internal': (usage, total([project, team]))}
 
 
-def i8_preview_impact(s, wh, old_totals, totals, grouped):
-    history, _ = read(s, key('history', wh))
+def _i8_preview_impact(s, wh, old_totals, totals, grouped):
+    history, _ = _read(s, _key('history', wh))
     i6 = money(history.get('i6'), precise=True)
     report = report_total(s, wh)
-    before = reconciliation_amounts(report, i6, old_totals)
-    after = reconciliation_amounts(report, i6, totals)
+    before = _reconciliation_amounts(report, i6, old_totals)
+    after = _reconciliation_amounts(report, i6, totals)
     impact = {}
     for relation, (baseline, comparison) in after.items():
         raw = recon.difference(comparison, baseline)
@@ -848,13 +848,13 @@ def i8_preview_impact(s, wh, old_totals, totals, grouped):
 
 def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=False, grouped=None, cycle_map=None):
     if grouped is None:
-        grouped = reconciliation_items(s, records)
+        grouped = _reconciliation_items(s, records)
     overrides = cycle_map if cycle_map is not None else items.cycle_map(s, records=records)
     result, bill_differences = [], []
     for wh in warehouses:
-        history, _ = read(s, key('history', wh), records=records)
-        snapshot, revision = read(s, key('i8', wh), records=records)
-        check, _ = read(s, key('i8-check', wh), records=records)
+        history, _ = _read(s, _key('history', wh), records=records)
+        snapshot, revision = _read(s, _key('i8', wh), records=records)
+        check, _ = _read(s, _key('i8-check', wh), records=records)
         totals = snapshot.get('totals', {})
         usage, project, team = (totals.get(k) for k in ('usage', 'project', 'team'))
         i6 = money(history.get('i6'), precise=True)
@@ -864,7 +864,7 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
         known = [money(getattr(r, column)) for r in rows for column in ('mech_1', 'mech_2', 'mech_3')
                  if getattr(r, column) is not None]
         recorded_months = sorted({r.ym for r in rows if any(getattr(r, c) is not None for c in ('mech_1', 'mech_2', 'mech_3'))})
-        for relation, (baseline, comparison) in reconciliation_amounts(report_left, i6, totals).items():
+        for relation, (baseline, comparison) in _reconciliation_amounts(report_left, i6, totals).items():
             raw = recon.difference(comparison, baseline)
             account = recon.account(raw, [i for i in grouped.get(wh, []) if i['relation'] == relation])
             missing = []
@@ -892,8 +892,8 @@ def reconciliations(s, warehouses, *, records=None, manual_rows=None, page_only=
         for row in snapshot.get('sources', {}).get('team', []):
             a, b = row.get('amount'), row.get('approval')
             if a is not None and b is not None and a != b:
-                fact = digest([wh, row['id'], a, b])
-                ignored, ignore_revision = read(s, key('document-ignore', wh, fact), records=records)
+                fact = _digest([wh, row['id'], a, b])
+                ignored, ignore_revision = _read(s, _key('document-ignore', wh, fact), records=records)
                 bill_differences.append({**deepcopy(view.source_row(row) if page_only else row), 'warehouse': wh, 'document_id': row['id'],
                                          'fact': fact, 'settlement': a, 'approval': b,
                                          'title': str(row.get('title') or ''),
@@ -909,7 +909,7 @@ def document_ignore(s, data):
     row = next((r for r in rows if r['document_id'] == str(data.get('document_id'))), None)
     if not row or (data.get('fact') and data['fact'] != row['fact']):
         raise MustReportError('单据两额事实已变化，请刷新后确认')
-    revision = write(s, key('document-ignore', wh, row['fact']), {'ignored': not bool(data.get('undo'))}, data.get('revision', -1))
+    revision = _write(s, _key('document-ignore', wh, row['fact']), {'ignored': not bool(data.get('undo'))}, data.get('revision', -1))
     return {'revision': revision, 'ignored': not bool(data.get('undo'))}
 
 
@@ -956,7 +956,7 @@ def _report_records(s, eligible, page_month):
     return records
 
 
-def workbench_inputs(s, *, page_month=None, reconciliation=False):
+def _workbench_inputs(s, *, page_month=None, reconciliation=False):
     archive = [p for p in sorted(project_service.all_projects(s), key=lambda p: (p.ord, p.id)) if p.warehouse_name]
     projects = [{'warehouse': p.warehouse_name, 'name': p.disp or p.warehouse_name, 'phid': p.phid} for p in archive]
     eligible = (Record.key.not_like('discovery:%'), Record.key.not_like('discovery-observation:%'))
@@ -977,99 +977,89 @@ def workbench_inputs(s, *, page_month=None, reconciliation=False):
     return projects, records, manual_rows, {p.id: p.warehouse_name for p in archive}
 
 
+def previous_i8_project_ids(s) -> dict[str, set[str]]:
+    previous = {}
+    for snapshot in s.scalars(select(Record.payload).where(Record.key.like('i8:%'))):
+        previous[snapshot['warehouse']] = ({snapshot['projectId']} if snapshot.get('projectId') else {
+            row['projectId'] for rows in snapshot.get('sources', {}).values()
+            for row in rows if row.get('projectId')})
+    return previous
+
+
+def read_detail(s, wh, ym, category):
+    return detail_view(s, *_read(s, _key('details', wh, ym, category)))
+
+
 def state(s, ym=''):
-    projects, records, manual_rows, warehouses = workbench_inputs(s)
-    manual = [r for rows in manual_rows.values() for r in rows]
-    company_rental = load_company_rental_projection(s, warehouses=warehouses)
-    cached_rows = {(r.warehouse_name, r.ym): r for r in manual}
-    config = settings(s, records=records)
-    details, histories, matters, snapshots = [], [], [], []
-    for record in records.values():
-        if record.key.startswith('details:'):
-            details.append(detail_view(s, record.payload, record.revision, keywords=config['plate_keywords']))
-        elif record.key.startswith('history:'):
-            histories.append({**deepcopy(record.payload), 'revision': record.revision})
-        elif record.key.startswith('i8:'):
-            snapshots.append({**deepcopy(record.payload), 'revision': record.revision})
-    scopes = dict.fromkeys(cached_rows)
-    if normalize_ym(ym):
-        scopes.update(dict.fromkeys((p['warehouse'], ym) for p in projects))
-    scopes.update(dict.fromkeys((wh, month) for wh, values in company_rental.amounts.items() for month in values))
-    amounts = [effective(s, wh, month, cached_rows=cached_rows, company_rental=company_rental)
-               for wh, month in scopes]
-    months = sorted({r['ym'] for r in [*details, *amounts]} | company_rental.opened_months)
-    if normalize_ym(ym) and ym not in months:
-        months.append(ym)
-        months.sort()
-    from app.mod07_setl import service as meetings
-    openings = meetings.opening_months(s, [p['warehouse'] for p in projects], months)
-    checks, bills = reconciliations(s, [p['warehouse'] for p in projects], records=records, manual_rows=manual_rows)
-    return {'ok': True, 'settings': config, 'projects': projects, 'months': months,
-            'ym': ym, 'details': details, 'effective': amounts, 'histories': histories,
-            'company_rental_alerts': company_rental.month_alerts(ym),
-            'reconciliations': checks, 'billDifferences': bills,
-            'matters': matters, 'i8': snapshots,
-            'history_bases': [history_basis(s, p['warehouse'], records=records, manual_rows=manual_rows) for p in projects],
-            'summary': [{'warehouse': p['warehouse'], 'ym': month,
-                         'start_year': int(openings[p['warehouse']][month][:4]) if openings[p['warehouse']][month] else None,
-                         'start_month': int(openings[p['warehouse']][month][5:]) if openings[p['warehouse']][month] else None,
-                         'cumulative': cumulative(s, p['warehouse'], month, records=records,
-                                                  manual_rows=manual_rows, company_rental=company_rental)}
-                        for p in projects for month in months]}
+    return _assemble_state(s, ym=ym, page_only=False)
 
 
 def page_state(s, ym):
-    """Current-month UI state; full source/history contracts remain in state/snapshot.
-
-    Read all saved month/adoption facts for cumulative reconciliation and optimistic
-    initialization signatures, but construct only the projections the page consumes.
-    """
     ym = normalize_ym(ym)
     if not ym:
         raise MustReportError('请选择有效报表月份')
-    projects, records, manual_rows, warehouses = workbench_inputs(s, page_month=ym)
+    return _assemble_state(s, ym=ym, page_only=True)
+
+
+def _assemble_state(s, *, ym, page_only):
+    from app.mod07_setl import service as meetings
+
+    projects, records, manual_rows, warehouses = _workbench_inputs(s, page_month=ym if page_only else None)
     company_rental = load_company_rental_projection(s, warehouses=warehouses)
-    manual = [r for rows in manual_rows.values() for r in rows]
+    cached_rows = {(r.warehouse_name, r.ym): r for rows in manual_rows.values() for r in rows}
     config = settings(s, records=records)
-    details, histories, matters, snapshots = [], [], [], []
-    months = {row.ym for row in manual}
+    details, histories, snapshots = [], [], []
+    months = set(company_rental.opened_months)
+    months.update(month for _, month in cached_rows)
     months.update(month for values in company_rental.amounts.values() for month in values)
-    months.update(company_rental.opened_months)
-    months.add(ym)
+    if normalize_ym(ym):
+        months.add(ym)
     for record in records.values():
         payload = record.payload
         if record.key.startswith('details:'):
             months.add(payload['ym'])
-            if payload['ym'] == ym:
-                details.append(detail_view(s, payload, record.revision, keywords=config['plate_keywords'], page_only=True))
+            if not page_only or payload['ym'] == ym:
+                details.append(detail_view(s, payload, record.revision, keywords=config['plate_keywords'],
+                                           page_only=page_only))
         elif record.key.startswith('history:'):
-            monthly = payload.get('original_months', {}).get(ym, {})
-            histories.append({'warehouse': payload['warehouse'], 'revision': record.revision,
-                              'original_months': {ym: {'weekly': monthly.get('weekly')}}})
+            if page_only:
+                monthly = payload.get('original_months', {}).get(ym, {})
+                payload = {'warehouse': payload['warehouse'], 'original_months': {ym: {'weekly': monthly.get('weekly')}}}
+            histories.append({**deepcopy(payload), 'revision': record.revision})
         elif record.key.startswith('i8:'):
-            snapshots.append({**deepcopy(view.source_payload(payload)), 'revision': record.revision})
-    amounts = [repo.mech_effective(row, row.warehouse_name, ym, compact=True, company_rental=company_rental)
-               for row in manual if row.ym == ym]
-    present = {row['warehouse'] for row in amounts}
-    amounts.extend(repo.mech_effective(None, p['warehouse'], ym, compact=True, company_rental=company_rental)
-                   for p in projects if p['warehouse'] not in present)
-    from app.mod07_setl import service as meetings
-    openings = meetings.opening_months(s, [p['warehouse'] for p in projects], [ym])
-    checks, bills = reconciliations(s, [p['warehouse'] for p in projects], records=records,
-                                   manual_rows=manual_rows, page_only=True)
-    result = {'ok': True, 'settings': config, 'projects': projects, 'months': sorted(months),
+            snapshots.append({**deepcopy(view.source_payload(payload) if page_only else payload),
+                              'revision': record.revision})
+    names = [p['warehouse'] for p in projects]
+    if page_only:
+        amounts = [repo.mech_effective(row, wh, ym, compact=True, company_rental=company_rental)
+                   for (wh, month), row in cached_rows.items() if month == ym]
+        present = {row['warehouse'] for row in amounts}
+        amounts.extend(repo.mech_effective(None, wh, ym, compact=True, company_rental=company_rental)
+                       for wh in names if wh not in present)
+    else:
+        scopes = dict.fromkeys(cached_rows)
+        if normalize_ym(ym):
+            scopes.update(dict.fromkeys((wh, ym) for wh in names))
+        scopes.update(dict.fromkeys((wh, month) for wh, values in company_rental.amounts.items() for month in values))
+        amounts = [effective(s, wh, month, cached_rows=cached_rows, company_rental=company_rental)
+                   for wh, month in scopes]
+    all_months = sorted(months)
+    summary_months = [ym] if page_only else all_months
+    openings = meetings.opening_months(s, names, summary_months)
+    checks, bills = reconciliations(s, names, records=records, manual_rows=manual_rows, page_only=page_only)
+    result = {'ok': True, 'settings': config, 'projects': projects, 'months': all_months,
               'ym': ym, 'details': details, 'effective': amounts, 'histories': histories,
               'company_rental_alerts': company_rental.month_alerts(ym),
-              'reconciliations': checks, 'billDifferences': bills,
-              'matters': matters, 'i8': snapshots,
-              'history_bases': [history_basis(s, p['warehouse'], records=records, manual_rows=manual_rows) for p in projects],
-              'summary': [{'warehouse': p['warehouse'], 'ym': ym,
-                           'start_year': int(openings[p['warehouse']][ym][:4]) if openings[p['warehouse']][ym] else None,
-                           'start_month': int(openings[p['warehouse']][ym][5:]) if openings[p['warehouse']][ym] else None,
-                           'cumulative': cumulative(s, p['warehouse'], ym, records=records,
+              'reconciliations': checks, 'billDifferences': bills, 'i8': snapshots,
+              'history_bases': [history_basis(s, wh, records=records, manual_rows=manual_rows) for wh in names],
+              'summary': [{'warehouse': wh, 'ym': month,
+                           'start_year': int(openings[wh][month][:4]) if openings[wh][month] else None,
+                           'start_month': int(openings[wh][month][5:]) if openings[wh][month] else None,
+                           'cumulative': cumulative(s, wh, month, records=records,
                                                     manual_rows=manual_rows, company_rental=company_rental)}
-                          for p in projects]}
-    result['company_rows'] = view.company_rows(result)
+                          for wh in names for month in summary_months]}
+    if page_only:
+        result['company_rows'] = view.company_rows(result)
     return result
 
 
@@ -1131,15 +1121,15 @@ def _report_details(records):
     return details
 
 
-def current_notice_comparison(s, wh, project_id):
+def _current_notice_comparison(s, wh, project_id):
     matches = _notice_matches(s, [project_id]).get(project_id, ())
     rows = list(s.scalars(select(ProcMechManual).where(
         ProcMechManual.warehouse_name == wh, ProcMechManual.ym >= recon.NOTICE_START_MONTH)))
     documents = notices.mechanical_settlement_rows(s, project_ids=[project_id],
                                                    from_date=f'{recon.NOTICE_START_MONTH}-01')
     details = _report_details(s.scalars(select(Record).where(
-        Record.key.startswith(key('details', wh)[:-1] + ',', autoescape=True))))
-    entries = [item for item in reconciliation_items(s)[wh] if item['relation'] == 'notice']
+        Record.key.startswith(_key('details', wh)[:-1] + ',', autoescape=True))))
+    entries = [item for item in _reconciliation_items(s)[wh] if item['relation'] == 'notice']
     return recon.notice_comparison(wh, rows, documents, details.get(wh, {}), entries, recon.as_of_month(), matches)
 
 
@@ -1147,7 +1137,7 @@ def create_notice_match(s, payload):
     wh = warehouse(s, payload.get('warehouse'))
     project = project_service.warehouse_index(s)[wh]
     repo.lock_mech_month(s, 'reconciliation', wh)
-    _, comparison = current_notice_comparison(s, wh, project.id)
+    _, comparison = _current_notice_comparison(s, wh, project.id)
     match = manual_selection(comparison, payload.get('report_keys'), payload.get('notice_ids'), payload.get('note', ''))
     match.project_id = project.id
     s.add(match)
@@ -1167,24 +1157,24 @@ def undo_notice_match(s, warehouse_name, group_id):
     return {'ok': True, 'group_id': str(group_id)}
 
 
-def project_monthly(wh, history, rows, report, snapshot, details, cycle_map, diff):
+def _project_monthly(wh, history, rows, report, snapshot, details, cycle_map, diff):
     effective_rows = [{'ym': row.ym, 'values': {col: getattr(row, col) for col in recon.COLUMNS.values()},
                        'sources': (row.source_batches or {}).get('__detail_sources', {})} for row in rows]
     return recon.monthly_breakdown(wh, history, effective_rows, report, snapshot, details, cycle_map, diff)
 
 
-def current_month_balances(s, wh, project_id):
+def _current_month_balances(s, wh, project_id):
     offsets = load_offsets(s, [project_id])[project_id]
     rows = list(s.scalars(select(ProcMechManual).where(ProcMechManual.warehouse_name == wh)))
     report = report_total(s, wh, manual_rows={wh: rows})
-    history, _ = read(s, key('history', wh))
-    snapshot, _ = read(s, key('i8', wh))
-    breakdown = project_monthly(wh, history, rows, report, snapshot, {}, items.cycle_map(s), {})
-    apply_month_offsets(breakdown['months'], reconciliation_items(s)[wh], offsets)
+    history, _ = _read(s, _key('history', wh))
+    snapshot, _ = _read(s, _key('i8', wh))
+    breakdown = _project_monthly(wh, history, rows, report, snapshot, {}, items.cycle_map(s), {})
+    apply_month_offsets(breakdown['months'], _reconciliation_items(s)[wh], offsets)
     return {row['ym']: row for row in breakdown['months']}
 
 
-def check_quick_permanent(s, payload):
+def _check_quick_permanent(s, payload):
     if payload.get('id') or payload.get('kind') != 'permanent':
         raise MustReportError('快捷登记仅用于新增不再补平')
     wh = warehouse(s, payload.get('warehouse'))
@@ -1193,12 +1183,12 @@ def check_quick_permanent(s, payload):
     origin = recon.month(payload.get('origin_month'), optional=True)
     repo.lock_mech_month(s, 'reconciliation', wh)
     if origin and relation in OFFSET_RELATIONS:
-        current = current_month_balances(s, wh, project_id).get(origin, {}).get(f'{relation}_remaining')
+        current = _current_month_balances(s, wh, project_id).get(origin, {}).get(f'{relation}_remaining')
     elif not origin and relation in OFFSET_RELATIONS:
         checks, _ = reconciliations(s, [wh])
         current = next(row['unexplained'] for row in checks if row['relation'] == relation)
     elif not origin and relation == 'notice':
-        check, _ = current_notice_comparison(s, wh, project_id)
+        check, _ = _current_notice_comparison(s, wh, project_id)
         current = check['unexplained']
     else:
         raise MustReportError('快捷登记的项目、月份或核对关系不正确')
@@ -1207,13 +1197,13 @@ def check_quick_permanent(s, payload):
         raise MustReportError('剩余差额已变化，请刷新后核对')
 
 
-def check_notice_permanent(s, payload):
+def _check_notice_permanent(s, payload):
     item_id = payload.get('id') or ''
     if not isinstance(item_id, str):
         raise MustReportError('挂项标识无效')
     old = None
     if item_id:
-        original, _ = read(s, key('reconciling-item', item_id))
+        original, _ = _read(s, _key('reconciling-item', item_id))
         old = items.active_item(original)
     if 'notice_target' in payload:
         if item_id or payload.get('relation') != 'notice' or payload.get('kind') != 'permanent':
@@ -1221,7 +1211,7 @@ def check_notice_permanent(s, payload):
         wh = warehouse(s, payload.get('warehouse'))
         repo.lock_mech_month(s, 'reconciliation', wh)
         project_id = project_service.warehouse_index(s)[wh].id
-        _, comparison = current_notice_comparison(s, wh, project_id)
+        _, comparison = _current_notice_comparison(s, wh, project_id)
         selected = permanent_target(comparison, payload['notice_target'], recon.NOTICE_START_MONTH)
         amount = Decimal(money(payload.get('original_amount'), nullable=False, nonnegative=False))
         if selected is None or selected[2] == 0 or amount != selected[2]:
@@ -1238,7 +1228,7 @@ def check_notice_permanent(s, payload):
         wh = old['warehouse']
         repo.lock_mech_month(s, 'reconciliation', wh)
         project_id = project_service.warehouse_index(s)[wh].id
-        _, comparison = current_notice_comparison(s, wh, project_id)
+        _, comparison = _current_notice_comparison(s, wh, project_id)
         selected = permanent_target(comparison, old['notice_target'], recon.NOTICE_START_MONTH)
         capacity = Decimal(comparison['applied_permanent'][item_id]) + (selected[2] if selected else 0)
         if amount * capacity <= 0 or abs(amount) > abs(capacity):
@@ -1260,7 +1250,7 @@ def create_month_offset(s, payload):
         raise MustReportError('抵消备注须为文本')
     project_id = project_service.warehouse_index(s)[wh].id
     repo.lock_mech_month(s, 'reconciliation', wh)
-    balances = current_month_balances(s, wh, project_id)
+    balances = _current_month_balances(s, wh, project_id)
     field = f'{relation}_remaining'
     left, right = (balances.get(ym, {}).get(field) for ym in (negative, positive))
     limit = offset_limit(Decimal(left) if left is not None else None, Decimal(right) if right is not None else None)
@@ -1294,7 +1284,7 @@ def undo_month_offset(s, offset_id, warehouse_name=None):
 
 def reconciliation_state(s, as_of=''):
     as_of = recon.as_of_month(as_of)
-    projects, records, manual_rows, by_project = workbench_inputs(s, reconciliation=True)
+    projects, records, manual_rows, by_project = _workbench_inputs(s, reconciliation=True)
     config = settings(s, records=records)
     project_index = {p['warehouse']: p for p in projects}
     warehouses = [wh for wh in config['shown_projects'] if wh in project_index]
@@ -1320,12 +1310,12 @@ def reconciliation_state(s, as_of=''):
     for p in projects:
         wh = p['warehouse']
         checks = [r for r in relations if r['warehouse'] == wh]
-        history, _ = read(s, key('history', wh), records=records)
-        snapshot, _ = read(s, key('i8', wh), records=records)
-        diff, rev = read(s, key('i8-diff', wh), records=records)
+        history, _ = _read(s, _key('history', wh), records=records)
+        snapshot, _ = _read(s, _key('i8', wh), records=records)
+        diff, rev = _read(s, _key('i8-diff', wh), records=records)
         if rev:
             diffs[wh] = diff
-        breakdown = monthly[wh] = project_monthly(wh, history, manual_rows.get(wh, []), checks[0]['left'], snapshot,
+        breakdown = monthly[wh] = _project_monthly(wh, history, manual_rows.get(wh, []), checks[0]['left'], snapshot,
                                                   details.get(wh, {}), cycle_map, diff)
         breakdown['month_offsets'] = apply_month_offsets(breakdown['months'], grouped.get(wh, []),
                                                         offsets.get(project_ids[wh], ()))
@@ -1376,17 +1366,17 @@ def action(s, name, payload, operator=''):
             keywords = keywords.splitlines()
         keywords = list(dict.fromkeys(str(v).strip() for v in keywords if str(v).strip()))
         value = {'shown_projects': list(dict.fromkeys(shown)), 'plate_keywords': keywords}
-        revision = write(s, 'settings', value, payload.get('revision', -1))
+        revision = _write(s, 'settings', value, payload.get('revision', -1))
         return {'ok': True, **value, 'revision': revision}
     if name == 'reconciling-item-clear':
         raise MustReportError('已停止新增销账')
     if name in ('reconciling-item-save', 'reconciling-item-unclear', 'reconciling-item-delete'):
         if name == 'reconciling-item-save':
-            bound_payload = check_notice_permanent(s, payload)
+            bound_payload = _check_notice_permanent(s, payload)
             if bound_payload is not None:
                 payload = bound_payload
             elif payload.get('quick') is True:
-                check_quick_permanent(s, payload)
+                _check_quick_permanent(s, payload)
         return {'ok': True, **items.item_action(s, name, payload, operator)}
     handlers = {'i8-period-map': items.period_map_save, 'details-save': save_details, 'source-manual': source_manual,
                 'empty-month-remove': empty_month_remove,

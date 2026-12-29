@@ -121,10 +121,10 @@ def test_db_disabled_clearing_keeps_legacy_balance(session, mode, target):
     entry = legacy_timing(session, '20.00')
     with pytest.raises(MustReportError, match='停止新增销账'):
         change(session, 'clear', entry, mode=mode, target_month=target, amount='8', note='复核')
-    saved, revision = workbench.read(session, workbench.key('reconciling-item', entry['id']))
-    assert saved['clearings'] == [] and revision == entry['revision']
     workbench.action(session, 'settings', {'shown_projects': ['甲'], 'revision': 0})
-    assert workbench.reconciliation_state(session)['reconciling_items'][0]['remaining_amount'] == '20.00'
+    saved, = workbench.reconciliation_state(session)['reconciling_items']
+    assert saved['clearings'] == [] and saved['revision'] == entry['revision']
+    assert saved['remaining_amount'] == '20.00'
 
 
 @pytest.mark.parametrize(('mode', 'target'), [('retrospective', '2026-01'), ('prospective', '2026-02')])
@@ -137,9 +137,10 @@ def test_db_legacy_clearing_requires_undo_before_withdrawal(session, mode, targe
         change(session, 'save', entry, origin_month='2026-02')
     with pytest.raises(MustReportError, match='先撤销'):
         change(session, 'delete', entry)
-    saved, revision = workbench.read(session, workbench.key('reconciling-item', entry['id']))
-    assert saved['origin_month'] == '2026-01' and saved['clearings'] == [clearing]
-    assert revision == entry['revision']
+    workbench.action(session, 'settings', {'shown_projects': ['甲'], 'revision': 0})
+    saved, = workbench.reconciliation_state(session)['reconciling_items']
+    assert saved['origin_month'] == '2026-01' and saved['clearings'] == [{**clearing, 'amount': '8.00'}]
+    assert saved['revision'] == entry['revision']
     undone = change(session, 'unclear', entry, clearing_id='old')
     assert undone['remaining_amount'] == '20.00'
     assert undone['clearings'][0]['undone_by'] == '核对员'

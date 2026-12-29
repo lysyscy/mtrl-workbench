@@ -57,6 +57,8 @@ def save(s, rows=None, revision=0, cat='zero', ym='2026-09'):
 
 def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_without_source_copies(monkeypatch):
     """A captured read model exercises historical/future facts without a database."""
+    from app.mod06_proc.workbench_records import key
+
     from app.mod07_setl import service as meetings
 
     monkeypatch.setattr(W, 'load_company_rental_projection',
@@ -88,12 +90,12 @@ def test_page_state_preserves_amounts_signatures_and_all_month_reconciliation_wi
     discovery = {'id': 'd', 'warehouse': '甲', 'kind': 'changed', 'status': 'pending',
                  'fetched_at': '2026-11-02T08:30:00+08:00', 'totals': i8['totals']}
     payloads = [('settings', {'shown_projects': ['甲']}),
-                (W.key('details', '甲', '2026-09', 'zero'), detail),
-                (W.key('details', '甲', '2026-08', 'zero'), {**detail, 'ym': '2026-08'}),
-                (W.key('history', '甲'), history), (W.key('i8', '甲'), i8),
-                (W.key('discovery', '甲', 'd'), discovery),
+                (key('details', '甲', '2026-09', 'zero'), detail),
+                (key('details', '甲', '2026-08', 'zero'), {**detail, 'ym': '2026-08'}),
+                (key('history', '甲'), history), (key('i8', '甲'), i8),
+                (key('discovery', '甲', 'd'), discovery),
                 ('i8-period-map', {'bills': {'甲:team:t': '2026-09'}}),
-                (W.key('adoption', '甲', '2026-10'), {'columns': ['mech_2'], 'versions': {'mech_2': 3}})]
+                (key('adoption', '甲', '2026-10'), {'columns': ['mech_2'], 'versions': {'mech_2': 3}})]
     records = [SimpleNamespace(key=key, payload=payload, revision=1, updated_at=datetime(2026, 11, 2, 8, 31))
                for key, payload in payloads]
 
@@ -202,14 +204,14 @@ def test_invalid_amount_never_saved(session, value):
 def test_three_way_source_conflicts_and_idempotent_recording(session):
     source = {'file': 'source.xlsx', 'sha256': 'x', 'sheet': '表2', 'row': 5}
     def record(rows, rid, **extra):
-        revision = W.read(session, W.key('details', '甲', '2026-08', 'zero'))[1]
+        revision = W.read_detail(session, '甲', '2026-08', 'zero')['revision']
         return W.record_details(session, {'request_id': rid, 'batches': [{'warehouse': '甲', 'ym': '2026-08',
                     'category': 'zero', 'revision': revision, 'rows': rows, 'source': source}], **extra})
     record([row(tax='3%专', plate='错')], 'one')
     W.save_details(session, {'warehouse': '甲', 'ym': '2026-08', 'category': 'zero', 'revision': 1,
                              'rows': [row(tax='普票', plate='错')]})
     result = record([row(tax='3%专', plate='苏A12345')], 'two')
-    saved = W.read(session, W.key('details', '甲', '2026-08', 'zero'))[0]
+    saved = W.read_detail(session, '甲', '2026-08', 'zero')
     assert saved['rows'][0]['tax'] == '普票'
     assert saved['rows'][0]['plate'] == '苏A12345'
     assert record([row(tax='3%专', plate='苏A12345')], 'two') == result
@@ -265,15 +267,15 @@ def test_i8_single_project_independent_ignores_and_missing_old_project(session):
     assert W.reconciliations(session, ['甲'])[0][1]['pending'] == '0.00'
     assert not W.reconciliations(session, ['甲'])[1][0]['ignored']
     W.document_ignore(session, {'warehouse': '甲', 'document_id': 't', 'revision': 0})
-    old_other = W.read(session, W.key('i8', '乙'))
+    old_other = next(r for r in W.state(session)['i8'] if r['warehouse'] == '乙')
     preview = adopt_i8(session, [i8_project(usage='200.12', settlement='101.00')], 'changed')
     checks, bills = W.reconciliations(session, ['甲'])
     assert checks[1]['pending'] == '-100.00'
     assert not bills[0]['ignored']
     assert bills[0]['periodKey'] == 'unknown-old-key'
-    assert W.read(session, W.key('i8', '乙')) == old_other
-    assert preview['missing_projects'] == [{'warehouse': '乙', 'totals': old_other[0]['totals'],
-                                            'fetched_at': old_other[0]['fetched_at']}]
+    assert next(r for r in W.state(session)['i8'] if r['warehouse'] == '乙') == old_other
+    assert preview['missing_projects'] == [{'warehouse': '乙', 'totals': old_other['totals'],
+                                            'fetched_at': old_other['fetched_at']}]
     partial = W.i8_preview(session, {'projects': [i8_project()]})
     assert partial['missing_projects'] == []
 
@@ -300,11 +302,10 @@ def test_missing_incomplete_unknown_and_reduction_are_protected(session):
 
 def test_existing_history_delta_is_replacement_and_matter_does_not_change_amount(session):
     W.repo.save_mech(session, ym='2026-08', warehouse='甲', values={'mech_1': Decimal('14000'), 'mech_2': Decimal('5000')})
-    history = {
-        'base_month': '2026-09', 'report_total': '20000.00', 'i6': '1000.00', 'source': {'file': '表4'},
-        'reference_months': {'2026-08': {'mech_1': '14000.00', 'mech_2': '5000.00', 'mech_3': '0.00'}},
-        'effective_base': {'2026-08':W.effective(session,'甲','2026-08')['values']}}
-    W.write(session,W.key('history','甲'),{'warehouse':'甲',**history},0)
+    W.initialize_history(session, opening(session, i6='1000.00',
+        category_totals={'zero': '6000', 'internal': '14000', 'monthly': '0'}),
+        reference_months={'2026-08': {'mech_1': '14000', 'mech_2': '5000', 'mech_3': '0'}},
+        source={'file': '表4'})
     clue = W.action(session, 'reconciling-item-save', {
         'warehouse': '甲', 'relation': 'report', 'kind': 'clue', 'revision': 0,
         'note': '下月少做500，未执行', 'metadata': {'original': '4500', 'adopted': '5000'},
@@ -322,11 +323,8 @@ def test_existing_history_delta_is_replacement_and_matter_does_not_change_amount
 
 def test_initial_monthly_annual_conflict_does_not_rewrite_cumulative(session):
     W.repo.save_mech(session,ym='2026-02',warehouse='甲',values={'mech_2':Decimal('0.00')})
-    W.write(session,W.key('history','甲'),{'warehouse':'甲',
-        'source': {'file': 'history'}, 'base_month': '2026-09', 'report_total': '4850.00', 'i6': '0.00',
-        'reference_months': {'2026-02': {'mech_2': '4850.00'}},
-        'cumulative_at': {'2026-09': {'zero': '4850.00'}},
-        'effective_base':{'2026-02':W.effective(session,'甲','2026-02')['values']}},0)
+    W.initialize_history(session, opening(session, category_totals={'zero': '4850', 'monthly': '0', 'internal': '0'}),
+                         reference_months={'2026-02': {'mech_2': '4850'}}, source={'file': 'history'})
     assert W.report_total(session, '甲') == '4850.00'
     assert W.cumulative(session, '甲', '2026-09')['zero'] == '4850.00'
     W.repo.save_mech(session, ym='2026-02', warehouse='甲', values={'mech_2': Decimal('5000')})
@@ -392,7 +390,7 @@ def test_new_project_details_opening_i8_and_reconciliation_form_one_chain(sessio
     assert report['recorded_months'] == ['2026-10']
     assert report['i8_usage'] == '9599.00'
     assert report['missing_reasons'] == ['累计起点待补', '固定i6待补']
-    details_before = W.read(session, W.key('details', '甲', '2026-10', 'zero'))
+    details_before = W.read_detail(session, '甲', '2026-10', 'zero')
     effective_before = W.effective(session, '甲', '2026-10')
     W.action(session, 'history-initialize', opening(session), 'test-operator')
     report = W.reconciliations(session, ['甲'])[0][0]
@@ -400,9 +398,9 @@ def test_new_project_details_opening_i8_and_reconciliation_form_one_chain(sessio
     assert report['missing_reasons'] == []
     assert W.cumulative(session, '甲', '2026-10')['zero'] == '9600.00'
     assert W.cumulative(session, '甲', '2026-08')['zero'] is None
-    assert W.read(session, W.key('details', '甲', '2026-10', 'zero')) == details_before
+    assert W.read_detail(session, '甲', '2026-10', 'zero') == details_before
     assert W.effective(session, '甲', '2026-10') == effective_before
-    assert W.read(session, W.key('history', '甲'))[0]['source']['operator'] == 'test-operator'
+    assert W.state(session)['histories'][0]['source']['operator'] == 'test-operator'
     save(session, [row(amount='9700')], revision=1, ym='2026-10')
     assert W.report_total(session, '甲') == '9700.00'
 
@@ -417,7 +415,7 @@ def test_opening_requires_confirmed_values_and_current_month_signature(session):
         W.action(session, 'history-initialize', opening(session, i6=None))
     with pytest.raises(MustReportError, match='金额不能为空'):
         W.action(session, 'history-initialize', opening(session, category_totals={'zero': '0', 'monthly': '0'}))
-    assert W.read(session, W.key('history', '甲'))[1] == 0
+    assert W.history_basis(session, '甲')['revision'] == 0
     payload = opening(session)
     W.action(session, 'history-initialize', payload)
     with pytest.raises(MustReportError, match='已有累计起点'):
@@ -485,7 +483,7 @@ def test_first_empty_i8_is_checked_but_never_adopted_as_zero(session):
     assert set(preview['projects'][0]['totals'].values()) == {None}
     with pytest.raises(MustReportError, match='来源无记录'):
         W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲']})
-    assert W.read(session, W.key('i8', '甲'))[1] == 0
+    assert not W.state(session)['i8']
     checks = W.state(session)['reconciliations']
     report = next(r for r in checks if r['warehouse'] == '甲' and r['relation'] == 'report')
     assert report['i8_source_status'] == 'no-records'
@@ -510,17 +508,19 @@ def test_first_empty_i8_is_checked_but_never_adopted_as_zero(session):
 def test_i8_one_preview_can_confirm_projects_separately(session):
     preview = W.i8_preview(session, {'projects': [i8_project(), i8_project('乙')]})
     W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲']})
-    assert W.read(session, W.key('i8', '乙'))[1] == 0
+    assert {r['warehouse'] for r in W.state(session)['i8']} == {'甲'}
     result = W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['乙']})
     assert result['warehouses'] == ['乙', '甲']
-    assert W.read(session, W.key('i8', '甲'))[1] == W.read(session, W.key('i8', '乙'))[1] == 1
+    assert {r['warehouse']: r['revision'] for r in W.state(session)['i8']} == {'甲': 1, '乙': 1}
     assert W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲']}) == result
 
 
 def test_i8_preview_exceptions_preserve_old_discovery_rows_without_new_writes(session):
-    legacy_key = W.key('discovery', '甲', 'old')
+    from app.mod06_proc.workbench_records import key, read, write
+
+    legacy_key = key('discovery', '甲', 'old')
     legacy = {'kind': 'unmapped', 'status': 'pending', 'sources': i8_project()['sources']}
-    W.write(session, legacy_key, legacy, 0)
+    write(session, legacy_key, legacy, 0)
     unknown = {'projectId': 'unknown-i8-id', 'projectName': 'i8原项目名', 'sources': i8_project()['sources'],
                'candidate_warehouses': ['乙']}
     preview = W.i8_preview(session, {'projects': [i8_project()], 'unmapped_projects': [unknown]})
@@ -529,7 +529,7 @@ def test_i8_preview_exceptions_preserve_old_discovery_rows_without_new_writes(se
                         'totals': {'usage': '100.12', 'project': '0.00', 'team': '100.00'},
                         'counts': {'usage': 1, 'project': 0, 'team': 1}}
     W.i8_confirm(session, {'preview_id': preview['preview_id'], 'warehouses': ['甲']})
-    assert W.read(session, legacy_key) == (legacy, 1)
+    assert read(session, legacy_key) == (legacy, 1)
     keys = list(session.scalars(select(W.Record.key).where(
         W.Record.key.like('discovery:%') | W.Record.key.like('discovery-observation:%'))))
     assert keys == [legacy_key]
@@ -541,6 +541,8 @@ def test_i8_preview_exceptions_preserve_old_discovery_rows_without_new_writes(se
 
 
 def test_state_batches_reads_and_returns_independent_history_values(session):
+    from app.mod06_proc.workbench_records import key
+
     from copy import deepcopy
     from time import perf_counter
     from sqlalchemy import event
@@ -557,9 +559,9 @@ def test_state_batches_reads_and_returns_independent_history_values(session):
                    'cumulative_at': {ym: {'zero': '123.45', 'monthly': '100.00', 'internal': '50.00',
                                           'company': '75.00', 'weekly': '0.00'} for ym in months},
                    'annual_rows': [{'source_cells': deepcopy(source_cells)}]}
-        session.add(MechanicalWorkbenchRecord(key=W.key('history', wh), revision=1, payload=history))
+        session.add(MechanicalWorkbenchRecord(key=key('history', wh), revision=1, payload=history))
         session.add_all(ProcMechManual(warehouse_name=wh, ym=ym, source_batches={}) for ym in months)
-    session.add(MechanicalWorkbenchRecord(key=W.key('details', '甲', '2026-09', 'zero'), revision=1,
+    session.add(MechanicalWorkbenchRecord(key=key('details', '甲', '2026-09', 'zero'), revision=1,
         payload={'warehouse': '甲', 'ym': '2026-09', 'category': 'zero',
                  'rows': [row(id=str(i)) for i in range(1966)], 'versions': [{'source': {'file': '历史原件'}}]}))
     session.commit()
@@ -623,8 +625,10 @@ def test_project_reads_use_owner_service_and_preserve_archive_fields(session, mo
 
 
 def test_history_base_does_not_supply_company_rental(session):
+    from app.mod06_proc.workbench_records import key, write
+
     session.add(ProcMechManual(ym='2026-02', warehouse_name='甲', mech_0=100))
-    W.write(session, W.key('history', '甲'), {'warehouse': '甲',
+    write(session, key('history', '甲'), {'warehouse': '甲',
         'cumulative_at': {'2026-02': {'company': '100'}},
         'original_months': {'2026-02': {'mech_0': '100'}}}, 0)
     session.flush()
@@ -644,12 +648,14 @@ def test_postgresql_effective_and_preview_queries_acquire_row_share_locks(sessio
 
 
 def test_start_date_uses_big_table_as_of_month_read_only(session):
+    from app.mod06_proc.workbench_records import key, write
+
     from app.mod07_setl import big_repository as big
     from app.mod07_setl.models import AnalysisBigManual
     session.query(AnalysisBigManual).filter(AnalysisBigManual.warehouse_name.in_(['甲','乙'])).delete(synchronize_session=False)
     big.save_cell(session, ym='2026-08', warehouse='甲', key='open_ym', value='2024-03')
     big.save_cell(session, ym='2026-10', warehouse='甲', key='open_ym', value='2025-06')
-    W.write(session, W.key('history','甲'), {'warehouse':'甲','meta_at':{'2026-09':{'year':1999,'month':1}}}, 0)
+    write(session, key('history','甲'), {'warehouse':'甲','meta_at':{'2026-09':{'year':1999,'month':1}}}, 0)
     september = W.state(session, '2026-09')
     row = next(r for r in september['summary'] if r['warehouse']=='甲' and r['ym']=='2026-09')
     assert (row['start_year'], row['start_month']) == (2024,3)
@@ -659,20 +665,15 @@ def test_start_date_uses_big_table_as_of_month_read_only(session):
     row = next(r for r in october['summary'] if r['warehouse']=='甲' and r['ym']=='2026-10')
     assert (row['start_year'], row['start_month']) == (2025,6)
     assert big.load_manual(session)['2026-08']['甲']['open_ym']=='2024-03'
-    assert W.read(session,W.key('history','甲'))[0]['meta_at']['2026-09']['year']==1999
+    assert W.state(session)['histories'][0]['meta_at']['2026-09']['year'] == 1999
 
 
-def test_detail_projection_reads_jsonb_payload_and_signatures(rollback_db):
-    from app.core.db import session_scope
-
-    key = W.key('details', '核算仓', '2026-09', 'zero')
-    payload = {'warehouse': '核算仓', 'ym': '2026-09', 'category': 'zero',
-               'rows': [row()], 'source': {'original': 'jsonb-ok'}}
-    with session_scope() as session:
-        session.add(W.Record(key=key, payload=payload))
-        session.flush()
-        assert W._report_records(session, (W.Record.key == key,), '2026-09')[key].payload['rows'] == payload['rows']
-        assert W.detail_signatures(session)['核算仓']['2026-09']
+def test_detail_projection_reads_jsonb_payload_and_signatures(session):
+    saved = save(session, [row(source={'original': 'jsonb-ok'})])
+    session.expunge_all()
+    detail, = W.page_state(session, '2026-09')['details']
+    assert detail['rows'] == saved['rows']
+    assert W.detail_signatures(session)['甲']['2026-09']
 
 
 def test_matrix_json_preserves_large_amount_as_numeric_cents():

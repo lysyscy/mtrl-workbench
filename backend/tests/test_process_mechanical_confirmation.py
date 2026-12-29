@@ -35,7 +35,7 @@ def test_clearing_previously_unrecorded_month_keeps_an_explicit_empty_override(s
 
 def test_clearing_detail_amount_requires_confirmation_and_keeps_details(session):
     state, _ = save_detail(session)
-    original = deepcopy(W.read(session, W.key('details', '甲', '2026-09', 'zero')))
+    original = deepcopy(W.read_detail(session, '甲', '2026-09', 'zero'))
     with pytest.raises(MustReportError, match='明细'):
         save(session, value=None)
     save(session, value=None, confirmed=True, effective_signature=state['signature'],
@@ -44,7 +44,7 @@ def test_clearing_detail_amount_requires_confirmation_and_keeps_details(session)
     assert final['values']['mech_2'] is None
     assert final['values']['mech_4'] == '100.00'
     assert final['sources']['mech_2']['mode'] == 'manual'
-    assert W.read(session, W.key('details', '甲', '2026-09', 'zero')) == original
+    assert W.read_detail(session, '甲', '2026-09', 'zero') == original
     stamp = R.mech_row(session, '甲', '2026-09').updated_at
     save(session, value=None)
     assert R.mech_row(session, '甲', '2026-09').updated_at == stamp
@@ -85,7 +85,7 @@ def test_other_month_does_not_require_confirmation(session):
 
 def test_confirmed_save_changes_one_cell_atomically_and_keeps_details_and_basis(session):
     state,_=save_detail(session)
-    original=deepcopy(W.read(session,W.key('details','甲','2026-09','zero')))
+    original=deepcopy(W.read_detail(session, '甲', '2026-09', 'zero'))
     detail_signature=W.detail_signatures(session)['甲']['2026-09']
     save(session, confirmed=True,effective_signature=state['signature'],detail_signature=detail_signature,operator='实际操作者')
     final=W.effective(session,'甲','2026-09')
@@ -93,7 +93,7 @@ def test_confirmed_save_changes_one_cell_atomically_and_keeps_details_and_basis(
     assert final['sources']['mech_2']['mode']=='manual' and final['sources']['mech_4']['mode']=='detail'
     assert final['sources']['mech_2']['basis']['rows'][0]['amount']=='103.00'
     assert final['sources']['mech_2']['history'][-1]['operator']=='实际操作者'
-    assert W.read(session,W.key('details','甲','2026-09','zero'))==original
+    assert W.read_detail(session, '甲', '2026-09', 'zero')==original
     with pytest.raises(MustReportError,match='明细'):
         save(session,value='78.00')
     # Repeating an unchanged amount makes no write or new confirmation.
@@ -145,7 +145,7 @@ def test_postgresql_process_cell_api_requires_confirmation_and_preserves_other_c
         s.expire_all()
         final=W.effective(s,wh,'2026-09')
         assert final['values']['mech_1']=='77.00' and final['values']['mech_2']=='88.00'
-        assert W.read(s,W.key('details',wh,'2026-09','monthly'))[0]['rows'][0]['amount']=='103'
+        assert W.read_detail(s, wh, '2026-09', 'monthly')['rows'][0]['amount']=='103'
 
 
 

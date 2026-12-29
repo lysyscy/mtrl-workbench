@@ -150,8 +150,8 @@ def main():
             result = workbench.record_details(session, payload, args.operator)
         # A new transaction verifies persisted data, rather than echoing the write payload.
         with session_scope() as session:
-            result['readback'] = [workbench.detail_view(session, *workbench.read(session,
-                workbench.key('details', batch['warehouse'], batch['ym'], batch['category'])))
+            result['readback'] = [workbench.read_detail(
+                session, batch['warehouse'], batch['ym'], batch['category'])
                 for batch in payload['batches']]
             result['effective'] = [workbench.effective(session, batch['warehouse'], batch['ym'])
                                    for batch in payload['batches']]

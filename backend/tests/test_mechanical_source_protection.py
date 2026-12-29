@@ -72,7 +72,7 @@ def test_same_value_save_retains_signature_source_and_timestamp(session):
 
 def test_explicit_manual_switch_preserves_evidence_and_does_not_replay_confirmation(session):
     state, request = save_detail(session)
-    adopted = W.read(session, W.key('adoption', '甲', '2026-09'))
+    basis = W.history_basis(session, '甲')
     with pytest.raises(MustReportError, match='明确确认'):
         to_manual(session, state, ['mech_2'], confirmed=False)
     manual = W.action(session, 'source-manual', {'warehouse': '甲', 'ym': '2026-09', 'columns': ['mech_2'],
@@ -83,7 +83,7 @@ def test_explicit_manual_switch_preserves_evidence_and_does_not_replay_confirmat
     assert source['basis']['rows'][0]['amount'] == '103.00'
     assert source['history'][-1]['operator'] == '实际操作者'
     assert source['basis']['operator'] == '审核人'
-    assert W.read(session, W.key('adoption', '甲', '2026-09')) == adopted
+    assert W.history_basis(session, '甲') == basis
     with pytest.raises(MustReportError, match='已变化'):
         to_manual(session, state, ['mech_4'])
     R.save_mech(session, ym='2026-09', warehouse='甲', values={'mech_2': '104.00'})

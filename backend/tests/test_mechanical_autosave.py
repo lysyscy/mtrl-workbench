@@ -61,8 +61,9 @@ def test_zero_is_an_amount_and_clearing_it_is_not_zero(session):
 
 
 def test_last_amount_clear_suppresses_annual_history_reference(session):
-    W.write(session,W.key('history','甲'),{'warehouse':'甲','reference_months':{
-        '2026-09':{'mech_2':'103'}}},0)
+    from tests.test_mechanical_workbench import opening
+
+    W.initialize_history(session, opening(session), reference_months={'2026-09': {'mech_2': '103'}})
     saved=save(session)
     save(session,[],revision=saved['revision'])
     W.action(session, 'settings', {'shown_projects': ['甲'], 'revision': 0})
@@ -71,9 +72,11 @@ def test_last_amount_clear_suppresses_annual_history_reference(session):
 
 
 def legacy_details(session):
+    from app.mod06_proc.workbench_records import key, write
+
     for category, amount in (('zero', '103.00'), ('monthly', '206.00')):
         rows = [row(amount=amount)]
-        W.write(session, W.key('details', '甲', '2026-09', category), {
+        write(session, key('details', '甲', '2026-09', category), {
             'warehouse': '甲', 'ym': '2026-09', 'category': category,
             'rows': rows, 'baseline_rows': deepcopy(rows),
             'source': {'file': '旧原报.xlsx'}, 'versions': [{'preview_id': 'old-import'}]}, 0)
@@ -86,7 +89,7 @@ def test_unchanged_legacy_save_restores_both_categories_when_month_is_absent(ses
     assert effective['values'] == dict(mech_0=None, mech_1=None, mech_2='103.00',
                                      mech_3='206.00', mech_4='100.00', mech_5='200.00')
     assert effective['sources']['mech_3']['basis']['detail_revision'] == 1
-    assert W.read(session, W.key('details', '甲', '2026-09', 'monthly'))[1] == 1
+    assert W.read_detail(session, '甲', '2026-09', 'monthly')['revision'] == 1
 
 
 @pytest.mark.parametrize('amount', [None, Decimal('0')])
@@ -102,7 +105,7 @@ def test_legacy_metadata_save_keeps_existing_manual_month_including_empty_and_ze
 
 def test_explicit_legacy_repair_preserves_details_and_rejects_changed_expectations(session):
     legacy_details(session)
-    before = {cat: W.read(session, W.key('details', '甲', '2026-09', cat))
+    before = {cat: W.read_detail(session, '甲', '2026-09', cat)
               for cat in W.CATEGORY_COLUMNS}
     signature = W.detail_signatures(session)['甲']['2026-09']
     with pytest.raises(MustReportError, match='明细已变化'):
@@ -113,7 +116,7 @@ def test_explicit_legacy_repair_preserves_details_and_rejects_changed_expectatio
                                               expected_detail_signature=signature)
     assert restored == ['zero', 'monthly']
     for cat, original in before.items():
-        assert W.read(session, W.key('details', '甲', '2026-09', cat)) == original
+        assert W.read_detail(session, '甲', '2026-09', cat) == original
     state = W.effective(session, '甲', '2026-09')
     for column in ('mech_2', 'mech_3', 'mech_4', 'mech_5'):
         assert state['sources'][column]['mode'] == 'detail'

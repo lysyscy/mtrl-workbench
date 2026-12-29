@@ -100,13 +100,7 @@ def perform_action(name: str, payload: dict, request: Request):
                                 scope={"request_id": request_id}):
             try:
                 with session_scope() as session:
-                    current = workbench.state(session)
-                    previous = {}
-                    for snapshot in current['i8']:
-                        ids = ({snapshot['projectId']} if snapshot.get('projectId') else {
-                            row['projectId'] for rows in snapshot.get('sources', {}).values()
-                            for row in rows if row.get('projectId')})
-                        previous[snapshot['warehouse']] = ids
+                    previous = workbench.previous_i8_project_ids(session)
                     projects = project_service.all_projects(session)
                 incoming = read_preview(projects, previous)
                 incoming['request_id'] = request_id

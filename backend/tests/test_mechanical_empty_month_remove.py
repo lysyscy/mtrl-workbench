@@ -1,5 +1,4 @@
 """Remove a cleared mechanical month without restoring its former cumulative amount."""
-from copy import deepcopy
 from decimal import Decimal
 from uuid import uuid4
 
@@ -18,6 +17,8 @@ from tests.test_mechanical_source_protection import session as session
 
 
 def prepare(s, wh='甲'):
+    from app.mod06_proc.workbench_records import key, write
+
     prior = dict(zip(D.MECH_KEYS, ('9748.83', '0.00', '64000.00', '189000.00', '62135.92', '183649.51'), strict=True))
     september = dict(zip(D.MECH_KEYS, ('13046.19', '0.00', '107500.00', '225000.00', '104368.93', '220995.15'), strict=True))
     history = {'warehouse': wh, 'base_month': '2026-09', 'report_total': '3333293.94',
@@ -32,7 +33,7 @@ def prepare(s, wh='甲'):
                'original_months': {'2025-01': prior, '2026-09': september},
                'source': {'file': 'original.xlsx', 'sha256': 'source-version'},
                'annual_rows': [{'source': {'row': 71}, 'raw': 'original annual fact'}]}
-    W.write(s, W.key('history', wh), history, 0)
+    write(s, key('history', wh), history, 0)
     R.save_mech(s, warehouse=wh, ym='2025-01', values={column: 0 for column in D.MECH_KEYS[1:]})
     R.save_mech(s, warehouse=wh, ym='2026-09', values={**{column: september[column] for column in D.MECH_KEYS[1:]}, 'mech_3': '227700.00'})
     batch_no = 'REMOVE-' + uuid4().hex
@@ -70,7 +71,7 @@ def test_remove_cleared_month_preserves_total_categories_and_other_manual_edit(s
     assert {ym: W.cumulative(session, '甲', ym) for ym in before} == before
     assert W.effective(session, '甲', '2026-09')['values']['mech_3'] == '227700.00'
     assert all('2025-01' not in {r['ym'] for r in matrix(session, '甲', mode)} for mode in (False, True))
-    history, _ = W.read(session, W.key('history', '甲'))
+    history, = W.state(session)['histories']
     for field in ('source', 'original_months', 'annual_rows'):
         assert history[field] == original[field]
     assert history['reference_months']['2025-01'] == {'mech_0': '9748.83', **dict.fromkeys(D.MECH_KEYS[1:], '0.00')}
@@ -99,31 +100,35 @@ def test_new_revisions_after_removal_only_add_the_changed_amount(session):
 
 
 def test_dated_annual_reference_and_cumulative_adoption_are_preserved(session):
+    from app.mod06_proc.workbench_records import key, read, write
+
     prepare(session)
-    history, revision = W.read(session, W.key('history', '甲'))
+    history, = W.state(session)['histories']
+    revision = history.pop('revision')
     history['reference_at'] = {'2026-09': {'2025-01': {'mech_0': '100', 'mech_1': '0',
                                                        'mech_2': '6400', 'mech_3': '18900'}}}
-    W.write(session, W.key('history', '甲'), history, revision)
+    write(session, key('history', '甲'), history, revision)
     W.mark_adoption(session, '甲', '2026-09', ['mech_3'])
-    adopted = W.read(session, W.key('adoption', '甲', '2026-09'))
+    adopted = read(session, key('adoption', '甲', '2026-09'))
     before = {ym: W.cumulative(session, '甲', ym) for ym in ('2026-09', '2026-10')}
     remove(session)
     assert {ym: W.cumulative(session, '甲', ym) for ym in before} == before
-    assert W.read(session, W.key('adoption', '甲', '2026-09')) == adopted
+    assert read(session, key('adoption', '甲', '2026-09')) == adopted
 
 
 def test_removal_failure_rolls_back_audit_history_snapshots_and_batch(session, monkeypatch):
     original, _ = prepare(session)
-    write = W.write
+    from app.mod06_proc.workbench_records import key, write
+
     def fail_history(s, record_key, payload, revision):
-        if record_key == W.key('history', '甲'):
+        if record_key == key('history', '甲'):
             raise MustReportError('模拟历史并发修改')
         return write(s, record_key, payload, revision)
-    monkeypatch.setattr(W, 'write', fail_history)
+    monkeypatch.setattr(W, '_write', fail_history)
     with pytest.raises(MustReportError, match='并发修改'):
         remove(session)
     assert R.mech_row(session, '甲', '2025-01') is not None
-    assert W.read(session, W.key('history', '甲'))[0] == original
+    assert W.state(session)['histories'] == [{**original, 'revision': 1}]
     assert R.load_batches(session)[0].row_count == 2
     assert len(list(session.scalars(select(ProcHistorySnapshot)))) == 2
     assert not list(session.scalars(select(MechanicalWorkbenchRecord).where(
@@ -152,11 +157,11 @@ def test_removal_rejects_nonempty_linked_or_stale_month_without_changes(session,
     elif reason == 'unconfirmed':
         extra['confirmed'] = False
     session.flush()
-    before = deepcopy(W.read(session, W.key('history', '甲')))
+    before = W.state(session)['histories']
     with pytest.raises(MustReportError):
         remove(session, **extra)
     assert R.mech_row(session, '甲', '2025-01') is not None
-    assert W.read(session, W.key('history', '甲')) == before
+    assert W.state(session)['histories'] == before
     assert R.load_batches(session)[0].row_count == 2
     assert len(list(session.scalars(select(ProcHistorySnapshot)))) == 2
     assert not list(session.scalars(select(MechanicalWorkbenchRecord).where(
@@ -178,4 +183,6 @@ def test_postgresql_empty_month_removal_persists_audit_and_removes_both_matrix_r
         assert R.mech_row(s, wh, '2025-01') is None
         assert W.report_total(s, wh) == before
         assert all('2025-01' not in {r['ym'] for r in matrix(s, wh, mode)} for mode in (False, True))
-        assert s.get(MechanicalWorkbenchRecord, result['audit_key']).payload['operator'] == '宿主操作者'
+        audit = s.get(MechanicalWorkbenchRecord, result['audit_key'])
+        assert audit is not None
+        assert audit.payload['operator'] == '宿主操作者'

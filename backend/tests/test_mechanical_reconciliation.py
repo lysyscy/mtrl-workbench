@@ -32,9 +32,18 @@ def session(workbench_session):
     return workbench_session
 
 
-def opening(s, amount='0.00', i6='0.00', **history):
-    W.write(s, W.key('history', '甲'), {'warehouse': '甲', 'base_month': '2025-11', 'report_total': amount,
-                                      'i6': i6, **history}, 0)
+def opening(s, amount='0.00', i6='0.00', *, wh='甲', reference_months=None):
+    W.initialize_history(s, {'warehouse': wh, 'base_month': '2025-11', 'revision': 0,
+                             'effective_signature': W.history_basis(s, wh)['signature'],
+                             'category_totals': {'zero': amount, 'monthly': '0', 'internal': '0'},
+                             'i6': i6, 'note': '隔离核验'}, reference_months=reference_months)
+
+
+def supplier_details(s, ym, category, rows, reported):
+    save(s, rows, cat=category, ym=ym)
+    W.save_process_mech(s, warehouse='甲', ym=ym, values={W.CATEGORY_COLUMNS[category][0]: Decimal(reported)},
+                        confirmed=True, effective_signature=W.effective(s, '甲', ym)['signature'],
+                        detail_signature=W.detail_signatures(s)['甲'][ym])
 
 
 def adopt(s, sources, rid='first'):
@@ -63,10 +72,12 @@ def change(s, action, entry, **fields):
 
 
 def legacy_timing(s, amount, *, name='legacy', relation='report', clearings=()):
+    from app.mod06_proc.workbench_records import key, write
+
     entry = {'id': name, 'warehouse': '甲', 'relation': relation, 'kind': 'timing', 'note': '历史待补平',
              'origin_month': '2026-01', 'expected_month': '2026-02', 'original_amount': R.currency(-Decimal(amount)),
              'clearings': list(clearings)}
-    entry['revision'] = W.write(s, W.key('reconciling-item', name), entry.copy(), 0)
+    entry['revision'] = write(s, key('reconciling-item', name), entry.copy(), 0)
     return entry
 
 
@@ -90,17 +101,14 @@ def add_notice(s, bill, date, amount, *, warehouse='甲', **overrides):
 def test_shown_projects_control_all_reconciliation_lines_and_keep_existing_data(session):
     s = session
     for wh, usage_amount, settlement, notice_amount in [('甲', '110', '120', '95'), ('乙', '90', '80', '135')]:
-        W.write(s, W.key('history', wh), {'warehouse': wh, 'base_month': '2025-11',
-                                         'report_total': '0.00', 'i6': '0.00'}, 0)
+        opening(s, wh=wh)
         s.add(ProcMechManual(warehouse_name=wh, ym='2026-01', mech_2=100))
         add_notice(s, 'scope-' + wh, '2026-02-02', notice_amount, warehouse=wh)
         adopt_i8(s, [{'warehouse': wh, 'complete': dict.fromkeys(R.KINDS, True), 'sources': {
             'usage': [{'id': 'u', 'amount': usage_amount, 'periodName': '2026-01'}],
             'project': [{'id': 'p', 'amount': settlement, 'periodName': '2026-01'}], 'team': [],
         }}], 'scope-' + wh)
-    W.write(s, W.key('reconciling-item', 'stored'), {
-        'id': 'stored', 'kind': 'permanent', 'warehouse': '乙', 'relation': 'report',
-        'origin_month': '2026-01', 'original_amount': '10.00', 'note': '历史抵扣'}, 0)
+    item(s, 'permanent', '-10.00', warehouse='乙', note='历史抵扣')
 
     def get_rows(state):
         return {(r['warehouse'], r['relation']): r['raw'] for r in state['relations']}
@@ -235,16 +243,15 @@ def test_zero_unmatched_notice_keeps_settled_project_in_tier_four(session):
 def test_settled_months_ignore_raw_supplier_differences(session):
     s = session
     for ym in ('2026-09', '2026-10', '2026-11'):
-        s.add(ProcMechManual(warehouse_name='甲', ym=ym, mech_2=8000))
+        if ym == '2026-09':
+            s.add(ProcMechManual(warehouse_name='甲', ym=ym, mech_2=8000))
         add_notice(s, ym + '-a', ym + '-03', '4500.00', payee='建春机械有限公司')
         add_notice(s, ym + '-b', ym + '-04', '3500.00', payee='另一家机械')
     for ym, second_amount in [('2026-10', '4000.00'), ('2026-11', '4500.00')]:
-        W.write(s, W.key('details', '甲', ym, 'zero'), {
-            'warehouse': '甲', 'ym': ym, 'category': 'zero', 'rows': [
-                {'id': 'a', 'vendor': '建春机械', 'amount': '3500.00'},
-                {'id': 'b', 'vendor': '另一家机械', 'amount': second_amount},
-            ],
-        }, 0)
+        supplier_details(s, ym, 'zero', [
+            {'id': 'a', 'vendor': '建春机械', 'amount': '3500.00'},
+            {'id': 'b', 'vendor': '另一家机械', 'amount': second_amount},
+        ], 8000)
     state = W.reconciliation_state(s, '2026-12')
     assert (notice_relation(state)['unexplained'], notice_relation(state)['notice_tier']) == ('0.00', 4)
     comparison = state['monthly']['甲']['notice']
@@ -259,12 +266,8 @@ def test_settled_months_ignore_raw_supplier_differences(session):
 
 def test_cross_month_settled_and_mixed_grace_residuals(session):
     s = session
-    s.add(ProcMechManual(warehouse_name='甲', ym='2026-09', mech_2=100))
     add_notice(s, 'later', '2026-11-03', '100.00', payee='甲机械')
-    W.write(s, W.key('details', '甲', '2026-09', 'zero'), {
-        'warehouse': '甲', 'ym': '2026-09', 'category': 'zero',
-        'rows': [{'id': 'a', 'vendor': '甲机械', 'amount': '100.00'}],
-    }, 0)
+    save(s, [{'id': 'a', 'vendor': '甲机械', 'amount': '100.00'}], ym='2026-09')
     state = W.reconciliation_state(s, '2026-12')
     comparison = state['monthly']['甲']['notice']
     assert comparison['unmatched_reports'] == comparison['unmatched_notices'] == []
@@ -479,12 +482,11 @@ def test_notice_matching_folds_whole_months_and_supplier_slices_without_guessing
         ('2026-10', 65, 45, {'zero': [('甲机械（租赁）', 40), ('泽茗', 25)], 'monthly': [('甲机械(租赁)', 20)]}),
         ('2026-11', 90, None, {'zero': [('北方机械', 30), ('其他供应商', 60)]}),
     ]:
-        s.add(ProcMechManual(warehouse_name='甲', ym=ym, mech_2=zero, mech_3=monthly))
+        if not detail:
+            s.add(ProcMechManual(warehouse_name='甲', ym=ym, mech_2=zero, mech_3=monthly))
         for category, lines in detail.items():
-            W.write(s, W.key('details', '甲', ym, category), {
-                'warehouse': '甲', 'ym': ym, 'category': category,
-                'rows': [{'id': str(i), 'vendor': name, 'amount': str(amount)} for i, (name, amount) in enumerate(lines)],
-            }, 0)
+            rows = [{'id': str(i), 'vendor': name, 'amount': str(amount)} for i, (name, amount) in enumerate(lines)]
+            supplier_details(s, ym, category, rows, zero if category == 'zero' else monthly)
 
     add_notice(s, 'dec-a', '2025-12-02', '70.00')
     add_notice(s, 'dec-b', '2025-12-05', '30.00')
@@ -517,11 +519,7 @@ def test_notice_matching_folds_whole_months_and_supplier_slices_without_guessing
 
 def test_manual_remainder_keeps_the_already_matched_supplier_separate(session):
     s = session
-    s.add(ProcMechManual(warehouse_name='甲', ym='2026-01', mech_2=100))
-    W.write(s, W.key('details', '甲', '2026-01', 'zero'), {
-        'warehouse': '甲', 'ym': '2026-01', 'category': 'zero',
-        'rows': [{'id': 'a', 'vendor': '甲机械', 'amount': '60.00'}],
-    }, 0)
+    supplier_details(s, '2026-01', 'zero', [{'id': 'a', 'vendor': '甲机械', 'amount': '60.00'}], 100)
     add_notice(s, 'title-supplier', '2026-03-01', '60.00', payee='甲机械', fields={'BillName': '26年1月零租'})
     add_notice(s, 'other-month', '2026-04-01', '40.00', payee='乙机械')
     add_notice(s, 'title-reject-global', '2026-05-01', '2.00', payee='甲机械')
@@ -539,6 +537,8 @@ def test_manual_remainder_keeps_the_already_matched_supplier_separate(session):
 
 
 def test_existing_notice_timing_items_can_still_be_reconciled(session):
+    from app.mod06_proc.workbench_records import key, write
+
     s = session
     save(s, ym='2026-01')
     entry = {'id': 'old-timing', 'warehouse': '甲', 'relation': 'notice', 'kind': 'timing',
@@ -547,7 +547,7 @@ def test_existing_notice_timing_items_can_still_be_reconciled(session):
                  {'id': 'old-clearing', 'amount': '5.00', 'mode': 'retrospective', 'target_month': '2026-01',
                   'note': '历史销账', 'created_at': '2026-02-03T12:00:00+08:00', 'operator': '核对员',
                   'undone_at': None, 'undone_by': None}]}
-    entry['revision'] = W.write(s, W.key('reconciling-item', entry['id']), entry.copy(), 0)
+    entry['revision'] = write(s, key('reconciling-item', entry['id']), entry.copy(), 0)
     state = W.reconciliation_state(s)
     assert notice_relation(state)['unexplained'] == '-33.00'
     assert notice_relation(state)['pending'] == '-103.00'
@@ -659,6 +659,8 @@ def test_retired_legacy_actions_are_rejected(session):
 
 
 def test_retirelegacy261225_migrates_active_legacy_rows_and_drops_big_project_table(session):
+    from app.mod06_proc.workbench_records import key, write
+
     import importlib.util
     from pathlib import Path
     from alembic.operations import Operations
@@ -675,18 +677,18 @@ def test_retirelegacy261225_migrates_active_legacy_rows_and_drops_big_project_ta
     with Operations.context(ctx):
         mod.downgrade()
         assert 'analysis_big_project' in sa_inspect(conn).get_table_names()
-        W.write(session, W.key('matter', 'm-active'), {
+        write(session, key('matter', 'm-active'), {
             'id': 'm-active', 'warehouse': '甲', 'text': '9月漏做4000元压路机',
             'completed': False, 'metadata': {'ref': 'x'},
         }, 0)
-        W.write(session, W.key('matter', 'm-withdrawn'), {
+        write(session, key('matter', 'm-withdrawn'), {
             'id': 'm-withdrawn', 'warehouse': '甲', 'text': '已撤回事项',
             'completed': False, 'withdrawn': True,
         }, 0)
-        W.write(session, W.key('ignore', '甲', 'report'), {
+        write(session, key('ignore', '甲', 'report'), {
             'warehouse': '甲', 'relation': 'report', 'amount': '-10.00',
         }, 0)
-        W.write(session, W.key('ignore', '乙', 'report'), {
+        write(session, key('ignore', '乙', 'report'), {
             'warehouse': '乙', 'relation': 'report', 'amount': '0.00',
         }, 0)
         session.flush()
@@ -731,11 +733,11 @@ def test_adoption_diff_added_changed_removed_and_moved_months(session):
     for field in ('added', 'changed', 'removed', 'affected_months'):
         assert preview['projects'][0]['diff'][field] == diff[field]
     assert 'adopted_at' not in preview['projects'][0]['diff']
-    old, revision = W.read(s, W.key('i8', '甲'))
+    old = W.state(s)['i8']
     repeat = adopt(s, sources, 'same-bills-new-fetch')
     assert repeat['projects'][0]['changed'] is False
     assert repeat['projects'][0]['diff']['affected_months'] == []
-    assert W.read(s, W.key('i8', '甲')) == (old, revision)
+    assert W.state(s)['i8'] == old
     assert W.reconciliation_state(s)['i8_diffs']['甲'] == diff
 
 
@@ -951,8 +953,10 @@ def test_clearing_review_uses_sign_and_absolute_balance(raw, timing, review):
 
 
 def test_old_amount_only_snapshot_carries_undated_remainder(session):
+    from app.mod06_proc.workbench_records import key, write
+
     opening(session, '13.02', '4.10')
-    W.write(session, W.key('i8', '甲'), {'warehouse': '甲', 'totals': {'usage': '7.09'}}, 0)
+    write(session, key('i8', '甲'), {'warehouse': '甲', 'totals': {'usage': '7.09'}}, 0)
     state = W.reconciliation_state(session)
     monthly = state['monthly']['甲']
     assert monthly['unmapped_bills']['settlement_plus_approval_total'] is None

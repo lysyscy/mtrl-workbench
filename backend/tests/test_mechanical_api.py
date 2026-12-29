@@ -397,14 +397,11 @@ def test_month_offset_and_quick_permanent_routes(api):
     url = '/api/m06/workbench/'
     assert api.client.post(url + 'settings', json={'shown_projects': ['甲'], 'revision': 0}).status_code == 200
     with api.factory.begin() as session:
-        workbench.write(session, workbench.key('history', '甲'), {
-            'warehouse': '甲', 'base_month': '2025-11', 'report_total': '0.00', 'i6': '0.00',
-        }, 0)
-        workbench.write(session, workbench.key('i8', '甲'), {
-            'warehouse': '甲', 'totals': {'usage': '10.00', 'project': '9.68', 'team': '0.00'},
-            'sources': {'usage': [{'id': 'u', 'amount': '10.00', 'periodName': '2026-01'}],
-                        'project': [{'id': 'p', 'amount': '9.68', 'periodName': '2026-02'}], 'team': []},
-        }, 0)
+        from tests.test_mechanical_reconciliation import adopt, opening
+
+        opening(session)
+        adopt(session, {'usage': [{'id': 'u', 'amount': '10.00', 'periodName': '2026-01'}],
+                        'project': [{'id': 'p', 'amount': '9.68', 'periodName': '2026-02'}], 'team': []})
     payload = {'warehouse': '甲', 'relation': 'internal', 'negative_ym': '2026-01', 'positive_ym': '2026-02'}
     created = api.client.post(url + 'month-offsets', json=payload)
     assert created.status_code == 200
