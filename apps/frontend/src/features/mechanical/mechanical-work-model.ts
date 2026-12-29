@@ -3,7 +3,37 @@ import { mechanicalMoney } from './mechanical-api';
 import type { I8Preview, MonthComparison, NoticeComparison, NoticeRelation, ReconciliationMode, ReconciliationState } from './mechanical-api';
 
 type Project = ReconciliationState['projects'][number];
-type Tier = 1 | 2 | 3 | 4;
+type QueueTier = 1 | 2 | 3 | 4;
+
+interface ProjectQueueEntry {
+  project: Project;
+  tier: QueueTier;
+  unexplained: string | null;
+  signals: { text: string; full: string };
+}
+
+interface ProjectQueueGroup {
+  tier: QueueTier;
+  label: string;
+  entries: ProjectQueueEntry[];
+}
+
+export interface ProjectQueueView {
+  mode: ReconciliationMode;
+  amountLabel: string;
+  entries: ProjectQueueEntry[];
+  visible: ProjectQueueEntry[];
+  groups: ProjectQueueGroup[];
+  active: Project | undefined;
+  missingI8: Project[];
+  pending: { actionable: number; unexplained: number };
+}
+
+const tierLabels: Record<ReconciliationMode, readonly [string, string, string, string]> = {
+  report: ['有未解释差额', '超期或待核实', '历史待补平', '已对平及其他'],
+  internal: ['有未解释差额', '超期或待核实', '历史待补平', '已对平及其他'],
+  notice: ['催通知书', '核差 / 待核实', '宽限等待', '已对平'],
+};
 
 export const reconciliationLabels = {
   report: { name: '报表核对', left: '报表', right: '固定 i6＋i8 班组使用', amountHint: '正数表示 i8 多做，负数表示 i8 少做' },
@@ -52,13 +82,22 @@ function groupByWarehouse<T extends { warehouse: string }>(rows: T[]) {
   return groups;
 }
 
+interface ModeQueue {
+  entries: ProjectQueueEntry[];
+  missingI8: Project[];
+  pending: { actionable: number; unexplained: number };
+}
+
 function indexQueue(data: ReconciliationState) {
   const byMode = (mode: ReconciliationMode) => ({
     items: groupByWarehouse(data.reconciling_items.filter(row => row.relation === mode)),
     relations: groupByWarehouse(data.relations.filter(row => row.relation === mode)),
   });
-  return { report: byMode('report'), internal: byMode('internal'), notice: byMode('notice'),
-    differences: groupByWarehouse(data.billDifferences.filter(row => !row.ignored)) };
+  return {
+    report: byMode('report'), internal: byMode('internal'), notice: byMode('notice'),
+    differences: groupByWarehouse(data.billDifferences.filter(row => !row.ignored)),
+    queues: {} as Partial<Record<ReconciliationMode, ModeQueue>>,
+  };
 }
 
 const queueIndexes = new WeakMap<ReconciliationState, ReturnType<typeof indexQueue>>();
@@ -79,71 +118,137 @@ export function projectItems(data: ReconciliationState, warehouse: string, mode:
   return queueIndex(data)[mode].items.get(warehouse) ?? [];
 }
 
-export function projectRelationTier(data: ReconciliationState, project: Project, mode: ReconciliationMode): Tier {
-  const rel = projectRelation(data, project.warehouse, mode);
-  if (rel.relation === 'notice') return rel.notice_tier;
-  const hasStaleOffset = data.monthly[project.warehouse]?.month_offsets?.some(row => row.relation === mode && row.stale);
-  if (hasStaleOffset || (rel.unexplained !== null && Number(rel.unexplained) !== 0) || rel.needs_clearing_review) return 1;
-
-  const items = projectItems(data, project.warehouse, mode);
-  if (items.some(i => i.overdue || (i.kind === 'clue' && i.status === 'open'))
-    || (mode === 'internal' && queueIndex(data).differences.has(project.warehouse))
-    || rel.i8_source_status === 'missing'
-    || (project.has_data && rel.raw === null)) return 2;
-  return items.some(i => i.kind === 'timing' && i.status === 'open') ? 3 : 4;
-}
-
-export function countPendingByMode(data: ReconciliationState, mode: ReconciliationMode) {
-  let actionable = 0, unexplained = 0;
-  for (const project of data.projects) {
-    const tier = projectRelationTier(data, project, mode);
-    if (tier <= 2 || (mode === 'notice' && tier === 3)) actionable++;
-    if (tier === 1) unexplained++;
-  }
-  return { actionable, unexplained };
-}
-
-export function projectQueueSignals(data: ReconciliationState, project: Project, mode: ReconciliationMode) {
+function evaluateProject(
+  index: ReturnType<typeof indexQueue>,
+  data: ReconciliationState,
+  project: Project,
+  mode: ReconciliationMode,
+): { entry: ProjectQueueEntry; missingI8: boolean } {
   const { warehouse } = project;
-  const rel = projectRelation(data, warehouse, mode);
-  const breakdown = data.monthly[warehouse]!;
+  const rel = (index[mode].relations.get(warehouse) ?? [])[0]!;
+  const breakdown = data.monthly[warehouse];
   if (rel.relation === 'notice') {
-    const { excluded_notices: excluded } = breakdown.notice;
+    const tier: QueueTier = rel.notice_tier;
+    const excluded = breakdown?.notice?.excluded_notices ?? [];
     const signals = [
       noticeOverdueSignal(rel),
       rel.over_invoiced && `多做 ${signedMoney(rel.unexplained)}`,
       rel.clue_count > 0 && `${rel.clue_count} 项待核实`,
-      rel.notice_tier === 3 && `宽限内 ${signedMoney(rel.unexplained)}`,
+      tier === 3 && `宽限内 ${signedMoney(rel.unexplained)}`,
       excluded.length > 0 && `${excluded.length} 笔已剔除通知书`,
     ].filter(Boolean);
-    const fallback = rel.notice_tier === 2 ? '累计差额待核对' : '已对平';
-    return { text: signals.slice(0, 2).join('，') || fallback, full: signals.join('，') || fallback };
+    const fallback = tier === 2 ? '累计差额待核对' : '已对平';
+    return {
+      entry: {
+        project,
+        tier,
+        unexplained: rel.unexplained,
+        signals: { text: signals.slice(0, 2).join('，') || fallback, full: signals.join('，') || fallback },
+      },
+      missingI8: false,
+    };
   }
-  const other = projectRelation(data, warehouse, mode === 'report' ? 'internal' : 'report');
-  const items = projectItems(data, warehouse, mode);
-  const clues = rel.clue_count ?? items.filter(i => i.kind === 'clue' && i.status === 'open').length;
-  const months = breakdown.months.filter(m => gapClass(monthGap(m, rel.relation)) !== 'recon-gap-neutral').length;
-  const docs = mode === 'internal' ? (queueIndex(data).differences.get(warehouse)?.length ?? 0) : 0;
-  const signals = [...new Set([
-    breakdown.month_offsets.some(row => row.relation === mode && row.stale) && '跨月抵消待复核',
+
+  const items = index[mode].items.get(warehouse) ?? [];
+  const hasStaleOffset = breakdown?.month_offsets?.some(row => row.relation === mode && row.stale) ?? false;
+  const hasUnexplained = rel.unexplained !== null && Number(rel.unexplained) !== 0;
+  const hasOverdue = items.some(i => i.overdue);
+  const openClues = items.filter(i => i.kind === 'clue' && i.status === 'open').length;
+  const hasOpenTiming = items.some(i => i.kind === 'timing' && i.status === 'open');
+  const docs = mode === 'internal' ? (index.differences.get(warehouse)?.length ?? 0) : 0;
+  const missingI8 = rel.i8_source_status === 'missing';
+
+  const tier: QueueTier = hasStaleOffset || hasUnexplained || rel.needs_clearing_review ? 1
+    : hasOverdue || openClues > 0 || docs > 0 || missingI8 || (project.has_data && rel.raw === null) ? 2
+    : hasOpenTiming ? 3 : 4;
+
+  const other = (index[mode === 'report' ? 'internal' : 'report'].relations.get(warehouse) ?? [])[0];
+  const clues = rel.clue_count ?? openClues;
+  const months = breakdown?.months?.filter(m => gapClass(monthGap(m, rel.relation)) !== 'recon-gap-neutral').length ?? 0;
+  const rawSignals = [...new Set([
+    hasStaleOffset && '跨月抵消待复核',
     rel.needs_clearing_review && '历史待补平需复核',
-    items.some(i => i.overdue) && '待补平已超期',
-    rel.i8_source_status === 'missing' && '最近 i8 全量抓取未返回',
+    hasOverdue && '待补平已超期',
+    missingI8 && '最近 i8 全量抓取未返回',
     rel.i8_source_status === 'no-records' && '本次i8来源无记录',
-    ...rel.missing_reasons,
+    ...(rel.missing_reasons ?? []),
     months > 0 && `${months} 个月有差`,
     clues > 0 && `${clues} 条待核实`,
     other && other.unexplained !== null && Number(other.unexplained) !== 0 && `${mode === 'report' ? 'i8内部' : '报表'} ${signedMoney(other.unexplained)}`,
     docs > 0 && `${docs} 笔单据两额不同`,
   ].filter((signal): signal is string => typeof signal === 'string' && signal.length > 0))];
-  if (!signals.length) {
-    const fallback = projectRelationTier(data, project, mode) === 3 ? '待补平跟踪中'
+
+  let signals: { text: string; full: string };
+  if (!rawSignals.length) {
+    const fallback = tier === 3 ? '待补平跟踪中'
       : rel.raw === null ? (project.has_data ? '金额待核实' : '尚未录入')
       : Number(rel.unexplained) === 0 ? '已对平' : '累计差额待核对';
-    return { text: fallback, full: fallback };
+    signals = { text: fallback, full: fallback };
+  } else {
+    const full = rawSignals.join('，');
+    signals = { text: rawSignals.length > 2 ? `${rawSignals.slice(0, 2).join('，')} 等 ${rawSignals.length} 项` : full, full };
   }
-  const full = signals.join('，');
-  return { text: signals.length > 2 ? `${signals.slice(0, 2).join('，')} 等 ${signals.length} 项` : full, full };
+
+  return { entry: { project, tier, unexplained: rel.unexplained, signals }, missingI8 };
+}
+
+const emptyModeQueue: ModeQueue = { entries: [], missingI8: [], pending: { actionable: 0, unexplained: 0 } };
+
+function modeQueue(data: ReconciliationState, mode: ReconciliationMode): ModeQueue {
+  if (!data.projects.length) return emptyModeQueue;
+  const index = queueIndex(data);
+  const cached = index.queues[mode];
+  if (cached) return cached;
+
+  let actionable = 0, unexplained = 0;
+  const missingI8: Project[] = [];
+  const entries = data.projects.map(project => {
+    const evaluated = evaluateProject(index, data, project, mode);
+    const { tier } = evaluated.entry;
+    if (tier <= 2 || (mode === 'notice' && tier === 3)) actionable++;
+    if (tier === 1) unexplained++;
+    if (evaluated.missingI8) missingI8.push(project);
+    return evaluated.entry;
+  }).sort((a, b) => a.tier - b.tier);
+
+  const built: ModeQueue = { entries, missingI8, pending: { actionable, unexplained } };
+  index.queues[mode] = built;
+  return built;
+}
+
+export function countPendingByMode(data: ReconciliationState, mode: ReconciliationMode) {
+  return modeQueue(data, mode).pending;
+}
+
+export function projectQueue(
+  data: ReconciliationState,
+  mode: ReconciliationMode,
+  options: { query?: string; current?: string } = {},
+): ProjectQueueView {
+  const { entries, missingI8, pending } = modeQueue(data, mode);
+  const needle = (options.query ?? '').trim().toLowerCase();
+  const visible = needle
+    ? entries.filter(({ project }) => `${project.name ?? ''} ${project.warehouse}`.toLowerCase().includes(needle))
+    : entries;
+  const labels = tierLabels[mode];
+  const buckets: ProjectQueueEntry[][] = [[], [], [], []];
+  for (const entry of visible) buckets[entry.tier - 1]!.push(entry);
+  const groups: ProjectQueueGroup[] = [];
+  for (let i = 0; i < buckets.length; i++) {
+    if (buckets[i]!.length) groups.push({ tier: (i + 1) as QueueTier, label: labels[i]!, entries: buckets[i]! });
+  }
+  const active = (options.current ? entries.find(entry => entry.project.warehouse === options.current) : undefined)?.project
+    ?? entries[0]?.project;
+  return {
+    mode,
+    amountLabel: mode === 'notice' ? '待跟进差额' : '未解释差额',
+    entries,
+    visible,
+    groups,
+    active,
+    missingI8,
+    pending,
+  };
 }
 
 function noticeOverdueSignal(relation: NoticeRelation) {

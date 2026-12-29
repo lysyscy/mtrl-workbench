@@ -13,7 +13,7 @@ import { I8Review } from './mechanical-i8-review';
 import { MonthPicker, ReconField, RequiredMark, useReconValidation, validMonth } from './mechanical-fields';
 import { ProjectDesk, ProjectQueue } from './mechanical-project-desk';
 import type { ConfirmDraftChange } from './mechanical-project-desk';
-import { countPendingByMode, projectRelation, projectRelationTier, reconciliationLabels } from './mechanical-work-model';
+import { countPendingByMode, projectQueue, reconciliationLabels } from './mechanical-work-model';
 import { randomUUID } from '@/shared/api/random-id';
 import { DialogPresence } from '@/shared/ui/workspace-motion';
 
@@ -70,10 +70,8 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
     });
   }
 
-  const ranked = data.projects.map(project => ({ project, tier: projectRelationTier(data, project, mode) })).sort((a, b) => a.tier - b.tier).map(row => row.project);
-  const missingI8Projects = mode === 'notice' ? [] : data.projects.filter(item => projectRelation(data, item.warehouse, mode).i8_source_status === 'missing');
-  const visible = ranked.filter(p => (p.name+' '+p.warehouse).toLowerCase().includes(query.trim().toLowerCase()));
-  const project = ranked.find(p => p.warehouse === current) ?? ranked[0];
+  const queue = projectQueue(data, mode, { query, current });
+  const project = queue.active;
   const activeWarehouse = project?.warehouse;
   useEffect(() => { if (activeWarehouse) setCurrent(activeWarehouse); }, [activeWarehouse]);
   function choose(wh: string, closeQueue = false) {
@@ -173,7 +171,7 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
     {feedback && <Button size="small" onClick={() => setFeedback('')}>关闭提示</Button>}
   </div> : null;
   const queueProps = {
-    data, projects:visible, current:activeWarehouse ?? '', mode, disabled:blocked, query, onQuery:setQuery,
+    queue, current:activeWarehouse ?? '', disabled:blocked, query, onQuery:setQuery,
   };
   const modeOptions = reconciliationModes.map(value => {
     const { actionable } = countPendingByMode(data, value);
@@ -198,14 +196,14 @@ export function MechanicalWork({me, data, label, writable, busy, paused, operate
       </div>}
     </div>
     {dialog !== 'fetch' && (fetchAction.pending || fetchAction.refreshError || fetchAction.storageError || fetchAction.revocationNotice) && fetchStatus}
-    {missingI8Projects.length > 0 && <div className="notice recon-feedback" role="alert">
-      <span>有 {missingI8Projects.length} 个已采用项目在最近一次 i8 全量抓取中未返回，已保留原累计，请核实：</span>
-      {missingI8Projects.map(item => <Button key={item.warehouse} htmlType="button" size="small" onClick={() => choose(item.warehouse)}>{item.name}</Button>)}
+    {queue.missingI8.length > 0 && <div className="notice recon-feedback" role="alert">
+      <span>有 {queue.missingI8.length} 个已采用项目在最近一次 i8 全量抓取中未返回，已保留原累计，请核实：</span>
+      {queue.missingI8.map(item => <Button key={item.warehouse} htmlType="button" size="small" onClick={() => choose(item.warehouse)}>{item.name}</Button>)}
     </div>}
     <div className="recon-shell">
       <aside aria-label="项目队列"><ProjectQueue {...queueProps} choose={choose}/></aside>
       <div className="recon-main">
-        <Button htmlType="button" className="recon-choose" disabled={blocked} onClick={() => open('queue')}>切换项目（{visible.length}）</Button>
+        <Button htmlType="button" className="recon-choose" disabled={blocked} onClick={() => open('queue')}>切换项目（{queue.visible.length}）</Button>
         {project ? <ProjectDesk key={JSON.stringify([project.warehouse, mode, draftVersion])} data={data} project={project} mode={mode}
           disabled={!writable || blocked} write={write} initialize={() => initialize(project.warehouse)}
           drafts={drafts} updateDraft={updateDraft} feedback={!dialog && feedbackView}

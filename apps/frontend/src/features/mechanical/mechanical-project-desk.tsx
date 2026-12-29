@@ -7,47 +7,40 @@ import { MonthlyComparison, NoticeMatched, NoticeTotalComparison } from './mecha
 import { ItemEditor, ItemLedger, PermanentReasonForm } from './mechanical-items';
 import type { ItemSelection } from './mechanical-items';
 import { Amount, validMonth } from './mechanical-fields';
-import { monthDraftKey, monthGap, noticeAction, projectItems, projectQueueSignals, projectRelation, projectRelationTier, reconciliationLabels, workTime } from './mechanical-work-model';
+import { monthDraftKey, monthGap, noticeAction, projectItems, projectRelation, reconciliationLabels, workTime } from './mechanical-work-model';
+import type { ProjectQueueView } from './mechanical-work-model';
 
 type Project = ReconciliationState['projects'][number];
 export type ConfirmDraftChange = (change: () => void) => void;
-const tiers = ['有未解释差额', '超期或待核实', '历史待补平', '已对平及其他'];
-const noticeTiers = ['催通知书', '核差 / 待核实', '宽限等待', '已对平'];
 
-export function ProjectQueue({data, projects, mode, current, choose, disabled, query, onQuery, embedded}: {
-  data: ReconciliationState; projects: Project[]; mode: ReconciliationMode; current: string; choose: (wh: string) => void; disabled: boolean;
+export function ProjectQueue({queue, current, choose, disabled, query, onQuery, embedded}: {
+  queue: ProjectQueueView; current: string; choose: (wh: string) => void; disabled: boolean;
   query: string; onQuery: (query: string) => void; embedded?: boolean;
 }) {
   const [i8Folded, setI8Folded] = useState<number[]>([4]);
   const [noticeFolded, setNoticeFolded] = useState<number[]>([4]);
-  const [folded, setFolded] = mode === 'notice' ? [noticeFolded, setNoticeFolded] : [i8Folded, setI8Folded];
-  const bucketed = projects.map(project => ({ project, tier: projectRelationTier(data, project, mode) }));
+  const [folded, setFolded] = queue.mode === 'notice' ? [noticeFolded, setNoticeFolded] : [i8Folded, setI8Folded];
   return <div className="recon-queue">
     {!embedded && <div className="recon-queue-head"><h2 className="recon-queue-title">项目</h2>
-      <small>{mode === 'notice' ? '待跟进差额' : '未解释差额'}</small></div>}
+      <small>{queue.amountLabel}</small></div>}
     <div className="recon-queue-filters">
       <Input aria-label="搜索项目" placeholder="搜索项目" allowClear value={query} disabled={disabled} onChange={e => onQuery(e.target.value)}/>
     </div>
-    {(mode === 'notice' ? noticeTiers : tiers).map((name, index) => {
-      const tier = index + 1;
-      const list = bucketed.filter(row => row.tier === tier);
-      if (!list.length) return null;
-      const open = !folded.includes(tier) || Boolean(query.trim());
-      return <section key={tier}>
+    {queue.groups.map(group => {
+      const open = !folded.includes(group.tier) || Boolean(query.trim());
+      return <section key={group.tier}>
         <Button type="text" className="recon-tier recon-disclose" aria-expanded={open}
-          onClick={() => setFolded(prev => prev.includes(tier) ? prev.filter(n => n !== tier) : [...prev, tier])}
-          disabled={Boolean(query.trim())}>{name}<span>{list.length}</span></Button>
-        {open && list.map(({ project }) => {
-          const rel = projectRelation(data, project.warehouse, mode);
-          const summary = projectQueueSignals(data, project, mode);
-          return <Button type="text" key={project.warehouse} className="recon-project" aria-current={current === project.warehouse} disabled={disabled} onClick={() => choose(project.warehouse)}>
-            <span className="recon-project-line"><strong title={project.name}>{project.name}</strong><Amount gap value={rel.unexplained}/></span>
-            <small title={summary.full}>{summary.text}</small>
-          </Button>;
-        })}
+          onClick={() => setFolded(prev => prev.includes(group.tier) ? prev.filter(n => n !== group.tier) : [...prev, group.tier])}
+          disabled={Boolean(query.trim())}>{group.label}<span>{group.entries.length}</span></Button>
+        {open && group.entries.map(({ project, unexplained, signals }) => (
+          <Button type="text" key={project.warehouse} className="recon-project" aria-current={current === project.warehouse} disabled={disabled} onClick={() => choose(project.warehouse)}>
+            <span className="recon-project-line"><strong title={project.name}>{project.name}</strong><Amount gap value={unexplained}/></span>
+            <small title={signals.full}>{signals.text}</small>
+          </Button>
+        ))}
       </section>;
     })}
-    {!projects.length && <p className="muted">没有匹配的项目。</p>}
+    {!queue.visible.length && <p className="muted">没有匹配的项目。</p>}
   </div>;
 }
 
