@@ -110,11 +110,25 @@ export function JcReceiptContents({ data, pending = data.unsettled, actions }: {
       { counts: [
           { label: '待指定归属', value: data.unsettledCount, attention: true },
           { label: '规则剔除', value: data.ignoredCount },
+          { label: 'i8 已消失', value: data.missingCount, attention: true },
         ],
         breakdown: [{ label: '材料名未补齐', value: data.materialBlank || null }] },
     ]} />
     {data.syncWarning && <p className="notice" role="alert">{data.syncWarning}</p>}
     <div className="jc-receipt-detail">
+      {data.missingItems.length > 0 && <section className="i8-receipt-section" aria-label="i8 已消失的合同">
+        <h3>i8 已消失的合同（{data.missingCount ?? data.missingItems.length} 条）</h3>
+        <p className="notice" role="alert">以下集采合同在本次抓取范围内已从 i8 消失（可能已在 i8 删除或改期），本地台账、发票及付款子表已保留未删除，请尽快在集采台账页核对。</p>
+        <ul className="i8-receipt-list">{data.missingItems.map(row => <li key={row.id}>
+          <div className="i8-receipt-row-heading">
+            <strong>{row.contract}</strong>
+            {row.date && <span>{row.date}</span>}
+          </div>
+          {row.project && <p>{row.project}</p>}
+          {(row.document || row.material) && <p>{[row.document, row.material && `材料：${row.material}`].filter(Boolean).join(' · ')}</p>}
+          {(row.supplier || row.amount) && <p>{[row.supplier, row.amount && `合同金额 ${row.amount}`].filter(Boolean).join(' · ')}</p>}
+        </li>)}</ul>
+      </section>}
       {pending.length > 0 && <section className="i8-receipt-section" aria-label="待指定归属">
         <h3>待指定归属（{data.unsettledCount === null ? '已记录 ' : ''}{pending.length} 条{
           data.unsettledCount !== null && data.unsettledCount > data.unsettled.length ? '可查看' : ''}）</h3>

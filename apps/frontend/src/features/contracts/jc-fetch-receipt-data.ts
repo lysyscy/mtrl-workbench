@@ -62,6 +62,22 @@ export function readReceiptRows(value: unknown, ignored: boolean): ReceiptRow[] 
   });
 }
 
+function readMissingItems(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  const occurrences = new Map<string, number>();
+  return value.flatMap(row => {
+    if (!record(row) || typeof row.contract_no !== 'string' || !row.contract_no.trim()) return [];
+    const field = (key: string) => typeof row[key] === 'string' ? row[key] : '';
+    const project = field('project_name'), document = field('bill_name'), material = field('material_name');
+    const supplier = field('supplier_name'), date = field('contract_date'), amount = field('contract_amt');
+    return [{
+      id: receiptRowKey([row.contract_no.trim(), project, document, material, supplier, date, amount], occurrences),
+      contract: row.contract_no.trim(), project, document, material, supplier, date,
+      amount: /^-?\d+\.\d{2}$/.test(amount) ? money(amount) : '',
+    } as const];
+  });
+}
+
 export function readReceipt(value: unknown) {
   if (record(value) && value.receipt === null) return null;
   if (!record(value) || !record(value.receipt)) throw new ApiError('抓取结果读取不完整，请重试。');
@@ -71,6 +87,7 @@ export function readReceipt(value: unknown) {
   }
   const ignored = readReceiptRows(item.ignored, true);
   const unsettled = readReceiptRows(item.unsettled, false);
+  const missingItems = readMissingItems(item.missing_items);
   const summary = record(item.summary) ? item.summary : {};
   const groups = Array.isArray(item.ignored_projects) ? item.ignored_projects.flatMap(group =>
     record(group) && typeof group.name === 'string' && count(group.count) !== null
@@ -86,6 +103,7 @@ export function readReceipt(value: unknown) {
     syncWarning: typeof item.sync_warning === 'string' ? item.sync_warning.replaceAll('**', '') : '',
     matchedItems: readMatchedItems(item.matched_items), matchedItemsTotal: count(item.matched_items_total),
     ignoredCount: count(item.ignored_count), unsettledCount: count(item.unsettled_count),
+    missingCount: count(item.missing_count), missingItems,
     ignored, unsettled, groups,
   };
 }

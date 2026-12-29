@@ -121,6 +121,7 @@ def list_contracts(
             "arch": row.arch,
             "arch_no": row.arch_no,
             "ret_date": row.ret_date,
+            "missing_in_i8": bool(getattr(row, "missing_in_i8", False)),
             "project_key": str(wh or ""),          # ⭐ 筛选键（仓库名）
         })
     return out
@@ -594,6 +595,55 @@ def upsert_fetched_contracts(s: Session, *, project_id: int, rows: list[dict]) -
     return {"inserted": inserted, "refreshed": refreshed, "changed": changed, "skipped": skipped, "items": items}
 
 
+def reconcile_missing_contracts(
+    s: Session,
+    *,
+    returned_nos: set[str],
+    since: str,
+    complete_scope: bool,
+) -> list[dict]:
+    """核对本次完整抓取范围内在上游消失的集采合同：仅打标、绝不物理删除；重抓再出现自动消标。"""
+    projects = PS.warehouse_index(s)
+    wh_by_id = {int(p.id): str(p.warehouse_name) for p in projects.values()}
+    rows = s.execute(select(JcContract).order_by(JcContract.contract_date, JcContract.id)).scalars().all()
+
+    for row in rows:
+        no = str(row.contract_no or "").strip()
+        if no and no in returned_nos and getattr(row, "missing_in_i8", False):
+            row.missing_in_i8 = False
+
+    if not complete_scope or not returned_nos:
+        s.flush()
+        return []
+
+    missing_items: list[dict] = []
+    for row in rows:
+        no = str(row.contract_no or "").strip()
+        if not no:
+            continue
+        if since:
+            if bool(getattr(row, "contract_date_locked", False)):
+                continue
+            cdate = str(row.contract_date or "")
+            if not cdate or cdate < since:
+                continue
+        if no in returned_nos:
+            continue
+        row.missing_in_i8 = True
+        missing_items.append({
+            "id": int(row.id),
+            "contract_no": no,
+            "project_name": wh_by_id.get(int(row.project_id), ""),
+            "bill_name": str(row.bill_name or ""),
+            "material_name": str(row.material_name or ""),
+            "supplier_name": str(row.supplier or ""),
+            "contract_date": str(row.contract_date or ""),
+            "contract_amt": format(try_money(row.contract_amt) or ZERO, ".2f"),
+        })
+    s.flush()
+    return missing_items
+
+
 # ============================================================ 甲方单位分类（`M5-6b`）
 
 def list_party_kinds(s: Session) -> list[dict]:
@@ -697,6 +747,8 @@ def fetch_receipt(run) -> dict:
         "ignored": detail.get("jc_ignored"),
         "unsettled_count": detail.get("jc_unsettled_count"),
         "ignored_count": detail.get("jc_ignored_count"),
+        "missing_count": detail.get("jc_missing_count"),
+        "missing_items": detail.get("jc_missing_items"),
     }
 
 

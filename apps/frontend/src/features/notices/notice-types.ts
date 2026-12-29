@@ -9,6 +9,7 @@ import type { BatchView } from './notice-print';
 import type { useNoticeCellSaves } from './notice-cell-save';
 
 export interface NoticeFilters {
+  onlyMissing?: boolean;
   period: string;
   projects: number[];
   category: string;

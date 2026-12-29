@@ -68,6 +68,20 @@
   font-size: calc(12px * var(--fscale));
 }
 .contract-selection-count { font-weight: 600; }
+.contract-missing-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(10px * var(--fscale));
+  margin: 0;
+  padding: calc(8px * var(--fscale)) var(--contract-inset);
+  background: var(--wn-l);
+  color: var(--wn-d);
+  border-block-end: 1px solid var(--bd2);
+  line-height: 1.5;
+}
+.contracts-grid .contract-row-missing .ag-cell { background: var(--wn-l); }
+.contract-missing-tag { margin-inline-start: 4px; flex: none; }
 @container contracts (max-width: 1080px) {
   .contract-filters { column-gap: 8px; }
   .contract-project-field .business-project-picker { max-width: calc(114px * var(--fscale)); }

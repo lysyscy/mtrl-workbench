@@ -135,10 +135,24 @@ function FetchResult({ job, acknowledge }: { job: FinishedNoticeFetchJob; acknow
           {([
             ['i8 返回', result.fetched, false], ['已保存', result.saved, false], ['新增', result.created, false],
             ['更新', result.updated, false], ['本次剔除', result.excluded, true], ['待归属未写入', result.unresolved, true],
+            ['i8 已消失', result.missing_in_i8, true],
           ] as const).map(([label, count, attention]) => <div key={label} className={attention && count > 0 ? 'i8-receipt-count is-attention' : 'i8-receipt-count'}>
             <dt>{label}</dt><dd className="i8-receipt-count-value"><b>{count}</b> 条</dd>
           </div>)}
         </dl>}
+        {result.notices_saved && result.missing_in_i8_items.length > 0 && <section className="i8-receipt-section" aria-label="i8 已消失的通知书">
+          <h3>i8 已消失的通知书（{result.missing_in_i8 || result.missing_in_i8_items.length} 条）</h3>
+          <p className="notice" role="alert">以下付款通知书在本次抓取范围内已从 i8 消失（可能已在 i8 删除或改期），本地记录及下游关联已保留未删除，请尽快在付款通知书页核对。</p>
+          <ul className="i8-receipt-list">{result.missing_in_i8_items.map(item => <li key={item.notice_id}>
+            <div className="i8-receipt-row-heading">
+              <strong>{item.bill_no || `通知书 ${item.notice_id}`}</strong>
+              {item.doc_date && <span>{item.doc_date}</span>}
+            </div>
+            {item.project_name && <p>{item.project_name}</p>}
+            {(item.bill_name || item.payee) && <p>{[item.bill_name, item.payee].filter(Boolean).join(' · ')}</p>}
+            {item.amount_approved && <p>审批金额 {item.amount_approved}</p>}
+          </li>)}</ul>
+        </section>}
         {result.notices_saved && <Suspense fallback={<p role="status">正在加载变更明细…</p>}>
           <FetchChangeDetails job={job} />
         </Suspense>}

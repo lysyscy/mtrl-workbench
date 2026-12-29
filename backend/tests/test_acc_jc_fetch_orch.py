@@ -57,6 +57,7 @@ def test_rule_receipt_preserves_matched_conditions_and_existing_contract():
             result = _run_fetch(s, confirmed=True, fetch=lambda client: data, sync=lambda *a, **kw: {})
             assert result["ignored"] == result["unmatched"] == 1
             current = R.contract_of(s, old.id)
+            assert current is not None
             assert current.material_name == "原材料" and current.tag == "不纳入"
             assert "被剔除的甲方" not in R.party_kind_map(s)
             R.delete_ignored(s, ignore_id=rule["id"])
@@ -159,9 +160,10 @@ def test_先同步常用项目再匹配_否则会把该纳管的判成不需要(
             "回执要**报出**匹配不上的项目名（禁静默）"
 
         # ② 匹配上的落了库、匹配的**没落**
-        assert R.one_by_no(s, "__自检_F_1__") is not None, "匹配上 ⇒ 必须落库"
+        matched = R.one_by_no(s, "__自检_F_1__")
+        assert matched is not None, "匹配上 ⇒ 必须落库"
         assert R.one_by_no(s, "__自检_F_2__") is None, "匹配不上 ⇒ **不落库**（= 不需要）"
-        assert R.one_by_no(s, "__自检_F_1__").tag == "纳入台账", "抓取落的默认「纳入台账」（`TAIL-97`）"
+        assert matched.tag == "纳入台账", "抓取落的默认「纳入台账」（`TAIL-97`）"
         s.rollback()
 
 
@@ -302,6 +304,7 @@ def test_未审批合同实际写入且审批后重抓只刷新(monkeypatch, rol
     assert ledger.json()['fetch_default_since'] == '2026-11-06'
     with session_scope() as s:
         same = R.one_by_no(s, '__approval_0__')
+        assert same is not None
         assert same.id == pending_id
         assert same.approve_status == '已审批'
         assert same.contract_amt == Decimal('125.00')
@@ -317,3 +320,71 @@ def test_未审批合同实际写入且审批后重抓只刷新(monkeypatch, rol
         ('__approval_0__', 'updated', '130.00'),
     ]
     assert history_receipt(capped['id']) == capped
+
+
+def test_missing_contract_scope_history_and_preserved_subtables(rollback_db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.mod02_i8 import contract_source
+    from app.mod11_jc import api
+    from app.mod14_config import jc_ignore_api
+
+    app = FastAPI()
+    app.include_router(api.router)
+    app.include_router(jc_ignore_api.router)
+    http = TestClient(app)
+    since = '2026-09-15'
+    with session_scope() as s:
+        project = pj_repo.create_project(s, project_type=TYPE_NORMAL, name_full=FULL_NEW,
+                                         warehouse_name=WH_NEW, phid='9')
+        for no in ('MOVE', 'LOCK', 'OLD', '', 'IGNORED', 'UNMATCHED', 'CURRENT'):
+            contract = R.insert_contract(s, project_id=project.id, contract_date='2026-09-14' if no == 'OLD' else since)
+            contract.contract_no = no
+            contract.contract_date_locked = no == 'LOCK'
+        R.add_ignored(s, kind='keyword', name_full=FULL_NEW, bill_name_keyword='剔除合同')
+        s.flush()
+        moved = R.one_by_no(s, 'MOVE')
+        assert moved is not None
+        moved_id = moved.id
+        R.insert_invoice(s, contract_id=moved_id, kind='supplier', invoice_date=since, amount=80)
+        R.insert_payment(s, contract_id=moved_id, pay_date=since, amount=60)
+        invoices, payments = R.invoices_of(s, moved_id), R.payments_of(s, moved_id)
+
+    def ledger():
+        rows = http.get('/api/m11/list').json()['rows']
+        return {r['contract_no']: r['missing_in_i8'] for r in rows}
+
+    def run(rows, start=since):
+        with session_scope() as s:
+            return _run_fetch(s, confirmed=True, since=start, fetch=lambda client: rows, sync=lambda *a, **kw: {})
+
+    assert run([])['missing_in_i8'] == 0
+    assert not any(ledger().values())
+    monkeypatch.setattr(contract_source, 'configured_url', lambda: 'http://i8.test/contracts')
+    response = {'totalRows': 2, 'Record': [{'BillNo': 'CURRENT', 'BillDt': since, 'PhidPc_EXName': FULL_NEW}]}
+    client = SimpleNamespace(post_json=lambda *a, **kw: response, close=lambda: None)
+    with session_scope() as s:
+        partial = _run_fetch(s, confirmed=True, since=since, client_factory=lambda: client, sync=lambda *a, **kw: {})
+    assert partial['fetched'] == 1 and partial['missing_in_i8'] == 0
+    assert not any(ledger().values())
+
+    source = {**_fetch_rows()[0], 'contract_no': 'CURRENT'}
+    rows = [source, {**source, 'contract_no': 'IGNORED', 'bill_name': '剔除合同'},
+            {**source, 'contract_no': 'UNMATCHED', 'project_name': '未建档'}]
+    result = run(rows)
+    assert result['ignored'] == result['unmatched'] == result['missing_in_i8'] == 1
+    assert [item['id'] for item in result['missing_items']] == [moved_id]
+    assert result['receipt']['missing_count'] == 1
+    assert result['receipt']['missing_items'] == result['missing_items']
+    assert ledger() == {no: no == 'MOVE' for no in ('MOVE', 'LOCK', 'OLD', '', 'IGNORED', 'UNMATCHED', 'CURRENT')}
+    with session_scope() as s:
+        assert R.invoices_of(s, moved_id) == invoices and R.payments_of(s, moved_id) == payments
+
+    run([*rows, {**source, 'contract_no': 'MOVE', 'sign_date': '2026-08-01'}], '')
+    assert ledger()['MOVE'] is False
+    with session_scope() as s:
+        restored = R.one_by_no(s, 'MOVE')
+        assert restored is not None and restored.id == moved_id
+        assert R.invoices_of(s, moved_id) == invoices and R.payments_of(s, moved_id) == payments
+    history = http.get('/api/m14/jc-ignore/receipt', params={'run_id': result['run_record_id']})
+    assert history.json()['receipt'] == result['receipt']

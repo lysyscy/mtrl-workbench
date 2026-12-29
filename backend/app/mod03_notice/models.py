@@ -102,6 +102,7 @@ class PaymentNotice(Base):
     jc_auto_link_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # 拟付款方式由核对后确认写入；空值沿用付款计划，重抓不覆盖。
     planned_pay_method: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    missing_in_i8: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class NoticeFetchJob(Base):

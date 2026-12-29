@@ -31,6 +31,7 @@ const contractSchema = v.object(contractEntries);
 const rowFields = v.object({
   project_key: v.string(), notice_ids: v.array(positiveId),
   approve_status: v.nullable(v.picklist(contractApprovalStatuses)),
+  missing_in_i8: v.optional(v.boolean()),
 });
 const invoiceSchema = v.intersect([v.object({ id: positiveId, kind: v.string(), date: v.string(), amount: moneyText }), nonArrayObject]);
 const detailFields = v.object({ supplier_invoices: v.array(invoiceSchema), trade_invoices: v.array(invoiceSchema) });

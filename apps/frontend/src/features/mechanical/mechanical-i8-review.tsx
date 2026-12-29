@@ -141,7 +141,7 @@ function ProjectReview({ project, name, checked, disabled, onCheck }: {
 function PreviewExceptions({ preview, label }: { preview: I8Preview; label: (wh: string) => string }) {
   const { unmapped_projects, missing_projects } = preview;
   if (!unmapped_projects.length && !missing_projects.length) return null;
-  return <details className="recon-preview-exceptions">
+  return <details className="recon-preview-exceptions" open={missing_projects.length > 0 || undefined}>
     <summary>取数例外（{unmapped_projects.length + missing_projects.length}）</summary>
     {unmapped_projects.length > 0 && <section className="recon-review-month"><h4>归属待确认</h4>
       <ul>{unmapped_projects.map(project => <li key={project.projectId}>
@@ -176,6 +176,9 @@ export function I8Review({ preview, label, changedOnly, setChangedOnly, selected
       <Button className="recon-refetch" disabled={refetchDisabled} onClick={refetch}>重新抓取</Button>
     </div>
     <p className="muted">{sourceTotals.map(([kind, name]) => `${name} ${preview.counts[kind]} 笔`).join('，')}。金额单位为元。</p>
+    {preview.missing_projects.length > 0 && <p className="notice" role="alert">
+      本次全量抓取有 {preview.missing_projects.length} 个已采用项目未从 i8 返回（可能上游单据已清空或项目权限变更），已保留原累计，请在下方「取数例外」中核实。
+    </p>}
     {visible.length ? <ul className="recon-review-projects" aria-label="i8 累计采用预览">
       {visible.map(project => {
         const { warehouse } = project;

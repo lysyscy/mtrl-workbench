@@ -74,6 +74,7 @@ export interface FetchReceipt {
   summary: Record<string, unknown>;
   items: Record<string, unknown>[] | null;
   keptAdjustmentItems?: Record<string, unknown>[] | null;
+  missingInI8Items?: Record<string, unknown>[] | null;
   warning?: string;
   note?: string;
   error?: string;
@@ -89,6 +90,7 @@ export function readFetchReceipt(value: unknown, source: ReceiptSource): FetchRe
       ? value.duration_seconds : null,
     summary: value.summary, items: Array.isArray(value.items) ? value.items.filter(record) : null,
     keptAdjustmentItems: Array.isArray(value.kept_adjustment_items) ? value.kept_adjustment_items.filter(record) : null,
+    missingInI8Items: Array.isArray(value.missing_in_i8_items) ? value.missing_in_i8_items.filter(record) : null,
     warning: optionalText(value.warning), note: optionalText(value.note), error: optionalText(value.error_message),
   };
 }

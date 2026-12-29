@@ -56,6 +56,7 @@ from app.mod02_i8.client import I8Client, I8OnlineConflictError, serialize_fetch
 from app.mod02_i8.notice_source import (  # noqa: PLC2701 —— 同层复用，见模块头
     _extract_records,
     _first,
+    _total_rows,
     approve_status_of,
 )
 
@@ -111,6 +112,7 @@ class ContractFetcher:
     def __init__(self, client: I8Client) -> None:
         self._client = client
         self.source_count = 0
+        self.complete_scope = True
 
     def fetch_all(self, *, since: str = "") -> list[dict]:
         """取一次（**人工触发**）⇒ 映射后的行列表（无法识别编号的**已丢弃**，见 `_map_record`）。
@@ -129,6 +131,7 @@ class ContractFetcher:
         params = build_params()
         body = build_body(since=since)
         records: list[dict] = []
+        resp: Any = None
         for attempt in range(EMPTY_RETRY + 1):
             # ⚠️ `timeout` 必须显式放大（见 `LIST_TIMEOUT`：默认 30s 必超时）
             resp = self._client.post_json(
@@ -138,6 +141,12 @@ class ContractFetcher:
                 break
             logger.warning("i8 采购合同返回 0 条 —— 再确认一次（防偶发回有效空 ⇒ 整批漏抓）")
             time.sleep(EMPTY_RETRY_SLEEP)
+        total = _total_rows(resp)
+        self.complete_scope = (
+            isinstance(resp, (dict, list))
+            and len(records) < int(LIST_LIMIT)
+            and (total is None or len(records) == total)
+        )
         mapped: list[dict] = []
         # 已审批、未审批均参与后续归属匹配与写入；审批状态只保留原映射。
         for rec in records:

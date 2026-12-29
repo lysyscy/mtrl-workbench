@@ -88,6 +88,7 @@ export function projectRelationTier(data: ReconciliationState, project: Project,
   const items = projectItems(data, project.warehouse, mode);
   if (items.some(i => i.overdue || (i.kind === 'clue' && i.status === 'open'))
     || (mode === 'internal' && queueIndex(data).differences.has(project.warehouse))
+    || rel.i8_source_status === 'missing'
     || (project.has_data && rel.raw === null)) return 2;
   return items.some(i => i.kind === 'timing' && i.status === 'open') ? 3 : 4;
 }
@@ -127,6 +128,7 @@ export function projectQueueSignals(data: ReconciliationState, project: Project,
     breakdown.month_offsets.some(row => row.relation === mode && row.stale) && '跨月抵消待复核',
     rel.needs_clearing_review && '历史待补平需复核',
     items.some(i => i.overdue) && '待补平已超期',
+    rel.i8_source_status === 'missing' && '最近 i8 全量抓取未返回',
     rel.i8_source_status === 'no-records' && '本次i8来源无记录',
     ...rel.missing_reasons,
     months > 0 && `${months} 个月有差`,

@@ -681,3 +681,20 @@ def test_matrix_json_preserves_large_amount_as_numeric_cents():
 
     amount = Decimal('9999999999999999.99')
     assert json.loads(_matrix_json({'amounts': [amount, None]}), parse_float=Decimal) == {'amounts': [amount, None]}
+
+
+def test_missing_i8_check_requires_nonempty_full_scope_and_clears_on_preview(session):
+    adopt_i8(session, [i8_project('乙')])
+
+    def check(projects, full_scope):
+        W.i8_preview(session, {'projects': projects, 'full_scope': full_scope})
+        session.expire_all()
+        report = W.reconciliations(session, ['乙'])[0][0]
+        assert report['i8_usage'] == '100.12'
+        return report['i8_source_status']
+
+    assert check([i8_project()], False) == 'available'
+    assert check([], True) == 'available'
+    assert check([i8_project()], True) == 'missing'
+    assert check([], True) == 'missing'
+    assert check([i8_project('乙')], False) == 'available'

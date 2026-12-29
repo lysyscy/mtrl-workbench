@@ -627,11 +627,19 @@ def i8_preview(s, data):
                 'candidate_warehouses': deepcopy(original.get('candidate_warehouses', []))})
     missing_projects = []
     if data.get('full_scope'):
+        fetched_at = next((item.get('fetched_at') for item in data.get('projects') or [] if item.get('fetched_at')), None)
+        has_upstream_data = bool(seen or unmapped_projects)
         for row in s.scalars(select(Record).where(Record.key.like('i8:%')).order_by(Record.key)):
             old = row.payload
             if old['warehouse'] not in seen:
                 missing_projects.append({'warehouse': old['warehouse'], 'totals': old['totals'],
                                          'fetched_at': old.get('fetched_at')})
+                if has_upstream_data:
+                    check_key = key('i8-check', old['warehouse'])
+                    _, check_revision = read(s, check_key)
+                    write(s, check_key, {'warehouse': old['warehouse'], 'projectId': str(old.get('projectId') or ''),
+                                         'source_status': 'missing', 'fetched_at': fetched_at,
+                                         'scope': deepcopy(data.get('scope'))}, check_revision)
     return make_preview(s, 'i8', data, {'projects': projects, 'unmapped_projects': unmapped_projects,
                                         'missing_projects': missing_projects})
 

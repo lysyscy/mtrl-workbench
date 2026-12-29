@@ -177,6 +177,8 @@ class FetchResponse(BaseModel):
     ignored_count: int = 0
     excluded: int = 0
     unresolved: int = 0
+    missing_in_i8: int = 0
+    missing_in_i8_items: list[dict] = Field(default_factory=list)
     auto_linked: int = 0
     auto_linked_items: list[dict] = Field(default_factory=list)
     manual_review: int = 0
@@ -326,6 +328,7 @@ class NoticeItemOut(ApiResponseBase):
     has_any_flow: bool
     has_link: bool
     is_overpaid: bool
+    missing_in_i8: bool = False
 
 
 class NoticeListResponse(ApiResponseBase):

@@ -47,6 +47,8 @@ def case(monkeypatch, rollback_db):
                       parent_shell_id=shell.id, match_keywords=['甲']))
     app = FastAPI()
     app.include_router(router.router)
+    from app.mod03_notice.notice_api_router import api_router
+    app.include_router(api_router)
     from app.mod02_i8.router import router as i8_router
     app.include_router(i8_router)
     with TestClient(app) as client:
@@ -60,9 +62,9 @@ def row(identity, *, bad=False, **changes):
                 doc_date='2026-10-01', amount_approved=100, **changes)
 
 
-def fetch(case):
+def fetch(case, month='2026-10'):
     with closing(case.open_client()) as client:
-        return ex.run_notice_fetch('2026-10', client).model_dump(mode='json')
+        return ex.run_notice_fetch(month, client).model_dump(mode='json')
 
 
 
@@ -86,7 +88,7 @@ def test_valid_rows_commit_and_ignored_rows_report_reasons(case):
     historical = case.client.get(f"/api/m02/fetch/records/{receipt['id']}/receipt")
     assert historical.json()['receipt'] == receipt
     assert receipt['summary'] == {
-        'total': 3, 'created': 2, 'updated': 0, 'excluded': 1, 'written': 2, 'unsettled': 1,
+        'total': 3, 'created': 2, 'updated': 0, 'excluded': 1, 'written': 2, 'unsettled': 1, 'missing_in_i8': 0,
     }
     assert [row['bill_no'] for row in receipt['items']] == ['BAD']
 
@@ -216,4 +218,52 @@ def test_archive_loaders_reuse_the_notice_client_and_new_project_is_adopted(case
     assert result['upserted'] == 1 and result['ignored'] == []
     with db.session_scope() as s:
         stored = s.scalar(select(PaymentNotice).where(PaymentNotice.ph_id == 'NEW-PROJECT'))
-        assert s.get(Project, stored.ownership_id).warehouse_name == '新仓库'
+        assert stored is not None and stored.ownership_id is not None
+        project = s.get(Project, stored.ownership_id)
+        assert project is not None and project.warehouse_name == '新仓库'
+
+
+def test_missing_notice_scope_receipts_and_cross_month_reappearance(case):
+    case.rows = [row('MOVE'), row('UNSETTLED'), row('EXCLUDED', biz_type='付劳务公司款'),
+                 row('MANUAL'), row('OUTSIDE')]
+    fetch(case)
+    with db.session_scope() as s:
+        notices = {n.ph_id: n for n in s.scalars(case.notices)}
+        notices['MANUAL'].is_manual = True
+        notices['OUTSIDE'].doc_date = '2026-09-30'
+        assert notices['EXCLUDED'].excluded
+        moved_id = notices['MOVE'].id
+
+    case.rows = []
+    assert fetch(case)['missing_in_i8'] == 0
+    case.error = RuntimeError('fetch failed')
+    with pytest.raises(RuntimeError, match='fetch failed'):
+        fetch(case)
+    with db.session_scope() as s:
+        assert not any(n.missing_in_i8 for n in s.scalars(case.notices))
+
+    case.error = None
+    case.rows = [row('UNSETTLED', bad=True), row('CURRENT')]
+    result = fetch(case)
+    assert [item['bill_no'] for item in result['ignored']] == ['UNSETTLED']
+    assert result['missing_in_i8'] == 1
+    assert [item['notice_id'] for item in result['missing_in_i8_items']] == [moved_id]
+    receipt = result['receipt']
+    assert receipt['summary']['missing_in_i8'] == 1
+    assert receipt['missing_in_i8_items'] == result['missing_in_i8_items']
+
+    def flags():
+        items = case.client.get('/api/m03/notice-list', params={'period': ''}).json()['items']
+        return {item['notice_id']: item['missing_in_i8'] for item in items}
+
+    assert flags()[moved_id] is True
+    with db.session_scope() as s:
+        assert {n.ph_id for n in s.scalars(case.notices) if n.missing_in_i8} == {'MOVE'}
+    case.rows = [{**row('MOVE'), 'doc_date': '2026-11-01', 'bill_no': 'RENUMBERED'}]
+    assert fetch(case, '2026-11')['missing_in_i8'] == 0
+    assert flags()[moved_id] is False
+    with db.session_scope() as s:
+        restored = s.get(PaymentNotice, moved_id)
+        assert restored is not None and restored.doc_date == '2026-11-01'
+    historical = case.client.get(f"/api/m02/fetch/records/{receipt['id']}/receipt")
+    assert historical.json()['receipt'] == receipt

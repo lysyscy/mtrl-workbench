@@ -12,7 +12,7 @@ def fetch_receipt(run) -> dict | None:
     if detail.get("notice_fetch") or target.startswith("付款通知书 ") or re.fullmatch(r"\d{4}-\d{2}", target):
         source = "notices"
         scope = target.removeprefix("付款通知书 ")
-        summary = {key: detail.get(key) for key in ("total", "created", "updated", "excluded")}
+        summary = {key: detail.get(key) for key in ("total", "created", "updated", "excluded", "missing_in_i8")}
         if all(type(detail.get(key)) is int and detail[key] >= 0 for key in ("created", "updated")):
             summary["written"] = detail["created"] + detail["updated"]
         items = detail.get("unresolved")
@@ -53,6 +53,16 @@ def fetch_receipt(run) -> dict | None:
                 for row in raw_kept[:200] if isinstance(row, dict)
             ]
 
+    missing_in_i8_items = None
+    if source == "notices":
+        raw_missing = detail.get("missing_in_i8_items")
+        if isinstance(raw_missing, list):
+            missing_keys = ("notice_id", "bill_no", "doc_date", "bill_name", "project_name", "payee", "amount_approved")
+            missing_in_i8_items = [
+                {key: row.get(key) for key in missing_keys}
+                for row in raw_missing[:200] if isinstance(row, dict)
+            ]
+
     record = run_record_out(run)
     out = {
         "id": record.id,
@@ -69,4 +79,6 @@ def fetch_receipt(run) -> dict | None:
     }
     if kept_adjustment_items is not None:
         out["kept_adjustment_items"] = kept_adjustment_items
+    if missing_in_i8_items is not None:
+        out["missing_in_i8_items"] = missing_in_i8_items
     return out

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
 from app.core.errors import MustReportError
+from app.core.money import to_money
 from app.mod03_notice.domain import StatTrace, adjust_stat
 from app.mod03_notice.models import EXCLUDE_BY_MANUAL, EXCLUDE_BY_RULE, NoticeStatLog, PaymentNotice
 
@@ -335,8 +336,72 @@ def notice_display_rows(session: Session, *, limit: int = NOTICE_LIST_LIMIT, com
     stmt = select(n.id, n.doc_date, n.bill_no, _bill_name_fields() if compact else n.fields, n.project_name, n.category,
                   n.biz_type, n.payee, n.input_by, n.amount_approved, n.stat_settle, n.stat_paid,
                   n.approve_status, n.excluded, n.exclude_source, n.i8_revoked, n.is_manual,
-                  n.ownership_id, n.jc_supplier, n.planned_pay_method)
+                  n.ownership_id, n.jc_supplier, n.planned_pay_method, n.missing_in_i8)
     return list(session.execute(_notice_list_window(stmt, limit)))
+
+
+def reconcile_missing_notices(
+    session: Session,
+    *,
+    returned_ph_ids: set[str],
+    start_date: str | None,
+    end_date: str | None,
+) -> list[dict]:
+    """核对本次完整抓取范围内在上游消失的付款通知书：仅打标、绝不物理删除；重抓再出现自动消标。"""
+    if returned_ph_ids:
+        reappeared = session.scalars(
+            select(PaymentNotice).where(
+                PaymentNotice.ph_id == any_(literal(sorted(returned_ph_ids))),
+                PaymentNotice.missing_in_i8.is_(True),
+            )
+        ).all()
+        for row in reappeared:
+            if str(row.ph_id or "").strip() in returned_ph_ids:
+                row.missing_in_i8 = False
+
+    if not returned_ph_ids:
+        session.flush()
+        return []
+
+    stmt = select(PaymentNotice).where(
+        PaymentNotice.is_manual.is_(False),
+        PaymentNotice.excluded.is_(False),
+        PaymentNotice.i8_revoked.is_(False),
+        PaymentNotice.ph_id != "",
+    )
+    if start_date and end_date:
+        stmt = stmt.where(PaymentNotice.doc_date >= start_date, PaymentNotice.doc_date <= end_date)
+    stmt = stmt.order_by(PaymentNotice.doc_date, PaymentNotice.id)
+
+    missing_items: list[dict] = []
+    for row in session.scalars(stmt).all():
+        ph_id = str(row.ph_id or "").strip()
+        if (
+            not ph_id
+            or ph_id.startswith("MANUAL-")
+            or bool(getattr(row, "is_manual", False))
+            or bool(getattr(row, "excluded", False))
+            or bool(getattr(row, "i8_revoked", False))
+        ):
+            continue
+        if start_date and end_date and not (start_date <= str(row.doc_date or "") <= end_date):
+            continue
+        if ph_id in returned_ph_ids:
+            if row.missing_in_i8:
+                row.missing_in_i8 = False
+            continue
+        row.missing_in_i8 = True
+        missing_items.append({
+            "notice_id": int(row.id),
+            "bill_no": str(row.bill_no or ""),
+            "doc_date": str(row.doc_date or ""),
+            "bill_name": str((row.fields or {}).get("BillName") or ""),
+            "project_name": str(row.project_name or ""),
+            "payee": str(row.payee or ""),
+            "amount_approved": format(to_money(row.amount_approved), ".2f"),
+        })
+    session.flush()
+    return missing_items
 
 
 def notice_rows(session: Session, *, limit: int = NOTICE_LIST_LIMIT) -> list[PaymentNotice]:

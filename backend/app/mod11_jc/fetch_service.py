@@ -207,6 +207,7 @@ def run_fetch(
                 fetched_rows = fetcher.fetch_in_locked_batch(since=since) if fetch is None else fetch(client)
                 source_count = getattr(fetcher, "source_count", None) if fetch is None else None
                 source_count = len(fetched_rows) if source_count is None else source_count
+                complete_scope = bool(getattr(fetcher, "complete_scope", True)) if fetch is None else True
                 with session_scope() as s:
                     rows, ignored_rows = split_ignored(s, fetched_rows)
                     known = R.existing_contract_nos(s, [str(r.get("contract_no") or "") for r in rows]) if fetch is None and rows else set()
@@ -298,6 +299,15 @@ def run_fetch(
                     stats[k] += int(part.get(k) or 0)
                 matched_items.extend(part["items"])
 
+            returned_nos = {
+                str(r.get("contract_no") or "").strip()
+                for r in fetched_rows
+                if str(r.get("contract_no") or "").strip()
+            }
+            missing_items = R.reconcile_missing_contracts(
+                s, returned_nos=returned_nos, since=since, complete_scope=complete_scope,
+            )
+
             ignored_projects = _tally(ignored_rows, "project_name")
             matched_items.sort(key=lambda item: RECEIPT_STATUS_ORDER[item["status"]])
             summary = {
@@ -320,6 +330,8 @@ def run_fetch(
                             jc_ignored_projects=ignored_projects,
                             jc_unsettled_count=len(m["unmatched"]),
                             jc_ignored_count=len(ignored_rows),
+                            jc_missing_count=len(missing_items),
+                            jc_missing_items=missing_items[:RECEIPT_ITEM_LIMIT],
                             jc_unsettled=[
                                 {"contract_no": str(r.get("contract_no") or ""),
                                  "project_name": str(r.get("project_name") or ""),
@@ -341,6 +353,7 @@ def run_fetch(
                 # ⭐ `TAIL-96`：被剔除名单挡下的（⛔ 不静默 —— 得让人看见"哪些项目被当成不要的了"）
                 "ignored": len(ignored_rows), "ignored_projects": ignored_projects,
                 "matched": len(m["matched"]), "unmatched": len(m["unmatched"]), "multi": m["multi"],
+                "missing_in_i8": len(missing_items), "missing_items": missing_items[:RECEIPT_ITEM_LIMIT],
                 # ⭐ `TAIL-92`：没落库的按**归属类别**分开报（⛔ 禁静默 —— 得让人看出"卡在哪一步"）：
                 #    `needs_keyword` = 壳认出来了、但单据名里没有该壳下任何小微的关键词（**最常见**，要人去指认/补词）
                 "unsettled": _tally(m["unmatched"], "unsettled_kind"),
@@ -355,6 +368,7 @@ def run_fetch(
                     f"i8 返回 {source_count} 条，新增 {stats['inserted']} 条，"
                     f"实际变更 {stats['changed']} 条，待指定归属 {len(m['unmatched'])} 条，"
                     f"规则剔除 {len(ignored_rows)} 条"
+                    + (f"，i8 已消失 {len(missing_items)} 条" if missing_items else "")
                     + (f" · ⚠️ {sync_result.get('message')}" if sync_result.get("degraded") else "")
                 ),
             }

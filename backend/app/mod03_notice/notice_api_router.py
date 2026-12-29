@@ -496,6 +496,7 @@ def _api_item(rec: dict, *, consume=False) -> dict:
         # ⭐ `P4` 超付（§4.4.6）：**判定在后端**（`NoticeRow.is_overpaid`），壳侧只负责把
         #    「超付」标记渲出来 —— ⛔ 壳里不许再算一遍 `amount_paid > amount_approved`。
         "is_overpaid": bool(row.is_overpaid),
+        "missing_in_i8": bool(row.missing_in_i8),
     })
     return out
 

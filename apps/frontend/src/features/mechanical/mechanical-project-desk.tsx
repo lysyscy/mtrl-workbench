@@ -151,6 +151,9 @@ export function ProjectDesk({data, project, mode, disabled, write, initialize, f
       </div>}
     </header>
     {feedback}
+    {!notice && r.i8_source_status === 'missing' && <p className="notice" role="alert">
+      本项目在最近一次 i8 全量抓取中未返回（可能上游单据已清空或项目权限变更），已保留原累计金额，请核实。
+    </p>}
     {r.missing_reasons.length > 0 && <div className="recon-missing">
       {r.missing_reasons.map(reason => <span className="status-tag status-pending" key={reason}>{reason}</span>)}
       {report && r.left === null && r.recorded_total !== null && <>

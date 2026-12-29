@@ -572,3 +572,19 @@ test('preview unmapped partitioning avoids duplicating diff rows and groups dist
     { periodKey: 'k2', periodName: '01', count: 2 },
   ]);
 });
+
+test('missing i8 projects need attention even when adopted amounts still balance', () => {
+  const project = { warehouse: '甲', has_data: true };
+  const snapshot = status => ({
+    relations: ['report', 'internal'].map(relation => ({
+      warehouse: '甲', relation, raw: '0.00', unexplained: '0.00', missing_reasons: [], i8_source_status: status,
+    })),
+    monthly: { 甲: { months: [], month_offsets: [] } }, reconciling_items: [], billDifferences: [],
+  });
+  for (const mode of ['report', 'internal']) {
+    const missing = snapshot('missing');
+    assert.equal(projectRelationTier(snapshot('available'), project, mode), 4);
+    assert.equal(projectRelationTier(missing, project, mode), 2);
+    assert.equal(projectQueueSignals(missing, project, mode).text, '最近 i8 全量抓取未返回');
+  }
+});

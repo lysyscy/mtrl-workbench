@@ -55,7 +55,7 @@ const amountSubtables = new Map<string, { kind: 'supplier' | 'trade' | 'payment'
   ['pay_sum', {kind: 'payment', label: '付款'}],
 ]);
 const approvalOptions = ['', ...contractApprovalStatuses, '无状态'].map(value => ({ value, label: value || '全部' }));
-const initialFilters=()=>({projects:[] as number[],tag:'纳入台账',arch:'',approval:''});
+const initialFilters=()=>({onlyMissing:false,projects:[] as number[],tag:'纳入台账',arch:'',approval:''});
 const inlineKeys = ['remark','arch_no','ret_date','payment_term','payment_method'] as const;
 type InlineKey = typeof inlineKeys[number];
 type TextKey = Exclude<InlineKey, 'payment_method'>;
@@ -226,14 +226,17 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
     }
     return names;
   }, [projectRows]);
+  const missingCount = useMemo(() => rows.filter(row => row.tag === '纳入台账' && row.missing_in_i8).length, [rows]);
+  const onlyMissing = missingCount > 0 && filters.onlyMissing;
   const scope = useMemo(() => {
     const warehouses = new Set(projectRows.filter(project => filters.projects.includes(project.id)).map(project => project.warehouse_name));
     return rows.filter(row =>
+      (!onlyMissing || row.missing_in_i8) &&
       (!filters.tag || row.tag === filters.tag) &&
       (!filters.arch || (row.arch || '未存档') === filters.arch) &&
       (!filters.approval || (row.approve_status ?? '无状态') === filters.approval) &&
       (!filters.projects.length || warehouses.has(row.project_key)));
-  }, [rows, projectRows, filters]);
+  }, [rows, projectRows, filters, onlyMissing]);
   const searchable = useMemo(() => (query.data?.columns ?? []).filter(column => column.key !== 'ops'), [query.data?.columns]);
   const needle = searchKey(search);
   const find = useMemo(() => searchWithinRows(scope, (row, needle) =>
@@ -474,6 +477,18 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
           : row.approve_status === '已审批' ? 'positive' : 'pending';
         syncStatusTag(label, {text:String(value || '未存档'), className:`status-${tone}`});
       })};
+      if (c.key === 'contract_no') return {...column, cellRenderer: contractCell((gui, {data: row, node, value}) => {
+        if (node.rowPinned) { gui.textContent = ''; return; }
+        syncEllipsisSpan(cellElement(gui, 'span'), {text: String(value ?? '')});
+        if (row?.missing_in_i8) {
+          const badge = cellElement(gui, 'span', 1);
+          badge.className = 'status-tag status-pending contract-missing-tag';
+          badge.textContent = 'i8已消失';
+          badge.title = '该合同在最近一次 i8 抓取中已消失，数据已保留，请核对';
+        } else {
+          gui.children[1]?.remove();
+        }
+      })};
       if (c.key === 'supplier' || c.key === 'trade_co') return {...column, cellRenderer: contractCell((gui, {node, value}) => {
         if (!node.rowPinned) syncEllipsisSpan(cellElement(gui, 'span'), {text:String(value ?? '')});
       })};
@@ -529,13 +544,20 @@ export function ContractsPage({ me,blocked,active }: { me:Identity|null;blocked:
       <Button htmlType="button" onClick={()=>{setFilters(initialFilters());setSearch('');}}>重置</Button>
       <span className="contract-filter-count">已勾选 <b>{selectedCount}</b> 行 · {placeheld ? (readState==='reading'?'正在读取…':'尚未读取') : searchBusy ? '正在筛选…' : <>显示 <b>{shown.length}</b> 条</>}</span>
     </div>
+    {missingCount > 0 && <p className="contract-missing-alert" role="alert">
+      <span>当前有 {missingCount} 份集采合同在最近一次 i8 抓取中已消失（可能已在 i8 删除或改期），数据已保留未删除，请尽快核对。</span>
+      <Button htmlType="button" size="small" onClick={() => {
+        setFilters({ ...initialFilters(), tag: '', onlyMissing: !onlyMissing });
+        setSearch('');
+      }}>{onlyMissing ? '显示全部合同' : '只看 i8 已消失'}</Button>
+    </p>}
     {error&&<p className="notice" role="alert">{error}<Button htmlType="button" onClick={()=>void reread()}>重读核对</Button></p>}
     <ReadStatusLane phase={readState} announce="正在读取集采合同…" className="contract-read-status">
       {(readState==='error'||readState==='stale')&&<ReadFailure read={query} retained="合同更新失败，保留上次结果。"/>}
       {projects.isError&&<ReadFailure read={projects} label="项目清单"/>}
     </ReadStatusLane>
     {editors.new&&<ContractEditor key="new" inline subtables={subtables} contracts={rows} created={created} row={null} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!=='new'} close={()=>closeEditor('new')} refresh={refresh} announce={announce}/>}
-    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><div className="contracts-grid page-fill-stage grid-single-line grid-has-col-settings" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={10} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);columnSettings.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/><GridColumnSettingsTrigger rootRef={root} settings={columnSettings} widths={widths} /></div></ContractSelectionContext.Provider>}
+    {placeheld?<div className="contracts-grid page-fill-stage contract-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState==='error'}/></div>:<ContractSelectionContext.Provider value={selection}><div className="contracts-grid page-fill-stage grid-single-line grid-has-col-settings" aria-busy={searchBusy} ref={root}><AgGridReact<ContractRow> theme={gridTheme} rowBuffer={10} rowData={shown} columnDefs={widthColumns} defaultColDef={defaultColumn} autoSizeStrategy={widths.strategy} getRowId={p=>String(p.data.id)} rowClassRules={{'contract-row-missing':p=>Boolean(p.data?.missing_in_i8)}} pinnedBottomRowData={totalRow} rowHeight={pageGridGeometry(scale).rowHeight} headerHeight={pageGridGeometry(scale).headerHeight} suppressCellFocus={false} suppressScrollOnNewData suppressColumnVirtualisation onSortChanged={e=>setSort(JSON.stringify(e.api.getColumnState().filter(c=>c.sort).map(c=>[c.colId,c.sort,c.sortIndex])))} onGridReady={e=>{grid.current=e.api;widths.attach(e.api);columnSettings.attach(e.api);}} onRowDataUpdated={e=>{if(pendingFocus.current){const id=pendingFocus.current;pendingFocus.current=0;e.api.ensureNodeVisible(node=>node.data?.id===id,'middle');const target=e.api.getRowNode(String(id));if(target?.rowIndex!=null)e.api.setFocusedCell(target.rowIndex,'material');}}} overlayNoRowsTemplate="没有符合条件的合同，可调整筛选。"/><GridColumnSettingsTrigger rootRef={root} settings={columnSettings} widths={widths} /></div></ContractSelectionContext.Provider>}
     <AnimatePresence initial={false}>{Object.entries(editors).filter(([key])=>key!=='new').map(([key,editor])=><ContractEditor key={`${key}:${editor.presenceId}`} materialOnly={editor.materialOnly} nextArchiveNo={editor.row ? nextArchiveNo(editor.row) : '1'} subtables={subtables} contracts={rows} created={created} row={editor.row} me={me} projects={projectRows} methods={query.data?.payment_methods??[]} blocked={blocked||!active||editorId!==key} close={()=>closeEditor(key)} refresh={refresh} announce={announce}/>)}</AnimatePresence>
     <DialogPresence>{subtable&&<ContractSubtableDialog row={subtable.row} kind={subtable.kind} contracts={rows} workspace={subtables} paused={blocked||!active} writable={!unavailable} close={()=>setSubtable(null)}/>}</DialogPresence>
     <DialogPresence>{remarkEditor&&<ContractRemarkEditor key={remarkEditor.row.id} row={remarkEditor.row} initial={remarkEditor.initial} busy={busy} disabled={blocked||!me||uncertain||query.isPending||query.isError} paused={blocked||!active} error={inlineDraftRef.current[`${remarkEditor.row.id}:remark`]?.error || error} save={value=>{changeInline(`${remarkEditor.row.id}:remark`,{value,error:''});return saveField(remarkEditor.row,'remark',value);}} close={()=>setRemarkEditor(null)}/>}</DialogPresence>

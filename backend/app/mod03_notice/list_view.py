@@ -80,6 +80,7 @@ class NoticeRow:
     edited_fields: tuple = ()               # 已被人工手改过的统计字段（判据 = **留痕**，§4.2.7 / R8 的"已改"态）
     jc_supplier: str = ""                   # 集采实际供应商（人工录入 / 自动匹配确认；**不被 i8 导入覆盖**，§4.2.7）
     planned_pay_method: str = ""
+    missing_in_i8: bool = False
 
     @property
     def pay_amount(self) -> Decimal:
@@ -257,6 +258,7 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
                 #    漏装会当场 `AttributeError` 变红，而不是静默变成空串（那会让「点采用」把值清空）。
                 jc_supplier=suppliers.get(int(n.id), str(n.jc_supplier or "")),
                 planned_pay_method=str(n.planned_pay_method or ""),
+                missing_in_i8=bool(getattr(n, "missing_in_i8", False)),
             )
         )
     return rows

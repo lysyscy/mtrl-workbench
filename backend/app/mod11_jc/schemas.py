@@ -30,6 +30,7 @@ class JcContractRowOut(ApiResponseBase):
     arch: str = ""
     arch_no: str = ""
     ret_date: str = ""
+    missing_in_i8: bool = False
 
 
 class JcListResponse(ApiResponseBase):

@@ -51,3 +51,18 @@ test('matched receipt row keys preserve repeated evidence and survive removal of
   assert.ok(ids.every(id => !/[&<>"']/.test(id)));
   assert.deepEqual(readIds([b, { ...b, status: 'unchanged' }, b]), ids.slice(1));
 });
+
+test('missing contracts retain a separate total and preserve exact amounts across receipt versions', () => {
+  const legacy = readReceipt({ receipt: base });
+  assert.equal(legacy.missingCount, null);
+  assert.deepEqual(legacy.missingItems, []);
+  const receipt = readReceipt({ receipt: { ...base, missing_count: 3, missing_items: [
+    { contract_no: ' A ', project_name: '甲', bill_name: '合同', material_name: '钢材', supplier_name: '乙',
+      contract_date: '2026-11-01', contract_amt: '9999999999999999.99' },
+    null, { contract_no: ' ' }, { contract_no: 'B', contract_amt: 'bad' },
+  ] } });
+  assert.equal(receipt.missingCount, 3);
+  assert.deepEqual(receipt.missingItems.map(row => [row.contract, row.amount]), [['A', '9,999,999,999,999,999.99'], ['B', '']]);
+  const first = receipt.missingItems[0];
+  assert.deepEqual([first.project, first.document, first.material, first.supplier, first.date], ['甲', '合同', '钢材', '乙', '2026-11-01']);
+});

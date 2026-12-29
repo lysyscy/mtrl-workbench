@@ -138,3 +138,15 @@ test('分组保留候选依据，只提交高置信结果或明确选中的有�
   assert.equal(reviewLinkSelections(preview.groups.needs_review, new Map([[2, 45]]))[0].notice_id, 2);
   assert.throws(() => readMatchPreview({ ok: true, rows: [row, row, skipped] }, [1, 2, 3]), /不一致/);
 });
+
+test('通知书抓取保留缺失总数与明细，并兼容旧任务', () => {
+  const legacy = readNoticeFetchJob(completed, { account }).result;
+  assert.equal(legacy.missing_in_i8, 0);
+  assert.deepEqual(legacy.missing_in_i8_items, []);
+  const item = { notice_id: 42, bill_no: 'A', doc_date: '2026-11-01', bill_name: '材料款',
+    project_name: '甲', payee: '乙', amount_approved: '9999999999999999.99' };
+  const result = { ...saved, missing_in_i8: 201, missing_in_i8_items: [item] };
+  const parsed = readNoticeFetchJob({ ...completed, result }, { account }).result;
+  assert.equal(parsed.missing_in_i8, 201);
+  assert.deepEqual(parsed.missing_in_i8_items, [item]);
+});

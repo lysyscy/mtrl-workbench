@@ -9,6 +9,10 @@ const result = v.object({
   year_month: text, notices_saved: v.boolean(), fetched: count, saved: count, upserted: count,
   has_change_details: v.optional(v.boolean(), false),
   created: count, updated: count, excluded: count, ignored_count: count, unresolved: count,
+  missing_in_i8: v.optional(count, 0),
+  missing_in_i8_items: v.optional(v.array(v.object({
+    notice_id: count, bill_no: text, doc_date: text, bill_name: text, project_name: text, payee: text, amount_approved: text,
+  })), []),
   ignored: v.array(v.object({ bill_no: text, project_name: text, doc_name: text, reason: text })),
   auto_linked: count, auto_linked_items: v.array(readyMatch),
   manual_review: count, manual_review_items: v.array(reviewMatch),

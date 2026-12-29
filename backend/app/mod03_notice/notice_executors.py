@@ -41,6 +41,7 @@ from app.mod03_notice.repository import (
     lock_fetched_notices,
     get_notices_by_ids,
     notice_as_dict,
+    reconcile_missing_notices,
     stat_trace_index_of,
     upsert_notice,
 )
@@ -168,6 +169,7 @@ def apply_fetched_row(session, row: dict, *, existing: PaymentNotice | None,
         setattr(existing, key, value)
     if "fields" in plan.values:
         flag_modified(existing, "fields")
+    existing.missing_in_i8 = False
     existing.fetched_at = datetime.now()
     if plan.alerts:
         logger.warning(
@@ -267,8 +269,15 @@ def _fetch_and_save(period: NoticeFetchPeriod, client: I8Client, progress: Fetch
     # 行序号 → 有效行归属；剔除行写入后尝试非阻断回填，不参与整批校验。
     ownership_of: dict[int, int | None] = {i: d.target_id for i, _, d in judged}
 
+    returned_ph_ids = {str(r.get("ph_id") or "").strip() for r in rows if str(r.get("ph_id") or "").strip()}
     with session_scope() as session:
         saved_rows = _save_fetched_rows(session, accepted, ownership_of, rules)
+        missing_items = reconcile_missing_notices(
+            session,
+            returned_ph_ids=returned_ph_ids,
+            start_date=period.start_date,
+            end_date=period.end_date,
+        )
         changes = saved_rows.changes
         created, updated, excluded = len(changes.created), len(changes.updated), len(changes.excluded)
         rec = create_run_record(session, run_type="fetch", target=target, total=len(rows), started_at=t0)
@@ -277,6 +286,7 @@ def _fetch_and_save(period: NoticeFetchPeriod, client: I8Client, progress: Fetch
             success=saved_rows.saved, fail=len(ignored),
             detail=fetch_detail(created=created, updated=updated, total=len(rows),
                                 excluded=excluded, ownership_filled=saved_rows.ownership_filled,
+                                missing_in_i8=len(missing_items), missing_in_i8_items=missing_items[:200],
                                 reason="ownership_unsettled" if ignored else "", unresolved=ignored),
             error_message=f"已忽略 {len(ignored)} 条归属未确定的单据，所选范围数据尚未导齐" if ignored else "",
         )
@@ -284,6 +294,7 @@ def _fetch_and_save(period: NoticeFetchPeriod, client: I8Client, progress: Fetch
             year_month=period.value, fetched=len(rows), upserted=created + updated,
             notices_saved=True, has_change_details=True, saved=saved_rows.saved, created=created, updated=updated,
             ignored=ignored, ignored_count=len(ignored), unresolved=len(ignored), excluded=excluded,
+            missing_in_i8=len(missing_items), missing_in_i8_items=missing_items[:200],
             receipt=fetch_receipt(rec),
         )
         if progress is not None:

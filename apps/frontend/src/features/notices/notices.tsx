@@ -181,14 +181,18 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     });
   }, [sourceRows, payOverrides]);
   const compareAmounts = useAmountComparator(rows);
-  const scopeRows = useMemo(() => (list: NoticeRow[]) => list.filter(row => (!pasteScope || pasteScope.includes(row.notice_id)) && scopeHit(row, filters)), [filters, pasteScope]);
+  const missingCount = useMemo(() => sourceRows.filter(row => live(row) && row.missing_in_i8).length, [sourceRows]);
+  const onlyMissing = missingCount > 0 && filters.onlyMissing;
+  const scopeRows = useMemo(() => (list: NoticeRow[]) => list.filter(row =>
+    (!pasteScope || pasteScope.includes(row.notice_id))
+    && (!onlyMissing || row.missing_in_i8) && scopeHit(row, filters)), [filters, pasteScope, onlyMissing]);
   const sourceScope = useMemo(() => scopeRows(sourceRows), [sourceRows, scopeRows]);
   const scope = useMemo(() => rows === sourceRows ? sourceScope : scopeRows(rows), [rows, sourceRows, sourceScope, scopeRows]);
   const needle = searchKey(search);
   const find = useMemo(() => searchWithinRows(scope, (row, q) => [
     row.doc_date, row.bill_no, row.project_display, row.project_name, row.category_label,
     row.bill_name, row.biz_type, row.payee, row.jc_supplier, row.input_by, row.approve_status,
-    row.pay_status, archiveLabel(row), row.is_manual ? '手动' : '', row.is_overpaid ? '超付' : '',
+    row.pay_status, archiveLabel(row), row.is_manual ? '手动' : '', row.is_overpaid ? '超付' : '', row.missing_in_i8 ? 'i8已消失' : '',
     row.category === 'jc' ? row.has_link ? '已关联 查看 / 更改关联' : '关联集采合同' : '',
     ...moneyKeys.map(key => row[key]),
   ].some(value => searchKey(value).includes(q))), [scope]);
@@ -289,7 +293,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     table: 'notices', root: gridRoot, active: active && !blocked, rows: shown, totals: footer,
     columns: baseColumns, measurement: noticeMeasurement, rowId: noticeRowId, scale,
     contentWidths: { rows: sourceScope, totals: widthTotals, readableTextWidth: 205, fullRows: sourceScope },
-    scope: JSON.stringify([filters, shown === scope ? '' : needle, pasteScope]), identity: `${me?.account ?? ''}:${[...filters.projects].sort().join(',')}`,
+    scope: JSON.stringify([filters, onlyMissing, shown === scope ? '' : needle, pasteScope]), identity: `${me?.account ?? ''}:${[...filters.projects].sort().join(',')}`,
   });
   useLayoutEffect(() => {
     if (!searchBusy || !presentation.visible) return;
@@ -313,6 +317,7 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
     alwaysShowVerticalScroll: true, enableCellTextSelection: true, ensureDomOrder: true, suppressScrollOnNewData: true, animateRows: false,
     getRowId: p => String(p.data.notice_id),
     getRowClass: p => p.data?.notice_id === focusId ? 'notice-focused' : '',
+    rowClassRules: { 'notice-row-missing': p => Boolean(p.data?.missing_in_i8) },
     onGridReady: e => { api.current = e.api; }, postSortRows,
     onVirtualRowRemoved: e => setStatisticsEditor(cur => cur?.id === e.data?.notice_id ? null : cur),
     overlayNoRowsTemplate: '当前筛选条件下没有付款通知书，请调整条件或从 i8 抓取。',
@@ -332,6 +337,14 @@ export function NoticesPage({ me, blocked, active, query, projects }: {
         read={async () => { const latest = await query.refetch({ throwOnError: true }); return latest.data!; }}
         apply={ids => { setPasteScope(null); setFilters({ ...defaultNoticeFilters(), paid: '' }); setSearch(''); setSelection({ picked: new Map(ids.map(id => [id, Symbol()])), pasteOrder: new Set(ids) }); requestAnimationFrame(() => api.current?.ensureIndexVisible(0, 'top')); }}
         process={ids => { clearSelection(); setPasteScope(ids); setFilters({ ...defaultNoticeFilters(), paid: '', category: 'exclude' }); setSearch(''); }} />
+      {missingCount > 0 && <p className="notice-missing-alert" role="alert">
+        <span>当前有 {missingCount} 条付款通知书在最近一次 i8 抓取中已消失（可能已在 i8 删除或改期），数据已保留未删除，请尽快核对。</span>
+        <Button htmlType="button" size="small" onClick={() => {
+          setPasteScope(null);
+          setSearch('');
+          setFilters({ ...defaultNoticeFilters(), paid: '', onlyMissing: !onlyMissing });
+        }}>{onlyMissing ? '显示全部通知书' : '只看 i8 已消失'}</Button>
+      </p>}
       {pasteScope && <p className="notice-feedback">仅显示本次已剔除或撤单单据<Button htmlType="button" onClick={() => setPasteScope(null)}>清除此筛选</Button></p>}
       {warning && <p className="notice" role="alert">{warning}<Button htmlType="button" disabled={busy} onClick={() => void actions.refresh().then(() => setWarning('')).catch(e => setError(e.message))}>重读核对</Button></p>}
       {error && <p className="notice" role="alert">{error}<Button htmlType="button" disabled={busy} onClick={() => void actions.refresh().then(() => setError('')).catch(e => setError(e.message))}>重读核对</Button></p>}

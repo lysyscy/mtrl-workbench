@@ -318,7 +318,19 @@ export function useNoticeColumns({
     { field: 'doc_date', headerName: '单据日期', pinned: 'left', wrapText: false,
       ...contentColumn('bounded', undefined, measure => measure.text('0000-00-00', { size: 12, tabular: true }) + measure.px(16)) },
     { field: 'bill_no', tooltipField: 'bill_no', headerName: '单据编码', pinned: 'left', wrapText: false,
-      ...contentColumn<NoticeRow>('bounded', (row, measure, pinned) => pinned ? measure.text('合计', { weight: 600 }) : measure.text(row.bill_no) + (row.is_manual ? measure.px(20) + 2 : 0)) },
+      ...contentColumn<NoticeRow>('bounded', (row, measure, pinned) => pinned ? measure.text('合计', { weight: 600 }) : measure.text(row.bill_no) + (row.is_manual ? measure.px(20) + 2 : 0) + (row.missing_in_i8 ? noticeTagWidth('i8已消失', measure) + 4 : 0)),
+      cellRenderer: noticeCell((gui, { data: row, node, value }) => {
+        if (node.rowPinned) { gui.textContent = String(value ?? ''); return; }
+        syncEllipsisSpan(noticeElement(gui, 'span'), { text: String(value ?? '') });
+        if (row?.missing_in_i8) {
+          const tag = noticeElement(gui, 'span', 1);
+          tag.className = 'notice-tag missing';
+          tag.textContent = 'i8已消失';
+          tag.title = '该通知书在最近一次 i8 抓取中已消失，数据已保留，请核对';
+        } else {
+          gui.children[1]?.remove();
+        }
+      }) },
     { field: 'project_display', headerName: '付款项目',
       ...contentColumn<NoticeRow>('demand', (row, measure, pinned) => pinned ? 0 : row.ownership_id ? measure.text(row.project_display) : noticeButtonWidth(['待指定归属'], measure)),
       cellRenderer: noticeCell((gui, { data: row, node }) => {

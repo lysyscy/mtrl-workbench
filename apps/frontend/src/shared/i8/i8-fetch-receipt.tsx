@@ -37,7 +37,10 @@ export function I8FetchReceiptContents({ data, historical = false }: { data: Fet
       notice ? { counts: [{ label: '写入', value: count('written') }], breakdown: counts } : { counts },
       { counts: [
         { label: unsettledLabel, value: unsettled, unit: notice ? '条' : '个', attention: true },
-        ...(notice ? [{ label: '标记剔除', value: count('excluded') }] : []),
+        ...(notice ? [
+          { label: '标记剔除', value: count('excluded') },
+          { label: 'i8 已消失', value: count('missing_in_i8'), attention: true },
+        ] : []),
       ], breakdown: notice ? [] : [
         { label: '自动扶正', value: count('promote') || null, unit: '个' },
         { label: '自动建档', value: count('create') || null, unit: '个' },
@@ -58,6 +61,19 @@ export function I8FetchReceiptContents({ data, historical = false }: { data: Fet
         </div>
         {text(row.material) && <p>{text(row.material)}</p>}
         <p>原额 {text(row.amount) || '—'} → 调整额 {text(row.adj_amount) || '—'}</p>
+      </li>)}</ul>
+    </section>}
+    {data.source === 'notices' && data.missingInI8Items && data.missingInI8Items.length > 0 && <section className="i8-receipt-section" aria-label="i8 已消失的通知书">
+      <h3>i8 已消失的通知书（{count('missing_in_i8') ?? data.missingInI8Items.length} 条）</h3>
+      <p className="notice" role="alert">以下付款通知书在本次抓取范围内已从 i8 消失（可能已在 i8 删除或改期），本地记录及下游关联已保留未删除，请尽快在付款通知书页核对。</p>
+      <ul className="i8-receipt-list">{data.missingInI8Items.map((row, index) => <li key={index}>
+        <div className="i8-receipt-row-heading">
+          <strong>{text(row.bill_no) || '单号未记录'}</strong>
+          {text(row.doc_date) && <span>{text(row.doc_date)}</span>}
+        </div>
+        {text(row.project_name) && <p>{text(row.project_name)}</p>}
+        {(text(row.bill_name) || text(row.payee)) && <p>{[text(row.bill_name), text(row.payee)].filter(Boolean).join(' · ')}</p>}
+        {text(row.amount_approved) && <p>审批金额 {text(row.amount_approved)}</p>}
       </li>)}</ul>
     </section>}
     {data.items && data.items.length > 0 && <section className="i8-receipt-section" aria-label={unsettledLabel}>
