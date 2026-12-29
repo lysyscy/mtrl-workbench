@@ -143,27 +143,69 @@ def save_inventory(db, values, key=None):
     return row
 
 
+def inventory_purchase_reason(purchase_date: date | None, project_label: str | None) -> str | None:
+    date_part = f"{purchase_date:%Y%m%d}" if purchase_date else ""
+    project_part = (project_label or "").strip()
+    return f"{date_part}{project_part}" or None
+
+
+def next_inventory_sort_order(db, category: str) -> int:
+    highest = db.scalar(select(func.max(InventoryItem.sort_order)).where(InventoryItem.category == category))
+    return (highest or 0) + 1
+
+
 def inventory(db, category=None):
     query = select(InventoryItem).where(InventoryItem.is_active.is_(True))
     if category:
         query = query.where(InventoryItem.category == category)
     rows = db.scalars(query.order_by(InventoryItem.sort_order, InventoryItem.id)).all()
     ids, codes = defaultdict(list), defaultdict(list)
+    active_dates: dict[int, date] = {}
+    all_dates: dict[int, date] = {}
     if rows:
-        for inv_id, key, code in db.execute(select(EquipmentItem.inventory_item_id, EquipmentItem.id, EquipmentItem.code)
-                .where(EquipmentItem.inventory_item_id.in_([row.id for row in rows])).order_by(EquipmentItem.id)):
+        for inv_id, key, code, purchase_date, status in db.execute(
+            select(
+                EquipmentItem.inventory_item_id,
+                EquipmentItem.id,
+                EquipmentItem.code,
+                EquipmentItem.purchase_date,
+                EquipmentItem.status,
+            )
+            .where(EquipmentItem.inventory_item_id.in_([row.id for row in rows]))
+            .order_by(EquipmentItem.id)
+        ):
             ids[inv_id].append(key)
             codes[inv_id].append(code)
+            if purchase_date is not None:
+                all_dates[inv_id] = min(all_dates[inv_id], purchase_date) if inv_id in all_dates else purchase_date
+                if status != "scrapped":
+                    active_dates[inv_id] = (
+                        min(active_dates[inv_id], purchase_date) if inv_id in active_dates else purchase_date
+                    )
+
+    def _order_key(row: InventoryItem):
+        purchase_date = active_dates.get(row.id) or all_dates.get(row.id)
+        return (
+            purchase_date is not None,
+            purchase_date or date.min,
+            row.sort_order == 0,
+            row.sort_order,
+            row.id,
+        )
+
+    rows.sort(key=_order_key)
     return {"items": [record(r) | {"linked_equipment_ids": ids[r.id], "linked_equipment_codes": codes[r.id]} for r in rows],
             "book_amount": total(r.book_amount for r in rows),
             "count_amount": total(r.count_amount for r in rows)}
 
 
-def asset_row(db, item, qty, *, counted, diff_qty=None):
-    return save_inventory(db, {"category": "tool" if item.item_category == "equipment" else "turnover",
+def asset_row(db, item, qty, *, counted, diff_qty=None, purchase_project: str | None = None):
+    category = "tool" if item.item_category == "equipment" else "turnover"
+    return save_inventory(db, {"category": category, "sort_order": next_inventory_sort_order(db, category),
                               "name": item.name, "spec": item.spec, "unit": item.unit,
                               "unit_price": item.purchase_price, "book_qty": qty,
-                              "count_qty": counted, "diff_qty": diff_qty})
+                              "count_qty": counted, "diff_qty": diff_qty,
+                              "diff_reason": inventory_purchase_reason(item.purchase_date, purchase_project)})
 
 
 def start_rental(db, items, month, custom=None):
@@ -181,7 +223,8 @@ def create(db, req):
     if req.in_rental == "yes":
         target_month = req.target_month or rental.open_draft_month(db) or date.today().strftime("%Y-%m")
         rental.require_draft_month(db, target_month)
-    inv = asset_row(db, req, req.quantity, counted=req.quantity) if req.asset_scope == "current_asset" else None
+    inv = asset_row(db, req, req.quantity, counted=req.quantity,
+                    purchase_project=purchase.display(projects)) if req.asset_scope == "current_asset" else None
     data = req.model_dump(exclude={"quantity", "custom_unit_price", "target_month", "expected_codes"})
     data.update(purchase.fields("purchase_project"))
     data.update(purchase.fields("current_project"))
@@ -222,7 +265,7 @@ def update(db, key, changes):
     if item.status == "scrapped":
         raise DataConflictError("已报废设备不能直接修改")
     require_single_units([item])
-    old_flag, old_scope = item.in_rental, item.asset_scope
+    old_flag, old_scope, old_purchase_date = item.in_rental, item.asset_scope, item.purchase_date
     projects = project_index(db)
     drafts = rental.draft_months(db)
     month = drafts[0] if drafts else date.today().strftime("%Y-%m")
@@ -256,21 +299,33 @@ def update(db, key, changes):
     linked = db.get(InventoryItem, item.inventory_item_id) if item.inventory_item_id else None
     fields = {"name": "name", "spec": "spec", "unit": "unit", "purchase_price": "unit_price"}
     edited = {dst: changes[src] for src, dst in fields.items() if src in changes}
+    purchase_changed = "purchase_date" in changes or purchase != previous
+    purchase_label = purchase.display(projects)
     if linked and item.asset_scope != "current_asset":
         deduct(linked, item.quantity)
         item.inventory_item_id = None
-    elif linked and edited:
+    elif linked and (edited or purchase_changed):
         others = db.scalar(select(func.count()).select_from(EquipmentItem).where(
             EquipmentItem.inventory_item_id == linked.id, EquipmentItem.id != key, EquipmentItem.status != "scrapped"))
-        if others:
+        if others and edited:
             counted = deduct(linked, item.quantity)
             difference = counted - item.quantity if counted is not None else None
-            item.inventory_item_id = asset_row(db, item, item.quantity, counted=counted, diff_qty=difference).id
-        else:
-            save_inventory(db, edited, linked.id)
+            item.inventory_item_id = asset_row(
+                db, item, item.quantity, counted=counted, diff_qty=difference, purchase_project=purchase_label,
+            ).id
+        elif not others:
+            updates = dict(edited)
+            if purchase_changed and linked.source_row is None:
+                old_reason = inventory_purchase_reason(old_purchase_date, previous.display(projects))
+                if linked.diff_reason in (None, old_reason):
+                    updates["diff_reason"] = inventory_purchase_reason(item.purchase_date, purchase_label)
+            if updates:
+                save_inventory(db, updates, linked.id)
     # An imported on-book item may be excluded from inventory or have only a group match.
     elif not linked and item.asset_scope == "current_asset" and item.source_lists_inventory is None:
-        item.inventory_item_id = asset_row(db, item, item.quantity, counted=item.quantity).id
+        item.inventory_item_id = asset_row(
+            db, item, item.quantity, counted=item.quantity, purchase_project=purchase_label,
+        ).id
     if old_flag != item.in_rental:
         rental.require_draft_month(db, month)
         if item.in_rental != "yes":

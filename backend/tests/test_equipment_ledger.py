@@ -2151,3 +2151,90 @@ def test_equipment_list_orders_by_purchase_date_asc_nulls_first(client, rollback
 
     got = [item["code"] for item in request(client, "GET", "/equipment")["items"] if item["code"].startswith("SORT-")]
     assert got == ["SORT-NULL-A", "SORT-NULL-B", "SORT-OLD-A1", "SORT-OLD-A2", "SORT-OLD-B", "SORT-NEW"]
+
+
+def test_inventory_orders_by_purchase_date_and_sets_purchase_diff_reason(client):
+    from app.mod16_equipment.models import EquipmentItem
+
+    with session_scope() as db:
+        equipment_service.save_inventory(db, dict(
+            category="tool", sort_order=5, name="历史无日期", book_qty=1, count_qty=1, unit_price=Decimal("10.00"),
+            source_row="5",
+        ))
+        imported = equipment_service.save_inventory(db, dict(
+            category="tool", sort_order=7, name="电动倒链", book_qty=1, count_qty=1, unit_price=Decimal("1575.00"),
+            diff_reason="5个按单价的50%电力事业部", source_row="7",
+        ))
+        same_day_hist = equipment_service.save_inventory(db, dict(
+            category="tool", sort_order=146, name="同日历史行", book_qty=1, count_qty=1, unit_price=Decimal("500.00"),
+            diff_reason="20260721历史项目", source_row="146",
+        ))
+        imported_eq = EquipmentItem(
+            code="电动倒链-20201105", item_category="equipment", name="电动倒链",
+            purchase_date=date(2020, 11, 5), purchase_project="项目甲", current_project="项目甲",
+            asset_scope="current_asset", in_rental="no", inventory_item_id=imported.id,
+        )
+        same_day_eq = EquipmentItem(
+            code="同日历史行-20260721", item_category="equipment", name="同日历史行",
+            purchase_date=date(2026, 7, 21), purchase_project="历史项目", current_project="历史项目",
+            asset_scope="current_asset", in_rental="no", inventory_item_id=same_day_hist.id,
+        )
+        db.add_all([imported_eq, same_day_eq])
+        db.flush()
+        imported_eq_id = imported_eq.id
+
+    early = add(client, name="电缆输送机A", purchase_date="2026-05-09", purchase_project="新疆慧能项目", in_rental="no")
+    late = add(client, name="电缆输送机B", purchase_date="2026-07-23", purchase_project="新疆慧能项目", in_rental="no")
+    backdated = add(client, name="套丝机", purchase_date="2026-07-21", purchase_project="内蒙宜化项目",
+                    purchase_price="2860.00", in_rental="no")
+    shared = add(client, name="共用焊机", quantity=2, purchase_date="2026-06-01", purchase_project="晋江污泥项目", in_rental="no")
+
+    assert early["inventory_item"]["diff_reason"] == "20260509新疆慧能项目"
+    assert late["inventory_item"]["diff_reason"] == "20260723新疆慧能项目"
+    assert backdated["inventory_item"]["diff_reason"] == "20260721内蒙宜化项目"
+    assert shared["inventory_item"]["diff_reason"] == "20260601晋江污泥项目"
+
+    items = request(client, "GET", "/inventory?category=tool")["items"]
+    assert [(r["name"], r["diff_reason"]) for r in items] == [
+        ("历史无日期", None),
+        ("电动倒链", "5个按单价的50%电力事业部"),
+        ("电缆输送机A", "20260509新疆慧能项目"),
+        ("共用焊机", "20260601晋江污泥项目"),
+        ("同日历史行", "20260721历史项目"),
+        ("套丝机", "20260721内蒙宜化项目"),
+        ("电缆输送机B", "20260723新疆慧能项目"),
+    ]
+
+    ws = workbook(client, "inventory")["流动资产盘点表"]
+    assert [(ws.cell(row, 1).value, ws.cell(row, 2).value, ws.cell(row, 12).value) for row in range(5, 12)] == [
+        (1, "历史无日期", None),
+        (2, "电动倒链", "5个按单价的50%电力事业部"),
+        (3, "电缆输送机A", "20260509新疆慧能项目"),
+        (4, "共用焊机", "20260601晋江污泥项目"),
+        (5, "同日历史行", "20260721历史项目"),
+        (6, "套丝机", "20260721内蒙宜化项目"),
+        (7, "电缆输送机B", "20260723新疆慧能项目"),
+    ]
+
+    eq_id = backdated["equipment"][0]["id"]
+    request(client, "PATCH", f"/equipment/{eq_id}", {
+        "purchase_date": "2026-08-01",
+        "purchase_project": "安徽国风项目",
+    })
+    request(client, "PATCH", f"/equipment/{imported_eq_id}", {
+        "purchase_date": "2020-11-06",
+    })
+    request(client, "PATCH", f"/equipment/{shared['equipment'][0]['id']}", {
+        "purchase_project": "其他项目",
+    })
+
+    reordered = request(client, "GET", "/inventory?category=tool")["items"]
+    assert [(r["name"], r["diff_reason"]) for r in reordered] == [
+        ("历史无日期", None),
+        ("电动倒链", "5个按单价的50%电力事业部"),
+        ("电缆输送机A", "20260509新疆慧能项目"),
+        ("共用焊机", "20260601晋江污泥项目"),
+        ("同日历史行", "20260721历史项目"),
+        ("电缆输送机B", "20260723新疆慧能项目"),
+        ("套丝机", "20260801安徽国风项目"),
+    ]
