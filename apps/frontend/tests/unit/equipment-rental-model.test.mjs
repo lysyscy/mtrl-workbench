@@ -10,11 +10,9 @@ import {
 
 const line = (id, pending_action_type = 'none') => ({ id, pending_action_type });
 const group = (project_id, project_name, subtotal, lines = []) => ({ project_id, project_name, subtotal, lines });
-const cell = (lineId, status, projectKey = 'id:1', error) => (
-  status === 'error'
-    ? { projectKey, lineId, field: 'distribution_note', draft: '二区', status, error: error ?? '保存失败' }
-    : { projectKey, lineId, field: 'distribution_note', draft: '二区', status }
-);
+const cell = (lineId, error = '') => ({
+  projectKey: 'id:1', lineId, field: 'distribution_note', draft: '二区', revision: 1, error,
+});
 const draftKey = id => rentalCellKey(id, 'distribution_note');
 test('pending metadata is safely parsed and grouped with queue state', () => {
   const base = { id: 1, name: '吊车', spec: '25t', pending_action_type: 'transfer_attribution', pending_meta_json: JSON.stringify({ from_project: '甲', to_project: '乙', transfer_date: '2026-12-11', suggested_side: 'to_project', queue: [1] }) };
@@ -52,16 +50,18 @@ test('project keys distinguish a linked project from an identically named locati
 test('triage puts business decisions and all outstanding edits ahead of billed and empty projects', () => {
   const lines = [line(1, 'transfer_attribution'), line(2), line(4), line(5)];
   const states = {
-    [draftKey(2)]: cell(2, 'editing'),
-    [draftKey(4)]: cell(4, 'saving'),
-    [draftKey(5)]: cell(5, 'error', 'id:1', '网络超时'),
+    [draftKey(2)]: cell(2),
+    [draftKey(4)]: cell(4),
+    [draftKey(5)]: cell(5, '网络超时'),
   };
-  const project = rentalProject(group(1, '城区', '0.00', lines), states);
+  const project = rentalProject(group(1, '城区', '0.00', lines), states, draftKey(4));
   assert.deepEqual([...project.pendingIds], [1]);
   assert.deepEqual(
     [project.pendingCount, project.draftCount, project.saveErrorCount, project.savingCount],
     [1, 1, 1, 1],
   );
+  assert.equal(cellErrorMessage(undefined), undefined);
+  assert.equal(rentalProject(group(1, '城区', '0.00', lines), states, draftKey(5)).savingCount, 0);
   assert.equal(cellErrorMessage(states[draftKey(2)]), undefined);
   assert.equal(cellErrorMessage(states[draftKey(5)]), '网络超时');
   assert.equal(project.bucket, '待处理');
@@ -94,7 +94,7 @@ test('queue search and pending filter leave eligible selection and active editin
 
 test('pending rows include the active row and outstanding edits while preserving input order', () => {
   const lines = [line(4), line(3), line(2), line(1, 'new_purchase_start'), line(5)];
-  const states = { [draftKey(3)]: cell(3, 'error'), [draftKey(5)]: cell(5, 'saving') };
+  const states = { [draftKey(3)]: cell(3, '保存失败'), [draftKey(5)]: cell(5) };
   assert.deepEqual(visibleRentalLines(lines, false, undefined, states), lines);
   assert.deepEqual(visibleRentalLines(lines, true, 4, states).map(row => row.id), [4, 3, 1, 5]);
 });
@@ -174,9 +174,9 @@ test('discount preview preserves stored amounts on lines whose discount is uncha
 });
 
 test('a month refresh preserves work across projects, clears moved editingRow, and drops missing lines', () => {
-  const saved = cell(1, 'error');
-  const moving = cell(2, 'saving');
-  const gone = cell(3, 'editing');
+  const saved = cell(1, '保存失败');
+  const moving = cell(2);
+  const gone = cell(3);
   const states = { [draftKey(1)]: saved, [draftKey(2)]: moving, [draftKey(3)]: gone };
   const refreshed = [group(1, '甲', '100', [line(1)]), group(2, '乙', '500', [line(2)])];
   const next = reconcileCellStates(states, refreshed);
@@ -193,7 +193,7 @@ test('a month refresh preserves work across projects, clears moved editingRow, a
   assert.equal(reconcileEditingRow(null, refreshed), null);
 
   const pendingOnly = [group(1, '甲', '100', []), group(2, '乙', '500', [line(2)])];
-  const movedStates = reconcileCellStates({ [draftKey(2)]: cell(2, 'editing', 'id:1') }, pendingOnly);
+  const movedStates = reconcileCellStates({ [draftKey(2)]: cell(2) }, pendingOnly);
   const movedEditing = reconcileEditingRow(moved, pendingOnly);
   const items = pendingOnly.map(g => rentalProject(g, movedStates));
   const selected = activeRentalProject(items, 'id:1', true, movedEditing?.projectKey);

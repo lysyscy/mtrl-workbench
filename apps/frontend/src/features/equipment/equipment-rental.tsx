@@ -23,7 +23,7 @@ import {
   rentalEquipmentIds, visibleRentalLines, parsePendingMeta, groupPendingRentalLines, suggestedPendingBatch, suggestedPendingChoice,
 } from './equipment-rental-model';
 import type {
-  RentalBucket, RentalCellStates, RentalCellState, RentalInlineField, RentalEditField, RentalEditingRow,
+  RentalBucket, RentalCellDrafts, RentalCellDraft, RentalInlineField, RentalEditField, RentalEditingRow,
   RentalProject, RentalQueueMode,
 } from './equipment-rental-model';
 import { pageGridGeometry } from '@/shared/grid/grid';
@@ -33,7 +33,8 @@ import {
   DateField, formatNum, formatMoney, invalidateRentalConsumers, LedgerModal,
   LoadState, rowId, useAccess, useLedgerAction, useLedgerQuery,
 } from './equipment-ui';
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCellSaveQueue } from '@/shared/api/use-cell-save';
+import { useQueryClient } from '@tanstack/react-query';
 
 const billing = { normal: '正常计租', skip_month: '本月不计租', stopped: '从租赁表删除', blank: '暂不计租' };
 const regularBilling: readonly Billing[] = ['normal', 'skip_month', 'blank'];
@@ -48,10 +49,12 @@ const subtotalId = -1;
 type RentalActions = {
   locked: boolean;
   editing: RentalEditingRow | null;
-  cells: RentalCellStates;
+  cells: RentalCellDrafts;
+  activeKey: string | null;
+  uncertain: boolean;
   start: (row: RentalLine, field: RentalEditField) => void;
   change: (row: RentalLine, field: RentalInlineField, draft: string) => void;
-  saveCell: (row: RentalLine, field: RentalInlineField) => void;
+  saveCell: (row: RentalLine, field: RentalInlineField, retry?: boolean) => void;
   cancelCell: (lineId: number, field: RentalInlineField) => void;
   adjustLine: (row: RentalLine) => void;
   act: (fn: () => Promise<unknown>) => Promise<void>;
@@ -66,6 +69,7 @@ function Note({ data: row, node, api: grid }: Cell) {
   const editor = useRef<HTMLDivElement>(null);
   const expanded = useRef(false);
   const cell = row && actions?.cells[rentalCellKey(row.id, field)];
+  const saving = !!row && actions?.activeKey === rentalCellKey(row.id, field);
   const error = cellErrorMessage(cell);
   useLayoutEffect(() => {
     if (!grid) return;
@@ -105,7 +109,7 @@ function Note({ data: row, node, api: grid }: Cell) {
     };
     const frame = requestAnimationFrame(adjust);
     return () => cancelAnimationFrame(frame);
-  }, [error, grid, node, row?.id]);
+  }, [error, grid, node, row?.id, actions?.uncertain]);
   useEffect(() => () => {
     if (!expanded.current || !grid || grid.isDestroyed()) return;
     expanded.current = false;
@@ -114,11 +118,11 @@ function Note({ data: row, node, api: grid }: Cell) {
   if (node.rowPinned || !row || !actions) return null;
   const editing = Boolean(grid) && !actions.locked && actions.editing?.lineId === row.id;
   const inputLabel = row.name + ' 分布';
-  if (editing || error || (grid && cell?.status === 'saving')) {
+  if (editing || error || (grid && saving)) {
     return <div ref={editor} className="equipment-edit-cell">
       <Input size="small" aria-label={inputLabel} data-editor-field={field}
         value={cell?.draft ?? row.distribution_note ?? ''}
-        disabled={actions.locked || cell?.status === 'saving'}
+        disabled={actions.locked || saving}
         onFocus={() => { if (!editing) actions.start(row, field); }}
         onChange={event => actions.change(row, field, event.target.value)}
         onBlur={() => { if (grid) actions.saveCell(row, field); }}
@@ -126,8 +130,10 @@ function Note({ data: row, node, api: grid }: Cell) {
           if (!event.nativeEvent.isComposing && event.keyCode !== 229) event.currentTarget.blur();
         }}
       />
-      {error && <span role="alert">
+      {error && !actions.uncertain && <span role="alert">
         {error}
+        <Button size="small" disabled={actions.locked} onMouseDown={event => event.preventDefault()}
+          onClick={() => actions.saveCell(row, field, true)}>重试</Button>
         <Button size="small" onMouseDown={event => event.preventDefault()}
           onClick={() => actions.cancelCell(row.id, field)}>取消修改</Button>
       </span>}
@@ -448,9 +454,6 @@ export function Rental({ target, scale, goToDistribution }: {
   const [adjustment, setAdjustment] = useState<RentalAdjustment | null>(null);
   const adjustingLineRef = useRef(false);
   adjustingLineRef.current = adjustment?.kind === 'line';
-  const [cellStates, setCellStates] = useState<RentalCellStates>({});
-  const cells = useRef(cellStates);
-  const monthEpoch = useRef(0);
   const [editingRow, setEditingRow] = useState<RentalEditingRow | null>(null);
   const resolved = useRef<RentalTarget | null>(null);
   const client = useQueryClient();
@@ -462,39 +465,36 @@ export function Rental({ target, scale, goToDistribution }: {
   const action = useLedgerAction();
   const { enabled, writable } = useAccess();
   const data = query.data;
-  const write = useMutation({
-    mutationKey: ['equipment-rental-edit', month],
-    mutationFn: async ({ id, field, value }: { id: number; field: RentalInlineField; value: string }) => {
-      await api.patchLine(id, { [field]: value || null });
-      try {
-        await Promise.all([
-          invalidateRentalConsumers(client),
-          client.invalidateQueries({ queryKey: ['equipment-ledger', 'rental'] }, { throwOnError: true }),
-        ]);
-      } catch {
-        throw new Error('修改已保存，月租表重读失败。请重新读取后核对。');
-      }
-    },
-  });
-  const savingCells = useIsMutating({ mutationKey: ['equipment-rental-edit', month] }) > 0;
   const baseLocked = !writable || query.isError || action.busy;
   const monthLocked = Boolean(data?.month_exists && data.status === 'confirmed');
-  const locked = baseLocked || monthLocked;
-  const canConfirm = !baseLocked && !savingCells && !query.isFetching && data?.month === month;
+  const saves = useCellSaveQueue<RentalCellDraft, void>({
+    enabled: enabled && Boolean(data?.month_exists),
+    canWrite: !baseLocked && !monthLocked,
+    async write(draft, signal) {
+      await api.patchLine(draft.lineId, { [draft.field]: draft.draft.trim() || null }, signal);
+    },
+    async read() {
+      await Promise.all([
+        invalidateRentalConsumers(client),
+        client.invalidateQueries({ queryKey: ['equipment-ledger', 'rental'] }, { throwOnError: true }),
+      ]);
+    },
+    acknowledge: (current, submitted) => current.revision === submitted.revision ? undefined : current,
+    saved: () => '',
+    describe: draft => `${draft.name ?? '#' + draft.lineId} 分布：`,
+    recoverInterrupted: true,
+  });
+  const { drafts, activeKey, uncertain, update } = saves;
+  const savingCells = saves.busy;
+  const locked = baseLocked || monthLocked || uncertain;
+  const canConfirm = !baseLocked && !uncertain && !savingCells && !query.isFetching && data?.month === month;
   const canReorder = !locked && !savingCells && (data?.projects.length ?? 0) > 1;
 
-  function updateCells(next: RentalCellStates) {
-    cells.current = next;
-    setCellStates(next);
-  }
-
   useEffect(() => {
-    if (!data) return;
-    updateCells(reconcileCellStates(cells.current, data.projects));
+    if (!data || uncertain || savingCells) return;
+    update(current => reconcileCellStates(current, data.projects));
     setEditingRow(previous => reconcileEditingRow(previous, data.projects));
-  }, [data]);
-  useEffect(() => {
-  }, [editingRow, locked]);
+  }, [data, uncertain, savingCells, update]);
   useEffect(() => {
     if (!target) {
       setJumpNotice('');
@@ -504,14 +504,15 @@ export function Rental({ target, scale, goToDistribution }: {
     }
   }, [enabled, target]);
 
-  function setCell(key: string, cell: RentalCellState | null) {
-    const next = { ...cells.current };
-    if (cell) next[key] = cell;
-    else delete next[key];
-    updateCells(next);
+  function cancelCell(lineId: number, field: RentalInlineField) {
+    update(current => {
+      const next = { ...current };
+      delete next[rentalCellKey(lineId, field)];
+      return next;
+    });
   }
 
-  const projects = useMemo(() => data?.projects.map(group => rentalProject(group, cellStates)) ?? [], [data, cellStates]);
+  const projects = useMemo(() => data?.projects.map(group => rentalProject(group, drafts, activeKey)) ?? [], [data, drafts, activeKey]);
   const queue = rentalQueue(projects, search, only);
   const project = activeRentalProject(projects, selectedKey, only, editingRow?.projectKey);
   const projectKey = project?.key;
@@ -521,27 +522,15 @@ export function Rental({ target, scale, goToDistribution }: {
     if (projectBucket) setFolded(previous => previous.filter(bucket => bucket !== projectBucket));
   }, [projectKey, projectBucket]);
 
-  function saveCell(row: RentalLine, field: RentalInlineField, retry = true) {
+  function saveCell(row: RentalLine, field: RentalInlineField, retry = false) {
     const key = rentalCellKey(row.id, field);
-    const cell = cells.current[key];
-    if (!cell || cell.status === 'saving' || (!retry && cell.status === 'error') || locked) return;
-    const value = cell.draft.trim();
-    if (value === (row[field] ?? '')) {
-      setCell(key, null);
+    const draft = drafts[key];
+    if (!draft || key === activeKey || locked) return;
+    if (!draft.error && draft.draft.trim() === (row[field] ?? '')) {
+      cancelCell(row.id, field);
       return;
     }
-    setCell(key, { projectKey: cell.projectKey, lineId: row.id, field, draft: cell.draft, status: 'saving' });
-    const epoch = monthEpoch.current;
-    void write.mutateAsync({ id: row.id, field, value }).then(() => {
-      if (epoch === monthEpoch.current && cells.current[key]?.status === 'saving') setCell(key, null);
-    }, failure => {
-      const latest = cells.current[key];
-      if (epoch !== monthEpoch.current || latest?.status !== 'saving') return;
-      setCell(key, {
-        projectKey: latest.projectKey, lineId: latest.lineId, field: latest.field, draft: latest.draft,
-        status: 'error', error: failure instanceof Error ? failure.message : '保存失败，请核对后重试',
-      });
-    });
+    saves.save(key, retry);
   }
 
   function finishEditing() {
@@ -550,7 +539,7 @@ export function Rental({ target, scale, goToDistribution }: {
     setEditingRow(null);
   }
   const actions: RentalActions = {
-    locked, editing: editingRow?.projectKey === projectKey ? editingRow : null, cells: cellStates,
+    locked, editing: editingRow?.projectKey === projectKey ? editingRow : null, cells: drafts, activeKey, uncertain,
     start(row, field) {
       if (locked || !projectKey) return;
       if (editingRow?.lineId !== row.id) finishEditing();
@@ -559,12 +548,13 @@ export function Rental({ target, scale, goToDistribution }: {
     change(row, field, draft) {
       if (!projectKey) return;
       const key = rentalCellKey(row.id, field);
-      setCell(key, { projectKey, lineId: row.id, field, draft, status: 'editing' });
+      update(current => ({
+        ...current,
+        [key]: { projectKey, lineId: row.id, field, name: row.name, draft, revision: (current[key]?.revision ?? 0) + 1, error: '' },
+      }));
     },
     saveCell,
-    cancelCell(lineId, field) {
-      setCell(rentalCellKey(lineId, field), null);
-    },
+    cancelCell,
     adjustLine(row) {
       adjustingLineRef.current = true;
       setAdjustment({ kind: 'line', line: row });
@@ -580,9 +570,10 @@ export function Rental({ target, scale, goToDistribution }: {
   };
 
   function changeMonth(next: string) {
-    finishEditing();
-    monthEpoch.current++;
-    updateCells({});
+    if (uncertain || savingCells) return;
+    setEditingRow(null);
+    saves.update(() => ({}));
+    saves.clearFeedback();
     setMonth(next);
     setSelectedKey(null);
     setJump(null);
@@ -653,6 +644,11 @@ export function Rental({ target, scale, goToDistribution }: {
 
   return (
     <div className="equipment-sheet">
+      {uncertain && <div role="alert" className="equipment-actions">
+        {saves.error || saves.feedback}
+        <Button onClick={() => void saves.reread()}>重读核对</Button>
+        <Button disabled={!saves.verified} onClick={() => saves.confirm()}>确认已核对</Button>
+      </div>}
       <div data-page-chrome className="equipment-toolbar wb-toolbar">
         <DateField
           month

@@ -47,16 +47,16 @@ type RentalEditableField = 'quantity' | 'custom_unit_price' | 'distribution_note
 export type RentalInlineField = 'distribution_note';
 export type RentalEditField = RentalInlineField | 'billing';
 export type RentalEditingRow = { projectKey: string; lineId: number; field: RentalEditField };
-export type RentalCellState = {
+export type RentalCellDraft = {
   projectKey: string;
   lineId: number;
   field: RentalInlineField;
+  name?: string;
   draft: string;
-} & (
-  | { status: 'editing' | 'saving' }
-  | { status: 'error'; error: string }
-);
-export type RentalCellStates = Record<string, RentalCellState>;
+  revision: number;
+  error: string;
+};
+export type RentalCellDrafts = Record<string, RentalCellDraft>;
 export const rentalBuckets = ['待处理', '本月计租', '零额与未计租'] as const;
 export type RentalBucket = typeof rentalBuckets[number];
 export type RentalQueueMode = 'triage' | 'order';
@@ -85,16 +85,17 @@ export function rentalCellKey(lineId: number, field: RentalInlineField) {
   return `${lineId}:${field}`;
 }
 
-export function cellErrorMessage(cell: RentalCellState | undefined) {
-  return cell?.status === 'error' ? cell.error : undefined;
+export function cellErrorMessage(cell: RentalCellDraft | undefined) {
+  return cell?.error || undefined;
 }
 
-export function rentalProject(group: RentGroup, cellStates: RentalCellStates) {
+export function rentalProject(group: RentGroup, drafts: RentalCellDrafts, activeKey?: string | null) {
   const pendingIds = new Set(group.lines.filter(line => line.pending_action_type !== 'none').map(line => line.id));
   const counts = { editing: 0, saving: 0, error: 0 };
   for (const line of group.lines) {
-    const cell = cellStates[rentalCellKey(line.id, 'distribution_note')];
-    if (cell) counts[cell.status]++;
+    const key = rentalCellKey(line.id, 'distribution_note');
+    const cell = drafts[key];
+    if (cell) counts[cell.error ? 'error' : key === activeKey ? 'saving' : 'editing']++;
   }
   const { editing: draftCount, saving: savingCount, error: saveErrorCount } = counts;
   const pendingCount = pendingIds.size;
@@ -125,10 +126,10 @@ export function activeRentalProject(projects: RentalProject[], currentKey: strin
 }
 
 export function visibleRentalLines(
-  lines: RentalLine[], pendingOnly: boolean, editingLineId: number | undefined, cellStates: RentalCellStates,
+  lines: RentalLine[], pendingOnly: boolean, editingLineId: number | undefined, drafts: RentalCellDrafts,
 ) {
   if (!pendingOnly) return lines;
-  const activeIds = new Set(Object.values(cellStates).map(cell => cell.lineId));
+  const activeIds = new Set(Object.values(drafts).map(cell => cell.lineId));
   return lines.filter(line => line.pending_action_type !== 'none' || line.id === editingLineId || activeIds.has(line.id));
 }
 
@@ -206,14 +207,14 @@ export function previewDiscountedSubtotal(lines: readonly RentalLine[], rate: st
   return subtotal?.toFixed(2) ?? null;
 }
 
-export function reconcileCellStates(cellStates: RentalCellStates, projects: RentGroup[]) {
-  if (!Object.keys(cellStates).length) return cellStates;
+export function reconcileCellStates(drafts: RentalCellDrafts, projects: RentGroup[]) {
+  if (!Object.keys(drafts).length) return drafts;
   const lineProjects = new Map(projects.flatMap(group => group.lines.map(line => [line.id, rentalGroupKey(group)] as const)));
-  let next = cellStates;
-  for (const [key, cell] of Object.entries(cellStates)) {
+  let next = drafts;
+  for (const [key, cell] of Object.entries(drafts)) {
     const projectKey = lineProjects.get(cell.lineId);
     if (projectKey === cell.projectKey) continue;
-    if (next === cellStates) next = { ...cellStates };
+    if (next === drafts) next = { ...drafts };
     if (projectKey === undefined) delete next[key];
     else next[key] = { ...cell, projectKey };
   }

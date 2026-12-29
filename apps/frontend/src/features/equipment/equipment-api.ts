@@ -298,8 +298,8 @@ async function checked<S extends ResponseSchema>(
 }
 const get = <S extends ResponseSchema>(contract: S, path: string, params?: object) =>
   checked(contract, url(path, params));
-const write = <S extends ResponseSchema>(contract: S, path: string, method: string, values: object) =>
-  checked(contract, url(path), { method, ...body(values) });
+const write = <S extends ResponseSchema>(contract: S, path: string, method: string, values: object, signal?: AbortSignal) =>
+  checked(contract, url(path), { method, ...(signal && { signal }), ...body(values) });
 
 export const equipmentApi = {
   projectOptions: () => get(schema.object({ items: schema.array(projectOption) }), '/project-options'),
@@ -357,7 +357,7 @@ export const equipmentApi = {
       '/equipment/' + id,
       { month }
     ),
-  update: (id: number, v: EquipmentPatch) => write(equipmentItem, '/equipment/' + id, 'PATCH', v),
+  update: (id: number, v: EquipmentPatch, signal?: AbortSignal) => write(equipmentItem, '/equipment/' + id, 'PATCH', v, signal),
   transfers: (f: Filters & { sync_status?: SyncStatus }) =>
     get(schema.object({ items: schema.array(transferRow) }), '/transfers', f),
   deleteTransfer: (id: number) =>
@@ -412,7 +412,7 @@ export const equipmentApi = {
   openRental: (month: string) => write(monthly, '/rental/' + encodeURIComponent(month) + '/open', 'POST', {}),
   confirmRental: (month: string, action: 'confirm' | 'unconfirm') =>
     write(rentalConfirmation, '/rental/' + encodeURIComponent(month) + '/' + action, 'POST', {}),
-  patchLine: (id: number, v: RentPatch) => write(rentalLine, '/rental/lines/' + id, 'PATCH', v),
+  patchLine: (id: number, v: RentPatch, signal?: AbortSignal) => write(rentalLine, '/rental/lines/' + id, 'PATCH', v, signal),
   resolve: (id: number, choice: Choice) =>
     write(rentalLine, '/rental/lines/' + id + '/resolve', 'POST', { choice }),
   resolveBatch: (items: { line_id: number; choice: Choice }[]) =>

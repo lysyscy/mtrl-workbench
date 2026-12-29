@@ -16,11 +16,14 @@ test('cell_save_snapshots_and_unknown_result_lock', async () => {
     saved:()=> '已保存', describe:sent=>'范围 '+sent.value+'：', stopOnRejection:true,
   };
   const queue = new CellSaveQueue(() => options);
+  assert.equal(queue.getSnapshot().activeKey, null);
   const write = deferred(); const submitted=[];
   options.write = async value => {submitted.push(value);await write.promise};
   queue.update(() => ({a:draft('1.25',1)})); queue.save('a');
+  assert.equal(queue.getSnapshot().activeKey, 'a');
   queue.update(current => ({...current,a:draft('2.50',2)}));
   write.resolve(); await untilIdle(queue);
+  assert.equal(queue.getSnapshot().activeKey, null);
   assert.equal(submitted.length,1);
   assert.equal(queue.getSnapshot().drafts.a.value,'2.50');
   assert.equal(queue.getSnapshot().drafts.a.original,'1.25');
@@ -29,6 +32,7 @@ test('cell_save_snapshots_and_unknown_result_lock', async () => {
   const pendingRead = deferred();
   options.write = async () => {}; options.read = () => pendingRead.promise;
   queue.save('a'); await Promise.resolve();
+  assert.equal(queue.getSnapshot().activeKey, 'a');
   assert.equal(queue.getSnapshot().drafts.a?.value,'2.50','Do not flash the old cached value before readback');
   pendingRead.resolve({}); await untilIdle(queue);
   assert.equal(queue.getSnapshot().drafts.a,undefined);
@@ -38,9 +42,13 @@ test('cell_save_snapshots_and_unknown_result_lock', async () => {
   // A clear rejection retains the draft and does not silently retry it.
   options.write = async () => {throw new ApiError('明确拒绝',400)};
   queue.save('a'); await untilIdle(queue);
+  assert.equal(queue.getSnapshot().activeKey, null);
   assert.equal(queue.getSnapshot().uncertain,false);
   assert.equal(queue.getSnapshot().drafts.a.value,'2.50');
   assert.equal(queue.getSnapshot().drafts.a.error,'明确拒绝');
+
+  queue.save('a');
+  assert.equal(queue.getSnapshot().busy, false, 'Blur must not retry a rejected draft');
 
   // A committed write followed by a failed read is not a failed write.
   const read = deferred(); let writes=0;
@@ -49,6 +57,7 @@ test('cell_save_snapshots_and_unknown_result_lock', async () => {
   await Promise.resolve();
   queue.update(current => ({...current,a:draft('3.75',3)}));
   read.reject(new Error('读回失败')); await untilIdle(queue);
+  assert.equal(queue.getSnapshot().activeKey, null);
   assert.equal(writes,1); assert.equal(queue.getSnapshot().uncertain,true);
   assert.match(queue.getSnapshot().error,/^范围 2\.50：/,'Failure feedback identifies the submitted snapshot, not the newer draft');
   assert.equal(queue.getSnapshot().drafts.a.value,'3.75');

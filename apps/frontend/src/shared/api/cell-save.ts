@@ -15,11 +15,11 @@ export interface CellSaveOptions<D, R> {
   recoverInterrupted?: boolean;
 }
 interface Snapshot<D> {
-  drafts: Drafts<D>; busy: boolean; uncertain: boolean; verified: boolean; error: string; feedback: string;
+  drafts: Drafts<D>; busy: boolean; activeKey: string | null; uncertain: boolean; verified: boolean; error: string; feedback: string;
 }
 
 export class CellSaveQueue<D extends { error: string }, R> {
-  private snapshot: Snapshot<D> = { drafts: {}, busy: false, uncertain: false, verified: false, error: '', feedback: '' };
+  private snapshot: Snapshot<D> = { drafts: {}, busy: false, activeKey: null, uncertain: false, verified: false, error: '', feedback: '' };
   private listeners = new Set<() => void>();
   private queue: string[] = [];
   private alive = true;
@@ -102,7 +102,7 @@ export class CellSaveQueue<D extends { error: string }, R> {
     if (this.snapshot.busy || !this.allowed()) return 'blocked';
     const adapter = this.options();
     this.pendingDraft = submitted;
-    this.generation++; this.publish({ busy: true, verified: false, error: '', feedback: '' });
+    this.generation++; this.publish({ busy: true, activeKey: key ?? null, verified: false, error: '', feedback: '' });
     let written = false;
     try {
       await write(this.request.signal); written = true;
@@ -126,7 +126,7 @@ export class CellSaveQueue<D extends { error: string }, R> {
       this.pendingDraft = undefined;
       rejected?.(message); this.publish({ error: message });
       return 'rejected';
-    } finally { this.publish({ busy: false }); }
+    } finally { this.publish({ busy: false, activeKey: null }); }
   }
   reread = async (feedback = '已重读，未保存输入仍保留。') => {
     if (!this.alive || this.snapshot.busy || !this.options().enabled) return false;
