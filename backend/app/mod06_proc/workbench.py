@@ -1121,16 +1121,31 @@ def _report_details(records):
     return details
 
 
+def _notice_comparisons(s, by_project, manual_rows, details, grouped, as_of):
+    if not by_project:
+        return {}
+    ids = list(by_project)
+    matches = _notice_matches(s, ids)
+    documents = defaultdict(list)
+    for notice in notices.mechanical_settlement_rows(s, project_ids=ids, from_date=f'{recon.NOTICE_START_MONTH}-01'):
+        documents[notice.ownership_id].append(notice)
+    return {
+        wh: recon.notice_comparison(
+            wh, manual_rows.get(wh, ()), documents[project_id], details.get(wh, {}),
+            [item for item in grouped.get(wh, ()) if item['relation'] == 'notice'], as_of, matches.get(project_id, ()))
+        for project_id, wh in by_project.items()
+    }
+
+
 def _current_notice_comparison(s, wh, project_id):
-    matches = _notice_matches(s, [project_id]).get(project_id, ())
-    rows = list(s.scalars(select(ProcMechManual).where(
-        ProcMechManual.warehouse_name == wh, ProcMechManual.ym >= recon.NOTICE_START_MONTH)))
-    documents = notices.mechanical_settlement_rows(s, project_ids=[project_id],
-                                                   from_date=f'{recon.NOTICE_START_MONTH}-01')
-    details = _report_details(s.scalars(select(Record).where(
-        Record.key.startswith(_key('details', wh)[:-1] + ',', autoescape=True))))
-    entries = [item for item in _reconciliation_items(s)[wh] if item['relation'] == 'notice']
-    return recon.notice_comparison(wh, rows, documents, details.get(wh, {}), entries, recon.as_of_month(), matches)
+    as_of = recon.as_of_month()
+    detail = Record.key.startswith(_key('details', wh)[:-1] + ',', autoescape=True)
+    entry = Record.key.like('reconciling-item:%') & (Record.payload['warehouse'].as_string() == wh)
+    records = {r.key: r for r in s.execute(select(Record.key, Record.revision, Record.payload).where(detail | entry))}
+    rows = s.execute(select(ProcMechManual.ym, ProcMechManual.mech_2, ProcMechManual.mech_3).where(
+        ProcMechManual.warehouse_name == wh, ProcMechManual.ym >= recon.NOTICE_START_MONTH)).all()
+    return _notice_comparisons(s, {project_id: wh}, {wh: rows}, _report_details(records.values()),
+                               items.grouped_items(records, as_of), as_of)[wh]
 
 
 def create_notice_match(s, payload):
@@ -1296,16 +1311,10 @@ def reconciliation_state(s, as_of=''):
     cycle_map = items.cycle_map(s, records=records)
     relations, bills = reconciliations(s, warehouses, records=records, manual_rows=manual_rows,
                                        grouped=grouped, cycle_map=cycle_map, page_only=True)
-    notices_by_warehouse = defaultdict(list)
     project_ids = {wh: project_id for project_id, wh in by_project.items()}
-    manual_matches = _notice_matches(s, list(by_project)) if by_project else {}
     offsets = load_offsets(s, list(by_project)) if by_project else {}
-    if by_project:
-        for notice in notices.mechanical_settlement_rows(
-            s, project_ids=list(by_project), from_date=f'{recon.NOTICE_START_MONTH}-01'
-        ):
-            notices_by_warehouse[by_project[notice.ownership_id]].append(notice)
     details = _report_details(records.values())
+    comparisons = _notice_comparisons(s, by_project, manual_rows, details, grouped, as_of)
     monthly, diffs, notice_applied = {}, {}, {}
     for p in projects:
         wh = p['warehouse']
@@ -1325,10 +1334,7 @@ def reconciliation_state(s, as_of=''):
                 Decimal(0)))
             for row in checks
         }
-        notice_items = [item for item in grouped.get(wh, []) if item['relation'] == 'notice']
-        relation, monthly[wh]['notice'] = recon.notice_comparison(
-            wh, manual_rows.get(wh, []), notices_by_warehouse[wh], details.get(wh, {}), notice_items, as_of,
-            manual_matches.get(project_ids[wh], ()))
+        relation, monthly[wh]['notice'] = comparisons[wh]
         notice_applied.update(monthly[wh]['notice'].pop('applied_permanent'))
         relations.append(relation)
         has_data = bool(history or snapshot or wh in details or any(

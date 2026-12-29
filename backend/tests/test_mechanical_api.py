@@ -513,6 +513,30 @@ def notice_readback(api, base):
     return relation, state['monthly']['甲']['notice'], state['reconciling_items']
 
 
+def test_notice_save_rechecks_changed_settlement_and_consumed_balance(api):
+    base, keys, ids = seed_notice_offset(api, [('2026-08', 100)], [80])
+    _, initial, _ = notice_readback(api, base)
+    document, = initial['unmatched_notices']
+    save = base + '/reconciling-item-save'
+    payload = {'warehouse': '甲', 'relation': 'notice', 'kind': 'permanent', 'revision': 0,
+               'notice_target': {'kind': 'notice', 'id': document['id']},
+               'original_amount': document['remaining_amount'], 'note': '个人报销'}
+    assert payload['original_amount'] == '80.00'
+    with api.factory.begin() as session:
+        session.get(PaymentNotice, ids[0]).stat_settle = 60
+    assert api.client.post(save, json=payload).status_code == 400
+    assert notice_readback(api, base)[2] == []
+    assert notice_offset(api, base, keys, ids).is_success
+    after = notice_readback(api, base)
+    relation, comparison, ledger = after
+    assert relation['unexplained'] == '-40.00'
+    assert [g['amount'] for g in comparison['matched_groups']] == ['60.00']
+    assert [r['remaining_amount'] for r in comparison['unmatched_reports']] == ['40.00']
+    assert ledger == []
+    assert api.client.post(save, json={**payload, 'original_amount': '60.00'}).status_code == 400
+    assert notice_readback(api, base) == after
+
+
 @pytest.mark.parametrize(('reports', 'notices', 'left', 'right'), [
     ([20, 30], [10, 40], [], []),
     ([20, 30], [-10, 60], [], []),
