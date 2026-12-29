@@ -1,5 +1,4 @@
 """月租的接续、当月决议与排序。"""
-import json
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -11,19 +10,16 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import DataConflictError
 from app.core.timing import now_cn
-from .common import encoded, product, record, require, total
+from .common import product, record, require, total
 from . import rental_members as members
 from .models import EquipmentItem, EquipmentScrap, EquipmentTransfer, RentalLine, RentalMonth
 from .projects import ProjectRef, project_index
+from .rental_pending import RentalPendingState
 from .schemas import RentalProjectAdjustment, Reorder
 
 
 RENTAL_CONFIRMATION_CUTOFF = '2026-12'
 RentalStatus = Literal['draft', 'confirmed']
-
-
-def meta(line):
-    return json.loads(line.pending_meta_json or "{}")
 
 
 def recalculate(line):
@@ -87,7 +83,7 @@ def carry_month(db: Session, prior: str, month: str) -> None:
     moved: list[RentalLine] = []
     candidates: dict[tuple, RentalLine] = {}
     for old in previous:
-        if old.billing_status == "stopped" or meta(old).get("stop_next"):
+        if old.billing_status == "stopped" or RentalPendingState.load(old).stop_next:
             continue
         original = ProjectRef.from_row(old, "project")
         groups: dict[int | str, tuple[ProjectRef, list[EquipmentItem]]] = {}
@@ -230,41 +226,15 @@ def correct_location(db, equipment_id, month, origin, project):
             move(db, members.split(db, line, [equipment_id]), project)
 
 
-TRANSFER_DETAILS = ("transfer_id", "from_project", "to_project", "transfer_date", "suggested_side")
-
-
 def rename_location_metadata(db, old, new):
+    def can_rename(key, field):
+        transfer = db.get(EquipmentTransfer, key) if key is not None else None
+        return transfer is None or ProjectRef.from_row(transfer, field).custom == new
+
     for line in db.scalars(select(RentalLine).where(RentalLine.pending_meta_json.is_not(None))):
-        data = meta(line)
-        changed = False
-        for details in (data, *(entry["details"] for entry in data.get("queue", []))):
-            for field, prefix, id_field in (("from_project", "from_project", "transfer_id"),
-                                            ("to_project", "to_project", "transfer_id"),
-                                            ("next_project", "to_project", "next_transfer_id")):
-                if details.get(field) != old:
-                    continue
-                key = details.get(id_field)
-                transfer = db.get(EquipmentTransfer, key) if key is not None else None
-                if transfer is None or ProjectRef.from_row(transfer, prefix).custom == new:
-                    details[field] = new
-                    changed = True
-        if changed:
-            line.pending_meta_json = encoded(data)
-
-
-def drop_transfer_action(line, data, key):
-    queue = [entry for entry in data.pop("queue", []) if not (
-        entry["kind"] == "transfer_attribution" and entry["details"].get("transfer_id") == key)]
-    if line.pending_action_type == "transfer_attribution" and data.get("transfer_id") == key:
-        for field in TRANSFER_DETAILS:
-            data.pop(field, None)
-        line.pending_action_type = "none"
-        if queue:
-            upcoming = queue.pop(0)
-            line.pending_action_type = upcoming["kind"]
-            data.update(upcoming["details"])
-    if queue:
-        data["queue"] = queue
+        state = RentalPendingState.load(line)
+        if state.rename_location(old, new, can_rename):
+            state.save(line)
 
 
 def same_position(line, project):
@@ -273,32 +243,31 @@ def same_position(line, project):
 
 
 def merge_compatible(db: Session, line: RentalLine) -> RentalLine:
-    if (len(line.members) != 1 or not members.uses_unit_count(line) or line.pending_action_type != "none"
+    if (len(line.members) != 1 or not members.uses_unit_count(line)
             or line.billing_status not in ("normal", "blank")):
         return line
-    data = meta(line)
-    if data.keys() - {"next_transfer_id", "next_project", "overrides"}:
+    state = RentalPendingState.load(line)
+    if not state.can_merge():
         return line
     key = billing_key(line)
     project = ProjectRef.from_row(line, "project")
     for target in rental_lines(db, line.month):
-        if (target.id == line.id or not members.uses_unit_count(target) or target.pending_action_type != "none"
+        if (target.id == line.id or not members.uses_unit_count(target)
                 or billing_key(target) != key or not same_position(target, project)):
             continue
-        target_data = meta(target)
-        if (target_data.keys() - {"next_transfer_id", "next_project", "overrides"}
-                or target_data.get("overrides", []) != data.get("overrides", [])):
+        target_state = RentalPendingState.load(target)
+        if not target_state.can_merge() or target_state.overrides != state.overrides:
             continue
-        target_data.pop("next_transfer_id", None)
-        target_data.pop("next_project", None)
-        target.pending_meta_json = encoded(target_data) if target_data else None
+        target_state.clear_next_transfer()
+        target_state.save(target)
         return members.merge(db, line, target)
     return line
 
 
 def route_later(db: Session, item_id: int, month: str, project: ProjectRef, *, origin: ProjectRef | None = None):
     for other in equipment_lines(db, item_id, month):
-        if (other.pending_action_type != "none" or "next_project" in meta(other)
+        state = RentalPendingState.load(other)
+        if (state.current is not None or state.next_project is not None
                 or (origin is not None and not same_position(other, origin))):
             break
         if not same_position(other, project):
@@ -320,8 +289,8 @@ def remove_transfer(db: Session, transfer: EquipmentTransfer, reverted: ProjectR
     line = members.for_equipment(db, transfer.equipment_id, transfer.rental_month)
     if line is None:
         return
-    data = meta(line)
-    drop_transfer_action(line, data, transfer.id)
+    state = RentalPendingState.load(line)
+    state.remove_transfer(transfer.id)
     if transfer.rental_attribution in ("from_project", "to_project"):
         previous = db.scalar(select(EquipmentTransfer).where(
             EquipmentTransfer.equipment_id == transfer.equipment_id,
@@ -337,13 +306,12 @@ def remove_transfer(db: Session, transfer: EquipmentTransfer, reverted: ProjectR
         if same_position(line, charged) and not same_position(line, project):
             line = members.split(db, line, [transfer.equipment_id])
             move(db, line, project)
-        data.pop("next_transfer_id", None)
-        data.pop("next_project", None)
+        state.clear_next_transfer()
         if previous and len(line.members) == 1:
-            data.update(next_transfer_id=previous.id, next_project=previous.to_project)
+            state.set_next_transfer(previous.id, previous.to_project)
         route_later(db, transfer.equipment_id, line.month, continuation,
                     origin=ProjectRef.from_row(transfer, "to_project"))
-    line.pending_meta_json = encoded(data) if data else None
+    state.save(line)
     merge_compatible(db, line)
 
 
@@ -371,13 +339,14 @@ def continue_purchase(db: Session, line: RentalLine, items: list[EquipmentItem])
         for later in following:
             existing = members.for_equipment(db, item.id, later)
             if existing is not None:
-                data = meta(existing)
-                old_status = data.pop("suspended_billing", None)
+                state = RentalPendingState.load(existing)
+                old_status = state.suspended_billing
                 if old_status is None:
                     break
                 existing = members.split(db, existing, ids)
                 existing.billing_status = old_status
-                existing.pending_meta_json = encoded(data) if data else None
+                state.suspended_billing = None
+                state.save(existing)
                 recalculate(existing)
                 line = existing
                 continue
@@ -411,10 +380,9 @@ def start_purchase(db: Session, items: list[EquipmentItem], month: str,
     elif line.billing_status == "stopped":
         line = members.split(db, line, [item.id])
         line.billing_status = "normal"
-        state = meta(line)
-        state.pop("stop_next", None)
-        state.pop("suspended_billing", None)
-        line.pending_meta_json = encoded(state) if state else None
+        state = RentalPendingState.load(line)
+        state.clear_revival_flags()
+        state.save(line)
     recalculate(line)
     continue_purchase(db, line, items)
     db.flush()
@@ -446,18 +414,12 @@ def action(db: Session, items: list[EquipmentItem], month: str, kind: str, detai
         line = new_line(db, items, month, kind, project or ProjectRef.from_row(item, "current_project"), custom_price)
     elif kind != "new_purchase_start" or line.billing_status == "stopped":
         line = members.split(db, line, [item.id])
-    state = meta(line)
+    state = RentalPendingState.load(line)
     if kind == "new_purchase_start" and line.billing_status == "stopped":
         line.billing_status = "skip_month"
-        state.pop("stop_next", None)
-        state.pop("suspended_billing", None)
-    if line.pending_action_type == "none":
-        line.pending_action_type = kind
-        state.update(details)
-    elif kind != "new_purchase_start" or (line.pending_action_type != kind and not any(
-            entry["kind"] == kind for entry in state.get("queue", []))):
-        state.setdefault("queue", []).append({"kind": kind, "details": details})
-    line.pending_meta_json = encoded(state)
+        state.clear_revival_flags()
+    state.enqueue(kind, details)
+    state.save(line)
     if kind == "new_purchase_start":
         recalculate(line)
         continue_purchase(db, line, items)
@@ -616,12 +578,12 @@ def later_lines(db: Session, line: RentalLine, *, draft_only=True):
 
 
 def stop(line: RentalLine, *, suspend=False):
-    data = meta(line)
+    state = RentalPendingState.load(line)
     if suspend and line.billing_status != "stopped":
-        data["suspended_billing"] = line.billing_status
+        state.suspended_billing = line.billing_status
     elif not suspend:
-        data.pop("suspended_billing", None)
-    line.pending_meta_json = encoded(data) if data else None
+        state.suspended_billing = None
+    state.save(line)
     line.billing_status, line.amount = "stopped", None
 
 
@@ -644,7 +606,7 @@ def propagate_edits(db: Session, line: RentalLine, before: dict, changes: dict):
     eligible = {field: set(members.equipment_ids(line)) or {None} for field in before}
     for other, ids in later_lines(db, line):
         matched = ids or {None}
-        overrides = meta(other).get("overrides", [])
+        overrides = RentalPendingState.load(other).overrides
         edits: dict[frozenset, list[str]] = defaultdict(list)
         for field, value in before.items():
             if field in overrides or getattr(other, field) != value:
@@ -674,9 +636,9 @@ def patch(db, key, changes):
         raise DataConflictError("该设备当前未列租赁表，不能恢复计租")
     fields = {"quantity", "custom_unit_price"} & changes.keys()
     if fields:
-        data = meta(line)
-        data["overrides"] = sorted(fields | set(data.get("overrides", [])))
-        line.pending_meta_json = encoded(data)
+        state = RentalPendingState.load(line)
+        state.record_overrides(fields)
+        state.save(line)
         before = {field: getattr(line, field) for field in fields if getattr(line, field) != changes[field]}
         if before:
             propagate_edits(db, line, before, changes)
@@ -701,17 +663,16 @@ def resolve_batch(db, items):
 def resolve(db, key, choice):
     line = require(db, RentalLine, key)
     require_draft_month(db, line.month)
-    data = meta(line)
-    kind = line.pending_action_type
-    following = {k: data[k] for k in ("next_project", "next_transfer_id", "stop_next", "overrides",
-                                     "suspended_billing") if k in data}
+    state = RentalPendingState.load(line)
+    current = state.pop_current()
+    kind = current.kind if current else "none"
+    data = current.details if current else {}
     transfer = None
     if kind == "transfer_attribution" and choice in ("from_project", "to_project"):
         transfer = require(db, EquipmentTransfer, data["transfer_id"])
         move(db, line, ProjectRef.from_row(transfer, choice))
         transfer.rental_attribution = choice
-        following["next_project"] = transfer.to_project
-        following["next_transfer_id"] = transfer.id
+        state.set_next_transfer(transfer.id, transfer.to_project)
     elif kind == "new_purchase_start" and choice in ("this_month", "next_month"):
         line.billing_status = "normal" if choice == "this_month" else "skip_month"
         recalculate(line)
@@ -719,18 +680,11 @@ def resolve(db, key, choice):
         line.billing_status = "stopped" if choice == "stop_this_month" else "normal"
         require(db, EquipmentScrap, data["scrap_id"]).rental_stop_status = (
             "stopped" if choice == "stop_this_month" else choice)
-        following["stop_next"] = True
-        following.pop("suspended_billing", None)
+        state.mark_stop_next()
         line.amount = product(line.unit_price, line.quantity) if line.billing_status == "normal" else None
     else:
         raise DataConflictError("选择与当前待确认事项不符，请刷新租赁明细")
-    queue = data.get("queue", [])
-    line.pending_action_type = "none"
-    if queue:
-        upcoming = queue.pop(0)
-        line.pending_action_type = upcoming["kind"]
-        following.update(upcoming["details"], queue=queue)
-    line.pending_meta_json = encoded(following) if following else None
+    state.save(line)
     if kind == "scrap_stop":
         stop_following(db, line)
     elif transfer is not None:
