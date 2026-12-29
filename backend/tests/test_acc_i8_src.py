@@ -69,6 +69,10 @@ def test_常用项目列表是phid的权威来源():
     ⇒ 只用仓库列表建不出带 phid 的档案行，必须靠常用项目列表。
     """
 
+    from typing import cast
+
+    from app.mod02_i8.client import I8Client
+
     class _C:
         def get_json(self, url, params=None, **kw):  # noqa: ANN001
             return {"Record": [{"PhId": "P1", "BillNo": "C1", "BillName": "某项目", "Ab": ""}]}
@@ -77,8 +81,8 @@ def test_常用项目列表是phid的权威来源():
             return {"Record": [{"Whname": "甲仓", "PhidPc_EXName": "某项目", "Nullify": "0"}]}
 
     with _env(I8_BASE_URL="http://i8/x"):
-        cp = S.CommonProjectSource(_C()).fetch()        # type: ignore[arg-type]
-        wh = S.WarehouseSource(_C()).fetch()            # type: ignore[arg-type]
+        cp = S.CommonProjectSource(cast(I8Client, _C())).fetch()
+        wh = S.WarehouseSource(cast(I8Client, _C())).fetch()
     # ⭐ 常用项目列表**产 phid**；仓库列表**不产**（键集合完全不同）
     assert "phid" in cp[0] and cp[0]["phid"] == "P1"
     assert "phid" not in wh[0]
@@ -88,13 +92,17 @@ def test_常用项目列表是phid的权威来源():
 
 def test_仓库列表产出仓库名与所属项目全名两列():
     """`§3.1.1` —— 仓库列表的用途 = **仓库名 ↔ 所属项目全名**映射 ⇒ 这两列必须都有。"""
+    from typing import cast
+
+    from app.mod02_i8.client import I8Client
+
     class _C:
         def post_json(self, url, data=None, **kw):  # noqa: ANN001
             return {"Record": [{"Whname": "甲仓", "PhidPc_EXName": "某项目(XMCB2025080001)",
                                 "Nullify": "0"}]}
 
     with _env(I8_BASE_URL="http://i8/x"):
-        rows = S.WarehouseSource(_C()).fetch()          # type: ignore[arg-type]
+        rows = S.WarehouseSource(cast(I8Client, _C())).fetch()
     assert rows and set(rows[0]) == {"warehouse_name", "owner_full_name"}
     assert rows[0]["owner_full_name"].startswith("某项目")   # 全名（**尾码留给建档口径剥**）
 
@@ -124,18 +132,21 @@ def test_付款通知书靠全名认项目_与仓库侧只差全名的风险对�
 
 
 def test_库存单据明细表最可靠两把钥匙都有():
-    """`§3.5` —— 库存单据明细表**两把钥匙都有**（仓库名 ＋ 项目全名）⇒ 对账主工具。
+    """`§3.5` —— 库存单据明细表**两把钥匙都有**（核算年月 ＋ 仓库名）⇒ 对账主工具。
 
-    可观测出口：库存单据的抓取入参同时含**核算年月 ＋ 项目**（与 §3.1.1 的"按核算年月 + 项目"一致）。
+    行为验证：库存单据抓取计划按核算年月生成，且明细分组严格以 `(ym, warehouse_name)` 为作用域键。
     """
-    from app.mod02_i8 import report_fetch
     from app.mod08_inv import fetch_service as F
 
-    src = (
-        Path(F.__file__).read_text(encoding="utf-8", errors="replace")
-        + Path(report_fetch.__file__).read_text(encoding="utf-8", errors="replace")
-    )
-    assert "warehouse" in src.lower() and ("name_full" in src or "项目" in src)
+    plan = F.build_plan("2026-09")
+    assert plan["ym"] == "2026-09"
+    groups = F.group_by_scope([
+        {"ym": "2026-09", "warehouse_name": "甲仓", "bill_no": "RK-1"},
+        {"ym": "2026-09", "warehouse_name": "甲仓", "bill_no": "RK-2"},
+        {"ym": "2026-09", "warehouse_name": "乙仓", "bill_no": "RK-3"},
+    ])
+    assert sorted(groups.keys()) == [("2026-09", "乙仓"), ("2026-09", "甲仓")]
+    assert len(groups[("2026-09", "甲仓")]) == 2
 
 
 def test_小微须靠关键词拆_不能只认全名():

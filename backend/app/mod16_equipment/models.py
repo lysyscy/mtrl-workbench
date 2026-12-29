@@ -5,7 +5,7 @@ from decimal import Decimal
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.db import Base
+from app.core.db import Base, MONEY
 from app.core.identity import current_operator
 
 
@@ -34,13 +34,13 @@ class InventoryItem(Base):
     name: Mapped[str] = mapped_column(sa.Text())
     spec: Mapped[str | None] = mapped_column(sa.Text())
     unit: Mapped[str | None] = mapped_column(sa.Text())
-    unit_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(MONEY)
     book_qty: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4))
-    book_amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    book_amount: Mapped[Decimal | None] = mapped_column(MONEY)
     count_qty: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4))
-    count_amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    count_amount: Mapped[Decimal | None] = mapped_column(MONEY)
     diff_qty: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4))
-    diff_amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    diff_amount: Mapped[Decimal | None] = mapped_column(MONEY)
     diff_reason: Mapped[str | None] = mapped_column(sa.Text())
     is_active: Mapped[bool] = mapped_column(sa.Boolean(), server_default='true')
     source_row: Mapped[str | None] = mapped_column(sa.Text())
@@ -73,7 +73,7 @@ class EquipmentItem(Base):
     purchase_project: Mapped[str] = mapped_column(sa.Text())
     purchase_project_id: Mapped[int | None] = mapped_column(sa.ForeignKey('project.id', ondelete='SET NULL'))
     purchase_project_custom: Mapped[str | None] = mapped_column(sa.Text())
-    purchase_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    purchase_price: Mapped[Decimal | None] = mapped_column(MONEY)
     current_project: Mapped[str] = mapped_column(sa.Text())
     current_project_id: Mapped[int | None] = mapped_column(sa.ForeignKey('project.id', ondelete='SET NULL'))
     current_project_custom: Mapped[str | None] = mapped_column(sa.Text())
@@ -144,7 +144,7 @@ class EquipmentScrap(Base):
     original_project_id: Mapped[int | None] = mapped_column(sa.ForeignKey('project.id', ondelete='SET NULL'))
     original_project_custom: Mapped[str | None] = mapped_column(sa.Text())
     quantity: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), server_default='1')
-    purchase_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    purchase_price: Mapped[Decimal | None] = mapped_column(MONEY)
     reason: Mapped[str | None] = mapped_column(sa.Text())
     rental_stop_status: Mapped[str] = mapped_column(sa.Text(), server_default='pending')
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(), server_default=sa.func.now())
@@ -190,11 +190,11 @@ class RentalLine(Base):
     spec: Mapped[str | None] = mapped_column(sa.Text())
     unit: Mapped[str | None] = mapped_column(sa.Text())
     quantity: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), server_default='1')
-    original_value: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
-    custom_unit_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    original_value: Mapped[Decimal | None] = mapped_column(MONEY)
+    custom_unit_price: Mapped[Decimal | None] = mapped_column(MONEY)
     monthly_discount_rate: Mapped[Decimal | None] = mapped_column(sa.Numeric(5, 4))
-    unit_price: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
-    amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(MONEY)
+    amount: Mapped[Decimal | None] = mapped_column(MONEY)
     category_label: Mapped[str] = mapped_column(sa.Text(), server_default='大型工机具')
     distribution_note: Mapped[str | None] = mapped_column(sa.Text())
     billing_status: Mapped[str] = mapped_column(sa.Text(), server_default='normal')

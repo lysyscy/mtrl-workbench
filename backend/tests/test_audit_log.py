@@ -43,6 +43,26 @@ def test_every_orm_table_is_classified():
     )
 
 
+def test_audited_orm_tables_use_jsonb_not_plain_json():
+    """Offline guard: PostgreSQL audit triggers compare `OLD IS DISTINCT FROM NEW`, which fails on plain `json`."""
+    from sqlalchemy import JSON as SA_JSON
+    from sqlalchemy.dialects import postgresql
+
+    audit.refresh_audit_tables()
+    pg_dialect = postgresql.dialect()
+    bad_cols: list[str] = []
+    for table_name in sorted(audit.AUDIT_TABLES):
+        table = Base.metadata.tables[table_name]
+        for col in table.columns:
+            impl = col.type.dialect_impl(pg_dialect)
+            if isinstance(impl, SA_JSON) and not isinstance(impl, postgresql.JSONB):
+                bad_cols.append(f"{table_name}.{col.name}")
+    assert not bad_cols, (
+        f"审计表禁止使用普通 JSON 列（PostgreSQL 触发器 IS DISTINCT FROM 不支持 json）：{bad_cols}。"
+        "请改用 app.core.db.JSON_DOC。"
+    )
+
+
 @pytest.mark.db
 def test_audited_tables_and_trigger_pk_args_match_orm_metadata(rollback_db):
     audit.refresh_audit_tables()

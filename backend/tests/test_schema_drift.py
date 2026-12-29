@@ -115,6 +115,42 @@ def test_注册表里的导入都指向真实存在的模块():
         assert mod_file.exists() or pkg_file.exists(), f"`models_registry.py` 里这行指向的模块已不存在：{ln}"
 
 
+# 既有库列为 numeric(14, 2)，待下次结构迁移统一为 app.core.db.MONEY (numeric(18, 2))。
+_LEGACY_NON_MONEY_SCALE2_COLS: frozenset[tuple[str, str]] = frozenset({
+    ("mechanical_month_offset", "amount"),
+})
+
+
+def test_金额列统一使用_MONEY_且禁用_Float():
+    """Offline guard: ORM 模型禁止 Float 列，且两位小数金额列统一为 app.core.db.MONEY (Numeric(18, 2))。"""
+    import sqlalchemy as sa
+
+    import app.models_registry  # noqa: F401
+    from app.core.db import Base
+
+    float_cols: list[str] = []
+    bad_money_cols: set[tuple[str, str]] = set()
+    for table_name, table in sorted(Base.metadata.tables.items()):
+        for col in table.columns:
+            col_type = col.type
+            if isinstance(col_type, sa.Float):
+                float_cols.append(f"{table_name}.{col.name}")
+            elif isinstance(col_type, sa.Numeric) and col_type.scale == 2 and col_type.precision != 18:
+                bad_money_cols.add((table_name, col.name))
+
+    assert not float_cols, (
+        f"ORM 模型禁止使用 Float 列：{float_cols}。金额列请改用 app.core.db.MONEY (Numeric(18, 2))。"
+    )
+    unexpected = sorted(bad_money_cols - _LEGACY_NON_MONEY_SCALE2_COLS)
+    assert not unexpected, (
+        f"两位小数金额列必须使用 app.core.db.MONEY (Numeric(18, 2))，发现非标准精度：{unexpected}。"
+    )
+    stale = sorted(_LEGACY_NON_MONEY_SCALE2_COLS - bad_money_cols)
+    assert not stale, (
+        f"_LEGACY_NON_MONEY_SCALE2_COLS 残留已迁移列，请移除：{stale}"
+    )
+
+
 @pytest.mark.db
 def test_元数据与测试库没有分叉():
     """⭐ 判据与 `alembic check` **同源**（同两个开关）—— 差异必须为 **0**。
