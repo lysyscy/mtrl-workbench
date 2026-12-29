@@ -115,21 +115,15 @@ def batch_resources(owner: str):
                 renderer = stack.enter_context(closing(PdfRenderer()))
             return renderer
 
-        def render(html: str) -> bytes:
-            return _get_renderer().render_html_to_pdf(html)
-
-        def render_typst(doc) -> bytes:
+        def render_pdf(doc) -> bytes:
             return _get_renderer().render_typst_to_pdf(doc)
 
-        resources: dict[str, object] = {
+        yield {
             "design_fetcher": DesignFetcher(client),
             "detail_fetcher": _PrintDetails(client),
             "signature_store": SignatureStore(client),
-            "render_pdf": render,
+            "render_pdf": render_pdf,
         }
-        if hasattr(PdfRenderer, "render_typst_to_pdf"):
-            resources["render_typst"] = render_typst
-        yield resources
 
 
 def persist_batch_run(result: BatchResult, started: datetime) -> None:

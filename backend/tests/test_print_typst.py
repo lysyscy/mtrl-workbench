@@ -500,8 +500,7 @@ def _prepare_signature(renderer, sig_uri):
             flow=[{"task_des": "核算部部长", "signature": "sig-path"}],
         ),
         signature_store=FakeSignatureStore({"sig-path": sig_uri}),
-        render_pdf=lambda _html: (_ for _ in ()).throw(AssertionError("不应回落到 HTML 路径")),
-        render_typst=renderer.render_typst_to_pdf,
+        render_pdf=renderer.render_typst_to_pdf,
         on_start=lambda *_: None,
         on_item=lambda o, p: results.append((o, p)),
     )

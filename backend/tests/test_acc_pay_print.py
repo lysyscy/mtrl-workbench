@@ -87,8 +87,9 @@ def test_产出版式取自i8不自存不自绘():
     )
 
     # 产出内容 = i8 版式（含其静态文本/几何）＋ 注入数据（不是本地自绘的模板）
-    assert "I8-DESIGN-MARKER" in render.htmls[0]
-    assert "某工程项目" in render.htmls[0]
+    source = render.docs[0].source.replace("\u200b", "")
+    assert "I8-DESIGN-MARKER" in source
+    assert "某工程项目" in source
     # 系统内不自存版式：单据表没有任何存放版式/模板的列
     cols = set(PaymentNotice.__table__.columns.keys())
     assert not (cols & {"html", "design", "template", "body", "layout"})
@@ -196,7 +197,7 @@ def _sign_design() -> PrintTemplate:
     )
 
 
-SIG_URI = "data:image/png;base64,PM"
+SIG_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 
 
 def test_签名按审批节点名绑定槽位():
@@ -211,7 +212,9 @@ def test_签名按审批节点名绑定槽位():
     )
     assert result.success, [o.reason for o in result.failed]
     # 签名落在"项目经理"这个槽位里（按节点名绑定）——渲染成该格的图片
-    assert f'<img class="sig" src="{SIG_URI}">' in render.htmls[0]
+    doc = render.docs[0]
+    assert len(doc.images) == 1
+    assert 'image("sig_0.png"' in doc.source
 
 
 def test_流程未走到节点则槽位留空且不报错():
@@ -235,9 +238,9 @@ def test_流程未走到节点则槽位留空且不报错():
     from app.mod03_notice.print.signatures import signature_slots
 
     assert signature_slots(_sign_design()) == ["项目经理", "财务审核"]
-    html = render.htmls[0]
-    assert html.count("<img") == html.count('<img class="sig"') == 1   # 只有"项目经理"命中
-    assert SIG_URI in html
+    doc = render.docs[0]
+    assert len(doc.images) == 1
+    assert doc.source.count('image("sig_') == 1   # 只有"项目经理"命中
 
 
 def test_流程有数据却零命中须显式报警():
@@ -261,7 +264,7 @@ def test_流程有数据却零命中须显式报警():
     )
     assert [o.bill_no for o in result.failed] == ["PN-1"]
     assert "签名" in result.failed[0].reason
-    assert render.htmls == []                  # 还没进渲染就被拦下
+    assert render.docs == []                  # 还没进渲染就被拦下
     assert result.files == []
 
 
@@ -351,9 +354,9 @@ def test_零值金额格留空():
         render=render,
     )
     assert result.success, [o.reason for o in result.failed]
-    html = render.htmls[0]
-    assert "0.00" not in html          # 零值留空，不出现 0.00 占位
-    assert "1,234.50" in html          # 非零正常出（且为千分位 + 2 位小数）
+    source = render.docs[0].source.replace("\u200b", "")
+    assert "0.00" not in source          # 零值留空，不出现 0.00 占位
+    assert "1,234.50" in source          # 非零正常出（且为千分位 + 2 位小数）
 
 
 # ------------------------------------------------------------------ 001-11
@@ -394,7 +397,7 @@ def test_认不出签名格取人条件须显式报警():
     )
     assert [o.bill_no for o in result.failed] == ["PN-1"]
     assert "签名" in result.failed[0].reason
-    assert render.htmls == []
+    assert render.docs == []
     assert result.files == []
 
     # ③ 反向灵敏度：把那一格换成**正确写法** ⇒ 同一批必须能出（证明拦的是"认不出"，不是"有签名格"）
@@ -408,7 +411,7 @@ def test_认不出签名格取人条件须显式报警():
         render=render2,
     )
     assert result2.success, [o.reason for o in result2.failed]
-    assert len(render2.htmls) == 1
+    assert len(render2.docs) == 1
 
 
 # ---------------------------------------------------------------- 出纸报文（真机实测固化 · 不绑定判据点）

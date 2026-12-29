@@ -163,8 +163,9 @@ def test_零值金额格留空():
         render=render,
     )
     assert result.success[0].ok
-    assert "0.00" not in render.htmls[0]      # 经 PDF 出口的产出同样零值留空
-    assert "88.00" in render.htmls[0]
+    source = render.docs[0].source.replace("\u200b", "")
+    assert "0.00" not in source      # 经 PDF 出口的产出同样零值留空
+    assert "88.00" in source
 
 
 # ---------------------------------------------------------------- 2026-09-20 新形态

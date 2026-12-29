@@ -1,7 +1,7 @@
 """按 **单据号** 取数 → 取版式 → 渲染 PDF → （可选）**IPP 出纸**。
 
 用途：① 真机打印件对照（一次只打指定的几张）② 排障时"只想打这一张"。
-预览与实印共用渲染入口 `service.render_notice_html`。
+预览与实印共用渲染入口 `service.render_notice_typst`。
 
 ⚠️ **会登录 i8**（含 `KillOnlineUser` 强踢，D9）—— 仅在你明确同意时运行。
 ⚠️ **会往打印机投递真实作业**（除非给 `--no-print`）。
@@ -39,7 +39,7 @@ from app.mod03_notice.print.signatures import (  # noqa: E402
     SignatureStore, bind_signatures, check_signature_coverage, signature_slots,
     unresolved_image_slots,
 )
-from app.mod03_notice.service import render_notice_html  # noqa: E402
+from app.mod03_notice.service import render_notice_typst  # noqa: E402
 
 OUT_DIR = ROOT / "exports/pdf"
 SIG_CACHE = ROOT / "var/cache/signatures"
@@ -87,13 +87,13 @@ def one_bill(client, bill_no: str, det, store, renderer: PdfRenderer, outdir: Pa
     flow = det.fetch_flow(ph_id)
 
     notice = SimpleNamespace(ph_id=ph_id, fields=rec)
-    html = render_notice_html(notice, design.tpl, det, store)   # ★ 唯一渲染入口
-    pdf = renderer.render_html_to_pdf(html)
+    doc = render_notice_typst(notice, design.tpl, det, store)   # ★ 唯一渲染入口
+    pdf = renderer.render_typst_to_pdf(doc)
 
     pdf_path = outdir / f"{bill_no}.pdf"
     pdf_path.write_bytes(pdf)
-    # 留存 **HTML 与原始数据快照** ⇒ 以后调渲染/SVG 可直接离线重跑（不必再登录 i8 强踢）
-    (outdir / f"{bill_no}.html").write_text(html, encoding="utf-8")
+    # 留存 **Typst 源码与原始数据快照** ⇒ 以后调渲染可直接离线重跑（不必再登录 i8 强踢）
+    (outdir / f"{bill_no}.typ").write_text(doc.source, encoding="utf-8")
     (outdir / f"{bill_no}.json").write_text(json.dumps(
         {"bill_no": bill_no, "ph_id": ph_id, "bill_type": bill_type,
          "print_id": design.print_id, "info": info, "detail": detail, "flow": flow},
@@ -110,7 +110,7 @@ def one_bill(client, bill_no: str, det, store, renderer: PdfRenderer, outdir: Pa
         "slots": len(signature_slots(design.tpl)), "filled": len(cov.filled),
         "missing": cov.missing, "blank": cov.blank_by_design,
         "unresolved": len(unresolved_image_slots(design.tpl)),
-        "html_bytes": len(html), "pdf": pdf_path,
+        "typst_bytes": len(doc.source), "pdf": pdf_path,
     })
     return row_out
 
@@ -155,7 +155,7 @@ def main() -> int:
                 print("  签名：**命中 %d** ｜ 该留空（流程未走到）%d %s ｜ ⚠️该印没印（流程有、图没取到）%d %s ｜ 认不出 %d"
                       % (r["filled"], len(r["blank"]), r["blank"] or "",
                          len(r["missing"]), r["missing"] or "", r["unresolved"]))
-                print("  产物：%s（%.1f KB）＋ 同名 .html / .json 快照" % (r["pdf"].name, len(r["pdf"].read_bytes()) / 1024))
+                print("  产物：%s（%.1f KB）＋ 同名 .typ / .json 快照" % (r["pdf"].name, len(r["pdf"].read_bytes()) / 1024))
             else:
                 print("  ✗ %s" % r["reason"])
 

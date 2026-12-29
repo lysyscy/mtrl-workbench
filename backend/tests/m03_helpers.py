@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from app.core.errors import MustReportError
 from app.mod03_notice.models import PaymentNotice
+from app.mod03_notice.print.typst_template import TypstDocument
 from app.mod03_notice.service import MODE_PDF, complete_preparation, prepare_batch
 from app.mod03_notice.print.design import PaymentNoticeDesign
 from app.mod03_notice.print.template import PrintTemplate
@@ -172,15 +173,15 @@ class FakeSignatureStore:
 
 
 class RenderSpy:
-    """渲染桩：记录被渲染的 HTML；可注入失败。"""
+    """渲染桩：记录被渲染的 TypstDocument；可注入失败。"""
 
     def __init__(self, payload: bytes = b"%PDF-1.4\n% fake pdf\n", *, fail: Exception | None = None) -> None:
         self.payload = payload
         self.fail = fail
-        self.htmls: list[str] = []
+        self.docs: list[TypstDocument] = []
 
-    def __call__(self, html: str) -> bytes:
-        self.htmls.append(html)
+    def __call__(self, doc: TypstDocument) -> bytes:
+        self.docs.append(doc)
         if self.fail is not None:
             raise self.fail
         return self.payload

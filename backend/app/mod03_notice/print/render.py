@@ -1,6 +1,5 @@
-"""出 PDF：Typst 沙箱子进程池渲染（主路径）与 Playwright 兜底（历史 HTML 入口）。
+"""出 PDF：Typst 沙箱子进程池渲染（单一生产路径）。
 
-主路径（`render_typst_to_pdf` / `render_template_to_pdf`）：
 - 使用 `typst==0.15.2` 离线编译 `TypstDocument`，单页热态 ~40 ms；
 - 运行在 `ProcessPoolExecutor(max_workers=1, max_tasks_per_child=500)` 中，
   隔离原生内存峰值与偶发异常，每 500 次自动回收子进程；
@@ -18,7 +17,6 @@ import shutil
 import struct
 import tempfile
 from pathlib import Path
-from typing import Any
 
 from app.core.errors import ExternalServiceError, human_reason
 from app.mod03_notice.print.template import PrintTemplate
@@ -248,17 +246,15 @@ def _compile_typst_in_worker(doc_src: str, slot_images: dict[str, bytes]) -> byt
 
 
 class PdfRenderer:
-    """PDF 渲染器：主路径走 Typst 可回收子进程池，保留历史 HTML 兜底接口。"""
+    """PDF 渲染器：通过 Typst 可回收子进程池编译输出 PDF。"""
 
     def __init__(
         self,
-        browsers_path: str | None = None,
         *,
         font_paths: tuple[str, ...] | None = None,
         max_tasks_per_child: int = DEFAULT_MAX_TASKS_PER_CHILD,
         timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
     ) -> None:
-        self._browsers_path = browsers_path or os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
         self._font_files = resolve_static_cjk_fonts(font_paths)
         if not self._font_files:
             raise RuntimeError(
@@ -268,8 +264,6 @@ class PdfRenderer:
         self._timeout_seconds = float(timeout_seconds)
         self._pool: concurrent.futures.ProcessPoolExecutor | None = None
         self._workdir_tmp: tempfile.TemporaryDirectory[str] | None = None
-        self._browser: Any = None
-        self._playwright: Any = None
 
     def _ensure_pool(self) -> concurrent.futures.ProcessPoolExecutor:
         if self._pool is None:
@@ -357,42 +351,8 @@ class PdfRenderer:
         )
         return self.render_typst_to_pdf(doc)
 
-    def _ensure_browser(self) -> Any:
-        if self._browser is not None:
-            return self._browser
-        from playwright.sync_api import sync_playwright
-
-        if self._browsers_path:
-            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = self._browsers_path
-        pw = sync_playwright().start()
-        self._playwright = pw
-        self._browser = pw.chromium.launch(headless=True)
-        return self._browser
-
-    def render_html_to_pdf(self, html: str) -> bytes:
-        """历史 HTML → PDF 兜底入口（供仍传原始 HTML 的探针脚本使用）。"""
-        try:
-            browser = self._ensure_browser()
-            page = browser.new_page()
-            try:
-                page.set_content(html, wait_until="networkidle")
-                pdf = page.pdf(print_background=True, format="A4")
-            finally:
-                page.close()
-        except Exception as exc:  # noqa: BLE001
-            raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc
-        return pdf
-
     def close(self) -> None:
         self._reset_pool(wait=True)
-        # 外部约束: M0-0B Playwright browser.close() 在 Windows 下会挂死，仅停止宿主句柄
-        try:
-            if self._playwright is not None:
-                self._playwright.stop()
-        except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).warning("PDF 渲染器停止失败：%s", type(exc).__name__)
-        self._browser = None
-        self._playwright = None
 
 
 __all__ = [

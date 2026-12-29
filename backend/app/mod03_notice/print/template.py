@@ -1,28 +1,7 @@
-"""版式**模板驱动**渲染（`API-07` 真契约的实现）—— 纯函数，不连库、不发请求。
+"""版式模板解析模型（`API-07` 契约）—— 纯函数，不连库、不发请求。
 
-## 为什么必须"模板驱动"
-
-i8 `getPrintDesign` 返回的是**模板 JSON**（`Data.printSchema` / `Data.printSetting`），
-**不是 HTML** —— 2026-09-15 真机实测，样本见 `tests/fixtures/i8_print_design_sample.json`。
-所以"取回 HTML 再往里注字段"这条路**根本不成立**（旧实现必然报"取不到版式"）。
-
-## 依据
-
-- **素材包 `i8一键打印/反解件/print_paynotice.py::render_html`** —— 同一套思路（**旁证**，
-  ⚠️ 反编译产物有误：结尾 `</table>` 与 `return` 被错误缩进到 `for` 循环体内；本模块按**语义**重写）；
-- **真机取样**：`tests/fixtures/i8_print_design_sample.json`（其他支出 · printId=3700000000000215）。
-
-## 渲染策略（与素材包一致）
-
-| 项 | 做法 |
-|---|---|
-| 表结构 | `table-layout:fixed` + `<colgroup>` 定列宽（列宽 = `globalSettings.widths` × `scale`） |
-| 行高 | 逐行 `heights[row] ?? row_h`，再 × `scale` |
-| 框线 | **CSS `border`**（四边独立、`cellBorders[side].hide` ⇒ none）—— 粗细统一，不会"有的 1 格有的 2 格" |
-| 字号 | `className` 里的 `htFontSize_N`；对齐 `htLeft/htRight/htCenter`、垂直 `htMiddle`、粗体 `htFontWeight_700` |
-| 明细行 | 该行含 `dataSetId ∈ DS_DETAIL` 的单元格 ⇒ **按明细条数重复渲染该行**（这就是"尾部行随行数派生"的机制） |
-| 字段格 | `values["<dataSetId>.<fieldId>"]` |
-| 签名图 | `cellData.otherShowType == "image"` ⇒ 取 `dataFilter` 里的**办理节点**名 → `signatures[node]`；取不到就**留空** |
+i8 `getPrintDesign` 返回模板 JSON（`Data.printSchema` / `Data.printSetting`），
+本模块解析为 `PrintTemplate`，供 `typst_template.py`、`design.py`、`fields.py`、`signatures.py` 消费。
 
 ⚠️ **已知边界**（未实现；**只有真带了内容才报错**，空壳放行 —— 真机样本里 `headerFooter` / `paging` 恒为空壳）：
 `headerFooter` / `paging` / `frozen` / `cellData.bg` / `interaction` / 富文本。
@@ -30,9 +9,7 @@ i8 `getPrintDesign` 返回的是**模板 JSON**（`Data.printSchema` / `Data.pri
 
 from __future__ import annotations
 
-import html
 import json
-import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -64,10 +41,6 @@ DS_DETAIL: frozenset[str] = frozenset({"3700000000000212", "3700000000000019"})
 #    `signatures.collect_signature_paths()` 用的节点名来源 ⇒ 语义完全对齐。
 NODE_FILTER_FIELD = "办理节点"
 NODE_FIELD_ID = "task_des"
-
-_FONT_SIZE_RE = re.compile(r"htFontSize_(\d+)")
-
-_SIDES = ("top", "bottom", "left", "right")
 
 # 已知但**本模块不实现**的版式特性 —— ⚠️ **只有它们真带了内容**才报错；
 #   空壳（`content: null` / `bodies: []`）**无需支持** —— 真实模板里这两项**恒为空壳**
@@ -227,50 +200,7 @@ def extract_design_data(resp: Any) -> dict:
     raise MustReportError("取版式响应里没有 Data —— 取不到版式")
 
 
-# ---------------------------------------------------------------- 样式
-
-
-def _font_px(cell: dict, default: float) -> float:
-    found = _FONT_SIZE_RE.search(str(cell.get("className") or ""))
-    return float(found.group(1)) if found else float(default)
-
-
-def cell_css(cell: dict, *, geometry: dict | None = None) -> str:
-    """单元格 CSS（字号 / 对齐 / 粗体 / 四边框线）。
-
-    ⚠️ 框线**只用 CSS border**：四边独立、粗细统一（素材包 2026-09-14 实测结论）。
-    ⚠️ `cellBorders[side]` **缺失或 `hide` ⇒ `border-<side>:none`**（缺省不画线）。
-    """
-    g = {**GEOMETRY, **(geometry or {})}
-    scale = g["scale"]
-    cn = str(cell.get("className") or "")
-    out = f"font-size:{_font_px(cell, g['font_px']) * scale:.2f}px;"
-    out += "text-align:" + ("left" if "htLeft" in cn else "right" if "htRight" in cn else "center") + ";"
-    out += "vertical-align:" + ("middle" if "htMiddle" in cn else "top") + ";"
-    if "htFontWeight_700" in cn:
-        out += "font-weight:700;"
-    borders = cell.get("cellBorders") or {}
-    for side in _SIDES:
-        spec = borders.get(side)
-        if spec is None or spec.get("hide"):
-            out += f"border-{side}:none;"
-        else:
-            color = spec.get("color") or "#000000"
-            out += f"border-{side}:{float(g['border_px']):.2f}px solid {color};"
-    return out
-
-
-def _esc(value: Any) -> str:
-    return html.escape("" if value is None else str(value), quote=False)
-
-
-def _attrs(cell: dict) -> str:
-    out = ""
-    if int(cell.get("colspan") or 1) > 1:
-        out += f' colspan="{int(cell["colspan"])}"'
-    if int(cell.get("rowspan") or 1) > 1:
-        out += f' rowspan="{int(cell["rowspan"])}"'
-    return out
+# ---------------------------------------------------------------- 签名格解析
 
 
 def node_of(cell: dict) -> str:
@@ -300,90 +230,8 @@ def is_image_cell(cell: dict) -> bool:
     return cell.get("cellType") == "field" and cd.get("otherShowType") == "image"
 
 
-# ---------------------------------------------------------------- 渲染
-
-
-def render_html(
-    tpl: PrintTemplate,
-    *,
-    values: dict | None = None,
-    detail_rows: list[dict] | None = None,
-    signatures: dict | None = None,
-    geometry: dict | None = None,
-    detail_ids: frozenset[str] | None = None,
-) -> tuple[str, list[tuple]]:
-    """模板 + 数据 → HTML。返回 `(html, 签名落点列表)`。
-
-    - `values` —— `{"<dataSetId>.<fieldId>": 值}`（如 `{"3700000000000010.项目名称": "…"}`）
-    - `detail_rows` —— 明细行列表（**每条重复渲染一次明细行**）；为空则渲染一个空行
-    - `signatures` —— `{审批节点名: 图片 data:URI}`；取不到就**留空**（不漏印、也不画错）
-    - 签名落点列表 = `(row, col, 节点名, 是否取到图)` —— 供"零命中报警"用（`print/signatures.py`）
-    """
-    g = {**GEOMETRY, **(geometry or {})}
-    scale = g["scale"]
-    values = values or {}
-    rows_data = list(detail_rows or [{}])
-    signatures = signatures or {}
-
-    colw = [round(tpl.col_width(i) * scale, 2) for i in range(tpl.cols)]
-    total_w = round(sum(colw), 2)
-    mg = tpl.margin
-    mtop = float(mg.get("top") or 5)
-    mleft = float(mg.get("left") or 10)
-    mright = float(mg.get("right") or 10)
-    mdown = mg.get("down")
-    mbot = float(mdown if mdown is not None else 5)
-
-    out: list[str] = [
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><style>",
-        "@page{size:A4 portrait;margin:%gmm %gmm %gmm %gmm;}" % (mtop, mright, mbot, mleft),
-        'body{margin:0;font-family:"Microsoft YaHei","SimSun",sans-serif;color:#000;}',
-        "table{border-collapse:collapse;table-layout:fixed;width:%gpx;margin:0 auto;}" % total_w,
-        "td{padding:0 2px;line-height:%.2f;word-break:break-all;}" % g["line_height"],
-        "img.sig{max-width:100%%;max-height:%.1fpx;display:block;margin:0 auto;}" % (g["sig_h"] * scale),
-        "</style></head><body><table><colgroup>",
-    ]
-    out += ['<col style="width:%gpx">' % w for w in colw]
-    out.append("</colgroup>")
-
-    by_row = tpl.cells_by_row()
-    signature_slots: list[tuple] = []
-
-    for r in range(tpl.rows):
-        row_cells = sorted(by_row.get(r, []), key=lambda x: int(x.get("col") or 0))
-        if not row_cells:
-            continue
-        height = round(tpl.row_height(r) * scale, 2)
-        # 明细行 ⇒ **按明细条数重复渲染该行**；普通行 ⇒ 渲染一次
-        repeats = rows_data if tpl.is_detail_row(r, detail_ids or DS_DETAIL) else [None]
-        for detail in repeats:
-            out.append('<tr style="height:%gpx">' % height)
-            for c in row_cells:
-                cd = c.get("cellData") or {}
-                if is_image_cell(c):
-                    node = node_of(c)
-                    uri = str(signatures.get(node) or "") if node else ""
-                    signature_slots.append((r, c.get("col"), node, bool(uri)))
-                    content = f'<img class="sig" src="{uri}">' if uri else ""
-                elif c.get("cellType") == "field":
-                    if detail is not None and cd.get("dataSetId") in (detail_ids or DS_DETAIL):
-                        content = _esc(detail.get(str(cd.get("fieldId")), ""))
-                    else:
-                        key = "%s.%s" % (cd.get("dataSetId"), cd.get("fieldId"))
-                        content = _esc(values.get(key, ""))
-                else:
-                    content = _esc(cd.get("value") or "")
-                out.append(
-                    "<td%s style=\"%s\">%s</td>" % (_attrs(c), cell_css(c, geometry=g), content)
-                )
-            out.append("</tr>")
-
-    out.append("</table></body></html>")
-    return "\n".join(out), signature_slots
-
-
 __all__ = [
     "GEOMETRY", "DS_HEADER", "DS_DETAIL", "NODE_FILTER_FIELD", "NODE_FIELD_ID", "UNSUPPORTED_KEYS", "unsupported_in_use",
     "PrintTemplate", "parse_design", "extract_design_data",
-    "cell_css", "node_of", "is_image_cell", "render_html",
+    "node_of", "is_image_cell",
 ]

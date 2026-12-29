@@ -29,7 +29,6 @@ from app.mod03_notice.models import PaymentNotice
 from app.mod03_notice.print.dispatch import DispatchOutcome
 from app.mod03_notice.print.fields import build_detail_rows, build_values
 from app.mod03_notice.print.signatures import SignatureStoreLike, bind_signatures, check_signature_coverage
-from app.mod03_notice.print.template import render_html
 from app.mod03_notice.print.typst_template import TypstDocument, build_typst_document
 
 logger = get_logger()
@@ -137,11 +136,10 @@ def prepare_batch(
     design_fetcher: DesignLike,
     detail_fetcher: DetailLike,
     signature_store: SignatureStoreLike,
-    render_pdf: Callable[[str], bytes],
+    render_pdf: Callable[[TypstDocument], bytes],
     on_start: Callable[[int, str], None],
     on_item: Callable[[ItemOutcome, PreparedPdf | None], None],
     on_connected: Callable[[], None] = lambda: None,
-    render_typst: Callable[[TypstDocument], bytes] | None = None,
 ) -> None:
     """Render the confirmed scope in order, without contacting a printer."""
     designs: dict[str, object] = {}
@@ -158,12 +156,8 @@ def prepare_batch(
             if not connected:
                 on_connected()
                 connected = True
-            if render_typst is not None:
-                doc = render_notice_typst(notice, design.tpl, detail_fetcher, signature_store)
-                pdf = render_typst(doc)
-            else:
-                html = render_notice_html(notice, design.tpl, detail_fetcher, signature_store)
-                pdf = render_pdf(html)
+            doc = render_notice_typst(notice, design.tpl, detail_fetcher, signature_store)
+            pdf = render_pdf(doc)
             if not pdf.startswith(b"%PDF-"):
                 raise MustReportError("未生成有效的 PDF。")
             name = _unique_name(bill_no, used_names)
@@ -243,25 +237,13 @@ def _prepare_notice_render_inputs(
     return values, detail_rows, bound
 
 
-def render_notice_html(
-    notice,
-    tpl,
-    detail_fetcher: DetailLike,
-    signature_store: SignatureStoreLike,
-) -> str:
-    """单张单据 → 打印 HTML（**模板驱动渲染**）—— 预览工具与历史 HTML 路径共用。"""
-    values, detail_rows, bound = _prepare_notice_render_inputs(notice, tpl, detail_fetcher, signature_store)
-    html, _slots = render_html(tpl, values=values, detail_rows=detail_rows, signatures=bound)
-    return html
-
-
 def render_notice_typst(
     notice,
     tpl,
     detail_fetcher: DetailLike,
     signature_store: SignatureStoreLike,
 ) -> TypstDocument:
-    """单张单据 → `TypstDocument`（生产批量打印与导出 PDF 主路径）。"""
+    """单张单据 → `TypstDocument`（批量打印、导出 PDF 与探针共用唯一渲染入口）。"""
     values, detail_rows, bound = _prepare_notice_render_inputs(notice, tpl, detail_fetcher, signature_store)
     return build_typst_document(tpl, values=values, detail_rows=detail_rows, signatures=bound)
 
@@ -325,7 +307,6 @@ __all__ = ["project_references",
     "MODE_PRINT", "MODE_PDF",
     "DesignLike", "DetailLike", "SignatureStoreLike",
     "ItemOutcome", "BatchResult",
-    "render_notice_html",
     "render_notice_typst",
     "list_stat_traces",        # ⭐ 包间出口（`TAIL-195` 批 2a）
     "restore_stat_paid_auto",

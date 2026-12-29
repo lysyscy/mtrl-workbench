@@ -71,9 +71,9 @@ def setup_batch(monkeypatch, tmp_path):
     sent = []
     logins = []
 
-    def render(html):
-        rendered.append(html)
-        return b"%PDF-1.4\n" + html.encode("utf-8")
+    def render(doc):
+        rendered.append(doc)
+        return b"%PDF-1.4\n" + doc.source.encode("utf-8")
 
     operations = []
     def printer(url, *, content, **kwargs):
@@ -91,7 +91,7 @@ def setup_batch(monkeypatch, tmp_path):
         return SimpleNamespace(ok=False, conflict=True, detail="测试在线冲突")
 
     monkeypatch.setattr(notice_executors, "PdfRenderer",
-                        lambda: SimpleNamespace(render_html_to_pdf=render, close=lambda: None))
+                        lambda: SimpleNamespace(render_typst_to_pdf=render, close=lambda: None))
     monkeypatch.setattr(ipp.httpx, "post", printer)
     monkeypatch.setattr(i8_client, "http_login", login)
     monkeypatch.setattr(i8_client.cookie_store, "load", lambda *_: None)
@@ -268,7 +268,8 @@ def test_print_stops_mid_batch_then_only_dispatches_reconfirmed_scope(setup_batc
         dispatched = wait_batch(env.api, next_id)
         assert dispatched["dispatched_count"] == 2 and len(env.sent) == 2
         assert [item["notice_id"] for item in dispatched["result"]["items"]] == [3, 1]
-        assert all(b"data:image/png" in pdf for pdf in env.sent)
+        assert all(b'image("sig_' in pdf for pdf in env.sent)
+        assert all(doc.images for doc in env.rendered[-2:])
         assert env.logins == []
     finally:
         relay.done()
@@ -378,12 +379,12 @@ def test_blocked_channel_exports_or_switches_same_prepared_batch(setup_batch, mo
     writer.write(output)
     a4_pdf = output.getvalue()
 
-    def render_a4(html):
-        env.rendered.append(html)
+    def render_a4(doc):
+        env.rendered.append(doc)
         return a4_pdf
 
     monkeypatch.setattr(notice_executors, "PdfRenderer",
-                        lambda: SimpleNamespace(render_html_to_pdf=render_a4, close=lambda: None))
+                        lambda: SimpleNamespace(render_typst_to_pdf=render_a4, close=lambda: None))
 
     def printer(url, *, content, **kwargs):
         if "a4-printer.example.test" in str(url):
