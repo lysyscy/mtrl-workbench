@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.db import session_scope
 from .models import (OilContinuationSource, OilDeliveryBatch, OilDeliveryItem, OilDeliveryLink,
                      OilInvoice, OilInvoiceAllocation, OilInvoiceNumber, OilInvoiceOriginal, OilInvoiceRetirement)
-from .service import _lock
+from .tx import DELIVERY_LEASE, lock_domain
 
 
 def protected_invoice(session, invoice_id):
@@ -43,7 +43,7 @@ def purge_expired():
         ).order_by(OilInvoiceRetirement.invoice_id).limit(100)
         if not session.scalar(select(ready.exists())):
             return
-        _lock(session)
+        lock_domain(session)
         for retirement in session.scalars(ready):
             invoice = session.get(OilInvoice, retirement.invoice_id, with_for_update=True)
             if invoice and invoice.deleted and _link_in_progress(session, invoice.id):
@@ -55,11 +55,10 @@ def purge_expired():
 
 
 def _link_in_progress(session, invoice_id):
-    from .invoice_batches import LEASE
     return session.scalar(select(OilDeliveryLink.id).join(
         OilInvoiceOriginal, OilInvoiceOriginal.id == OilDeliveryLink.original_id,
     ).where(OilInvoiceOriginal.invoice_id == invoice_id, OilDeliveryLink.state == 'running',
-            OilDeliveryLink.claimed_at >= datetime.now() - LEASE).limit(1)) is not None
+            OilDeliveryLink.claimed_at >= datetime.now() - DELIVERY_LEASE).limit(1)) is not None
 
 
 def _purge(session, invoice_id):

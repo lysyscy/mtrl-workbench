@@ -16,13 +16,7 @@ from app.core.report_response import report_response
 from app.core.schema_types import make_response_encoder
 from app.core.errors import DataConflictError
 from app import export_registry
-from . import service
-from . import ledger
-from . import transfers
-from . import invoices
-from . import invoice_adjustments
-from . import invoice_batches
-from . import reporting
+from . import invoice_batches, invoices, ledger, linkage, reporting, service
 from .invoice_pdf import MAX_PDF_BYTES, recognize_pdf
 from .schemas import OilLedgerResponse, OilOpeningsResponse, OilReconciliationResponse
 
@@ -237,7 +231,6 @@ def save_fee_custom(project_id: int, ym: str, req: FeeCustomUpdate):
 
 @router.post('/linkage/{project_id}/enable')
 def enable_empty_linkage(project_id: int):
-    from . import linkage
     with session_scope() as session:
         return {'ok': True, **linkage.enable_empty_fee(session, project_id=project_id)}
 
@@ -258,7 +251,6 @@ def save_big_custom(project_id: int, ym: str, req: BigCustomUpdate):
 
 @router.post('/linkage/{project_id}/big/enable')
 def enable_empty_big_linkage(project_id: int):
-    from . import linkage
     with session_scope() as session:
         return {'ok': True, **linkage.enable_empty_big(session, project_id=project_id)}
 
@@ -307,7 +299,7 @@ class TransferCreate(BaseModel):
 @router.post('/ledger/transfers')
 def create_transfer(req: TransferCreate):
     with session_scope() as session:
-        rows = transfers.create(session, req.model_dump(mode='json'))
+        rows = ledger.create_transfer(session, req.model_dump(mode='json'))
         return {'ok': True, 'items': [ledger.entry_data(row) for row in rows]}
 
 
@@ -409,14 +401,14 @@ class ManualInvoiceUpdate(ManualInvoiceFields):
 @router.post('/invoices/manual')
 def create_manual_invoice(req: ManualInvoiceCreate):
     with session_scope() as session:
-        row = invoice_adjustments.save_manual(session, req.model_dump(mode='json'))
+        row = invoices.save_manual(session, req.model_dump(mode='json'))
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
 @router.put('/invoices/{invoice_id}/manual')
 def update_manual_invoice(invoice_id: int, req: ManualInvoiceUpdate):
     with session_scope() as session:
-        row = invoice_adjustments.save_manual(session, req.model_dump(mode='json'), key=invoice_id)
+        row = invoices.save_manual(session, req.model_dump(mode='json'), key=invoice_id)
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
@@ -446,42 +438,42 @@ class InvoiceVoid(InvoiceResolution):
 @router.post('/invoices/{invoice_id}/delete')
 def delete_invoice(invoice_id: int, req: VersionedDelete):
     with session_scope() as session:
-        row = invoice_adjustments.delete(session, invoice_id, req.model_dump(mode='json'))
+        row = invoices.delete(session, invoice_id, req.model_dump(mode='json'))
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
 @router.put('/invoices/{invoice_id}/correct')
 def correct_invoice(invoice_id: int, req: InvoiceCorrection):
     with session_scope() as session:
-        row = invoice_adjustments.correct(session, invoice_id, req.model_dump(mode='json'))
+        row = invoices.correct(session, invoice_id, req.model_dump(mode='json'))
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
 @router.put('/invoices/{invoice_id}/allocations')
 def allocate_invoice(invoice_id: int, req: InvoiceAllocationUpdate):
     with session_scope() as session:
-        row = invoice_adjustments.allocate(session, invoice_id, req.model_dump(mode='json'))
+        row = invoices.allocate(session, invoice_id, req.model_dump(mode='json'))
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
 @router.put('/invoices/{invoice_id}/originals/{original_id}/resolve')
 def resolve_invoice_original(invoice_id: int, original_id: int, req: InvoiceResolution):
     with session_scope() as session:
-        row = invoice_adjustments.resolve_original(session, invoice_id, original_id, req.model_dump(mode='json'))
+        row = invoices.resolve_original(session, invoice_id, original_id, req.model_dump(mode='json'))
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
 @router.post('/invoices/{invoice_id}/credit')
 def credit_invoice(invoice_id: int, req: InvoiceCredit):
     with session_scope() as session:
-        row = invoice_adjustments.correct(session, invoice_id, req.model_dump(mode='json'), credit=True)
+        row = invoices.correct(session, invoice_id, req.model_dump(mode='json'), credit=True)
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 
 @router.post('/invoices/{invoice_id}/void')
 def void_invoice(invoice_id: int, req: InvoiceVoid):
     with session_scope() as session:
-        row = invoice_adjustments.void(session, invoice_id, req.model_dump(mode='json'))
+        row = invoices.void(session, invoice_id, req.model_dump(mode='json'))
         return {'ok': True, 'item': invoices.invoice_data(session, row)}
 
 

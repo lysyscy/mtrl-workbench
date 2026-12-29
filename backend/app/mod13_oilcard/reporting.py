@@ -10,9 +10,8 @@ from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
 from app.core.money import ZERO, sum_money
 from app.mod01_projects import service as projects
-from .ledger import _amount
 from .models import OilEntry, OilFeeCustom, OilBigCustom, OilOpeningBalance
-from .service import _lock
+from .tx import lock_domain, parse_amount
 
 
 def month_bounds(ym):
@@ -54,7 +53,7 @@ def _fee_month(project_id, ym, recharge, row, state):
 
 def save_fee_custom(session, *, project_id, ym, amount, remark, version):
     month_bounds(ym)
-    _lock(session)
+    lock_domain(session)
     project = projects.get_project(session, project_id, for_update=True)
     if project is None or project.project_type == 'shell':
         raise MustReportError('请选择项目档案中的正式项目。')
@@ -65,7 +64,7 @@ def save_fee_custom(session, *, project_id, ym, amount, remark, version):
         OilFeeCustom.ym == ym).with_for_update().execution_options(populate_existing=True))
     if (row.version if row else None) != version:
         raise DataConflictError('这个项目的当月自定义额已变化，请重读核对后处理保留输入。')
-    value = _amount(amount) if amount is not None and amount.strip() else None
+    value = parse_amount(amount) if amount is not None and amount.strip() else None
     if row is not None and (row.amount, row.remark) == (value, remark):
         return row
     if row is None:
@@ -160,7 +159,7 @@ def big_month(session, *, project_id, ym):
 
 def save_big_custom(session, *, project_id, ym, amount, remark, version, source_ym, source_version):
     month_bounds(ym)
-    _lock(session)
+    lock_domain(session)
     project = projects.get_project(session, project_id, for_update=True)
     from app.mod07_setl import service as big
     if project is None or not big.big_oil_status(session, project_id=project_id)['enabled']:
@@ -175,7 +174,7 @@ def save_big_custom(session, *, project_id, ym, amount, remark, version, source_
             session.delete(own)
             session.flush()
         return
-    value = _amount(amount)
+    value = parse_amount(amount)
     if own is not None and (own.amount, own.remark) == (value, remark):
         return
     if own is None:

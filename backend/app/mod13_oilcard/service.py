@@ -1,7 +1,7 @@
 """油卡档案业务出口；项目身份只通过项目域服务取得。"""
 from uuid import uuid4
 
-from sqlalchemy import case, cast, func, or_, select, text, union_all
+from sqlalchemy import case, cast, func, or_, select, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
@@ -9,35 +9,19 @@ from app.core.errors import DataConflictError, MustReportError
 from app.core.identity import current_operator
 from app.core.money import ZERO, sum_money
 from app.mod01_projects import service as projects
+from . import invoices, ledger, linkage, reporting
 from .models import (OilAccount, OilAccountAssignment, OilCard, OilCardCustodyEvent, OilEntry, OilOpeningBalance,
     OilInvoice, OilInvoiceAllocation, OilInvoiceOriginal, OilFeeCustom, OilBigCustom)
+from .tx import check_version, get_locked, lock_domain
 
 CARD_STATUS_LABELS = {'active': '在用', 'reclaimed': '机关回收', 'archived': '已归档'}
 
 def add_project_linkage(session: Session, project_id: int) -> None:
-    from .linkage import add_project_linkage as add
-    add(session, project_id)
+    linkage.add_project_linkage(session, project_id)
 
 
 def has_big_custom(session: Session, project_id: int) -> bool:
     return session.scalar(select(OilBigCustom.project_id).where(OilBigCustom.project_id == project_id).limit(1)) is not None
-
-
-def _lock(session):
-    # 档案量小，串行校验主副卡关系，避免交叉修改形成非法关联。
-    session.execute(text('SELECT pg_advisory_xact_lock(453, 13)'))
-
-
-def _get(session, model, key):
-    row = session.get(model, key, with_for_update=True, populate_existing=True)
-    if row is None:
-        raise MustReportError('这条油卡档案已不存在，请重读核对。')
-    return row
-
-
-def _check_version(row, version):
-    if row.version != version:
-        raise DataConflictError('这条档案已被修改，请重读核对后再保存。')
 
 
 def _active_parent(card):
@@ -64,7 +48,7 @@ def _card_fields(session, values, row=None):
     if kind == 'primary' and parent_id is not None:
         raise MustReportError('主卡不能再选择所属主卡。')
     if parent_id is not None:
-        parent = _get(session, OilCard, parent_id)
+        parent = get_locked(session, OilCard, parent_id)
         if parent.kind != 'primary' or row is not None and parent.id == row.id:
             raise MustReportError('所属主卡请选择另一张主卡。')
         if status in ('active', 'reclaimed') or row is None or row.parent_card_id != parent_id:
@@ -99,13 +83,13 @@ def _account_fields(session, values, row=None):
     if project is None or project.project_type == 'shell':
         raise MustReportError('请选择项目档案中的正式项目。')
     if values['card_id'] is not None:
-        card = _get(session, OilCard, values['card_id'])
+        card = get_locked(session, OilCard, values['card_id'])
         if card.kind != 'secondary':
             raise MustReportError('用卡账户请选择副卡；主卡只维护管理信息。')
         if values['status'] == 'active' or row is None or row.card_id != card.id:
             _active_parent(card)
         if values['status'] == 'active' and card.parent_card_id is not None:
-            _active_parent(_get(session, OilCard, card.parent_card_id))
+            _active_parent(get_locked(session, OilCard, card.parent_card_id))
     return {key: name if key == 'name' else values[key] for key in ('name', 'project_id', 'card_id', 'status', 'remark')}
 
 
@@ -128,7 +112,7 @@ def _last_card_order(session, fields):
 
 
 def save_card(session, values, *, key=None, version='', custody_account_id=None, custody_project_id=None, record_custody=True):
-    _lock(session)
+    lock_domain(session)
     old_status = None
     if key is None:
         existing = session.scalar(select(OilCard).where(OilCard.request_id == values['request_id']))
@@ -138,8 +122,8 @@ def save_card(session, values, *, key=None, version='', custody_account_id=None,
         row = OilCard(request_id=values['request_id'], display_order=_last_card_order(session, fields), **fields)
         session.add(row)
     else:
-        row = _get(session, OilCard, key)
-        _check_version(row, version)
+        row = get_locked(session, OilCard, key)
+        check_version(row, version)
         old_status = row.status
         fields = _card_fields(session, values, row)
         if all(getattr(row, k) == v for k, v in fields.items()):
@@ -159,7 +143,7 @@ def save_card(session, values, *, key=None, version='', custody_account_id=None,
 
 
 def save_account(session, values, *, key=None, version=''):
-    _lock(session)
+    lock_domain(session)
     previous_card_id = None
     if key is None:
         existing = session.scalar(select(OilAccount).where(OilAccount.request_id == values['request_id']))
@@ -170,8 +154,8 @@ def save_account(session, values, *, key=None, version=''):
         session.add(row)
         changed = True
     else:
-        row = _get(session, OilAccount, key)
-        _check_version(row, version)
+        row = get_locked(session, OilAccount, key)
+        check_version(row, version)
         fields = _account_fields(session, values, row)
         if all(getattr(row, k) == v for k, v in fields.items()):
             return row
@@ -186,7 +170,7 @@ def save_account(session, values, *, key=None, version=''):
     if changed:
         _assign(session, row, previous_card_id=previous_card_id)
     if row.status == 'active' and row.card_id is not None:
-        card = _get(session, OilCard, row.card_id)
+        card = get_locked(session, OilCard, row.card_id)
         if card.status == 'reclaimed':
             card.status = 'active'
             card.version = str(uuid4())
@@ -197,17 +181,17 @@ def save_account(session, values, *, key=None, version=''):
 
 
 def archive_account(session, key, version, *, card_version=None, card_action=None):
-    _lock(session)
-    row = _get(session, OilAccount, key)
-    _check_version(row, version)
+    lock_domain(session)
+    row = get_locked(session, OilAccount, key)
+    check_version(row, version)
     if row.status != 'active':
         raise DataConflictError('账户状态已变化，请重读核对。')
     card = None
     if card_version is not None:
         if row.card_id is None:
             raise DataConflictError('账户已无关联副卡，请重读核对。')
-        card = _get(session, OilCard, row.card_id)
-        _check_version(card, card_version)
+        card = get_locked(session, OilCard, row.card_id)
+        check_version(card, card_version)
         if card.kind != 'secondary' or card.status != 'active':
             raise DataConflictError('关联副卡已变化，请重读核对。')
         other_active = session.scalars(select(OilAccount.name).where(
@@ -250,7 +234,7 @@ def archives(session):
 
 
 def reorder_archives(session, kind, parent_id, previous, order):
-    _lock(session)
+    lock_domain(session)
     model = OilAccount if kind == 'account' else OilCard
     query = select(model).order_by(model.display_order, model.id)
     if kind != 'account':
@@ -295,9 +279,9 @@ def _card_delete_block_reason():
 
 
 def delete_account(session, key, version):
-    _lock(session)
-    row = _get(session, OilAccount, key)
-    _check_version(row, version)
+    lock_domain(session)
+    row = get_locked(session, OilAccount, key)
+    check_version(row, version)
     reason = session.scalar(select(_account_delete_block_reason()).where(OilAccount.id == key))
     if reason is not None:
         raise MustReportError(reason)
@@ -309,9 +293,9 @@ def delete_account(session, key, version):
 
 
 def delete_card(session, key, version):
-    _lock(session)
-    row = _get(session, OilCard, key)
-    _check_version(row, version)
+    lock_domain(session)
+    row = get_locked(session, OilCard, key)
+    check_version(row, version)
     reason = session.scalar(select(_card_delete_block_reason()).where(OilCard.id == key))
     if reason is not None:
         raise MustReportError(reason)
@@ -341,9 +325,8 @@ def card_custody(session, card_id):
 
 def total_export_snapshot(session):
     """全量台账的同一业务快照；域锁只持有到调用方读完并退出事务。"""
-    from . import invoices, ledger
 
-    _lock(session)
+    lock_domain(session)
     accounts = {row.id: account_data(row) for row in session.scalars(_ordered_archives(OilAccount))}
     cards = {row.id: card_data(row) for row in session.scalars(_ordered_archives(OilCard))}
     project_names = {p.id: p.disp.strip() or '未设置展示名' for p in projects.all_projects(session)}
@@ -419,10 +402,8 @@ def project_references(session, project_id, warehouse_name, *, lock=False):
 
 
 def fee_facts(session, *, project_id, end_ym):
-    from .reporting import fee_facts as read
-    return read(session, project_id=project_id, end_ym=end_ym)
+    return reporting.fee_facts(session, project_id=project_id, end_ym=end_ym)
 
 
 def big_oil_amounts(session, *, project_ids, ym):
-    from .reporting import big_amounts
-    return big_amounts(session, project_ids=project_ids, ym=ym)
+    return reporting.big_amounts(session, project_ids=project_ids, ym=ym)

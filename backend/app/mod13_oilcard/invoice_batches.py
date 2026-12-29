@@ -1,5 +1,5 @@
 """Durable item-by-item coordination; external reads never hold a DB transaction."""
-from datetime import datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 import json
 from uuid import uuid4
@@ -12,9 +12,7 @@ from app.core.identity import current_operator
 from . import delivery, invoices
 from .invoice_pdf import recognize_pdf
 from .models import OilDeliveryBatch, OilDeliveryItem, OilDeliveryLink, OilInvoice, OilInvoiceOriginal
-from .service import _get, _lock
-
-LEASE = timedelta(minutes=3)
+from .tx import DELIVERY_LEASE as LEASE, get_locked, lock_domain
 
 
 def create(session, request_id, text):
@@ -22,7 +20,7 @@ def create(session, request_id, text):
     if not lines or len(lines) > 100:
         raise MustReportError('每批请粘贴1至100条交付链接，每行一条。')
     fingerprint = sha256(json.dumps(lines, ensure_ascii=False).encode('utf-8')).hexdigest()
-    _lock(session)
+    lock_domain(session)
     existing = session.scalar(select(OilDeliveryBatch).where(OilDeliveryBatch.request_id == request_id))
     if existing:
         if existing.fingerprint != fingerprint:
@@ -106,13 +104,13 @@ def by_request(session, request_id):
 
 
 def _claim(session, batch_id, item_id):
-    _lock(session)
-    item = _get(session, OilDeliveryItem, item_id)
+    lock_domain(session)
+    item = get_locked(session, OilDeliveryItem, item_id)
     if item.batch_id != batch_id:
         raise MustReportError('收票条目与批次不对应，请重读核对。')
     if item.link_id is None:
         return None
-    link = _get(session, OilDeliveryLink, item.link_id)
+    link = get_locked(session, OilDeliveryLink, item.link_id)
     source = session.get(OilInvoiceOriginal, link.original_id) if link.original_id else None
     if (source and not _current_retry(session, item, source)) or (link.state == 'running' and not _expired(link)):
         return None
@@ -124,8 +122,8 @@ def _claim(session, batch_id, item_id):
 
 
 def _complete(session, link_id, attempt, content, recognized, *, item_id=None):
-    _lock(session)
-    link = _get(session, OilDeliveryLink, link_id)
+    lock_domain(session)
+    link = get_locked(session, OilDeliveryLink, link_id)
     if link.state != 'running' or link.attempt != attempt:
         return False
     item = session.get(OilDeliveryItem, item_id) if item_id is not None else None
@@ -161,8 +159,8 @@ def run(batch_id, item_id):
                 raise delivery.DeliveryError('下载PDF票号与交付信息不一致，请手工上传核对。')
         except delivery.DeliveryError as exc:
             with session_scope() as session:
-                _lock(session)
-                link = _get(session, OilDeliveryLink, link_id)
+                lock_domain(session)
+                link = get_locked(session, OilDeliveryLink, link_id)
                 if link.state == 'running' and link.attempt == attempt:
                     link.state, link.message = 'failed', str(exc)
         else:

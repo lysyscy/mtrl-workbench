@@ -6,7 +6,7 @@ from app.core.identity import current_operator
 from app.mod09_fee import service as fees
 from app.mod07_setl import service as big
 from . import reporting
-from .service import _lock
+from .tx import lock_domain
 
 
 def add_project_linkage(session: Session, project_id: int) -> None:
@@ -21,7 +21,7 @@ def enable_fee(session, *, project_id, fee_item_id, reviewed_items, converted_cu
     # A rejected conversion must not leave a binding or a subset of custom amounts
     # behind, even when a caller handles the rejection inside its own transaction.
     with session.begin_nested():
-        _lock(session)
+        lock_domain(session)
         state = fees.bind_oil_linkage(session, project_id=project_id, fee_item_id=fee_item_id,
             reviewed_items=reviewed_items, converted_customs=converted_customs, source_note=source_note)
         for row in converted_customs:
@@ -39,7 +39,7 @@ def enable_empty_fee(session, *, project_id):
 
 def enable_big(session, *, project_id, reviewed_rows, converted_customs, source_note):
     with session.begin_nested():
-        _lock(session)
+        lock_domain(session)
         state = big.bind_big_oil(session, project_id=project_id, reviewed_rows=reviewed_rows,
             converted_customs=converted_customs, source_note=source_note)
         for row in converted_customs:
