@@ -98,7 +98,9 @@ def test_warehouse_refreshes_keep_foreign_rows_and_adjustments_and_commute(
                     assert rows[adjusted]["id"] == baseline[warehouse][0][adjusted]["id"]
                     assert adjustments == baseline[warehouse][1]
                     if not retained:
-                        assert rows[adjusted] == baseline[warehouse][0][adjusted]
+                        assert rows[adjusted] == {**baseline[warehouse][0][adjusted], "missing_in_i8": True}
+                    else:
+                        assert rows[adjusted]["missing_in_i8"] is False
                     neighbor = b if warehouse == a else a
                     assert snapshot(period, neighbor) == end.get(neighbor, baseline[neighbor])
                     assert snapshot(previous, b) == older

@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, JSON_DOC, MONEY
@@ -57,6 +57,7 @@ class InvDetail(Base):
     wbs_name: Mapped[str] = mapped_column(String(128), default="")
     cbs_name: Mapped[str] = mapped_column(String(128), default="")
     raw: Mapped[dict] = mapped_column(JSON, default=dict)                         # 非结构化源字段留存
+    missing_in_i8: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 

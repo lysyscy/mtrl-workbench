@@ -93,7 +93,13 @@ def _key_of_row(row: dict, ym: str) -> tuple[str, str, str]:
             str(row.get("resource_code") or ""))
 
 
-def upsert_month(s: Session, *, ym: str, rows: list[dict]) -> dict:
+def upsert_month(
+    s: Session,
+    *,
+    ym: str,
+    rows: list[dict],
+    covered_warehouses: set[str] | None = None,
+) -> dict:
     """把一次导出的**明细行**幂等刷新进 `setl_detail`（范围 = 该**核算月**）。
 
     匹配键 = **核算年月 ＋ 仓库名 ＋ 资源编码**（同月重抓**不产生重复行**，§9.5）。
@@ -134,9 +140,13 @@ def upsert_month(s: Session, *, ym: str, rows: list[dict]) -> dict:
         found.source = SOURCE_AUTO
         found.updated_at = now
 
+    seen_warehouses = {wh for _, wh, _ in seen if wh}
+    reconcile_whs = (covered_warehouses | seen_warehouses) if covered_warehouses is not None else None
     deleted = 0
     for key, found in existing.items():
         if key in seen:
+            continue
+        if reconcile_whs is not None and str(found.warehouse_name or "") not in reconcile_whs:
             continue
         if str(found.source or SOURCE_AUTO) != SOURCE_AUTO:
             kept_manual += 1

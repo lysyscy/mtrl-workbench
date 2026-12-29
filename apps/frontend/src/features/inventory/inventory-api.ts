@@ -14,7 +14,7 @@ export const numericFields = ['qty','price_excl','price_incl','amount','tax_tota
 export type NumericField = typeof numericFields[number];
 export type InventoryValues = Record<NumericField | 'material_property',string>;
 export type CalculationBasis = Record<'amount'|'tax_total','unchanged'|'price'|'amount'>;
-export type InventoryRow = Record<Field,string> & { id:number; ym:string; direction:string; project_full_name:string; adjusted:boolean; original_values:InventoryValues; edit_token:string; adjusted_values?:Partial<InventoryValues> };
+export type InventoryRow = Record<Field,string> & { id:number; ym:string; direction:string; project_full_name:string; adjusted:boolean; missing_in_i8:boolean; original_values:InventoryValues; edit_token:string; adjusted_values?:Partial<InventoryValues> };
 export interface Adjustment { id:number; row_id:number; before_amount:string; amount:string; remark:string; operator:string; changed_at:string; values:Partial<InventoryValues>; before_values:Partial<InventoryValues>|null }
 export interface Inventory { rows:InventoryRow[]; adjustments:Adjustment[]; projects:string[]; materialProperties:string[] }
 const invalid = () => new ApiError('库存读取不完整，请重读。');
@@ -38,7 +38,8 @@ export function readInventory(value:unknown):Inventory {
   const rows = value.rows.map((row:unknown) => {
     if (!record(row) || !Number.isSafeInteger(row.id) || typeof row.ym !== 'string' || typeof row.project_full_name !== 'string' || typeof row.adjusted !== 'boolean') throw invalid();
     if(typeof row.direction!=='string' || typeof row.edit_token!=='string') throw invalid();
-    const result = {...row,original_values:readValues(row.original_values),...(row.adjusted_values ? {adjusted_values:readValues(row.adjusted_values,true)} : {})} as InventoryRow;
+    if(row.missing_in_i8 !== undefined && typeof row.missing_in_i8 !== 'boolean') throw invalid();
+    const result = {...row,missing_in_i8:row.missing_in_i8 === true,original_values:readValues(row.original_values),...(row.adjusted_values ? {adjusted_values:readValues(row.adjusted_values,true)} : {})} as InventoryRow;
     for (const [key,,type] of fields) {
       if (key === 'adj_amount' && row[key] == null) result[key] = '';
       else if (type === 'num') result[key] = numeric(row[key]);
@@ -82,9 +83,9 @@ export function inventoryAdjustment(data: Inventory | undefined, id: number) {
   const row = data?.rows.find(r => r.id === id);
   return {row, adjustment: data?.adjustments.find(a => a.row_id === id), missing: data !== undefined && !row};
 }
-export function coarseRows(rows:InventoryRow[], period:string, warehouses:string[], direction:string, adjusted:boolean) {
-  if ((!period || period === '全部') && !warehouses.length && direction === '全部' && !adjusted) return rows;
-  return rows.filter(r => timeMatches(period,`${r.ym}-01`) && (!warehouses.length || warehouses.includes(r.warehouse)) && (direction === '全部' || direction === r.direction) && (!adjusted || r.adjusted));
+export function coarseRows(rows:InventoryRow[], period:string, warehouses:string[], direction:string, adjusted:boolean, missingOnly=false) {
+  if ((!period || period === '全部') && !warehouses.length && direction === '全部' && !adjusted && !missingOnly) return rows;
+  return rows.filter(r => timeMatches(period,`${r.ym}-01`) && (!warehouses.length || warehouses.includes(r.warehouse)) && (direction === '全部' || direction === r.direction) && (!adjusted || r.adjusted) && (!missingOnly || r.missing_in_i8));
 }
 export function sumRows(rows:InventoryRow[], key:'qty'|'amount'|'adj_amount'|'tax_total') {
   let sum: bigint | undefined;

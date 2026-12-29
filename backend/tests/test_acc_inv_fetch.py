@@ -16,12 +16,14 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from typing import cast
 from unittest.mock import patch
 
 from decimal import Decimal
 from io import BytesIO
 
 import pytest
+from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.db
 
@@ -188,14 +190,14 @@ def test_同月同项目重抓幂等不产生重复行():
     content = _xlsx([_row(doc_no="K1"), _row(seq=2, doc_no="K2", amount="200.00")])
     first = _run(s, content=content)
     assert first["ok"] and first["stats"]["inserted"] == 2
-    assert len(load_rows(s)) == 2
+    assert len(load_rows(cast(Session, s))) == 2
 
     second = _run(s, content=content)
     assert second["stats"]["inserted"] == 0 and second["stats"]["updated"] == 2
-    assert len(load_rows(s)) == 2, "重抓同月不得产生重复行（§9.5 幂等）"
+    assert len(load_rows(cast(Session, s))) == 2, "重抓同月不得产生重复行（§9.5 幂等）"
     # 换月 / 减行不留残影
     third = _run(s, content=_xlsx([_row(doc_no="K1")]))
-    assert third["stats"]["deleted"] == 1 and len(load_rows(s)) == 1
+    assert third["stats"]["deleted"] == 1 and len(load_rows(cast(Session, s))) == 1
 
     # ⭐⭐ **同月多仓库**：刷新范围 = 「核算年月 ＋ 仓库」——
     #     一次抓取里两个仓库都必须留下（2026-09-17 真机抓出：原先只按 `ym` 取 existing ⇒
@@ -203,13 +205,13 @@ def test_同月同项目重抓幂等不产生重复行():
     s2 = _sess()
     both = _run(s2, content=_xlsx([_row(doc_no="K1"), _row(seq=1, doc_no="K9", wh="乙仓")]))
     assert both["stats"]["inserted"] == 2
-    left = {r["warehouse"] for r in load_rows(s2)}
+    left = {r["warehouse"] for r in load_rows(cast(Session, s2))}
     assert left == {"甲仓", "乙仓"}, f"同月多仓库只留下了 {left} —— 幂等范围必须含仓库"
     # 重抓（两仓库都在）⇒ 全更新、一行不删
     again = _run(s2, content=_xlsx([_row(doc_no="K1"), _row(seq=1, doc_no="K9", wh="乙仓")]))
     assert again["stats"] == {"inserted": 0, "updated": 2, "deleted": 0,
                               "kept_with_adjustment": 0}
-    assert {r["warehouse"] for r in load_rows(s2)} == {"甲仓", "乙仓"}
+    assert {r["warehouse"] for r in load_rows(cast(Session, s2))} == {"甲仓", "乙仓"}
 
 
 # ------------------------------------------------------------ 001-07 重抓不动调整单
@@ -229,10 +231,66 @@ def test_重抓不动调整单且消失的有调整行被保留():
     assert s.by_model[InvAdjustment][0].amount == Decimal("150.00"), "重抓不得改调整单"
     assert target.amount == Decimal("260.00"), "源字段应跟随 i8 新值"
 
-    # ② 该行在 i8 里消失 ⇒ **保留**（否则调整单被 CASCADE 连带删掉）
+    # ② 该行在 i8 里消失 ⇒ **保留**（否则调整单被 CASCADE 连带删掉），并置 missing_in_i8 强提醒
     out2 = _run(s, content=_xlsx([_row(doc_no="K1")]))
     assert out2["stats"]["deleted"] == 0 and out2["stats"]["kept_with_adjustment"] == 1
     assert len(s.by_model[InvDetail]) == 2 and len(s.by_model[InvAdjustment]) == 1
+    assert target.missing_in_i8 is True
+    assert out2["kept_adjustment_items"] == [{
+        "row_id": target.id, "warehouse_name": "甲仓", "doc_no": "K2", "seq": "2",
+        "material": "焊条", "amount": "260.00", "adj_amount": "150.00",
+    }]
+    assert out2["receipt"]["kept_adjustment_items"] == out2["kept_adjustment_items"]
+
+    # ③ 后续重抓该行重新出现 ⇒ 自动清除 missing_in_i8 标记
+    out3 = _run(s, content=_xlsx([_row(doc_no="K1"), _row(seq=2, doc_no="K2", amount="260.00")]))
+    assert out3["stats"]["kept_with_adjustment"] == 0
+    assert target.missing_in_i8 is False
+    assert out3["receipt"]["kept_adjustment_items"] == []
+
+
+def test_整仓消失按覆盖范围清理且不误伤未导出仓库():
+    p1 = make_project(1, "甲仓", "甲公司项目")
+    p1.phid = "3700000000000123"
+    p2 = make_project(2, "乙仓", "乙公司项目")
+    p2.phid = "3700000000000456"
+    p3 = make_project(3, "历史仓", "历史无编号项目")
+    p3.phid = ""
+    s = _sess({type(p1): [p1, p2, p3]})
+    _run(s, content=_xlsx([
+        _row(seq=1, doc_no="K1", wh="甲仓", amount="100.00"),
+        _row(seq=2, doc_no="K2", wh="甲仓", amount="200.00"),
+        _row(seq=1, doc_no="K9", wh="乙仓", amount="300.00"),
+        _row(seq=1, doc_no="H1", wh="历史仓", amount="400.00"),
+    ]))
+    for idx, r in enumerate(s.by_model[InvDetail], start=1):
+        r.id = idx
+    k2 = next(r for r in s.by_model[InvDetail] if r.doc_no == "K2")
+    s.by_model[InvAdjustment].append(
+        InvAdjustment(id=902, row_id=k2.id, before_amount=Decimal("200.00"),
+                      amount=Decimal("180.00"), remark="对账调整", operator="科室用户"))
+
+    # 甲仓整仓作废（重抓只返回乙仓）⇒ 甲仓无调整行删除、有调整行保留并强标，无 phid 的历史仓不动
+    out = _run(s, content=_xlsx([_row(seq=1, doc_no="K9", wh="乙仓", amount="300.00")]))
+    assert out["ok"] is True
+    assert out["stats"] == {"inserted": 0, "updated": 1, "deleted": 1, "kept_with_adjustment": 1}
+    remaining = {(r["warehouse"], r["doc_no"], r["missing_in_i8"]) for r in load_rows(cast(Session, s))}
+    assert remaining == {
+        ("甲仓", "K2", True),
+        ("乙仓", "K9", False),
+        ("历史仓", "H1", False),
+    }
+    assert len(out["receipt"]["kept_adjustment_items"]) == 1
+    assert out["receipt"]["kept_adjustment_items"][0]["doc_no"] == "K2"
+
+
+def test_整月空导出不动本地数据并显式提示():
+    s = _sess()
+    _run(s, content=_xlsx([_row(doc_no="K1")]))
+    out = _run(s, content=_xlsx([]))
+    assert out["ok"] is False
+    assert "没有数据行" in out["message"]
+    assert len(load_rows(cast(Session, s))) == 1, "整月空导出不得清空已有库存数据"
 
 
 # ------------------------------------------------------------ 001-08 二次确认 / 降级 / 不重试

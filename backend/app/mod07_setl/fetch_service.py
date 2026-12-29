@@ -131,7 +131,7 @@ def run_fetch(
                                     "（不拿空结果去清已有数据）—— 请核对导出条件后再抓。"),
                         "run_record_id": getattr(run, "id", None)}
 
-            stats = upsert_month(s, ym=plan["ym"], rows=rows)
+            stats = upsert_month(s, ym=plan["ym"], rows=rows, covered_warehouses=P1S.export_warehouses(s))
             unknown = unknown_warehouses(s, rows)
             # ⭐ 链路 B：遇陌生仓库 ⇒ **自动**建档 / 扶正（无感；失败降级，不拖垮抓取）
             recovery_result = recover_unknown_warehouses(

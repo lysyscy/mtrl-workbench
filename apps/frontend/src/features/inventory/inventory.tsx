@@ -71,7 +71,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   const target = rawTarget && /^\d+$/.test(rawTarget) && Number.isSafeInteger(Number(rawTarget)) && Number(rawTarget) > 0 ? Number(rawTarget) : null;
   function clearLocation() { const params = new URLSearchParams(location.search); params.delete('row'); void navigate({ pathname: location.pathname, search: params.toString() }, { replace: true }); }
   const client = useQueryClient(), root = useRef<HTMLDivElement>(null);
-  const [period,setPeriod] = useState(reportMonth), [ids,setIds] = useState<number[]>([]), [direction,setDirection] = useState('全部'), [onlyAdjusted,setOnlyAdjusted] = useState(false);
+  const [period,setPeriod] = useState(reportMonth), [ids,setIds] = useState<number[]>([]), [direction,setDirection] = useState('全部'), [onlyAdjusted,setOnlyAdjusted] = useState(false), [onlyMissing,setOnlyMissing] = useState(false);
   const [filtered,setFiltered] = useState<FilteredView | null>(null);
   const lastFiltered = useRef<FilteredView | null>(null);
   const [editing,setEditing] = useState<InventoryRow|null>(null), [fetchMonth,setFetchMonth] = useState<string|null>(null);
@@ -90,7 +90,8 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
   });
   const warehouseKey = warehouses.join('\0');
   const displayedRows=useMemo(()=>(query.data?.rows??[]).map(row=>{const values=effectiveValues(row);return {...row,...values,amount:row.amount};}),[query.data]);
-  const coarse = useMemo(() => coarseRows(displayedRows,period,warehouses,direction,onlyAdjusted),[displayedRows,period,warehouseKey,direction,onlyAdjusted]);
+  const missingCount = useMemo(() => displayedRows.filter(row => row.missing_in_i8).length, [displayedRows]);
+  const coarse = useMemo(() => coarseRows(displayedRows,period,warehouses,direction,onlyAdjusted,onlyMissing),[displayedRows,period,warehouseKey,direction,onlyAdjusted,onlyMissing]);
   const gridRows = useMemo<InventoryGridRow[]>(() => {
     if (target === null) return coarse;
     const row = displayedRows.find(row => row.id === target);
@@ -129,7 +130,7 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
       if (!row || node.rowPinned) return;
       const button = gui.firstElementChild instanceof HTMLButtonElement ? gui.firstElementChild : gui.appendChild(gui.ownerDocument.createElement('button'));
       syncNativeButton(button, {
-        text: row.adjusted ? '查看 / 调整' : '办理调整', small: true, disabled: !canAdjust(row, controls.current),
+        text: row.missing_in_i8 ? 'i8已消失 · 核对' : row.adjusted ? '查看 / 调整' : '办理调整', small: true, disabled: !canAdjust(row, controls.current),
         onClick: () => { if (canAdjust(row, controls.current)) setEditing(row); },
       });
     }
@@ -140,13 +141,13 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
         ...(['doc_no','doc_date','biz_type'].includes(field)?{cellClass:'inventory-identifier',suppressAutoSize:true}:{}),
       })),
       {colId:'actions',headerName:'调整单',pinned:'right',sortable:false,
-        ...contentColumn('bounded',undefined,measure=>Math.max(measure.buttons(['查看 / 调整']),measure.buttons(['办理调整']))),
+        ...contentColumn('bounded',undefined,measure=>Math.max(measure.buttons(['查看 / 调整']),measure.buttons(['办理调整']),measure.buttons(['i8已消失 · 核对']))),
         cellRenderer:createDomCellRenderer<InventoryGridRow>({render: syncAdjustment, update: syncAdjustment})},
     ];
   },[compareAmounts]);
   const contentWidths = useMemo(() => ({rows,totals:totals as InventoryGridRow[],fullRows:gridRows}),[rows,totals,gridRows]);
   const presentation = useGridPresentation<InventoryGridRow>({ table: 'inventory', root, active: active && !blocked && query.data !== undefined, rows, totals: contentWidths.totals, columns, measurement:layoutColumns,
-    contentWidths, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
+    contentWidths, scope: JSON.stringify([period,[...ids].sort(),direction,onlyAdjusted,onlyMissing,filtered?.model,target]), identity: [...ids].sort().join(','), rowId: inventoryRowId, scale });
   useLayoutEffect(() => {
     if (controls.current.unavailable === unavailable && controls.current.pendingId === pendingId) return;
     controls.current = { unavailable, pendingId };
@@ -173,12 +174,13 @@ export function InventoryPage({me,blocked,active}:{me:Identity|null;blocked:bool
       </div>
     </div>
     {rawTarget !== null && <p className="inventory-location" role="status">{target === null ? '定位参数无效。' : query.data ? rows.length ? `已定位 ${rows[0]!.doc_no} #${rows[0]!.seq}` : '原行已不在当前库存中，请重读核对。' : '正在定位库存原行…'}<Button htmlType="button" disabled={paused} onClick={clearLocation}>清除定位</Button><span>清除后恢复原筛选</span></p>}
+    {missingCount > 0 && <p className="inventory-warning inventory-missing-alert" role="alert"><span>当前有 {missingCount} 条已打调整单的记录在最近一次 i8 抓取中已消失（可能已在 i8 作废），当前仍保留并继续计入汇总，请尽快核对。</span><Button htmlType="button" size="small" disabled={paused} onClick={() => setOnlyMissing(value => !value)}>{onlyMissing ? '显示全部行' : '只看 i8 已消失行'}</Button></p>}
     {pending && <p className="inventory-warning" role="alert">{pending.doc_no} #{pending.seq} 的调整结果待核实。<Button htmlType="button" disabled={paused} onClick={() => setEditing(pending)}>核对这条调整</Button></p>}
     {storageError && <p className="notice" role="alert">{storageError}</p>}
     <ReadStatusLane phase={readState} announce="正在读取库存单据…" className="inventory-read-status">{(readState === 'error' || readState === 'stale') && <ReadFailure read={query} retained={query.data ? '读取更新失败，保留上次读取的内容。' : undefined} />}{projects.isError && <ReadFailure read={projects} label="项目清单" retained="项目清单更新未成功，保留上次结果。" />}</ReadStatusLane>
     {firstRead ? <div className="inventory-grid page-fill-stage inventory-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={8} quiet={readState === 'error'} /></div> : <PreparedGrid presentation={presentation} className="inventory-grid page-fill-stage" errorClassName="notice" grid={{theme:gridTheme,alwaysShowVerticalScroll:true,rowBuffer:20,
       rowData:gridRows,enableFilterHandlers:true,popupParent:document.body,onModelUpdated:syncVisibleRows,
-      getRowId:p=>String(p.data.id),defaultColDef:defaultColumn,suppressScrollOnNewData:true,suppressColumnVirtualisation:true,
+      getRowId:p=>String(p.data.id),rowClassRules:{'inventory-row-missing':p=>Boolean(p.data?.missing_in_i8)},defaultColDef:defaultColumn,suppressScrollOnNewData:true,suppressColumnVirtualisation:true,
       loading: readState === 'reading', suppressOverlays: placeheld ? ['noRows', 'noMatchingRows'] : [],
       localeText:{loadingOoo:'正在读取库存单据…',noRowsToShow:emptyResult,noMatchingRows:emptyResult},onGridReady:e=>{grid.current=e.api;}}} />}
     <DialogPresence>{editing && edit && <InventoryAdjust key={editing.id} row={edit.row ?? editing} properties={editSource.data?.materialProperties??[]} adjustment={edit.adjustment} me={me} paused={paused} close={() => setEditing(null)} reload={reload} unknown={Boolean(pending)} onUnknown={value => setPending(value ? editing : null)} missing={edit.missing} />}</DialogPresence>

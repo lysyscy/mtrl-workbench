@@ -54,6 +54,13 @@ def export_phids(session, **kw):
     return R.export_phids(session, **kw)
 
 
+def export_warehouses(session):
+    """⭐ 包间出口：与 `export_phids` 同口径覆盖到的物理仓库名集合（含附属仓库）。"""
+    from app.mod01_projects import repository as R
+
+    return R.export_warehouses(session)
+
+
 def create_project(session, **kw):
     """⭐ 包间出口：建档（跨包**写**动作 —— 走本口，⛔ 别在别包直接造 `Project` 行）。"""
     from app.mod01_projects import repository as R

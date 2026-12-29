@@ -43,8 +43,18 @@ def fetch_receipt(run) -> dict | None:
         item_keys = ("warehouse_name", "full_name", "owner_full_name", "reason")
         warning = detail.get("report_warning") or ""
 
+    kept_adjustment_items = None
+    if source == "inventory":
+        raw_kept = detail.get("kept_adjustment_items")
+        if isinstance(raw_kept, list):
+            kept_keys = ("row_id", "warehouse_name", "doc_no", "seq", "material", "amount", "adj_amount")
+            kept_adjustment_items = [
+                {key: row.get(key) for key in kept_keys}
+                for row in raw_kept[:200] if isinstance(row, dict)
+            ]
+
     record = run_record_out(run)
-    return {
+    out = {
         "id": record.id,
         "source": source,
         "status": "empty" if detail.get("report_empty") else record.status,
@@ -57,3 +67,6 @@ def fetch_receipt(run) -> dict | None:
         "warning": warning,
         "error_message": record.error_message if record.status == "failed" else "",
     }
+    if kept_adjustment_items is not None:
+        out["kept_adjustment_items"] = kept_adjustment_items
+    return out

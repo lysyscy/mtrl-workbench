@@ -58,6 +58,7 @@ def to_row(detail: InvDetail | Row, adj: InvAdjustment | None = None) -> dict:
         "audit_date": detail.audit_date or "",
         "wbs_name": detail.wbs_name or "",
         "cbs_name": detail.cbs_name or "",
+        "missing_in_i8": bool(getattr(detail, "missing_in_i8", False)),
     }
     return _with_adjustment(row, adj)
 
@@ -124,6 +125,7 @@ def load_rows(
         InvDetail.direction, InvDetail.material_name.label("material"), InvDetail.material_property,
         InvDetail.spec, InvDetail.unit, *numeric, InvDetail.biz_type, InvDetail.vendor,
         InvDetail.doc_date, InvDetail.audit_date, InvDetail.wbs_name, InvDetail.cbs_name,
+        InvDetail.missing_in_i8,
     )
     if ym:
         stmt = stmt.where(InvDetail.ym == ym)
@@ -296,16 +298,23 @@ def _key_of_row(row: dict) -> tuple:
             str(row.get("doc_no") or ""), str(row.get("seq") or ""))
 
 
-def upsert_details(s: Session, *, ym: str, warehouse: str, rows: list[dict]) -> dict:
+def upsert_details(
+    s: Session,
+    *,
+    ym: str,
+    warehouse: str,
+    rows: list[dict],
+    kept_items: list[dict] | None = None,
+) -> dict:
     """把一次导出的行**幂等刷新**进 `inv_detail`（范围 = 该「核算年月 ＋ 仓库」）。
 
     匹配键 = **核算年月 ＋ 仓库名 ＋ 单据编号 ＋ 序号**（重复抓同一月**不产生重复行**，§9.5）。
 
     ⭐ **与调整单的关系**（`ENT-04` / §5.2.4「调整单不被 i8 导出覆盖」）：
-    - 匹配到的行 ⇒ **只更新源字段**（`amount` 跟随 i8 新值），**调整单一行不动**；
+    - 匹配到的行 ⇒ **只更新源字段**（`amount` 跟随 i8 新值），清除 `missing_in_i8`，**调整单一行不动**；
     - 本次不再出现、且**没有调整单**的行 ⇒ 删除（换月 / 减行**不留残影**，§9.5）；
     - 本次不再出现、但**有调整单**的行 ⇒ ⛔ **保留**（否则调整单会被 CASCADE 连带删掉），
-      并把条数报回调用方（**不静默**）。
+      置 `missing_in_i8=True` 并把明细报回调用方（**不静默**）。
     """
     adjs = adjustments(s)
     # ⚠️ **幂等范围 = 「核算年月 ＋ 仓库」**（与 `_key_of` 同口径）—— 2026-09-17 真机抓出：
@@ -334,13 +343,26 @@ def upsert_details(s: Session, *, ym: str, warehouse: str, rows: list[dict]) -> 
                       "doc_date", "audit_date", "wbs_name", "cbs_name"):
             if field in row:
                 setattr(found, field, row[field])
+        found.missing_in_i8 = False
 
     deleted = kept = 0
     for key, found in existing.items():
         if key in seen:
             continue
         if found.id in adjs:
-            kept += 1                                  # ⛔ 有调整单 ⇒ 保留
+            found.missing_in_i8 = True
+            kept += 1                                  # ⛔ 有调整单 ⇒ 保留并打标强提醒
+            if kept_items is not None:
+                adj = adjs[found.id]
+                kept_items.append({
+                    "row_id": found.id,
+                    "warehouse_name": found.warehouse_name or "",
+                    "doc_no": found.doc_no or "",
+                    "seq": found.seq or "",
+                    "material": found.material_name or "",
+                    "amount": format(to_money(found.amount), ".2f"),
+                    "adj_amount": format(to_money(adj.amount), ".2f"),
+                })
             continue
         s.delete(found)
         deleted += 1

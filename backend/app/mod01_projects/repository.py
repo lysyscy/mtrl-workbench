@@ -277,6 +277,22 @@ def export_phids(session: Session) -> str:
     return ",".join(seen)
 
 
+def export_warehouses(session: Session) -> set[str]:
+    """与 `export_phids` 同一范围覆盖到的物理仓库名集合（含主仓库及其附属别名仓库）。"""
+    aliases = warehouse_alias_map(session)
+    covered: set[str] = set()
+    for p in all_projects(session):
+        phid = str(getattr(p, "phid", "") or "").strip()
+        wh = str(getattr(p, "warehouse_name", "") or "").strip()
+        if not phid or not wh:
+            continue
+        covered.add(wh)
+        for alias_wh, primary_wh in aliases.items():
+            if primary_wh == wh:
+                covered.add(alias_wh)
+    return covered
+
+
 def get_project(session: Session, project_id: int, *, for_update: bool = False) -> Project | None:
     if for_update:
         return session.get(Project, project_id, with_for_update=True, populate_existing=True)

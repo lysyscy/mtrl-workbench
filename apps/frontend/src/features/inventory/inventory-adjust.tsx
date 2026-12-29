@@ -64,6 +64,7 @@ export function InventoryAdjust({row,adjustment,properties,me,paused,close,reloa
     <form className="dialog-form" onSubmit={e=>{e.preventDefault();void write(false);}}>
       <div className="dialog-body">
       <dl className="inventory-details"><dt>物料 / 规格</dt><dd>{row.material} / {row.spec||'—'}</dd><dt>核算月 / 仓库</dt><dd>{row.ym} / {row.warehouse}</dd><dt>项目全名</dt><dd>{row.project_full_name||'未记录'}</dd></dl>
+      {row.missing_in_i8&&<p className="inventory-warning" role="alert">这条原单在最近一次 i8 抓取中已消失（可能已在 i8 作废），因存在调整单而被保留并继续计入汇总。请先与会计核实：若确认作废，可撤销调整单后重抓该月清理。</p>}
       {missing&&<p className="notice" role="alert">这条原单已不在当前库存，不能继续调整。请关闭后核对原单。</p>}
       <div className="inventory-fields">{numericFields.map(key=><label key={key}>调整后{valueLabels[key]}<Input className="record-value" aria-label={`调整后${valueLabels[key]}`} value={values[key]} disabled={disabled} onChange={e=>{const next=editInventory(values,basis,key,e.target.value,baseline.values);setValues(next.values);setBasis(next.basis);setConfirmClear(false);}}/><small>原始 {money(row.original_values[key])}</small></label>)}
       <label>调整后物料性质<Select aria-label="调整后物料性质" value={values.material_property} disabled={disabled} options={[...new Set([...properties,values.material_property])].map(value=>({value,label:value||'未分类'}))} onChange={value=>{setValues(old=>({...old,material_property:value}));setConfirmClear(false);}}/><small>原始 {row.original_values.material_property||'未分类'}</small></label></div>

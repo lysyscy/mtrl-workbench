@@ -73,6 +73,7 @@ export interface FetchReceipt {
   duration: number | null;
   summary: Record<string, unknown>;
   items: Record<string, unknown>[] | null;
+  keptAdjustmentItems?: Record<string, unknown>[] | null;
   warning?: string;
   note?: string;
   error?: string;
@@ -87,6 +88,7 @@ export function readFetchReceipt(value: unknown, source: ReceiptSource): FetchRe
     duration: typeof value.duration_seconds === 'number' && Number.isFinite(value.duration_seconds) && value.duration_seconds >= 0
       ? value.duration_seconds : null,
     summary: value.summary, items: Array.isArray(value.items) ? value.items.filter(record) : null,
+    keptAdjustmentItems: Array.isArray(value.kept_adjustment_items) ? value.kept_adjustment_items.filter(record) : null,
     warning: optionalText(value.warning), note: optionalText(value.note), error: optionalText(value.error_message),
   };
 }

@@ -29,7 +29,7 @@ export function I8FetchReceiptContents({ data, historical = false }: { data: Fet
     { label: '删除旧源行', value: count('deleted'), unit },
     data.source === 'settlement'
       ? { label: '保留手工行', value: count('kept_manual'), unit }
-      : { label: '保留有调整的源行', value: count('kept_with_adjustment'), unit },
+      : { label: '保留有调整的源行', value: count('kept_with_adjustment'), unit, attention: true },
   ];
   return <>
     <I8ReceiptSummary {...data} groups={[
@@ -48,6 +48,18 @@ export function I8FetchReceiptContents({ data, historical = false }: { data: Fet
     {data.note && <p className="muted">{data.note.replaceAll('**', '')}</p>}
     {historical && data.status !== 'failed' && data.status !== 'empty' && count('written') === null && counts.every(item => item.value === null) &&
       <p className="muted">该批次未记录写入统计。</p>}
+    {data.source === 'inventory' && data.keptAdjustmentItems && data.keptAdjustmentItems.length > 0 && <section className="i8-receipt-section" aria-label="i8 已消失的有调整源行">
+      <h3>i8 已消失的有调整源行（{count('kept_with_adjustment') ?? data.keptAdjustmentItems.length} 行）</h3>
+      <p className="notice" role="alert">以下已打调整单的记录在本次 i8 导出中已消失（可能已在 i8 作废），当前仍保留并继续计入汇总，请尽快在库存单据页核对。</p>
+      <ul className="i8-receipt-list">{data.keptAdjustmentItems.map((row, index) => <li key={index}>
+        <div className="i8-receipt-row-heading">
+          <strong>{text(row.doc_no) || '单号未记录'}{text(row.seq) ? ` #${text(row.seq)}` : ''}</strong>
+          {text(row.warehouse_name) && <span>{text(row.warehouse_name)}</span>}
+        </div>
+        {text(row.material) && <p>{text(row.material)}</p>}
+        <p>原额 {text(row.amount) || '—'} → 调整额 {text(row.adj_amount) || '—'}</p>
+      </li>)}</ul>
+    </section>}
     {data.items && data.items.length > 0 && <section className="i8-receipt-section" aria-label={unsettledLabel}>
       <h3>{unsettledLabel}{unsettled !== null && unsettled > data.items.length ? `（已记录 ${data.items.length} 项）` : ''}</h3>
       {!historical && notice && <p>这些单据本次未写入。处理项目归属后重新抓取。</p>}

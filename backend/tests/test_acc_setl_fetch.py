@@ -305,6 +305,29 @@ def test_落库幂等且人工行不被覆盖():
     assert live['R99'].source == 'manual' and live['R99'].begin_amt == Decimal('7.77')
 
 
+def test_收发结存按覆盖范围清理不误伤无phid仓库():
+    def _detail(row_id, wh, code):
+        return SetlDetail(id=row_id, ym="2026-08", warehouse_name=wh, resource_code=code,
+                          resource_name="物料", spec="—", unit="kg", material_property="主材",
+                          begin_qty=Decimal("0"), begin_amt=Decimal("10.00"),
+                          in_amt=Decimal("0"), out_amt=Decimal("0"), end_amt=Decimal("10.00"),
+                          source=SOURCE_AUTO)
+
+    s = FakeSession({SetlDetail: [
+        _detail(1, "甲仓", "R01"),
+        _detail(2, "乙仓", "R02"),
+        _detail(3, "历史仓", "H01"),
+    ]})
+    stats = upsert_month(
+        cast(Session, s), ym="2026-08",
+        rows=[{"warehouse_name": "乙仓", "resource_code": "R02", "begin_amt": Decimal("20.00")}],
+        covered_warehouses={"甲仓", "乙仓"},
+    )
+    assert stats == {"inserted": 0, "updated": 1, "deleted": 1, "kept_manual": 0}
+    remaining = {(d.warehouse_name, d.resource_code) for d in s.by_model[SetlDetail]}
+    assert remaining == {("乙仓", "R02"), ("历史仓", "H01")}
+
+
 def test_抓取后页面即读到该月数据():
     from app.mod01_projects.models import Project
 

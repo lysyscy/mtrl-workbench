@@ -44,7 +44,7 @@ from app.mod02_i8.service import save_run_record
 from app.mod02_i8.fetch_receipt import fetch_receipt
 from app.mod02_i8.sources import load_warehouse_rows
 from app.mod08_inv import importer
-from app.mod08_inv.repository import upsert_details
+from app.mod08_inv.repository import list_details, upsert_details
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +137,29 @@ def run_fetch(
                     "run_record_id": getattr(run, "id", None)}
 
         with session_scope() as s:
+            if not rows:
+                run = save_run_record(s, **fetch_task.fetch_record_payload(
+                    object_desc=target, success=0, fail=0),
+                    detail={**record_detail(), "report_empty": True}, operator=operator,
+                    started_at=t0)
+                return {"ok": False, "degraded": False, "empty": True, "ym": plan["ym"],
+                        "message": (f"{plan['ym']} 的导出里**一行明细都没有** ⇒ **未改动本地数据**"
+                                    "（不拿空结果去清已有数据）—— 请核对导出条件后再抓。"),
+                        "run_record_id": getattr(run, "id", None)}
+
             stats = {"inserted": 0, "updated": 0, "deleted": 0, "kept_with_adjustment": 0}
+            kept_items: list[dict] = []
             for (ym, warehouse), group in groups.items():
-                part = upsert_details(s, ym=ym, warehouse=warehouse, rows=group)
+                part = upsert_details(s, ym=ym, warehouse=warehouse, rows=group, kept_items=kept_items)
+                for k in stats:
+                    stats[k] += part[k]
+
+            covered_whs = P1S.export_warehouses(s)
+            present_whs = {warehouse for _, warehouse in groups}
+            existing_whs = {str(d.warehouse_name or "") for d in list_details(s, ym=plan["ym"])
+                            if str(d.ym or "") == plan["ym"] and str(d.warehouse_name or "")}
+            for warehouse in sorted((existing_whs & covered_whs) - present_whs):
+                part = upsert_details(s, ym=plan["ym"], warehouse=warehouse, rows=[], kept_items=kept_items)
                 for k in stats:
                     stats[k] += part[k]
 
@@ -155,6 +175,7 @@ def run_fetch(
                 detail={
                     **record_detail(recovery_result.get("unresolved_items")),
                     "report_stats": stats,
+                    "kept_adjustment_items": kept_items[:200],
                     "report_recovery": {
                         "promote": recovery_result.get("promote"), "create": recovery_result.get("create"),
                         "unsettled": recovery_result.get("unresolved"),
@@ -163,7 +184,8 @@ def run_fetch(
                 }, operator=operator,
                 started_at=t0)
             return {"ok": True, "degraded": False, "ym": plan["ym"], "rows": len(rows),
-                    "stats": stats, "unknown_warehouses": unknown, "recovery": recovery_result,
+                    "stats": stats, "kept_adjustment_items": kept_items[:200],
+                    "unknown_warehouses": unknown, "recovery": recovery_result,
                     "run_record_id": getattr(run, "id", None), "receipt": fetch_receipt(run)}
 
 
