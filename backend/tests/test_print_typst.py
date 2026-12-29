@@ -311,7 +311,7 @@ def test_typst_超时强杀真实子进程并清理父进程字体目录(monkeyp
     tpl = template([text_cell(0, 0, "超时强杀测试")], cols=1, rows=1)
     doc = build_typst_document(tpl, values={}, detail_rows=[{}], signatures={})
 
-    renderer = PdfRenderer(timeout_seconds=0.5)
+    renderer = PdfRenderer()
     try:
         warmup = renderer.render_typst_to_pdf(doc)
         assert warmup.startswith(b"%PDF-")
@@ -323,6 +323,7 @@ def test_typst_超时强杀真实子进程并清理父进程字体目录(monkeyp
         assert worker_procs
         assert all(proc.is_alive() for proc in worker_procs)
 
+        monkeypatch.setattr(renderer, "_timeout_seconds", 0.5)
         monkeypatch.setattr(render_mod, "_compile_typst_in_worker", _hang_worker)
         with pytest.raises(ExternalServiceError, match="PDF 渲染失败"):
             renderer.render_typst_to_pdf(doc)
