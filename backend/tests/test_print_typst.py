@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
-from app.core.errors import ExternalServiceError
+from app.core.errors import ExternalServiceError, MustReportError
 from app.mod03_notice.print.fields import build_detail_rows, build_values
 from app.mod03_notice.print.render import (
     DEFAULT_MAX_TASKS_PER_CHILD,
@@ -31,7 +31,6 @@ from app.mod03_notice.print.template import (
 )
 from app.mod03_notice.print.typst_template import (
     PX_TO_PT,
-    TypstDocument,
     build_typst_document,
 )
 from app.mod03_notice.service import prepare_batch
@@ -288,8 +287,10 @@ def test_子进程池按max_tasks_per_child回收且超时后自愈(monkeypatch)
         workdir_path = Path(renderer._workdir_tmp.name) if renderer._workdir_tmp else None
         assert workdir_path is not None and workdir_path.exists()
 
+        assert renderer._pool is not None
+        renderer._pool.shutdown(wait=True)
         fake_pool = _TimeoutPool()
-        renderer._pool = fake_pool  # type: ignore[assignment]
+        monkeypatch.setattr(renderer, "_pool", fake_pool)
         with pytest.raises(ExternalServiceError, match="PDF 渲染失败"):
             renderer.render_typst_to_pdf(doc)
         assert fake_pool.killed is True
@@ -369,37 +370,48 @@ def test_typst_字符串字面量转义阻断行首与换行后全部标记语�
         assert extracted.count(item) >= 2, f"missing verbatim {item!r} in {extracted!r}"
 
 
-def test_typst_BMP签名自动转PNG可编译且坏图安全跳过():
-    bmp = _make_bmp_24()
-    bmp_uri = "data:image/bmp;base64," + base64.b64encode(bmp).decode("ascii")
-    corrupt_uri = "data:image/bmp;base64," + base64.b64encode(b"BMcorrupt").decode("ascii")
-    tpl = template(
-        [
-            text_cell(0, 0, "签名图格式回归"),
-            sign_cell(1, 0, "项目经理"),
-            sign_cell(2, 0, "坏图节点"),
-        ],
-        cols=1,
-        rows=3,
-    )
-    doc = build_typst_document(
-        tpl,
-        values={},
-        detail_rows=[{}],
-        signatures={"项目经理": bmp_uri, "坏图节点": corrupt_uri},
-    )
-    assert list(doc.images.keys()) == ["sig_0.png"]
-    assert doc.images["sig_0.png"].startswith(b"\x89PNG\r\n\x1a\n")
-    assert doc.signature_slots == [(1, 0, "项目经理", True), (2, 0, "坏图节点", False)]
-
+@pytest.fixture(scope="module")
+def signature_renderer():
     renderer = PdfRenderer()
     try:
-        pdf = renderer.render_typst_to_pdf(doc)
+        yield renderer
     finally:
         renderer.close()
-    assert pdf.startswith(b"%PDF-")
-    text = (PdfReader(io.BytesIO(pdf)).pages[0].extract_text() or "").replace("\n", "")
-    assert "签名图格式回归" in text
+
+
+_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg"
+    "JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAAEAAQBAREA/8QAFAABAAAAAAAAAAAAAAAA"
+    "AAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ADf/Z"
+)
+
+
+def _signature_uri(raw: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(_JPEG + bytes(range(24)), id="i8-jpeg-24-bytes-after-eoi"),
+        pytest.param(_JPEG, id="jpeg"),
+        pytest.param(_make_png(), id="png"),
+        pytest.param(base64.b64decode("R0lGODdhBAAEAIEAAGRkZAAAAAAAAAAAACwAAAAABAAEAAAICQABCBxIsCCAgAA7"), id="gif"),
+        pytest.param(base64.b64decode("UklGRh4AAABXRUJQVlA4TBEAAAAvA8AAAAdQspKVrP+BiOh/AAA="), id="webp"),
+        pytest.param(_make_bmp_24(), id="bmp"),
+    ],
+)
+def test_typst_有效签名嵌入PDF且未到达节点留白(signature_renderer, raw):
+    tpl = template([sign_cell(0, 0, "项目经理"), sign_cell(1, 0, "未到达")], cols=1, rows=2)
+    doc = build_typst_document(tpl, signatures={"项目经理": _signature_uri(raw)})
+    assert doc.signature_slots == [(0, 0, "项目经理", True), (1, 0, "未到达", False)]
+    if raw.startswith(b"BM"):
+        assert doc.images["sig_0.png"].startswith(b"\x89PNG\r\n\x1a\n")
+    else:
+        assert list(doc.images.values()) == [raw]
+    pdf = signature_renderer.render_typst_to_pdf(doc)
+    reader = PdfReader(io.BytesIO(pdf))
+    assert len(reader.pages[0].images) == 1
 
 
 def _make_truncated_pixel_png() -> bytes:
@@ -416,82 +428,31 @@ def _make_vp8x_only_webp() -> bytes:
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
-def _make_animated_webp() -> bytes:
-    vp8x_payload = b"\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    vp8x = b"VP8X" + struct.pack("<I", len(vp8x_payload)) + vp8x_payload
-    anim_payload = b"\x00\x00\x00\x00\x00\x00"
-    anim = b"ANIM" + struct.pack("<I", len(anim_payload)) + anim_payload
-    vp8l_payload = bytes([0x2F, 0x00, 0x00, 0x00, 0x00, 0x88, 0x88, 0x08, 0x00])
-    vp8l_chunk = b"VP8L" + struct.pack("<I", len(vp8l_payload)) + vp8l_payload + b"\x00"
-    anmf_header = b"\x00" * 16
-    anmf_payload = anmf_header + vp8l_chunk
-    anmf = b"ANMF" + struct.pack("<I", len(anmf_payload)) + anmf_payload
-    body = b"WEBP" + vp8x + anim + anmf
-    return b"RIFF" + struct.pack("<I", len(body)) + body
+@pytest.mark.parametrize(
+    "uri",
+    [
+        pytest.param(_signature_uri(b"\x89PNG\r\n\x1a\n" + b"X" * 2048), id="png"),
+        pytest.param(_signature_uri(b"\xff\xd8\xff\xe0" + b"X" * 2048), id="jpeg"),
+        pytest.param(_signature_uri(b"GIF89a" + b"X" * 2048), id="gif"),
+        pytest.param(_signature_uri(b"RIFF\x08\x08\x00\x00WEBP" + b"X" * 2048), id="webp"),
+        pytest.param(_signature_uri(_make_truncated_pixel_png()), id="truncated-png"),
+        pytest.param(_signature_uri(_make_vp8x_only_webp()), id="frameless-webp"),
+        pytest.param(_signature_uri(b"BMcorrupt"), id="bmp"),
+        pytest.param(_signature_uri(b"unknown"), id="unknown"),
+        pytest.param("data:image/png;base64,A", id="invalid-base64"),
+    ],
+)
+def test_typst_已到达节点坏图停止该单且不生成PDF(signature_renderer, uri):
+    tpl = template([sign_cell(0, 0, "核算部部长")], cols=1, rows=1)
+    with pytest.raises((MustReportError, ExternalServiceError), match="签名图片.*停止") as error:
+        signature_renderer.render_typst_to_pdf(build_typst_document(tpl, signatures={"核算部部长": uri}))
+    if isinstance(error.value, MustReportError):
+        assert "核算部部长" in str(error.value)
 
-
-def test_typst_坏图伪造文件头均被安全跳过且可正常编译():
-    garbage = b"X" * 2048
-    corrupt_samples = {
-        "假PNG": "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + garbage).decode("ascii"),
-        "假JPEG": "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + garbage).decode("ascii"),
-        "假GIF": "data:image/gif;base64," + base64.b64encode(b"GIF89a" + garbage).decode("ascii"),
-        "假WEBP": "data:image/webp;base64," + base64.b64encode(b"RIFF\x08\x08\x00\x00WEBP" + garbage).decode("ascii"),
-        "缺像素PNG": "data:image/png;base64," + base64.b64encode(_make_truncated_pixel_png()).decode("ascii"),
-        "无帧VP8X": "data:image/webp;base64," + base64.b64encode(_make_vp8x_only_webp()).decode("ascii"),
-    }
-    tpl = template(
-        [
-            text_cell(0, 0, "坏图过滤回归"),
-            sign_cell(1, 0, "假PNG"),
-            sign_cell(2, 0, "假JPEG"),
-            sign_cell(3, 0, "假GIF"),
-            sign_cell(4, 0, "假WEBP"),
-            sign_cell(5, 0, "缺像素PNG"),
-            sign_cell(6, 0, "无帧VP8X"),
-        ],
-        cols=1,
-        rows=7,
-    )
-    doc = build_typst_document(tpl, values={}, detail_rows=[{}], signatures=corrupt_samples)
-    assert doc.images == {}
-    assert all(has_img is False for *_head, has_img in doc.signature_slots)
-
-    anim_uri = "data:image/webp;base64," + base64.b64encode(_make_animated_webp()).decode("ascii")
-    anim_tpl = template([text_cell(0, 0, "动画WebP回归"), sign_cell(1, 0, "动画签名")], cols=1, rows=2)
-    anim_doc = build_typst_document(anim_tpl, values={}, detail_rows=[{}], signatures={"动画签名": anim_uri})
-    assert list(anim_doc.images.keys()) == ["sig_0.webp"]
-    assert anim_doc.signature_slots == [(1, 0, "动画签名", True)]
-
-    nested = b""
-    for _ in range(1200):
-        inner = b"\x00" * 16 + nested
-        nested = b"ANMF" + struct.pack("<I", len(inner)) + inner
-    vp8x_nested = b"VP8X" + struct.pack("<I", 10) + b"\x02" + b"\x00" * 9
-    nested_body = b"WEBP" + vp8x_nested + nested
-    nested_webp = b"RIFF" + struct.pack("<I", len(nested_body)) + nested_body
-    nested_uri = "data:image/webp;base64," + base64.b64encode(nested_webp).decode("ascii")
-    nested_doc = build_typst_document(anim_tpl, values={}, detail_rows=[{}], signatures={"动画签名": nested_uri})
-    assert nested_doc.images == {}
-    assert nested_doc.signature_slots == [(1, 0, "动画签名", False)]
-
-    renderer = PdfRenderer()
-    try:
-        pdf = renderer.render_typst_to_pdf(doc)
-        fallback_doc = TypstDocument(
-            source='#set text(font: ("Microsoft YaHei", "SimSun"))\n降级兜底测试 #image("sig_0.png", width: 20pt)',
-            images={"sig_0.png": _make_truncated_pixel_png()},
-            signature_slots=[(0, 0, "坏图", True)],
-        )
-        fallback_pdf = renderer.render_typst_to_pdf(fallback_doc)
-    finally:
-        renderer.close()
-    assert pdf.startswith(b"%PDF-")
-    text = (PdfReader(io.BytesIO(pdf)).pages[0].extract_text() or "").replace("\n", "")
-    assert "坏图过滤回归" in text
-    assert fallback_pdf.startswith(b"%PDF-")
-    fallback_text = (PdfReader(io.BytesIO(fallback_pdf)).pages[0].extract_text() or "").replace("\n", "")
-    assert "降级兜底测试" in fallback_text
+    outcome, prepared = _prepare_signature(signature_renderer, uri)
+    assert outcome.ok is False
+    assert "签名图片" in outcome.reason
+    assert prepared is None
 
 
 def test_缺失静态CJK字体或无中文字形字体立即抛RuntimeError(tmp_path: Path):
@@ -518,7 +479,7 @@ def test_缺失静态CJK字体或无中文字形字体立即抛RuntimeError(tmp_
             PdfRenderer(font_paths=(str(truncated),))
 
 
-def test_prepare_batch走render_typst主路径():
+def _prepare_signature(renderer, sig_uri):
     tpl = template(
         [
             text_cell(0, 0, "付款通知书"),
@@ -528,33 +489,30 @@ def test_prepare_batch走render_typst主路径():
         cols=1,
         rows=3,
     )
-    png = _make_png()
-    sig_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-    outcomes = []
-    prepared = []
+    results = []
+    prepare_batch(
+        [make_notice(1, "FKTZS2026120001", "material")],
+        mode="export_pdf",
+        design_fetcher=FakeDesignFetcher({"material": tpl}),
+        detail_fetcher=FakeDetailFetcher(
+            info={"PhidPc_EXName": "测试工程项目"},
+            flow=[{"task_des": "核算部部长", "signature": "sig-path"}],
+        ),
+        signature_store=FakeSignatureStore({"sig-path": sig_uri}),
+        render_pdf=lambda _html: (_ for _ in ()).throw(AssertionError("不应回落到 HTML 路径")),
+        render_typst=renderer.render_typst_to_pdf,
+        on_start=lambda *_: None,
+        on_item=lambda o, p: results.append((o, p)),
+    )
+    [result] = results
+    return result
 
-    renderer = PdfRenderer()
-    try:
-        prepare_batch(
-            [make_notice(1, "FKTZS2026120001", "material")],
-            mode="export_pdf",
-            design_fetcher=FakeDesignFetcher({"material": tpl}),
-            detail_fetcher=FakeDetailFetcher(
-                info={"PhidPc_EXName": "测试工程项目"},
-                flow=[{"task_des": "核算部部长", "signature": "sig-path"}],
-            ),
-            signature_store=FakeSignatureStore({"sig-path": sig_uri}),
-            render_pdf=lambda _html: (_ for _ in ()).throw(AssertionError("不应回落到 HTML 路径")),
-            render_typst=renderer.render_typst_to_pdf,
-            on_start=lambda *_: None,
-            on_item=lambda o, p: (outcomes.append(o), prepared.append(p)),
-        )
-    finally:
-        renderer.close()
 
-    assert len(outcomes) == 1 and outcomes[0].ok is True
-    assert prepared[0] is not None and prepared[0].content.startswith(b"%PDF-")
-    reader = PdfReader(io.BytesIO(prepared[0].content))
+def test_prepare_batch走render_typst主路径(signature_renderer):
+    outcome, prepared = _prepare_signature(signature_renderer, _signature_uri(_make_png()))
+    assert outcome.ok is True
+    assert prepared is not None and prepared.content.startswith(b"%PDF-")
+    reader = PdfReader(io.BytesIO(prepared.content))
     text = reader.pages[0].extract_text() or ""
     assert "测试工程项目" in text
     assert "\x00" not in text

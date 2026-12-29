@@ -14,7 +14,6 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import os
-import re
 import shutil
 import struct
 import tempfile
@@ -237,46 +236,12 @@ def _compile_typst_in_worker(doc_src: str, slot_images: dict[str, bytes]) -> byt
         (_WORKER_ROOT / name).write_bytes(data)
     main_file = _WORKER_ROOT / "main.typ"
     main_file.write_text(doc_src, encoding="utf-8")
-    try:
-        pdf = typst.compile(
-            str(main_file),
-            root=str(_WORKER_ROOT),
-            font_paths=[str(_WORKER_FONT_DIR)],
-            ignore_system_fonts=True,
-        )
-    except Exception as exc:  # noqa: BLE001
-        if not slot_images or "failed to decode image" not in str(exc).lower():
-            raise
-        cleaned_src = doc_src
-        probe_file = _WORKER_ROOT / "_probe_sig.typ"
-        for name in slot_images:
-            probe_file.write_text(f'#image("{name}")', encoding="utf-8")
-            try:
-                typst.compile(
-                    str(probe_file),
-                    root=str(_WORKER_ROOT),
-                    font_paths=[str(_WORKER_FONT_DIR)],
-                    ignore_system_fonts=True,
-                )
-            except Exception:  # noqa: BLE001
-                cleaned_src = re.sub(
-                    rf'image\("{re.escape(name)}"[^)]*\)',
-                    "[]",
-                    cleaned_src,
-                )
-        try:
-            probe_file.unlink()
-        except OSError:
-            pass
-        if cleaned_src == doc_src:
-            raise
-        main_file.write_text(cleaned_src, encoding="utf-8")
-        pdf = typst.compile(
-            str(main_file),
-            root=str(_WORKER_ROOT),
-            font_paths=[str(_WORKER_FONT_DIR)],
-            ignore_system_fonts=True,
-        )
+    pdf = typst.compile(
+        str(main_file),
+        root=str(_WORKER_ROOT),
+        font_paths=[str(_WORKER_FONT_DIR)],
+        ignore_system_fonts=True,
+    )
     if pdf is None:
         raise RuntimeError("Typst 编译未返回 PDF 字节。")
     return bytes(pdf)
@@ -367,6 +332,8 @@ class PdfRenderer:
             self._reset_pool(wait=True, kill=True)
             raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc
         except Exception as exc:  # noqa: BLE001
+            if "failed to decode image" in str(exc).lower():
+                raise ExternalServiceError("签名图片解码失败，已停止打印该单。") from exc
             raise ExternalServiceError(human_reason("PDF 渲染失败", exc)) from exc
 
     def render_template_to_pdf(

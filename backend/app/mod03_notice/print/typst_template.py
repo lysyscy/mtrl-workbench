@@ -18,6 +18,7 @@ import struct
 import zlib
 from dataclasses import dataclass
 
+from app.core.errors import MustReportError
 from app.mod03_notice.print.template import (
     DS_DETAIL,
     GEOMETRY,
@@ -234,246 +235,15 @@ def _bmp_to_png(data: bytes) -> bytes | None:
     return _encode_png(width, height, scanlines, rgba=True)
 
 
-_MAX_PNG_DECOMPRESSED_BYTES = 32 * 1024 * 1024
-_PNG_CHANNELS_BY_COLOR_TYPE: dict[int, int] = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
-
-
-def _expected_png_raw_size(
-    width: int,
-    height: int,
-    bit_depth: int,
-    color_type: int,
-    interlace: int,
-) -> int | None:
-    channels = _PNG_CHANNELS_BY_COLOR_TYPE.get(color_type)
-    if channels is None or bit_depth not in (1, 2, 4, 8, 16) or interlace not in (0, 1):
-        return None
-    bits_per_pixel = channels * bit_depth
-    if interlace == 0:
-        row_bytes = (width * bits_per_pixel + 7) // 8
-        return height * (1 + row_bytes)
-    adam7 = (
-        (0, 0, 8, 8),
-        (4, 0, 8, 8),
-        (0, 4, 4, 8),
-        (2, 0, 4, 4),
-        (0, 2, 2, 4),
-        (1, 0, 2, 2),
-        (0, 1, 1, 2),
-    )
-    total = 0
-    for x0, y0, dx, dy in adam7:
-        pw = (width - x0 + dx - 1) // dx if width > x0 else 0
-        ph = (height - y0 + dy - 1) // dy if height > y0 else 0
-        if pw > 0 and ph > 0:
-            total += ph * (1 + (pw * bits_per_pixel + 7) // 8)
-    return total
-
-
-def _is_valid_png(raw: bytes) -> bool:
-    if len(raw) < 33 or not raw.startswith(_PNG_SIGNATURE):
-        return False
-    pos = 8
-    saw_ihdr = False
-    saw_iend = False
-    expected_len: int | None = None
-    idat_chunks: list[bytes] = []
-    while pos + 12 <= len(raw):
-        chunk_len = struct.unpack_from(">I", raw, pos)[0]
-        chunk_type = raw[pos + 4 : pos + 8]
-        data_start = pos + 8
-        data_end = data_start + chunk_len
-        if data_end + 4 > len(raw):
-            return False
-        expected_crc = struct.unpack_from(">I", raw, data_end)[0]
-        actual_crc = zlib.crc32(raw[pos + 4 : data_end]) & 0xFFFFFFFF
-        if actual_crc != expected_crc:
-            return False
-        if not saw_ihdr:
-            if chunk_type != b"IHDR" or chunk_len != 13:
-                return False
-            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack_from(
-                ">IIBBBBB", raw, data_start
-            )
-            if width <= 0 or height <= 0 or comp != 0 or filt != 0:
-                return False
-            expected_len = _expected_png_raw_size(width, height, bit_depth, color_type, interlace)
-            if expected_len is None or expected_len <= 0 or expected_len > _MAX_PNG_DECOMPRESSED_BYTES:
-                return False
-            saw_ihdr = True
-        elif chunk_type == b"IDAT":
-            idat_chunks.append(raw[data_start:data_end])
-        elif chunk_type == b"IEND":
-            if chunk_len != 0:
-                return False
-            saw_iend = True
-            break
-        pos = data_end + 4
-    if not (saw_ihdr and saw_iend and idat_chunks) or expected_len is None:
-        return False
-    try:
-        decomp = zlib.decompressobj()
-        out = decomp.decompress(b"".join(idat_chunks), expected_len + 1)
-        if not decomp.eof or decomp.unconsumed_tail:
-            return False
-        tail = decomp.flush(1)
-    except zlib.error:
-        return False
-    return len(out) + len(tail) == expected_len
-
-
-def _is_valid_jpeg(raw: bytes) -> bool:
-    if len(raw) < 12 or not raw.startswith(b"\xff\xd8") or not raw.endswith(b"\xff\xd9"):
-        return False
-    pos = 2
-    saw_sof = False
-    saw_sos = False
-    end = len(raw) - 2
-    while pos < end:
-        if raw[pos] != 0xFF:
-            return False
-        while pos < end and raw[pos] == 0xFF:
-            pos += 1
-        if pos >= end:
-            break
-        marker = raw[pos]
-        pos += 1
-        if marker in (0x01, 0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7):
-            continue
-        if marker == 0xD9:
-            break
-        if pos + 2 > len(raw):
-            return False
-        seg_len = struct.unpack_from(">H", raw, pos)[0]
-        if seg_len < 2 or pos + seg_len > len(raw):
-            return False
-        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
-            if seg_len < 8:
-                return False
-            height, width = struct.unpack_from(">HH", raw, pos + 3)
-            if width <= 0 or height <= 0:
-                return False
-            saw_sof = True
-        if marker == 0xDA:
-            saw_sos = True
-            break
-        pos += seg_len
-    return saw_sof and saw_sos
-
-
-def _is_valid_gif(raw: bytes) -> bool:
-    if len(raw) < 14 or not raw.startswith((b"GIF87a", b"GIF89a")) or raw[-1] != 0x3B:
-        return False
-    width, height = struct.unpack_from("<HH", raw, 6)
-    if width <= 0 or height <= 0:
-        return False
-    packed = raw[10]
-    pos = 13
-    if packed & 0x80:
-        gct_size = 3 * (1 << ((packed & 0x07) + 1))
-        pos += gct_size
-    if pos >= len(raw):
-        return False
-    saw_image = False
-    while pos < len(raw):
-        block = raw[pos]
-        pos += 1
-        if block == 0x3B:
-            return saw_image
-        if block == 0x2C:
-            if pos + 9 > len(raw):
-                return False
-            img_w, img_h = struct.unpack_from("<HH", raw, pos + 4)
-            img_packed = raw[pos + 8]
-            if img_w <= 0 or img_h <= 0:
-                return False
-            pos += 9
-            if img_packed & 0x80:
-                pos += 3 * (1 << ((img_packed & 0x07) + 1))
-            if pos >= len(raw):
-                return False
-            lzw_min = raw[pos]
-            if lzw_min < 2 or lzw_min > 8:
-                return False
-            pos += 1
-            while pos < len(raw):
-                sub_len = raw[pos]
-                pos += 1
-                if sub_len == 0:
-                    break
-                pos += sub_len
-            if pos > len(raw):
-                return False
-            saw_image = True
-        elif block == 0x21:
-            if pos >= len(raw):
-                return False
-            pos += 1
-            while pos < len(raw):
-                sub_len = raw[pos]
-                pos += 1
-                if sub_len == 0:
-                    break
-                pos += sub_len
-            if pos > len(raw):
-                return False
-        else:
-            return False
-    return False
-
-
-def _has_webp_bitstream_chunk(
-    raw: bytes, start: int, end: int, *, allow_anmf: bool = True
-) -> bool:
-    pos = start
-    while pos + 8 <= end:
-        sub_tag = raw[pos : pos + 4]
-        sub_size = struct.unpack_from("<I", raw, pos + 4)[0]
-        data_pos = pos + 8
-        if data_pos + sub_size > end:
-            return False
-        if sub_tag == b"VP8 " and sub_size >= 10 and raw[data_pos + 3 : data_pos + 6] == b"\x9d\x01\x2a":
-            return True
-        if sub_tag == b"VP8L" and sub_size >= 5 and raw[data_pos] == 0x2F:
-            return True
-        if allow_anmf and sub_tag == b"ANMF" and sub_size >= 24:
-            if _has_webp_bitstream_chunk(raw, data_pos + 16, data_pos + sub_size, allow_anmf=False):
-                return True
-        pos = data_pos + sub_size + (sub_size & 1)
-    return False
-
-
-def _is_valid_webp(raw: bytes) -> bool:
-    if len(raw) < 20 or not raw.startswith(b"RIFF") or raw[8:12] != b"WEBP":
-        return False
-    riff_size = struct.unpack_from("<I", raw, 4)[0]
-    if riff_size + 8 != len(raw):
-        return False
-    chunk_tag = raw[12:16]
-    chunk_size = struct.unpack_from("<I", raw, 16)[0]
-    if 20 + chunk_size > len(raw):
-        return False
-    if chunk_tag == b"VP8 ":
-        return chunk_size >= 10 and raw[23:26] == b"\x9d\x01\x2a"
-    if chunk_tag == b"VP8L":
-        return chunk_size >= 5 and raw[20] == 0x2F
-    if chunk_tag == b"VP8X":
-        if chunk_size < 10:
-            return False
-        pos = 20 + chunk_size + (chunk_size & 1)
-        return _has_webp_bitstream_chunk(raw, pos, len(raw))
-    return False
-
-
 def _normalize_signature_image(raw: bytes) -> tuple[str, bytes] | None:
     if raw.startswith(_PNG_SIGNATURE):
-        return (".png", raw) if _is_valid_png(raw) else None
+        return ".png", raw
     if raw.startswith(b"\xff\xd8\xff"):
-        return (".jpg", raw) if _is_valid_jpeg(raw) else None
+        return ".jpg", raw
     if raw.startswith((b"GIF87a", b"GIF89a")):
-        return (".gif", raw) if _is_valid_gif(raw) else None
+        return ".gif", raw
     if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-        return (".webp", raw) if _is_valid_webp(raw) else None
+        return ".webp", raw
     if raw.startswith(b"BM"):
         converted = _bmp_to_png(raw)
         return (".png", converted) if converted else None
@@ -581,10 +351,12 @@ def build_typst_document(
             if is_image_cell(c):
                 node = node_of(c)
                 uri = str(signatures.get(node) or "") if node else ""
-                raw_bytes = _data_uri_to_bytes(uri) if uri else None
-                normalized = _normalize_signature_image(raw_bytes) if raw_bytes else None
-                sig_slots_log.append((c.get("row"), c.get("col"), node, bool(normalized)))
-                if normalized:
+                sig_slots_log.append((c.get("row"), c.get("col"), node, bool(uri)))
+                if uri:
+                    raw_bytes = _data_uri_to_bytes(uri)
+                    normalized = _normalize_signature_image(raw_bytes) if raw_bytes else None
+                    if normalized is None:
+                        raise MustReportError(f"节点“{node}”的签名图片格式无效或已损坏，已停止打印该单。")
                     ext, img_bytes = normalized
                     slot_key = f"sig_{len(slot_images)}{ext}"
                     slot_images[slot_key] = img_bytes
