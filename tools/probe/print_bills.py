@@ -92,8 +92,15 @@ def one_bill(client, bill_no: str, det, store, renderer: PdfRenderer, outdir: Pa
 
     pdf_path = outdir / f"{bill_no}.pdf"
     pdf_path.write_bytes(pdf)
-    # 留存 **Typst 源码与原始数据快照** ⇒ 以后调渲染可直接离线重跑（不必再登录 i8 强踢）
-    (outdir / f"{bill_no}.typ").write_text(doc.source, encoding="utf-8")
+    # 留存 **Typst 源码、签名图与原始数据快照** ⇒ 以后调渲染可直接离线重跑（不必再登录 i8 强踢）
+    typ_source = doc.source
+    if doc.images:
+        asset_dir = outdir / f"{bill_no}_assets"
+        asset_dir.mkdir(exist_ok=True)
+        for img_name, img_bytes in doc.images.items():
+            (asset_dir / img_name).write_bytes(img_bytes)
+            typ_source = typ_source.replace(f'image("{img_name}"', f'image("{bill_no}_assets/{img_name}"')
+    (outdir / f"{bill_no}.typ").write_text(typ_source, encoding="utf-8")
     (outdir / f"{bill_no}.json").write_text(json.dumps(
         {"bill_no": bill_no, "ph_id": ph_id, "bill_type": bill_type,
          "print_id": design.print_id, "info": info, "detail": detail, "flow": flow},
