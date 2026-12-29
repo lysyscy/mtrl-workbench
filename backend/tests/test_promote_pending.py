@@ -142,10 +142,9 @@ def test_清单条目是两个链路共用一份不会各写一份():
     assert PE.record_detail() == {PE.RECORD_KEY: []}, "没待人工也要写**空**（否则『最近一次』指不住）"
     d["x"] = 1
     assert "x" not in PE.record_detail(), "写侧不许留后门"
-    from app.mod07_setl.fetch_service import record_detail as d7
-    from app.mod08_inv.fetch_service import record_detail as d8
+    from app.mod02_i8 import report_fetch
 
-    assert d7 is PE.record_detail is d8, "两条链路必须是**同一个**写侧出口（⛔ 别各写一份）"
+    assert report_fetch.record_detail is PE.record_detail, "两条链路必须是**同一个**写侧出口（⛔ 别各写一份）"
 
 
 # ============================================================ ③ 读出来必须按当前档案现算

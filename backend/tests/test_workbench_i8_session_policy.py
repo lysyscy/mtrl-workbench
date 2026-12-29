@@ -15,7 +15,15 @@ from app.core.db import session_scope
 from app.core.session import set_current_name
 from app.main import _install_error_handlers
 from app.mod01_projects.models import Project
-from app.mod02_i8 import browser_broker, cookie_store, login, payable_source, router as m02, session_policy
+from app.mod02_i8 import (
+    browser_broker,
+    cookie_store,
+    login,
+    payable_source,
+    report_export,
+    router as m02,
+    session_policy,
+)
 from app.mod02_i8.notice_source import NoticeFetcher
 from app.mod03_notice import fetch_jobs, router as m03
 from tests.test_notice_fetch_jobs import JOB_PATH
@@ -109,8 +117,8 @@ def case(monkeypatch, rollback_db, tmp_path):
     monkeypatch.setattr(fetch_jobs, "Thread", DeferredThread)
     monkeypatch.setattr(workbench_i8, "fetch_lists", lambda client: read(
         client, {kind: {"total": 0, "rows": []} for kind in workbench_i8.SOURCES}, "mechanical"))
-    monkeypatch.setattr(settlement.report_export, "require_ready", lambda spec: None)
-    monkeypatch.setattr(settlement.report_export, "export", lambda client, **kw: read(client, b"isolated", kw["spec_key"]))
+    monkeypatch.setattr(report_export, "require_ready", lambda spec: None)
+    monkeypatch.setattr(report_export, "export", lambda client, **kw: read(client, b"isolated", kw["spec_key"]))
     monkeypatch.setattr(settlement.importer, "parse_rows", lambda *a, **kw: [])
     monkeypatch.setattr(inventory.importer, "parse_rows", lambda *a, **kw: [])
     monkeypatch.setattr(contracts.ContractFetcher, "fetch_in_locked_batch", lambda self, **kw: read(
