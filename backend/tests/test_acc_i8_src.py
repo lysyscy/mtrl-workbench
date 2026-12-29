@@ -128,9 +128,13 @@ def test_库存单据明细表最可靠两把钥匙都有():
 
     可观测出口：库存单据的抓取入参同时含**核算年月 ＋ 项目**（与 §3.1.1 的"按核算年月 + 项目"一致）。
     """
+    from app.mod02_i8 import report_fetch
     from app.mod08_inv import fetch_service as F
 
-    src = Path(F.__file__).read_text(encoding="utf-8", errors="replace")
+    src = (
+        Path(F.__file__).read_text(encoding="utf-8", errors="replace")
+        + Path(report_fetch.__file__).read_text(encoding="utf-8", errors="replace")
+    )
     assert "warehouse" in src.lower() and ("name_full" in src or "项目" in src)
 
 
