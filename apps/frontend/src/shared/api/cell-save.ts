@@ -6,7 +6,7 @@ export interface CellSaveOptions<D, R> {
   enabled: boolean;
   canWrite?: boolean;
   read: (submitted?: D) => Promise<R>;
-  write: (draft: D, signal: AbortSignal) => Promise<void>;
+  write: (draft: D, signal: AbortSignal) => Promise<boolean | void>;
   acknowledge: (current: D, submitted: D) => D | undefined;
   saved: (submitted: D, result: R) => string;
   describe?: (submitted: D) => string;
@@ -41,6 +41,7 @@ export class CellSaveQueue<D extends { error: string }, R> {
   mount = () => { this.alive = true; if (this.request.signal.aborted) this.request = new AbortController(); };
   dispose = () => { this.alive = false; this.queue = []; this.request.abort(); };
   pause = () => { this.interrupt(); };
+  resume = () => { void this.drain(); };
   private interrupt(key?: string) {
     const waiting = this.queue;
     this.queue = [];
@@ -94,10 +95,10 @@ export class CellSaveQueue<D extends { error: string }, R> {
     if (outcome === 'rejected' && adapter.stopOnRejection) this.interrupt(key);
     void this.drain();
   }
-  run = async (write: (signal: AbortSignal) => Promise<void>, saved: (result: R) => string, description = ''): Promise<SaveOutcome> => {
+  run = async (write: (signal: AbortSignal) => Promise<boolean | void>, saved: (result: R) => string, description = ''): Promise<SaveOutcome> => {
     const outcome = await this.perform(write, saved, undefined, undefined, description); void this.drain(); return outcome;
   };
-  private async perform(write: (signal: AbortSignal) => Promise<void>, saved: (result: R) => string,
+  private async perform(write: (signal: AbortSignal) => Promise<boolean | void>, saved: (result: R) => string,
     acknowledge?: () => void, rejected?: (message: string) => void, description = '', submitted?: D, key?: string): Promise<SaveOutcome> {
     if (this.snapshot.busy || !this.allowed()) return 'blocked';
     const adapter = this.options();
@@ -105,7 +106,14 @@ export class CellSaveQueue<D extends { error: string }, R> {
     this.generation++; this.publish({ busy: true, activeKey: key ?? null, verified: false, error: '', feedback: '' });
     let written = false;
     try {
-      await write(this.request.signal); written = true;
+      const didWrite = await write(this.request.signal);
+      if (didWrite === false) {
+        if (!this.alive) return 'blocked';
+        acknowledge?.();
+        this.pendingDraft = undefined;
+        return 'saved';
+      }
+      written = true;
       if (!this.alive) return 'blocked';
       this.pendingAcknowledge = acknowledge;
       const result = await adapter.read(submitted);

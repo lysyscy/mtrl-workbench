@@ -52,7 +52,7 @@ export function useEquipmentEdits() {
     },
     async write({ id, field, value }, signal) {
       const patch = buildEquipmentPatch(latest(id), field, value);
-      if (!patch) return;
+      if (!patch) return false;
       const updated = await api.update(id, patch, signal);
       await client.cancelQueries({ queryKey: listKey });
       client.setQueryData<List>(listKey, list => list && {
@@ -145,7 +145,7 @@ export function DistributionInspector({ item, edits, transfers, transferState, o
         } catch {
           unchanged = false;
         }
-        if (unchanged) {
+        if (unchanged && edits.activeKey !== key(field)) {
           cancel(field);
           return;
         }

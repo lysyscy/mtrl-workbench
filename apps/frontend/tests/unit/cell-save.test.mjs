@@ -154,3 +154,57 @@ for (const [name, error] of [['rejected', new ApiError('invalid amount', 400)], 
     queue.dispose();
   });
 }
+
+test('no-op write returning false skips readback and cannot trigger uncertain lock', async () => {
+  let reads = 0;
+  const queue = new CellSaveQueue(() => ({
+    enabled: true,
+    write: async () => false,
+    read: async () => { reads++; throw new Error('read should not run'); },
+    acknowledge: (current, sent) => current.revision === sent.revision ? undefined : current,
+    saved: () => '已保存',
+  }));
+  queue.update(() => ({ a: { value: 'same', revision: 1, error: '' } }));
+  queue.save('a');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 0);
+  assert.equal(queue.getSnapshot().uncertain, false);
+  assert.equal(queue.getSnapshot().drafts.a, undefined);
+  queue.dispose();
+});
+
+test('resume drains queued saves after canWrite flips false then true', async () => {
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  let canWrite = true;
+  const writes = [];
+  const queue = new CellSaveQueue(() => ({
+    enabled: true,
+    canWrite,
+    write: async draft => {
+      writes.push(draft.value);
+      if (draft.value === 'first') await first;
+    },
+    read: async () => ({}),
+    acknowledge: () => undefined,
+    saved: () => '',
+  }));
+  queue.update(() => ({
+    a: { value: 'first', error: '' },
+    b: { value: 'second', error: '' },
+  }));
+  queue.save('a');
+  queue.save('b');
+  canWrite = false;
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, ['first']);
+  assert.equal(queue.getSnapshot().drafts.b?.value, 'second');
+
+  canWrite = true;
+  queue.resume();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, ['first', 'second']);
+  assert.equal(queue.getSnapshot().drafts.b, undefined);
+  queue.dispose();
+});
