@@ -8,9 +8,8 @@ import { gridTheme, contentWidth, pageGridGeometry } from './grid';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import type { GridMeasurement } from './grid-presentation';
 import type { ColumnWidthData } from './grid-content-widths';
-import { useGridWidths } from './grid-widths';
-import { GridColumnSettingsTrigger, useGridColumnSettings } from './grid-column-settings';
-import { useRetainedGridColumns } from './grid-layout';
+import { useGridColumns } from './grid-columns';
+import { GridColumnSettingsTrigger } from './grid-column-settings';
 import { PageActivity } from '@/shared/ui/page-activity';
 import { useFirstReadGrid } from '@/shared/ui/read-region';
 const businessTheme=gridTheme.withParams({autoHeightMinBodyHeight:36});
@@ -77,21 +76,20 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
   const root=useRef<HTMLDivElement>(null),[api,setApi]=useState<GridApi<T>|null>(null);
   const active=useContext(PageActivity);
   const scale=suppliedScale??(Number(getComputedStyle(document.documentElement).getPropertyValue('--fscale'))||1);
-  const widths=useGridWidths(table,root,scale,active,contentWidths ? { content: contentWidths } : undefined),[ready,setReady]=useState(false),[error,setError]=useState(''),[rendered,setRendered]=useState(0),[retry,setRetry]=useState(0);
+  const [ready,setReady]=useState(false),[error,setError]=useState(''),[rendered,setRendered]=useState(0),[retry,setRetry]=useState(0);
   useFirstReadGrid(error ? 'error' : ready ? 'ready' : 'preparing');
   const totalRows=useMemo(()=>totals??[],[totals]);
   const definitions=useMemo(()=>businessColumns(columns,scale,singleLine),[columns,scale,singleLine]);
-  const settings=useGridColumnSettings<T>(table,definitions,{enabled:columnSettings,savedWidths:widths.savedWidths});
+  const { definitions: materialized, settings, widths, strategy, attach, fit, key } = useGridColumns({
+    table, columns: definitions, root, scale, active, content: contentWidths, columnSettings,
+  });
   const defaults=useMemo(()=>singleLine?{...readColumnDefaults,wrapText:false,autoHeight:false,wrapHeaderText:false,autoHeaderHeight:false}:readColumnDefaults,[singleLine]);
-  const retained=useRetainedGridColumns(definitions,root,widths.layoutKey);
-  const activeWidths=useMemo(()=>widths.columns(retained),[retained,widths.columns]);
-  const materialized=useMemo(()=>settings.applyColumns(activeWidths,scale,widths.savedWidths),[settings.applyColumns,activeWidths,scale,widths.savedWidths]);
   useEffect(()=>{if(api&&!rows.length)setRendered(n=>n||1);},[api,rows.length]);
   useEffect(()=>{
     const node=root.current;if(!active||!node||!api||!rendered||ready)return;let cancelled=false,frame=0;
     const nextFrame=()=>new Promise<void>(resolve=>{frame=requestAnimationFrame(()=>resolve());});
     void (async()=>{try {
-      await widths.fit(fitOnFirstRender);
+      await fit(fitOnFirstRender);
       if(cancelled||api.isDestroyed())return;
       api.resetRowHeights();
       const renderedRows=()=>{
@@ -106,13 +104,13 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
       setReady(true);setError('');
     } catch(failure) {if(!cancelled)setError(failure instanceof Error?failure.message:'表格尺寸准备失败，请重试。');}})();
     return()=>{cancelled=true;cancelAnimationFrame(frame);};
-  },[api,rendered,retry,active,ready,rows,rowId,domLayout,widths.fit,fitOnFirstRender]);
+  },[api,rendered,retry,active,ready,rows,rowId,domLayout,fit,fitOnFirstRender]);
   const {onGridReady,onFirstDataRendered,...options}=grid;
   return <div className={`business-grid-view ${className}`}>
     <div ref={root} className={'business-grid grid-has-col-settings'+(singleLine?' grid-single-line':'')} role="region" aria-label={label} data-layout-state={error?'error':ready?'ready':'preparing'} inert={!ready} style={{...style,visibility:ready?style?.visibility:'hidden'}}>
-      <AgGridReact<T> theme={businessTheme} {...pageGridGeometry(scale)} defaultColDef={defaults} suppressCellFocus suppressColumnVirtualisation
-        suppressScrollOnNewData animateRows={false} {...options} domLayout={domLayout} context={context} columnDefs={materialized} rowData={rows} pinnedBottomRowData={totalRows} getRowId={p=>rowId(p.data)} {...(fitOnFirstRender ? {} : {autoSizeStrategy:widths.strategy})}
-        onGridReady={e=>{widths.attach(e.api);settings.attach(e.api);setApi(e.api);onGridReady?.(e);}} onFirstDataRendered={e=>{setRendered(n=>n||1);onFirstDataRendered?.(e);}}/>
+      <AgGridReact<T> key={key} theme={businessTheme} {...pageGridGeometry(scale)} defaultColDef={defaults} suppressCellFocus suppressColumnVirtualisation
+        suppressScrollOnNewData animateRows={false} {...options} domLayout={domLayout} context={context} columnDefs={materialized} rowData={rows} pinnedBottomRowData={totalRows} getRowId={p=>rowId(p.data)} {...(fitOnFirstRender ? {} : {autoSizeStrategy:strategy})}
+        onGridReady={e=>{attach(e.api);setApi(e.api);onGridReady?.(e);}} onFirstDataRendered={e=>{setRendered(n=>n||1);onFirstDataRendered?.(e);}}/>
       <GridColumnSettingsTrigger rootRef={root} settings={settings} widths={widths} />
     </div>{error&&<p role="alert">{error}<Button onClick={()=>setRetry(n=>n+1)}>重试表格加载</Button></p>}
   </div>;

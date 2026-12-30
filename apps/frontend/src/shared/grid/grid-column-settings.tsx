@@ -1,207 +1,12 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { DragEvent, RefObject } from 'react';
-import type { ColDef, ColGroupDef, GridApi } from 'ag-grid-community';
 import Button from 'antd/es/button';
 import Popover from 'antd/es/popover';
-import { GridWidthOwner } from './grid-width-owner';
-import {
-  applyColumnSettingsToDefs,
-  extractColumnMeta,
-  gridColumnSettingsStore,
-  hasGroupedHeaders,
-  isColumnSettingsCustomized,
-  reconcileColumnSettings,
-  reorderColumnWithinGroup,
-  setColumnPin,
-  toggleColumnVisibility,
-  visibleConfigurableCount,
-} from './grid-column-settings-state';
-import type { ColumnMeta, ColumnPinState, ColumnSettingEntry } from './grid-column-settings-state';
+import { visibleConfigurableCount } from './grid-column-settings-state';
+import type { ColumnPinState, ColumnSettingEntry } from './grid-column-settings-state';
+import type { useGridColumns } from './grid-columns';
 
-interface GridColumnSettingsController<T = unknown> {
-  enabled: boolean;
-  hasGroups: boolean;
-  metas: readonly ColumnMeta[];
-  entries: readonly ColumnSettingEntry[];
-  customized: boolean;
-  error: string;
-  attach: (api: GridApi<T>) => void;
-  applyColumns: (
-    columns: readonly (ColDef<T> | ColGroupDef<T>)[],
-    scale: number,
-    savedWidths: Readonly<Record<string, number>>,
-  ) => (ColDef<T> | ColGroupDef<T>)[];
-  toggleVisible: (colId: string) => void;
-  setPin: (colId: string, pin: ColumnPinState) => void;
-  reorder: (pinGroup: ColumnPinState, fromColId: string, toColId: string, position?: 'before' | 'after') => void;
-  reset: () => void;
-}
-
-export function useGridColumnSettings<T = unknown>(
-  table: string,
-  rawColumns: readonly (ColDef<T> | ColGroupDef<T>)[],
-  { enabled = true, savedWidths }: { enabled?: boolean; savedWidths: Readonly<Record<string, number>> },
-): GridColumnSettingsController<T> {
-  const owner = useContext(GridWidthOwner);
-  const store = useMemo(() => gridColumnSettingsStore(owner, table, () => window.localStorage), [owner, table]);
-  const savedEntries = useSyncExternalStore(store.subscribe, store.getEntries);
-  const apiRef = useRef<GridApi<T> | null>(null);
-  const actualWidthsRef = useRef<Map<string, number>>(new Map());
-  const pendingFlexRestoreRef = useRef<string[]>([]);
-  const savedWidthsRef = useRef(savedWidths);
-  savedWidthsRef.current = savedWidths;
-
-  const hasGroups = useMemo(() => hasGroupedHeaders(rawColumns), [rawColumns]);
-  const active = enabled && !hasGroups;
-  const metas = useMemo(() => (active ? extractColumnMeta(rawColumns) : []), [active, rawColumns]);
-  const metaById = useMemo(() => new Map(metas.map(meta => [meta.colId, meta])), [metas]);
-
-  const entries = useMemo(
-    () => (active ? reconcileColumnSettings(metas, savedEntries) : []),
-    [active, metas, savedEntries],
-  );
-  const customized = useMemo(
-    () => (active ? isColumnSettingsCustomized(metas, entries) : false),
-    [active, metas, entries],
-  );
-
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === store.key) store.reloadFromStorage();
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [store]);
-
-  const entriesSignature = useMemo(
-    () => entries.map(entry => `${entry.colId}:${entry.hide ? 1 : 0}:${entry.pinned ?? ''}`).join('|'),
-    [entries],
-  );
-  const appliedSignatureRef = useRef<string>('');
-
-  useLayoutEffect(() => {
-    const api = apiRef.current;
-    const toRestore = new Set(pendingFlexRestoreRef.current);
-    pendingFlexRestoreRef.current = [];
-    if (!active || !api || api.isDestroyed()) return;
-    if (appliedSignatureRef.current === entriesSignature && toRestore.size === 0) return;
-    appliedSignatureRef.current = entriesSignature;
-
-    const lockedLeft = metas.filter(meta => meta.locked && meta.defaultPinned === 'left').map(meta => ({ colId: meta.colId }));
-    const lockedCenter = metas.filter(meta => meta.locked && meta.defaultPinned === null).map(meta => ({ colId: meta.colId }));
-    const lockedRight = metas.filter(meta => meta.locked && meta.defaultPinned === 'right').map(meta => ({ colId: meta.colId }));
-
-    const buildEntry = (entry: ColumnSettingEntry) => {
-      const base: { colId: string; hide: boolean; pinned: ColumnPinState; flex?: number | null } = {
-        colId: entry.colId,
-        hide: entry.hide,
-        pinned: entry.pinned,
-      };
-      if (toRestore.has(entry.colId) && !Object.hasOwn(savedWidthsRef.current, entry.colId)) {
-        const meta = metaById.get(entry.colId);
-        if (meta?.originalFlex) base.flex = meta.originalFlex;
-      }
-      return base;
-    };
-
-    const left = entries.filter(entry => entry.pinned === 'left').map(buildEntry);
-    const center = entries.filter(entry => entry.pinned === null).map(buildEntry);
-    const right = entries.filter(entry => entry.pinned === 'right').map(buildEntry);
-    const state = [...lockedLeft, ...left, ...lockedCenter, ...center, ...right, ...lockedRight];
-
-    if (state.length) {
-      queueMicrotask(() => {
-        if (!api.isDestroyed()) api.applyColumnState({ state, applyOrder: true });
-      });
-    }
-  }, [active, entries, entriesSignature, metas, metaById]);
-
-  const attach = useCallback((api: GridApi<T>) => {
-    apiRef.current = api;
-    api.addEventListener('gridPreDestroyed', () => {
-      if (apiRef.current === api) apiRef.current = null;
-    });
-  }, []);
-
-  const commit = useCallback((next: ColumnSettingEntry[]) => {
-    if (!isColumnSettingsCustomized(metas, next)) {
-      store.reset();
-    } else {
-      store.save(next);
-    }
-  }, [metas, store]);
-
-  const toggleVisible = useCallback((colId: string) => {
-    if (!active) return;
-    const next = toggleColumnVisibility(entries, colId);
-    commit(next);
-  }, [active, commit, entries]);
-
-  const setPin = useCallback((colId: string, pin: ColumnPinState) => {
-    if (!active) return;
-    const current = entries.find(item => item.colId === colId);
-    if (!current || current.pinned === pin) return;
-    const api = apiRef.current;
-    if (pin !== null && api && !api.isDestroyed()) {
-      const col = api.getColumn(colId);
-      const width = col?.getActualWidth();
-      if (width && width > 0) actualWidthsRef.current.set(colId, width);
-    } else if (pin === null) {
-      actualWidthsRef.current.delete(colId);
-      pendingFlexRestoreRef.current.push(colId);
-    }
-    const next = setColumnPin(entries, colId, pin);
-    commit(next);
-  }, [active, commit, entries]);
-
-  const reorder = useCallback((pinGroup: ColumnPinState, fromColId: string, toColId: string, position?: 'before' | 'after') => {
-    if (!active) return;
-    const next = reorderColumnWithinGroup(entries, pinGroup, fromColId, toColId, position);
-    commit(next);
-  }, [active, commit, entries]);
-
-  const reset = useCallback(() => {
-    if (!active) return;
-    for (const entry of entries) {
-      if (entry.pinned !== null) {
-        const meta = metaById.get(entry.colId);
-        if (meta && meta.defaultPinned === null && meta.originalFlex) {
-          pendingFlexRestoreRef.current.push(entry.colId);
-        }
-      }
-    }
-    actualWidthsRef.current.clear();
-    store.reset();
-  }, [active, entries, metaById, store]);
-
-  const applyColumns = useCallback(
-    (
-      columns: readonly (ColDef<T> | ColGroupDef<T>)[],
-      scale: number,
-      currentSavedWidths: Readonly<Record<string, number>>,
-    ) => applyColumnSettingsToDefs(columns, active ? entries : null, {
-      scale,
-      savedWidths: currentSavedWidths,
-      actualWidths: actualWidthsRef.current,
-    }),
-    [active, entries],
-  );
-
-  return {
-    enabled: active,
-    hasGroups,
-    metas,
-    entries,
-    customized,
-    error: store.getError(),
-    attach,
-    applyColumns,
-    toggleVisible,
-    setPin,
-    reorder,
-    reset,
-  };
-}
+type GridColumnSettingsController = ReturnType<typeof useGridColumns>['settings'];
 
 interface WidthsSummary {
   custom: boolean;
@@ -270,11 +75,11 @@ function ResetWidthIcon() {
   );
 }
 
-function ColumnSettingsPanel<T>({
+function ColumnSettingsPanel({
   settings,
   widths,
 }: {
-  settings: GridColumnSettingsController<T>;
+  settings: GridColumnSettingsController;
   widths: WidthsSummary;
 }) {
   const [search, setSearch] = useState('');
@@ -491,13 +296,13 @@ function ColumnSettingsPanel<T>({
   );
 }
 
-export function GridColumnSettingsTrigger<T>({
+export function GridColumnSettingsTrigger({
   rootRef,
   settings,
   widths,
 }: {
   rootRef: RefObject<HTMLElement | null>;
-  settings: GridColumnSettingsController<T>;
+  settings: GridColumnSettingsController;
   widths: WidthsSummary;
 }) {
   const [open, setOpen] = useState(false);

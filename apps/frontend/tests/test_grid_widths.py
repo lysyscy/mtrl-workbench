@@ -84,6 +84,7 @@ def test_save_preserves_narrow_manual_columns_on_full_list(server,browser_page,a
             cell.get_by_role('button').click()
             field = cell.locator('input')
         else:
+            expect(table).to_have_attribute('data-layout-state', 'ready', timeout=30000)
             eligible={r['bill_no'] for r in api.get('/api/m03/notice-list?period=').json()['items']
                       if r['category'] == 'material' and Decimal(r['amount_approved']) > 0}
             triggers=table.get_by_role('button', name=re.compile('调整统计口径$'))
