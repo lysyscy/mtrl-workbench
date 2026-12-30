@@ -335,7 +335,8 @@ function EquipmentForm({ category, close, done }: Omit<Props, 'state'> & { categ
         } else if (uncertainWrite(e)) {
           setUnknownCodes(codes.data.codes);
           throw new Error(
-            '未收到完整的新增回执。请关闭窗口，刷新分布台账并按本批编号核对是否已创建，再决定是否重新新增。'
+            '未收到完整的新增回执。请关闭窗口，刷新分布台账并按本批编号核对是否已创建，再决定是否重新新增。',
+            { cause: e }
           );
         }
         throw e;

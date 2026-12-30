@@ -313,7 +313,7 @@ export function MechanicalPage({ me, blocked, exportGuard, active }: { me: Ident
         if(!record(result)||result.revision!==Number(payload.revision)+1||Object.entries(values).some(([key,value])=>JSON.stringify(result[key])!==JSON.stringify(value)))throw new ApiError('设置保存回执与本次修改不符。',0,'invalid_receipt');
       }
       catch(error) {
-        if(uncertainWrite(error)){setNeedsRead(true);throw new Error('设置保存结果待核实，请重新读取核对；输入已保留。');}
+        if(uncertainWrite(error)){setNeedsRead(true);throw new Error('设置保存结果待核实，请重新读取核对；输入已保留。', { cause: error });}
         throw error;
       }
       saved();setDialog(null);if(await refresh())void toast.success(message);

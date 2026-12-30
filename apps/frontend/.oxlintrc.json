@@ -13,6 +13,7 @@
     "typescript/restrict-template-expressions": "off",
     "eslint/no-empty": "error",
     "eslint/no-unused-vars": ["error", { "caughtErrors": "all", "ignoreRestSiblings": true }],
+    "eslint/preserve-caught-error": "error",
     "eslint/no-restricted-imports": [
       "error",
       {
