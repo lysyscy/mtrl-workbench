@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import human_reason
 from app.mod01_projects import archive as A
 from app.mod01_projects.models import TYPE_SHELL
-from app.mod01_projects.repository import all_projects, create_project, warehouse_alias_map
+from app.mod01_projects.repository import all_projects, create_project, occupied_warehouses
 from app.core.i8_errors import I8OnlineConflictError, StrictSessionStopped
 
 Loader = Callable[[], list[dict]]
@@ -67,7 +67,7 @@ def sync_and_archive(
     """完整动作：读现状 → 取数 → 计划 → **幂等落库**。→ 回执（含四类计数 + 新建条数）。"""
     projects = all_projects(session)
     existing = {str(p.name_full or "") for p in projects}
-    taken = {str(p.warehouse_name or "") for p in projects} | set(warehouse_alias_map(session))
+    taken = occupied_warehouses(session, projects=projects)
     # ⭐ 档案里已经是壳的全名（含**人工纠正**成壳的）⇒ 交给计划，让判定按壳走（`TAIL-42`）
     shells = {str(p.name_full or "") for p in projects if p.project_type == TYPE_SHELL}
 

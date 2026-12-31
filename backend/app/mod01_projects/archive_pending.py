@@ -34,9 +34,10 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import MustReportError
 from app.mod01_projects import archive as ARCHIVE      # ⚠️ 只为 `MANUAL_SHELL` 这个字面（唯一主人 = 那边）
+from app.mod01_projects._pending_records import latest_run_pending
 from app.mod01_projects.domain import DEFAULT_SMALL_KEYWORD, classify_name, norm_full_name
 from app.mod01_projects.models import Project
-from app.mod01_projects.repository import all_projects, create_project, warehouse_alias_map
+from app.mod01_projects.repository import all_projects, create_project, occupied_warehouses
 
 #: 运行记录 `detail` 里放这份清单的键（**写侧唯一出口 = `record_detail`**：键名只此一处）
 RECORD_KEY = "archive_pending"
@@ -64,25 +65,14 @@ def latest_pending(session: Session) -> dict:
 
     ⚠️ 认不出 ⇒ `found=False` ＋ 空清单（**⛔ 不拿更早的记录凑**：那会让用户对着早已解决的事白干）。
     """
-    from app import project_lifecycle_registry as LIFECYCLE
-    recs = LIFECYCLE.get_recent_run_records(session, run_type="sync", limit=LOOKBACK)
-    # ⚠️ 离线桩（`tests.m09_helpers.M09Session`）**不处理 `order_by`** ⇒ 再显式按 id 倒序一次
-    #    （真库本来就有序 ⇒ 语义不变，只让断言与真机走同一条路）。
-    for r in sorted(recs, key=lambda x: getattr(x, "id", 0) or 0, reverse=True):
-        if not is_common_project_sync(getattr(r, "target", "")):
-            continue
-        detail = getattr(r, "detail", None) or {}
-        if RECORD_KEY not in detail:
-            continue          # ⚠️ 失败的同步（没建任何行、档案没变）⇒ 跳过它，见口径 1
-        started = getattr(r, "started_at", None)
-        return {
-            "found": True,
-            "items": [dict(x) for x in (detail.get(RECORD_KEY) or [])],
-            "target": str(getattr(r, "target", "") or ""),
-            "at": started.isoformat(sep=" ", timespec="seconds") if started else "",
-            "run_record_id": getattr(r, "id", None),
-        }
-    return {"found": False, "items": [], "target": "", "at": "", "run_record_id": None}
+    return latest_run_pending(
+        session,
+        run_type="sync",
+        limit=LOOKBACK,
+        match_target=is_common_project_sync,
+        record_key=RECORD_KEY,
+        require_key=True,
+    )
 
 
 # ------------------------------------------------------------------ 读（现行清单）
@@ -91,7 +81,7 @@ def latest_pending(session: Session) -> dict:
 def _snapshot(session: Session) -> tuple[set[str], set[str]]:
     """当前档案的两把钥匙 → `(已占用的仓库名, 已有行的全名（归一化）)`。"""
     projects = all_projects(session)
-    taken = {str(getattr(p, "warehouse_name", "") or "") for p in projects} | set(warehouse_alias_map(session))
+    taken = occupied_warehouses(session, projects=projects)
     have_full = {norm_full_name(getattr(p, "name_full", "")) for p in projects}
     return taken, have_full
 
