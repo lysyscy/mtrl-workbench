@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Callable
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse, Response
 # ⚠️ 2026-09-21：`HTMLResponse` 已无人用（本模块的服务端渲染页全清）⇒ 从 import 里去掉。
 from pydantic import BaseModel, Field
@@ -263,6 +263,21 @@ class HistoryDeleteIn(BaseModel):
     token: str
 
 
+class LedgerRemarkIn(BaseModel):
+    project_id: int = Field(gt=0)
+    category: str
+    ym: str = ""
+    remark: str = Field("", max_length=512)
+    token: str
+
+
+@router.post("/api/m05/ledger/remark")
+def api_ledger_remark(body: LedgerRemarkIn) -> dict:
+    with session_scope() as s:
+        return history.save_remark(s, project_id=body.project_id, category=body.category,
+                                   ym=body.ym, remark=body.remark, token=body.token)
+
+
 @router.post("/api/m05/history/save")
 def api_history_save(body: HistorySaveIn) -> dict:
     with session_scope() as s:
@@ -386,32 +401,6 @@ def api_export_total_debt(
         # ⚠️ 文件名**由后端带出**（⛔ 不让壳自己拼：命名规则两处各写一份，改一处就会静默走形）
         headers={"X-Export-Filename": quote(path.name)},
     )
-
-
-
-
-
-@router.post("/m05/ledger/remark")
-def act_remark(
-    category: str = Form(...), project_id: int = Form(...), ym: str = Form(""),
-    remark: str = Form(""), end_ym: str = Form(""), token: str = Form(""),
-) -> dict:
-    """写 / 清台账备注（空串 = 清除该格；键 = 口径 + 项目 + 月）并回执。
-
-    ⚠️ **参数一律 `Form`**（同上）。
-    """
-    with session_scope() as s:
-        from app.mod01_projects import service as projects
-        projects.get_project(s, int(project_id), for_update=True)
-        if token:
-            ledger = svc.build_ledger(s, project_id=int(project_id))
-            side = next((side for side in ledger["sides"] if side["category"] == category), None)
-            row = next((row for row in side["rows"] if row["month"] == ym and row["row_kind"] != "manual"), None) if side else None
-            if row is None or row["token"] != token:
-                raise MustReportError("这一行已变化，请刷新后重试")
-        text = repo.set_remark(s, category=category, project_id=int(project_id), ym=ym, remark=remark)
-    tip = "已清除该格备注" if not text else f"备注已存：{text}"
-    return {"ok": True, "message": tip}
 
 
 __all__ = ["router"]

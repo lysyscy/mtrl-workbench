@@ -1,11 +1,15 @@
 """直接编辑历史行与月份覆盖，页面、汇总、Excel保持同一金额。"""
+from contextlib import nullcontext
 from decimal import Decimal as D
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 import pytest
 
 pytestmark = pytest.mark.db
 from sqlalchemy import text
 from app.core.errors import MustReportError
-from app.mod05_flow import history, service
+from app.mod05_flow import history, router, service
 from app.mod05_flow.models import OpeningBalance
 from app.mod06_proc import repository as proc
 from tests.test_ledger_opening_range import project, notice
@@ -110,6 +114,7 @@ def test_migration_splits_confirmed_totals_without_changing_net_debt(session):
                ('material',10,'2025-11',500.34,500.34,'已付清',now())"""))
     path = Path(__file__).parents[1] / "alembic/versions/c390261021_historical_balances.py"
     spec = importlib.util.spec_from_file_location("history_migration", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with Operations.context(MigrationContext.configure(conn)):
@@ -122,10 +127,64 @@ def test_migration_splits_confirmed_totals_without_changing_net_debt(session):
 
     path = Path(__file__).parents[1] / "alembic/versions/c391261021_simple_ledger.py"
     spec = importlib.util.spec_from_file_location("simple_migration", path)
-    module = importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
     with Operations.context(MigrationContext.configure(conn)):module.upgrade()
     rows = conn.execute(text("SELECT * FROM opening_balance ORDER BY id")).mappings().all()
     assert len(rows)==2
     assert all(r["entry_kind"]=="manual" and r["settle_amount"]==r["paid_amount"] for r in rows)
     assert sum(r["settle_amount"] for r in rows)==D("1500.46")
     assert "paid_basis" not in rows[0]
+
+
+@pytest.mark.parametrize("via_api", [False, True])
+def test_month_remark_save_and_clear(session, monkeypatch, via_api):
+    p = project(session, "__month_remark__")
+    notice(session, p, "material", "2025-12-10", 20)
+    app = FastAPI()
+    app.include_router(router.router)
+    monkeypatch.setattr(router, "session_scope", lambda: nullcontext(session))
+    with TestClient(app) as client:
+        for value, expected in [("  已核  ", "备注已存：已核"), ("  ", "已清除该格备注")]:
+            row = side(session, p)["rows"][0]
+            payload = dict(project_id=p.id, category="material", ym="2025-12", remark=value, token=row["token"])
+            if via_api:
+                response = client.post("/api/m05/ledger/remark", json=payload)
+                assert response.status_code == 200
+                receipt = response.json()
+            else:
+                receipt = history.save_remark(
+                    session, project_id=p.id, category="material", ym="2025-12", remark=value, token=row["token"],
+                )
+            assert receipt == {"ok": True, "message": expected}
+            updated = side(session, p)["rows"][0]
+            assert updated["remark"] == value.strip()
+            assert updated["token"] != row["token"]
+            assert (updated["other_expense"], updated["payment"]) == ("100.00", "20.00")
+        if via_api:
+            assert client.post("/m05/ledger/remark", data=payload).status_code == 404
+
+
+def test_month_remark_rejects_empty_and_stale_token(session):
+    p = project(session, "__remark_tokens__")
+    notice(session, p, "material", "2025-12-10", 20)
+    token = side(session, p)["rows"][0]["token"]
+    history.save_remark(session, project_id=p.id, category="material", ym="2025-12", remark="保留", token=token)
+    for invalid in ("", token):
+        with pytest.raises(MustReportError, match="这一行已变化"):
+            history.save_remark(session, project_id=p.id, category="material", ym="2025-12", remark="覆盖", token=invalid)
+    assert side(session, p)["rows"][0]["remark"] == "保留"
+
+
+def test_month_remark_rejects_invalid_scope(session):
+    p = project(session, "__remark_project__")
+    shell = project(session, "__remark_shell__")
+    shell.project_type = "shell"
+    session.flush()
+    for pid, category, reason in [
+        (shell.id, "material", "非壳项目"), (2147483647, "material", "非壳项目"),
+        (p.id, "jc", "辅材或机械"), (p.id, "material", "这一行已变化"),
+    ]:
+        with pytest.raises(MustReportError, match=reason):
+            history.save_remark(session, project_id=pid, category=category, ym="2025-12", remark="拒绝", token="v1")

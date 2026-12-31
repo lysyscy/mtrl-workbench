@@ -86,14 +86,44 @@ def money(value):
     return result
 
 
-def save(session, data, token=""):
-    from .service import build_ledger
-    project_id, category, month = int(data["project_id"]), data["category"], str(data["cutoff_ym"])
+def _lock_project(session, project_id: int, category: str):
     project = projects.get_project(session, project_id, for_update=True)
     if project is None or project.project_type == "shell":
         raise MustReportError("请选择已有的非壳项目")
     if category not in (CATEGORY_MATERIAL, CATEGORY_MECH):
         raise MustReportError("请选择辅材或机械")
+
+
+def _verify_ledger_row(
+    session, project_id: int, category: str, month: str, *, token: str,
+    row_kind: str | None = None, exclude_manual: bool = False,
+    record_id: int | None = None, match_record_id: bool = False,
+):
+    from .service import build_ledger
+
+    ledger = build_ledger(session, project_id=project_id)
+    rows = next((side["rows"] for side in ledger["sides"] if side["category"] == category), ())
+    current = next((row for row in rows if row["month"] == month
+                    and (row_kind is None or row["row_kind"] == row_kind)
+                    and (not exclude_manual or row["row_kind"] != "manual")), None)
+    if (current is None or not token or current["token"] != token
+            or (match_record_id and current["record_id"] != record_id)):
+        raise MustReportError("这一行已变化，请刷新后重试")
+    return current
+
+
+def save_remark(session, *, project_id: int, category: str, ym: str, remark: str, token: str) -> dict:
+    project_id, month = int(project_id), str(ym or "")
+    _lock_project(session, project_id, category)
+    _verify_ledger_row(session, project_id, category, month, token=token, exclude_manual=True)
+    text = repo.set_remark(session, category=category, project_id=project_id, ym=month,
+                           remark=str(remark or "").strip())
+    return {"ok": True, "message": "已清除该格备注" if not text else f"备注已存：{text}"}
+
+
+def save(session, data, token=""):
+    project_id, category, month = int(data["project_id"]), data["category"], str(data["cutoff_ym"])
+    _lock_project(session, project_id, category)
     if not re.fullmatch(r"[1-9]\d{3}-(0[1-9]|1[0-2])", month) or month > HISTORY_CUTOFF:
         raise MustReportError("只能修改2025-11及以前的历史月份")
     entry_kind = data.get("entry_kind", "manual")
@@ -105,11 +135,10 @@ def save(session, data, token=""):
         raise MustReportError("历史记录已变化，请刷新后重试")
     current = None
     if entry_kind == "month":
-        ledger = build_ledger(session, project_id=project_id)
-        side = next(s for s in ledger["sides"] if s["category"] == category)
-        current = next((r for r in side["rows"] if r["row_kind"] == "month" and r["month"] == month), None)
-        if current is None or current["token"] != token or current["record_id"] != data.get("id"):
-            raise MustReportError("这一行已变化，请刷新后重试")
+        current = _verify_ledger_row(
+            session, project_id, category, month, token=token, row_kind="month",
+            record_id=data.get("id"), match_record_id=True,
+        )
     elif row is not None and record_token(row) != token:
         raise MustReportError("这一行已变化，请刷新后重试")
     settle, paid = money(data["settle_amount"]), money(data["paid_amount"])
