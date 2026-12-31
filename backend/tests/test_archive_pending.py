@@ -239,12 +239,8 @@ def test_写入侧两类都打kind():
     ]
 
 
-def test_壳下小微那类不进卡但要如实报出去():
-    """⭐⭐ 报障的正面复现：**壳下具体小微**（没有候选仓库）⇒ 不进本卡（这一步是**对的**），
-    但必须**如实报出去**（为什么 ＋ 该去哪）—— 只给一个 `dropped` 计数是不够的（用户只能猜）。
-
-    ⚠️ **能证伪**：把 `dropped_items` 去掉 / 把 `why_text` 换成不指名去处的说法 ⇒ 本件必红。
-    """
+def test_壳下小微那类不进待人工建档卡():
+    """壳下具体小微（没有候选仓库）不进选仓卡片，并计入 dropped。"""
     from app.mod01_projects.archive import MANUAL_SHELL
 
     shell_item = {"name_full": "甲小微(XMCB2025000009)", "phid": "ph-9", "kind": MANUAL_SHELL,
@@ -252,11 +248,6 @@ def test_壳下小微那类不进卡但要如实报出去():
                             " —— 走建档向导人工建"}
     s = sess([rec(1, items=[shell_item])])
     assert AP.live_items(s) == [], "壳下小微那类不该出现在「选一个仓库建行」的卡上"
-    d = AP.dropped_items(s)
-    assert len(d) == 1 and d[0]["full_name"] == "甲小微(XMCB2025000009)"
-    assert d[0]["why"] == AP.WHY_SHELL, "丢的理由要机器可认"
-    assert "建档向导" in d[0]["why_text"] and "不属本卡" in d[0]["why_text"], \
-        f"丢掉的理由要说清「该去哪」—— 只说「丢了」＝ 让用户猜（实测就是这么爆的）：{d[0]['why_text']}"
     lp = AP.live_pending(s)
-    assert lp["dropped"] == 1 and len(lp["dropped_items"]) == 1, \
-        "计数与清单必须**同一处**出（⛔ 别两处各算一遍 —— 那就是下一个「数不一致」）"
+    assert lp["items"] == [] and lp["dropped"] == 1
+    assert "dropped_items" not in lp

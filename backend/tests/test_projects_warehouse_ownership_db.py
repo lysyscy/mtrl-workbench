@@ -277,12 +277,15 @@ def test_historical_placeholder_formats_are_compatible(rollback_db):
         assert p_unpadded.is_placeholder is True
         assert p_padded.is_placeholder is True
         assert p_auto.is_placeholder is True
-        assert p_auto.warehouse_name is not None and p_auto.warehouse_name.startswith("未建仓-")
+        assert p_auto.warehouse_name == "未建仓-1"
 
-        # archive.next_placeholder 跳过已有占位名
-        taken = {str(p.warehouse_name) for p in repo.all_projects(s) if p.warehouse_name}
+        p_auto2 = repo.create_project(s, project_type=TYPE_NORMAL, name_full=f"自动取号二_{tok}", warehouse_name=None)
+        assert p_auto2.warehouse_name == "未建仓-2"
+
+        # archive.next_placeholder 与 repository.next_placeholder_name 共用同一不补零取号口径
+        taken = repo.occupied_warehouses(s)
         nxt = A.next_placeholder(taken)
-        assert nxt not in taken and nxt.startswith("未建仓-")
+        assert nxt == "未建仓-3" and nxt not in taken
 
         # 两种格式均可通过 promote_synced_placeholders 扶正
         out = R.promote_synced_placeholders(

@@ -12,11 +12,12 @@ from typing import Literal
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.core.errors import DataIntegrityError, MustReportError
+from app.core.errors import MustReportError
 from app.mod01_projects.domain import (
     StatusChange,
     apply_status_change,
     can_create_small,
+    next_placeholder,
     ordered,
     reorder,
 )
@@ -328,25 +329,8 @@ def get_project(session: Session, project_id: int, *, for_update: bool = False) 
 
 
 def next_placeholder_name(session: Session) -> str:
-    """占位仓库名 `未建仓-序号`（**事务内取号**，决策 5 / 链路 A）。
-
-    ⚠️ 唯一约束在仓库名上 ⇒ 取号后若撞名由数据库拦下（`DataIntegrityError`），不静默改写。
-    """
-    n = int(
-        session.execute(
-            select(func.count()).select_from(Project).where(
-                Project.warehouse_name.like(f"{PLACEHOLDER_PREFIX}%")
-            )
-        ).scalar_one()
-    )
-    for i in range(n + 1, n + 1000):
-        name = f"{PLACEHOLDER_PREFIX}{i:02d}"
-        exists = session.execute(
-            select(Project.id).where(Project.warehouse_name == name)
-        ).scalar_one_or_none()
-        if exists is None:
-            return name
-    raise DataIntegrityError("占位名取号失败（连续 1000 个都占用）")
+    """占位仓库名 `未建仓-N`（与同步建档共用同一取号出口，跳过已占用名）。"""
+    return next_placeholder(occupied_warehouses(session))
 
 
 def create_project(
