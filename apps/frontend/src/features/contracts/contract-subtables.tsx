@@ -1,20 +1,17 @@
-import { DialogPresence } from '@/shared/ui/workspace-motion';
 import Button from 'antd/es/button';
 import Pagination from 'antd/es/pagination';
 import Input from 'antd/es/input';
-import Select from 'antd/es/select';
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ColDef, GridApi } from 'ag-grid-community';
 import { useHref, useLinkClickHandler } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError, requestJson } from '@/shared/api/api';
+import { ApiError } from '@/shared/api/api';
 import { BusinessModal } from '@/shared/ui/business-modal';
 import { DialogContents, useDialogClose } from '@/shared/ui/dialog-close';
 import { contractHistoryDate } from './contracts-api';
 import type { ContractRow } from './contracts-api';
 import { money } from '@/shared/api/api';
-import { live, readNotices } from '@/features/notices/public';
 import { draftProblem, loadSubtables } from './contract-subtables-api';
 import type { SubtableKind } from './contract-subtables-api';
 import type { InvoiceRow, PaymentDisplayRow } from './contract-subtables-api';
@@ -64,12 +61,11 @@ function WarningMark() {
   return <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M12 4.6 20.6 20H3.4z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M12 10v4.4M12 17.2v.1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>;
 }
 
-export function ContractSubtables({ contractId, historyDate, workspace, writable, paused, onlyKind, summaryRow, contracts = [] }: {
+export function ContractSubtables({ contractId, historyDate, workspace, writable, paused, onlyKind, summaryRow }: {
   contractId: number; historyDate: string; workspace: ContractSubtableWorkspace;
-  writable: boolean; paused: boolean; onlyKind?: SubtableKind; summaryRow?: ContractRow; contracts?: ContractRow[];
+  writable: boolean; paused: boolean; onlyKind?: SubtableKind; summaryRow?: ContractRow;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const [referencing, setReferencing] = useState(false);
   const focused = useRef<SubtableView['focus']>(null);
   const reveal = useRef<Partial<Record<SubtableKind, (id: number) => void>>>({});
   const attach = useCallback(<T extends { id: number },>(kind: SubtableKind, api: GridApi<T>) => {
@@ -158,7 +154,7 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
   }
 
   return <div ref={root} className="contract-subtables" onKeyDown={e => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement && !e.nativeEvent.isComposing) e.preventDefault(); }} aria-label="合同发票与付款明细">
-    {(!onlyKind || onlyKind === 'payment') && <div className="subtable-heading">{!onlyKind && <h3>发票与付款</h3>}<div className="subtable-tools">{onlyKind === 'payment' && <Button htmlType="button" disabled={unavailable} onClick={() => setReferencing(true)}>从付款域引用</Button>}</div></div>}
+    {!onlyKind && <div className="subtable-heading"><h3>发票与付款</h3></div>}
     {onlyKind && summaryRow && <div className="subtable-summary">
       <dl className="subtable-summary-facts">
         <div><dt>供应商</dt><dd>{onlyKind === 'trade' ? summaryRow.trade_co || '未填' : summaryRow.supplier || '未填'}</dd></div>
@@ -182,7 +178,7 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
         </div>
         {draftRow(kind)}
       </section>)}</div>
-      {(!onlyKind || onlyKind === 'payment') && <section aria-label="合同付款明细">{!onlyKind && <div className="subtable-heading"><h4>付款明细</h4><Button htmlType="button" disabled={unavailable} onClick={() => setReferencing(true)}>从付款域引用</Button></div>}<div className="subtable-section-head"><span className="subtable-count">共 {data.payment_display_rows.length} 条</span></div><div className="subtable-detail-scroll"><BoundedGrid singleLine fill={Boolean(onlyKind)} maxHeight={onlyKind ? undefined : 'var(--subtable-detail-max)'} minRows={3} table="contract-payments" className="subtable-payment-table" label="合同付款记录" grid={{onGridReady: event => attach('payment', event.api)}} rows={data.payment_display_rows} rowId={row => row.id + ':' + (row.flow_id ?? row.display_kind)} totals={[{ id: -1, date: '合同付款合计', amount: data.pay_sum, source: 'manual', notice_id: null, display_kind: 'manual' }]} columns={[
+      {(!onlyKind || onlyKind === 'payment') && <section aria-label="合同付款明细">{!onlyKind && <div className="subtable-heading"><h4>付款明细</h4></div>}<div className="subtable-section-head"><span className="subtable-count">共 {data.payment_display_rows.length} 条</span></div><div className="subtable-detail-scroll"><BoundedGrid singleLine fill={Boolean(onlyKind)} maxHeight={onlyKind ? undefined : 'var(--subtable-detail-max)'} minRows={3} table="contract-payments" className="subtable-payment-table" label="合同付款记录" grid={{onGridReady: event => attach('payment', event.api)}} rows={data.payment_display_rows} rowId={row => row.id + ':' + (row.flow_id ?? row.display_kind)} totals={[{ id: -1, date: '合同付款合计', amount: data.pay_sum, source: 'manual', notice_id: null, display_kind: 'manual' }]} columns={[
         { field: 'date', headerName: '付款日期', ...completeColumnWidth([...data.payment_display_rows.map(row => row.date || '日期未填'), '合同付款合计', '最近实际付款日'], '付款日期', scale), autoHeight: true, cellRenderer: ({ data: row, node }: { data: PaymentDisplayRow; node: { rowPinned: unknown } }) => node.rowPinned ? row.date : <div tabIndex={-1} data-subtable="payment" data-row={row.id}>{row.date || '日期未填'}{row.display_kind === 'stat' && row.date && <small>最近实际付款日</small>}</div> },
         { field: 'amount', headerName: '金额（元）', ...completeMoneyWidth([...data.payment_display_rows.map(row => money(row.amount)), money(data.pay_sum)], scale), cellClass: 'money', valueFormatter: p => money(p.value) },
         { colId: 'source', headerName: '来源与口径', ...textWidth(240, 420, scale, 1), wrapText: true, autoHeight: true, cellRenderer: ({ data: row, node }: { data: PaymentDisplayRow; node: { rowPinned: unknown } }) => node.rowPinned ? null : row.display_kind === 'manual' ? '手工录入' : <span className="subtable-payment-source"><NoticeButton id={row.notice_id!}>查看通知书</NoticeButton><small>{row.display_kind === 'flow' ? '实际付款（统计一致）' : '统计累计，与实际付款有差异'}</small></span> },
@@ -190,14 +186,13 @@ export function ContractSubtables({ contractId, historyDate, workspace, writable
       ]}/></div>{draftRow('payment')}</section>}
       {(!onlyKind || onlyKind === 'payment') && linkedNotices.length > 0 && <div className="subtable-linked-group"><div className="subtable-links"><span>已关联通知书</span>{linkedNotices.slice((currentLinkPage - 1) * linkPageSize, currentLinkPage * linkPageSize).map((id, index) => <NoticeButton key={id} id={id}>通知书 {(currentLinkPage - 1) * linkPageSize + index + 1}</NoticeButton>)}</div>{linkedNotices.length > linkPageSize && <Pagination aria-label="已关联通知书分页" size="small" current={currentLinkPage} pageSize={linkPageSize} total={linkedNotices.length} showSizeChanger={false} onChange={setLinkPage}/>}</div>}
     </> : placeheld && <div className="subtable-read-reserve read-reserve" aria-hidden="true"><ReadPlaceholder rows={5} quiet={readState === 'error'}/></div>}
-    <DialogPresence>{referencing && <ContractPaymentReference contractId={contractId} contracts={contracts} paused={paused} writable={writable} workspace={workspace} close={() => setReferencing(false)}/>}</DialogPresence>
     {state?.deleting && (!onlyKind || state.deleting.kind === onlyKind) && <div className="subtable-delete" role="group" aria-label="确认删除子行"><p>删除{labels[state.deleting.kind]}：{state.deleting.date || '日期未填'}，{money(state.deleting.amount)} 元？</p><Button htmlType="button" disabled={state.busy} onClick={() => workspace.selectDeletion(contractId, null)}>取消删除</Button><Button htmlType="button" danger disabled={unavailable} onClick={() => void save(state.deleting!.kind, true)}>确认删除</Button></div>}
     {state?.feedback && <p role="status">{state.feedback}</p>}{state?.error && <p className="notice" role="alert">{state.error}</p>}
   </div>;
 }
 
-export function ContractSubtableDialog({ row, kind, contracts, workspace, paused, writable, close }: {
-  row: ContractRow; kind: SubtableKind; contracts: ContractRow[]; workspace: ContractSubtableWorkspace; paused: boolean; writable: boolean; close: () => void;
+export function ContractSubtableDialog({ row, kind, workspace, paused, writable, close }: {
+  row: ContractRow; kind: SubtableKind; workspace: ContractSubtableWorkspace; paused: boolean; writable: boolean; close: () => void;
 }) {
   const state = workspace.view(row.id), historyDate = contractHistoryDate(row.remark), titleId = useId();
   const closing = useDialogClose({ busy: Boolean(state?.busy), dirty: Boolean(state && draftDirty(state.drafts[kind])), close: () => {
@@ -206,37 +201,7 @@ export function ContractSubtableDialog({ row, kind, contracts, workspace, paused
   } });
   const title = kind === 'payment' ? '付款子表' : kind === 'trade' ? '贸易公司发票子表' : historyDate ? '历史未结金额' : '供应商发票子表';
   return <BusinessModal open={!paused} centered={false} layout="pane" className={`project-dialog contract-work-dialog contract-subtable-dialog${kind === 'payment' ? '' : ' contract-invoice-dialog'}`} titleId={titleId} requestClose={closing.requestClose}><DialogContents title={title} titleId={titleId} closing={closing}>
-    <ContractSubtables contractId={row.id} historyDate={historyDate} contracts={contracts} workspace={workspace} writable={writable} paused={paused} onlyKind={kind} summaryRow={row}/>
+    <ContractSubtables contractId={row.id} historyDate={historyDate} workspace={workspace} writable={writable} paused={paused} onlyKind={kind} summaryRow={row}/>
     <div className="dialog-actions"><Button htmlType="button" disabled={Boolean(state?.busy)} onClick={closing.requestClose}>关闭</Button></div>
-  </DialogContents></BusinessModal>;
-}
-
-function ContractPaymentReference({ contractId, contracts, paused, writable, workspace, close }: {
-  contractId: number; contracts: ContractRow[]; paused: boolean; writable: boolean; workspace: ContractSubtableWorkspace; close: () => void;
-}) {
-  const state = workspace.view(contractId);
-  const [selected, setSelected] = useState<number | undefined>(), [saved, setSaved] = useState(false), [error, setError] = useState('');
-  const lock = useRef(false), titleId = useId();
-  const closing = useDialogClose({ busy: Boolean(state?.busy), dirty: !saved && selected !== undefined, close});
-  const query = useQuery({ queryKey: ['contract-payment-candidates', contractId], enabled: !paused, staleTime: 0, refetchOnMount: 'always', retry: false, queryFn: async ({ signal }) => readNotices(await requestJson('/api/m03/notice-list?period=', { signal })) });
-  const used = new Set(contracts.flatMap(row => row.notice_ids));
-  const candidates = (query.data ?? []).filter(row => live(row) && row.category === 'jc' && !used.has(row.notice_id));
-  const chosen = candidates.find(row => row.notice_id === selected);
-  const unavailable = paused || !writable || Boolean(state?.busy || state?.uncertain) || saved || query.isFetching || query.isError || !chosen;
-  async function reference() {
-    if (unavailable || lock.current || !chosen) return;
-    lock.current = true; setError('');
-    try {
-      const result = await workspace.reference(contractId, chosen.notice_id);
-      if (result === 'saved') { setSaved(true); close(); }
-      else { if (result === 'written') setSaved(true); setError(workspace.view(contractId)?.error ?? ''); }
-    } finally { lock.current = false; }
-  }
-  return <BusinessModal open={!paused} className="project-dialog contract-work-dialog contract-payment-reference" titleId={titleId} requestClose={closing.requestClose}><DialogContents title="从付款域引用付款记录" titleId={titleId} closing={closing}>
-    <p>按集采实际供应商核对；同一通知书只能引用一次。</p>
-    {query.isPending ? <p role="status">正在读取可引用通知书…</p> : query.isError ? <p role="alert" className="notice">{query.error.message}<Button htmlType="button" onClick={() => void query.refetch()}>重读候选</Button></p> : <label className="contract-field">集采通知书<Select aria-label="引用集采通知书" placeholder="请选择通知书" value={selected} disabled={Boolean(state?.busy) || saved || Boolean(state?.uncertain)} onChange={setSelected} getPopupContainer={trigger => (trigger as HTMLElement).closest<HTMLElement>('.ant-modal-container') ?? document.body} options={candidates.map(row => ({ value: row.notice_id, label: `${row.bill_no}，${row.jc_supplier || '未录入供应商'}，${money(row.stat_paid)} 元` }))}/></label>}
-    {!query.isPending && !query.isError && !candidates.length && <p>没有可引用的通知书。</p>}
-    {error && <p className="notice" role="alert">{error}</p>}
-    <div className="dialog-actions"><Button htmlType="button" disabled={Boolean(state?.busy)} onClick={closing.requestClose}>{saved ? '关闭' : '取消'}</Button>{!saved && <Button htmlType="button" type="primary" disabled={unavailable} onClick={() => void reference()}>引用</Button>}</div>
   </DialogContents></BusinessModal>;
 }

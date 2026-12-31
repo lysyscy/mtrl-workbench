@@ -24,7 +24,7 @@ from sqlalchemy import func, select
 from app.core.db import session_scope
 from app.mod01_projects import repository as pj_repo
 from app.mod01_projects.models import TYPE_NORMAL
-from app.mod03_notice import models as _m03  # noqa: F401  触库前必须注册 payment_notice
+from app.mod03_notice.models import PaymentNotice
 from app.mod11_jc import domain as D
 from app.mod11_jc import repository as R
 from app.mod11_jc import service as SV
@@ -342,6 +342,62 @@ def test_未登录与没这条都回not_found(rollback_db, account):
         assert SV.subtable_operation(s, request_id="") == {"ok": True, "status": "not_found"}
         assert SV.subtable_operation(s, request_id="不合法 标识") == {"ok": True, "status": "not_found"}
         s.rollback()
+
+
+def test_手工付款拒绝通知书引用和其他来源且不写回执(rollback_db):
+    with session_scope() as s:
+        contract = _contract(s, project_id=_project(s, _warehouse()).id)
+        notice = PaymentNotice(ph_id=uuid.uuid4().hex)
+        s.add(notice)
+        s.flush()
+        before = _n(s, JcPayment), _n(s, JcSubtableOperation)
+        cases: tuple[tuple[str | None, int | None], ...] = (
+            ("notice", None),
+            ("other", None),
+            (None, notice.id),
+            ("manual", notice.id),
+            ("notice", notice.id),
+        )
+        for source, notice_id in cases:
+            if source is None:
+                result = SV.act_add_payment(s, contract_id=contract.id, date="2026-09-18", amount="100",
+                                            notice_id=notice_id, request_id=uuid.uuid4().hex)
+            else:
+                result = SV.act_add_payment(s, contract_id=contract.id, date="2026-09-18", amount="100",
+                                            source=source, notice_id=notice_id, request_id=uuid.uuid4().hex)
+            assert result["ok"] is False and result["kind"] == "err"
+            assert (_n(s, JcPayment), _n(s, JcSubtableOperation)) == before
+
+
+def test_http手工付款拒绝引用且允许同一标识重放手工付款(rollback_db, account):
+    from app.main import create_app
+    from tests._auth import TestClient
+
+    with session_scope() as s:
+        cid = _contract(s, project_id=_project(s, _warehouse()).id).id
+        notice = PaymentNotice(ph_id=uuid.uuid4().hex)
+        s.add(notice)
+        s.flush()
+        nid = notice.id
+        payments, receipts = _n(s, JcPayment), _n(s, JcSubtableOperation)
+
+    client = TestClient(create_app())
+    client.cookies.set(account.COOKIE_NAME, account.make("__acc_a__"))
+    path = "/api/m11/payment/add"
+    body = {"id": cid, "date": "2026-09-18", "amount": "100", "request_id": uuid.uuid4().hex}
+    for extra in ({"source": "notice"}, {"source": "other"}, {"notice_id": nid}):
+        assert client.post(path, json={**body, **extra}).status_code == 422
+    with session_scope() as s:
+        assert (_n(s, JcPayment), _n(s, JcSubtableOperation)) == (payments, receipts)
+
+    first = client.post(path, json={**body, "source": "manual", "notice_id": None})
+    assert first.status_code == 200 and first.json()["ok"] is True
+    replay = client.post(path, json=body)
+    assert replay.status_code == 200 and replay.json() == first.json()
+    with session_scope() as s:
+        assert (_n(s, JcPayment), _n(s, JcSubtableOperation)) == (payments + 1, receipts + 1)
+        payment = s.get(JcPayment, first.json()["id"])
+        assert payment is not None and payment.source == "manual" and payment.notice_id is None
 
 
 def test_http读回执按当前登录账号隔离(rollback_db):

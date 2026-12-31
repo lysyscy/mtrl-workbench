@@ -1,9 +1,8 @@
-import { resetNoticeTodos } from '@/shared/api/notice-todos';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import App from 'antd/es/app';
 import { requestJson } from '@/shared/api/api';
-import { contractWrite, readContracts } from './contracts-api';
+import { readContracts } from './contracts-api';
 import { loadSubtables, readSubtableOperation, writeSubtable } from './contract-subtables-api';
 import { ContractSubtableWorkspace } from './contract-subtable-workspace';
 
@@ -27,10 +26,6 @@ export function useContractSubtables(accountId: number | undefined, enabled: boo
         client.fetchQuery({ queryKey: ['contract-subtables', id], staleTime: 0, queryFn: ({ signal }) => loadSubtables(id, signal) }),
         client.fetchQuery({ queryKey: ['contracts'], staleTime: 0, queryFn: async ({ signal }) => readContracts(await requestJson('/api/m11/list', { signal })) }),
       ]);
-    },
-    reference: async (id, noticeId) => {
-      await contractWrite('/api/m11/link', { notice_id: noticeId, contract_id: id });
-      void resetNoticeTodos(client);
     },
     announce: content => { void message.success({ key: 'contract-subtable-success', content, duration: 3 }); },
   });

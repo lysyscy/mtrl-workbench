@@ -2,7 +2,6 @@
 .contract-subtables h3,.contract-subtables h4{margin:0;font-size:1em;font-weight:600}
 .subtable-heading,.subtable-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .subtable-heading{justify-content:space-between;margin-bottom:calc(12px*var(--fscale))}
-.contract-subtable-dialog .contract-subtables>.subtable-heading{justify-content:flex-end;margin-bottom:calc(8px*var(--fscale))}
 .subtable-summary{display:grid;grid-template-columns:minmax(0,1fr);gap:calc(8px*var(--fscale));margin:0 0 calc(12px*var(--fscale));padding:calc(10px*var(--fscale)) calc(14px*var(--fscale));border:1px solid var(--bd);border-radius:var(--radius-inner);background:var(--sf2)}
 .subtable-summary-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:calc(12px * var(--fscale));margin:0}
 .subtable-summary>div,.subtable-summary-facts>div{min-width:0}
@@ -69,8 +68,6 @@
   .contract-subtables .ant-pagination{display:flex;flex-wrap:wrap;gap:4px}
   .subtable-detail-scroll{--subtable-detail-max:calc(420px*var(--fscale))}
 }
-.contract-payment-reference{width:min(calc(640px*var(--fscale)),calc(100vw - 48px))}
-.contract-payment-reference .ant-select{width:100%}
 .contract-inline-editor{padding:calc(16px * var(--fscale));background:var(--sf);border:1px solid var(--bd);border-radius:var(--radius-card);flex:none}
 .contract-inline-editor .contract-editor-body{max-height:none;overflow:visible}
 .contract-inline-editor .contract-editor-body > .ant-checkbox-wrapper { margin-block-end:calc(12px * var(--fscale)); }
@@ -89,7 +86,6 @@
 .contract-subtable-dialog .subtable-summary{padding:calc(8px*var(--fscale)) calc(12px*var(--fscale));margin-bottom:calc(8px*var(--fscale))}
 .contract-subtable-dialog .subtable-summary dt{line-height:1.5}
 .contract-invoice-dialog .subtable-section-head h4{min-width:0;overflow-wrap:anywhere}
-.contract-subtable-dialog .subtable-tools{display:flex;align-items:center;gap:calc(8px*var(--fscale));flex-wrap:wrap}
 .contract-subtable-dialog .subtable-payment-table col:nth-child(1){width:18%}
 .contract-subtable-dialog .subtable-payment-table col:nth-child(2){width:20%}
 .contract-subtable-dialog .subtable-payment-table col:nth-child(3){width:38%}
@@ -101,7 +97,6 @@
 .contract-subtable-dialog .subtable-links{margin-bottom:0}
 .contract-subtable-dialog .subtable-links .ant-btn{min-height:calc(28px*var(--fscale))}
 /* 矮视口只压缩容器内边距，不再牺牲明细条数。 */
-.contract-subtable-dialog .subtable-heading{margin-bottom:calc(4px*var(--fscale))}
 .contract-subtable-dialog .subtable-overage[data-state=normal],.contract-subtable-dialog .subtable-overage[data-state=unknown]{padding-top:calc(4px*var(--fscale))}
 .subtable-entry{display:flex;align-items:flex-end;gap:calc(8px * var(--fscale));flex-wrap:wrap;padding:calc(8px * var(--fscale))}
 .subtable-entry>label{display:flex;flex-direction:column;gap:calc(4px * var(--fscale));flex:1;min-width:min(100%,calc(130px * var(--fscale)));margin:0}

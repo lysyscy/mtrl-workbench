@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
@@ -175,7 +175,7 @@ class FieldsIn(BaseModel):
 
 
 class SubRowIn(BaseModel):
-    """子表增删入参（发票 / 付款**同款**）—— 增行用 `id` ＋ `date`/`amount`，删行用 `row_id`。
+    """发票增删与付款删除入参—— 增行用 `id` ＋ `date`/`amount`，删行用 `row_id`。
 
     ⭐ `request_id`（可选）= 这一次操作的**稳定标识**：带了它，同一次操作重发不会重复增 / 删，
     并可用 `GET /api/m11/subtable-operation` 查"那一次到底成了没有"（页面刷新后恢复用）。
@@ -187,9 +187,16 @@ class SubRowIn(BaseModel):
     kind: str = "supplier"            # `supplier` | `trade`（仅发票用）
     date: str = ""
     amount: str = "0"
-    source: str = "manual"            # `manual` | `notice`（仅付款用）
-    notice_id: int | None = None
     request_id: str | None = None     # 操作标识（UUID 或其它明确有界标识；可选）
+
+
+class PaymentAddIn(BaseModel):
+    id: int = 0
+    date: str = ""
+    amount: str = "0"
+    source: Literal["manual"] = "manual"
+    notice_id: None = None
+    request_id: str | None = None
 
 
 @router.post("/api/m11/fetch")
@@ -385,10 +392,7 @@ class UnlinkIn(BaseModel):
 
 @router.post("/api/m11/link")
 def api_link(payload: LinkIn) -> dict:
-    """关联（`M5-5`）：`m03` 侧「关联集采合同」与集采侧「从付款域引用（R8）」**写同一份记录**。
-
-    ⚠️ 一对一（换合同 = 先解绑再写新）· 全库去重 · **不做金额校验**（只提示不拦）—— 三条判定全在 `service`/`domain`。
-    """
+    """从付款通知书页关联合同。"""
     with session_scope() as s:
         return SV.act_link_notice(s, notice_id=int(payload.notice_id),
                                   contract_id=int(payload.contract_id))
@@ -419,13 +423,11 @@ def api_inv_del(payload: SubRowIn) -> dict:
 
 
 @router.post("/api/m11/payment/add")
-def api_pay_add(payload: SubRowIn) -> dict:
-    """付款子表增行 —— 引用付款域时先过**全库去重**（§6.6.2）。"""
+def api_pay_add(payload: PaymentAddIn) -> dict:
+    """新增手工付款。"""
     with session_scope() as s:
         return SV.act_add_payment(s, contract_id=int(payload.id), date=payload.date,
-                                  amount=payload.amount, source=payload.source,
-                                  notice_id=payload.notice_id,
-                                  request_id=payload.request_id)
+                                  amount=payload.amount, request_id=payload.request_id)
 
 
 @router.post("/api/m11/payment/del")

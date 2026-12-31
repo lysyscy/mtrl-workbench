@@ -1,6 +1,6 @@
 """`ACC-JC-*`（M5 集采域）· **域内核**的验收断言。
 
-⚠️ 本文件**只钉纯函数口径**（结算 / 欠款 / 子表校验 / 两态 / 去重 / 候选）——
+⚠️ 本文件**只钉纯函数口径**（结算 / 欠款 / 子表校验 / 两态 / 合同号匹配 / 候选）——
    界面结构、落库、勾选语义那些判据点留给壳侧与 API 侧（M5-7），⛔ 别在这里凑数。
 
 逐条对应（`claim` 原文见验收基线 `PRD/验收/验收基线.json`）：
@@ -9,8 +9,6 @@
 - `ACC-JC-UI-001/001-09` 主表金额列 = **只读汇总**，录入只走子表：**改子表即改欠款**
 - `ACC-JC-UI-001/001-10` **结算口径两条路径**（有 / 无贸易公司）各取各自子表合计，**两条互不串用**
 - `ACC-JC-UI-001/001-15` 付款方式**自由文本、不做枚举校验**（`DEV-J-03`）
-- `ACC-JC-PAY-001/001-02` 同一笔通知书只能被引用一次（**全库去重**）⇒ 重复引用必须被拦
-- `ACC-JC-PAY-001/001-04` 关联**不做金额校验**：不一致**只提示、不拦截**
 - `ACC-JC-PAY-001/001-05` 候选收窄为「本项目 ＋ 已匹配供应商」，**当前已关联的无条件保留**
 - `ACC-JC-PAY-001/001-06` 候选为空 ⇒ **给提示且不允许提交**
 - `ACC-JC-FETCH-001/001-10` **抓取不覆盖已人工标记的行**（⭐ 这条原是"待建"档）
@@ -25,6 +23,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
 
 from app.mod11_jc import domain as D
 from app.mod11_jc.models import KIND_SUPPLIER, KIND_TRADE, TAG_IN, TAG_OUT
@@ -132,20 +131,29 @@ def test_抓取不覆盖已人工标记的行():
 # ---------------------------------------------------------------- 付款引用（§6.6.2）
 
 
-def test_全库去重_同一通知书只能被引用一次():
-    """去重范围 = **全库、不分合同**（判据原文点明"不分合同"）。"""
-    assert D.dedup_blocked(notice_id=7, existing_notice_ids=[3, 7, 9]) is True, "已被别的合同引用过 ⇒ 也要拦"
-    assert D.dedup_blocked(notice_id=8, existing_notice_ids=[3, 7, 9]) is False
-    assert D.dedup_blocked(notice_id=None, existing_notice_ids=[3]) is False, "手工录入的（无通知书 id）不参与去重"
-
-
-def test_关联不做金额校验_不一致只提示不拦截():
-    """⚠️ 口径是"事实优先"：金额对不上**照样能关联**，只是给一句提示。"""
-    assert D.link_hint(notice_amount=Decimal("100"), contract_debt=Decimal("100")) is None, "一致 ⇒ 无提示"
-    hint = D.link_hint(notice_amount=Decimal("100"), contract_debt=Decimal("80"))
-    assert isinstance(hint, str) and hint, "不一致 ⇒ 给提示"
-    # ⭐ 关键：这个出口**没有**"拒绝"这种返回值（返回值不是布尔 ⇒ 调用方无法拿它当"能不能提交"）
-    assert D.link_hint(notice_amount=Decimal("1"), contract_debt=Decimal("99999")) is not None
+@pytest.mark.parametrize(("contract_no", "title", "remark", "expected"), [
+    ("CGHT2026010001", "支付CGHT2026010001货款", "", True),
+    ("ABC-2026-01", "支付abc-2026-01货款", "", True),
+    ("2026010088", "合同编号：2026010088", "", True),
+    ("123456", "合同号 123456", "", True),
+    ("  ABC-2026-01  ", "ABC-2026-01", "", True),
+    ("ABC-2026-01", "货款", "见ABC-2026-01", True),
+    ("CGHT2026010001", "CGHT20260100012", "", False),
+    ("ABC-2026-01", "ABC-2026-010", "", False),
+    ("123456", "123456", "", False),
+])
+def test_推荐与自动关联合同号识别一致(contract_no, title, remark, expected):
+    contract = dict(id=1, contract_no=contract_no, supplier="甲", tag=TAG_IN, trade_co="", material="钢材")
+    recommendation = D.recommend_link(
+        amount=100, title=title, remark=remark, contract_no=contract_no,
+        trade_co="", invoices=[], linked_notices=[],
+    )
+    match = D.match_notice_contract(
+        amount=Decimal("100"), project_key="仓库", supplier="甲", title=title, remark=remark,
+        contracts=[contract], invoices={}, payables=None,
+    )
+    assert any(reason["kind"] == "contract_no" for reason in recommendation["reasons"]) is expected
+    assert (match.rule_code == "explicit_contract") is expected
 
 
 def test_候选范围收窄到本项目与已匹配供应商_且当前那张无条件保留():

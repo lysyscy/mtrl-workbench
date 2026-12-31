@@ -140,11 +140,7 @@ def test_合计行各金额列独立复算():
         s.rollback()
 
 
-def test_去重集合是全库的_跨合同也算已引用():
-    """⭐ 判据原文点明「**不分合同**」⇒ 去重集合必须从**全库**取（不是"本合同的付款"）。
-
-    这是 `repository.notice_ids_used`（取全集）＋ `domain.dedup_blocked`（判重）的**联动**断言。
-    """
+def test_通知书反查覆盖不同合同且排除手工付款():
     from app.mod03_notice.models import PaymentNotice
     from app.mod11_jc import repository as R
 
@@ -161,14 +157,10 @@ def test_去重集合是全库的_跨合同也算已引用():
         _payment(s, c2.id, "2026-09-16", "60", source="notice", notice_id=n2.id)
         _payment(s, c2.id, "2026-09-17", "70")                      # 手工录入（无通知书 id，不参与去重）
 
-        used = R.notice_ids_used(s)
-        assert {n1.id, n2.id} <= used, "去重集合必须含**全库**已引用的通知书（跨合同）"
-        assert None not in used and 0 not in used, "手工录入的（无通知书 id）不参与去重"
-
-        # 同一笔（哪怕被**另一张合同**引用过）⇒ 必须判重拦下
-        assert D.dedup_blocked(notice_id=n1.id, existing_notice_ids=used) is True, \
-            "已被别的合同引用过 ⇒ 也要拦（去重不分合同）"
-        assert D.dedup_blocked(notice_id=987654, existing_notice_ids=used) is False
+        links = R.links_by_notice(s)
+        assert links[n1.id] == [c1.id]
+        assert links[n2.id] == [c2.id]
+        assert None not in links and 0 not in links
         s.rollback()
 
 
@@ -196,8 +188,7 @@ def test_列表每行带引用过的通知书id_否则m03的集采关联会静�
         assert rows[c1.id]["notice_ids"] == [n1.id], "引用了通知书的行必须带出它的 id"
         assert rows[c2.id]["notice_ids"] == [], "手工录入的付款（无通知书 id）不进 notice_ids"
 
-        # 与"全库已引用集合"口径一致（壳侧 `jcUsedNids` 就是从这里派生）
-        assert set(rows[c1.id]["notice_ids"]) <= R.notice_ids_used(s)
+        assert R.links_by_notice(s)[n1.id] == [c1.id]
         s.rollback()
 
 
