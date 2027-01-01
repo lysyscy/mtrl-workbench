@@ -298,29 +298,6 @@ def tag_after_fetch(current) -> str:
 # ---------------------------------------------------------------- 付款引用（§6.6.2）
 
 
-def link_hint(*, notice_amount, contract_debt) -> str | None:
-    """关联时的**金额提示**（§6.6.2 / 判据 `001-04`）：**只提示、⛔ 不拦截**。
-
-    ⚠️ 本函数**只返回文本**（或 `None` = 金额一致）—— 它**没有**"拒绝"这个返回值，
-       因为口径就是"不一致也照样能关联"（事实优先）。把返回值当"能不能提交"用 = 读错了口径。
-    """
-    a = Decimal(str(notice_amount or 0))
-    d = Decimal(str(contract_debt or 0))
-    if a == d:
-        return None
-    return (f"⚠️ 该通知书金额 {a:,.2f} 与合同当前欠款 {d:,.2f} 不一致 —— 关联仍可进行（§6.6.2 不做金额校验），"
-            f"请自行确认是否为同一笔业务")
-
-
-def dedup_blocked(*, notice_id, existing_notice_ids) -> bool:
-    """**全库去重**判定（§6.6.2 / 判据 `ACC-JC-PAY-001/001-02`）：该通知书**是否已被引用过**。
-
-    ⚠️ 去重范围 = **全库、不分合同**（判据原文）⇒ 入参是"全库已引用过的通知书 id 集合"，
-       **不是**"本合同的"。—— 落库侧还有一条唯一键兜底（`uq_jc_payment_notice`），两层都要在。
-    """
-    return notice_id is not None and int(notice_id) in {int(x) for x in (existing_notice_ids or ())}
-
-
 def pick_candidates(*, contracts, project_key, supplier, current_id=None) -> list[dict]:
     """关联弹窗的**候选范围**（§6.6.2 / 判据 `001-05`）：本项目 ＋ 已匹配供应商下的合同。
 
@@ -352,7 +329,7 @@ __all__ = [
     "supplier_invoice_sum", "trade_invoice_sum", "pay_sum",
     "settle_amount", "debt_amount", "contract_amounts",
     "normalize_tag", "tag_after_fetch",
-    "link_hint", "dedup_blocked", "pick_candidates", "recommend_link",
+    "pick_candidates", "recommend_link",
     "match_notice_contract",
     "MSG_REQUEST_BAD", "MSG_REQUEST_TAKEN",
     "request_key", "request_hash", "subtable_operation_of", "subtable_operation_missing",
@@ -545,7 +522,9 @@ def recommend_link(*, amount, title, contract_no, trade_co, invoices, linked_not
     side = _settlement_kind(trade_co)
     rows = [r for r in invoices if r['kind'] == side]
     reasons = []
-    if contract_no and contract_no.upper() in _contract_mentions(f'{title}\n{remark}'):
+    text = f"{title}\n{remark}".upper()
+    mentions = _contract_mentions(text)
+    if contract_no and _mentions_number(text, mentions, contract_no):
         reasons.append({'kind': 'contract_no', 'text': '通知书明确提及本合同号'})
     matched = next(([r] for r in rows if Decimal(str(r['amount'])) == target and target > 0), None)
     if not matched and target > 0:

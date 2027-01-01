@@ -1,3 +1,7 @@
+import { sizeColumn } from './grid-width-state';
+import type { ColumnSizing } from './grid-width-state';
+import { preferenceChannels } from './grid-preferences';
+import type { GridStorage } from './grid-preferences';
 import type { ColDef, ColGroupDef } from 'ag-grid-community';
 
 export type ColumnPinState = 'left' | 'right' | null;
@@ -8,30 +12,13 @@ export interface ColumnSettingEntry {
   pinned: ColumnPinState;
 }
 
-interface SavedColumnSettings {
-  version: 1;
-  columns: ColumnSettingEntry[];
-}
-
 export interface ColumnMeta {
   colId: string;
   label: string;
   defaultHide: boolean;
   defaultPinned: ColumnPinState;
   locked: boolean;
-  originalFlex: number | null;
 }
-
-type StorageLike = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
-
-interface Channel {
-  entries: ColumnSettingEntry[] | null;
-  error: string;
-  revision: number;
-  readers: Set<() => void>;
-}
-
-const channels = new Map<string, Channel>();
 
 export function gridColumnSettingsKey(owner: string, table: string): string {
   return `mtrl:grid-columns:v1:${JSON.stringify([owner, table])}`;
@@ -69,18 +56,12 @@ export function extractColumnMeta<T>(columns: readonly (ColDef<T> | ColGroupDef<
     if ('children' in item) continue;
     const colId = getColumnId(item);
     if (!colId) continue;
-    const rawFlex = typeof item.flex === 'number' && item.flex > 0
-      ? item.flex
-      : typeof item.initialFlex === 'number' && item.initialFlex > 0
-        ? item.initialFlex
-        : null;
     metas.push({
       colId,
       label: item.headerName?.trim() || colId,
       defaultHide: Boolean(item.hide),
       defaultPinned: normalizePin(item.pinned),
       locked: isProtectedColumn(item),
-      originalFlex: rawFlex,
     });
   }
   return metas;
@@ -109,14 +90,6 @@ export function parseGridColumnSettings(raw: string | null): { entries: ColumnSe
       entries.push({ colId: entry.colId, hide: entry.hide, pinned });
     }
     return { entries, invalid: false };
-  } catch {
-    return { entries: null, invalid: true };
-  }
-}
-
-function readGridColumnSettings(storage: StorageLike, key: string): { entries: ColumnSettingEntry[] | null; invalid: boolean } {
-  try {
-    return parseGridColumnSettings(storage.getItem(key));
   } catch {
     return { entries: null, invalid: true };
   }
@@ -288,63 +261,21 @@ export function reorderColumnWithinGroup(
   return [...left, ...center, ...right];
 }
 
-function stripPinnedFlex<T>(
-  column: ColDef<T>,
-  scale: number,
-  savedWidths: Readonly<Record<string, number>>,
-  actualWidths?: ReadonlyMap<string, number>,
-): ColDef<T> {
-  const { flex, initialFlex, ...rest } = column;
-  const hasPositiveFlex = (typeof flex === 'number' && flex > 0) || (typeof initialFlex === 'number' && initialFlex > 0);
-  if (!column.pinned) return column;
-  if (!hasPositiveFlex) {
-    if (flex !== undefined || initialFlex !== undefined) {
-      return { ...rest, suppressAutoSize: column.suppressAutoSize ?? true };
-    }
-    return column;
-  }
-  const colId = getColumnId(column);
-  const saved = savedWidths[colId];
-  const concreteWidth = saved !== undefined
-    ? saved * scale
-    : actualWidths?.get(colId)
-      ?? column.width
-      ?? column.initialWidth
-      ?? column.minWidth
-      ?? Math.round(120 * scale);
-  return {
-    ...rest,
-    width: concreteWidth,
-    initialWidth: concreteWidth,
-    flex: null,
-    suppressAutoSize: column.suppressAutoSize ?? true,
-  };
-}
-
-function stripGroupedPinnedFlex<T>(
-  columns: readonly (ColDef<T> | ColGroupDef<T>)[],
-  scale: number,
-  savedWidths: Readonly<Record<string, number>>,
+function sizeGroupedColumns<T>(
+  columns: readonly (ColDef<T> | ColGroupDef<T>)[], options: ColumnSizing,
 ): (ColDef<T> | ColGroupDef<T>)[] {
-  return columns.map(column => {
-    if ('children' in column) {
-      return { ...column, children: stripGroupedPinnedFlex(column.children, scale, savedWidths) };
-    }
-    return stripPinnedFlex(column, scale, savedWidths);
-  });
+  return columns.map(column => 'children' in column
+    ? { ...column, children: sizeGroupedColumns(column.children, options) }
+    : sizeColumn(column, options));
 }
 
 export function applyColumnSettingsToDefs<T>(
   columns: readonly (ColDef<T> | ColGroupDef<T>)[],
   reconciled: readonly ColumnSettingEntry[] | null,
-  options: {
-    scale: number;
-    savedWidths: Readonly<Record<string, number>>;
-    actualWidths?: ReadonlyMap<string, number>;
-  },
+  options: ColumnSizing,
 ): (ColDef<T> | ColGroupDef<T>)[] {
   if (hasGroupedHeaders(columns) || !reconciled) {
-    return stripGroupedPinnedFlex(columns, options.scale, options.savedWidths);
+    return sizeGroupedColumns(columns, options);
   }
 
   const leaves = columns as readonly ColDef<T>[];
@@ -356,7 +287,7 @@ export function applyColumnSettingsToDefs<T>(
   for (const col of leaves) {
     if (isProtectedColumn(col)) {
       const pin = normalizePin(col.pinned);
-      const prepared = stripPinnedFlex(col, options.scale, options.savedWidths, options.actualWidths);
+      const prepared = sizeColumn(col, options);
       if (pin === 'left') lockedLeft.push(prepared);
       else if (pin === 'right') lockedRight.push(prepared);
       else lockedCenter.push(prepared);
@@ -377,7 +308,7 @@ export function applyColumnSettingsToDefs<T>(
       hide: entry.hide,
       pinned: entry.pinned,
     };
-    const prepared = stripPinnedFlex(withState, options.scale, options.savedWidths, options.actualWidths);
+    const prepared = sizeColumn(withState, options);
     if (entry.pinned === 'left') left.push(prepared);
     else if (entry.pinned === 'right') right.push(prepared);
     else center.push(prepared);
@@ -386,77 +317,21 @@ export function applyColumnSettingsToDefs<T>(
   return [...lockedLeft, ...left, ...lockedCenter, ...center, ...right, ...lockedRight];
 }
 
-function channelFor(owner: string, table: string, storage: () => StorageLike): { key: string; channel: Channel } {
-  const key = gridColumnSettingsKey(owner, table);
-  let channel = channels.get(key);
-  if (!channel) {
-    channel = { entries: null, error: '', revision: 0, readers: new Set() };
-    const result = readGridColumnSettings(storage(), key);
-    channel.entries = result.entries;
-    if (result.invalid) {
-      channel.error = '浏览器未能读取列设置，已恢复默认列配置。';
-    }
-    channels.set(key, channel);
-  }
-  return { key, channel };
-}
+const settingsChannels = preferenceChannels<ColumnSettingEntry[] | null>({
+  empty: () => null,
+  parse(raw) {
+    const { entries, invalid } = parseGridColumnSettings(raw);
+    if (invalid) throw new Error('无效的列设置');
+    return entries;
+  },
+  serialize: columns => JSON.stringify({ version: 1, columns }),
+  errors: {
+    read: '浏览器未能读取列设置，已恢复默认列配置。',
+    save: '列设置仅本次有效，浏览器未能保存。',
+    reset: '已重置列设置，但浏览器未能清除旧设置。',
+  },
+});
 
-function releaseChannel(key: string, channel: Channel) {
-  if (!channel.readers.size) channels.delete(key);
-}
-
-export function gridColumnSettingsStore(owner: string, table: string, storage: () => StorageLike) {
-  const { key, channel } = channelFor(owner, table, storage);
-
-  const notify = () => {
-    channel.revision++;
-    for (const listener of channel.readers) listener();
-  };
-
-  return {
-    key,
-    getSnapshot: () => channel.revision,
-    getEntries: () => channel.entries,
-    getError: () => channel.error,
-    subscribe: (listener: () => void) => {
-      channel.readers.add(listener);
-      return () => {
-        channel.readers.delete(listener);
-        releaseChannel(key, channel);
-      };
-    },
-    save: (entries: readonly ColumnSettingEntry[] | null) => {
-      channel.entries = entries ? [...entries] : null;
-      try {
-        if (entries) {
-          const payload: SavedColumnSettings = { version: 1, columns: [...entries] };
-          storage().setItem(key, JSON.stringify(payload));
-        } else {
-          storage().removeItem(key);
-        }
-        channel.error = '';
-      } catch {
-        channel.error = entries
-          ? '列设置仅本次有效，浏览器未能保存。'
-          : '已重置列设置，但浏览器未能清除旧设置。';
-      }
-      notify();
-    },
-    reset: () => {
-      channel.entries = null;
-      try {
-        storage().removeItem(key);
-        channel.error = '';
-      } catch {
-        channel.error = '已重置列设置，但浏览器未能清除旧设置。';
-      }
-      notify();
-    },
-    reloadFromStorage: () => {
-      const result = readGridColumnSettings(storage(), key);
-      channel.entries = result.entries;
-      channel.error = result.invalid ? '浏览器未能读取列设置，已恢复默认列配置。' : '';
-      notify();
-    },
-  };
+export function gridColumnSettingsStore(owner: string, table: string, storage: GridStorage) {
+  return settingsChannels(gridColumnSettingsKey(owner, table), storage);
 }

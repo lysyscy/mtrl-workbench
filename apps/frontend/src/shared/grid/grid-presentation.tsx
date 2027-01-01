@@ -5,12 +5,12 @@ import { AgGridReact } from 'ag-grid-react';
 import type { AgGridReactProps } from 'ag-grid-react';
 import type { ColDef, ColGroupDef } from 'ag-grid-community';
 import { pageGridGeometry } from './grid';
-import { useRetainedGridColumns, useTextGridLayout } from './grid-layout';
+import { useTextGridLayout } from './grid-layout';
 import type { TextGridColumn } from './grid-layout';
 import type { ColumnWidthData } from './grid-content-widths';
-import { initialLayoutColumns, rendererLayoutColumns } from './grid-render-layout';
-import { useGridWidths } from './grid-widths';
-import { GridColumnSettingsTrigger, useGridColumnSettings } from './grid-column-settings';
+import { rendererLayoutColumns } from './grid-render-layout';
+import { useGridColumns } from './grid-columns';
+import { GridColumnSettingsTrigger } from './grid-column-settings';
 import { useFirstReadGrid } from '@/shared/ui/read-region';
 
 export type GridMeasurement<T> = TextGridColumn<T>[] | {
@@ -29,12 +29,9 @@ export function useGridPresentation<T>({table, columns, context, measurement, sc
   contentWidths?: ColumnWidthData<T>;
   columnSettings?: boolean;
 }) {
-  const widths = useGridWidths(table, layout.root, scale, layout.active, contentWidths ? { content: contentWidths } : undefined);
-  const settings = useGridColumnSettings<T>(table, columns, { enabled: columnSettings, savedWidths: widths.savedWidths });
-  const retained = useRetainedGridColumns(columns, layout.root, contentWidths?.fullRows ? widths.layoutKey : `${widths.layoutKey}:${layout.scope}:${layout.rows.length ? 'content' : 'empty'}`);
-  const materialized=useMemo(()=>widths.columns(retained),[retained,widths.columns]);
-  const configured=useMemo(()=>settings.applyColumns(materialized,scale,widths.savedWidths),[settings.applyColumns,materialized,scale,widths.savedWidths]);
-  const definitions = useMemo(() => initialLayoutColumns(configured), [configured]);
+  const gridColumns = useGridColumns({ table, columns, root: layout.root, scale, active: layout.active, content: contentWidths,
+    columnSettings, prepared: { scope: layout.scope, hasRows: layout.rows.length > 0 } });
+  const { definitions } = gridColumns;
   const prepared = useMemo(() => {
     if (Array.isArray(measurement)) return measurement;
     const fixedHeight = new Set(measurement?.fixedHeight);
@@ -48,9 +45,9 @@ export function useGridPresentation<T>({table, columns, context, measurement, sc
     });
   }, [definitions, context, measurement]);
   const geometry = {...pageGridGeometry(scale),...(rowMinimum===undefined?{}:{rowHeight:rowMinimum})};
-  const preparation = useTextGridLayout({...layout, columns: prepared, minimum: geometry.rowHeight, headerMinimum: geometry.headerHeight,fit:widths.fit});
+  const preparation = useTextGridLayout({...layout, columns: prepared, minimum: geometry.rowHeight, headerMinimum: geometry.headerHeight,fit:gridColumns.fit});
   return {state: preparation.state, visible: !preparation.concealed && preparation.state !== 'preparing' && preparation.state !== 'error',
-    [details]: {root: layout.root, definitions, context, geometry, preparation, widths, settings, rows: layout.rows, totals: layout.totals, active: layout.active}};
+    [details]: {root: layout.root, context, geometry, preparation, gridColumns, rows: layout.rows, totals: layout.totals, active: layout.active}};
 }
 
 export function PreparedGrid<T>({presentation, grid, errorClassName, scrollClassName, attachRoot = true, ...container}: Omit<ComponentProps<'div'>, 'ref' | 'children'> & {
@@ -60,14 +57,15 @@ export function PreparedGrid<T>({presentation, grid, errorClassName, scrollClass
   scrollClassName?: string;
   attachRoot?: boolean;
 }) {
-  const {visible} = presentation, {root, definitions, context, geometry, preparation, widths, settings, rows, totals} = presentation[details];
+  const {visible} = presentation, {root, context, geometry, preparation, gridColumns, rows, totals} = presentation[details];
+  const { definitions, settings, widths, strategy, attach, key } = gridColumns;
   useFirstReadGrid(preparation.state === 'error' ? 'error' : preparation.state === 'ready' && visible ? 'ready' : 'preparing');
   const {onGridReady, rowData = rows, ...options} = grid;
   const containerClassName = `${container.className ?? ''} grid-has-col-settings`.trim();
   const surface = <div {...container} className={containerClassName} ref={attachRoot ? root : undefined} inert={!visible || container.inert} style={{...container.style, visibility: visible ? container.style?.visibility : 'hidden'}}
       data-layout-state={preparation.state} data-layout-error={preparation.error || undefined} aria-busy={preparation.state !== 'ready'}>
-      <AgGridReact<T> {...options} autoSizeStrategy={widths.strategy} columnDefs={definitions} rowData={rowData} pinnedBottomRowData={totals} context={context} rowHeight={geometry.rowHeight} headerHeight={geometry.headerHeight}
-        onGridReady={event => { widths.attach(event.api); settings.attach(event.api); preparation.attach(event.api); onGridReady?.(event); }} />
+      <AgGridReact<T> {...options} key={key} autoSizeStrategy={strategy} columnDefs={definitions} rowData={rowData} pinnedBottomRowData={totals} context={context} rowHeight={geometry.rowHeight} headerHeight={geometry.headerHeight}
+        onGridReady={event => { attach(event.api); preparation.attach(event.api); onGridReady?.(event); }} />
       <GridColumnSettingsTrigger rootRef={root} settings={settings} widths={widths} />
     </div>;
   return <>

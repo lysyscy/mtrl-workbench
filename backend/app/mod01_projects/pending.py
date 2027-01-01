@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from app.mod01_projects._pending_records import latest_run_pending
 from app.mod01_projects.domain import ordered
 from app.mod01_projects.models import TYPE_SHELL, TYPE_SMALL, Project
 from app.mod01_projects.recovery import (
@@ -75,23 +76,14 @@ def latest_pending(session: Session) -> dict:
     ⚠️ 认不出材料侧记录 ⇒ `found=False` ＋ 空清单（**不拿别的记录凑**：那会让用户对着一份
        跟材料域无关的清单去改档案）。
     """
-    from app import project_lifecycle_registry as LIFECYCLE
-    recs = LIFECYCLE.get_recent_run_records(session, run_type="fetch", limit=LOOKBACK)
-    # ⚠️ 离线桩（`tests.m09_helpers.M09Session`）**不处理 `order_by`** ⇒ 这里再显式排一次。
-    #    真库本来就已按 id 倒序返回 ⇒ 不改变语义，只是让断言与真机走同一条路。
-    for r in sorted(recs, key=lambda x: getattr(x, "id", 0) or 0, reverse=True):
-        if not is_material_target(getattr(r, "target", "")):
-            continue
-        detail = getattr(r, "detail", None) or {}
-        started = getattr(r, "started_at", None)
-        return {
-            "found": True,
-            "items": [dict(x) for x in (detail.get(RECORD_KEY) or [])],
-            "target": str(getattr(r, "target", "") or ""),
-            "at": started.isoformat(sep=" ", timespec="seconds") if started else "",
-            "run_record_id": getattr(r, "id", None),
-        }
-    return {"found": False, "items": [], "target": "", "at": "", "run_record_id": None}
+    return latest_run_pending(
+        session,
+        run_type="fetch",
+        limit=LOOKBACK,
+        match_target=is_material_target,
+        record_key=RECORD_KEY,
+        require_key=False,
+    )
 
 
 def candidate_row(p: Project) -> dict:

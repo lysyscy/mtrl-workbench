@@ -187,7 +187,7 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
     from fastapi.responses import JSONResponse
     reads = {'/healthz', '/app', '/login', '/api/m15/users', '/api/m01/projects',
              '/api/m05/ledger', '/api/m05/ledger/export', '/api/m05/debt', '/api/m05/debt/export', '/api/m05/stats', '/api/m05/flows'}
-    writes = {'/m15/login', '/api/m15/logout', '/api/m05/history/save', '/api/m05/history/delete', '/m05/ledger/remark'}
+    writes = {'/m15/login', '/api/m15/logout', '/api/m05/history/save', '/api/m05/history/delete', '/api/m05/ledger/remark'}
     @app.middleware('http')
     async def local_only(request, call_next):
         path = request.url.path

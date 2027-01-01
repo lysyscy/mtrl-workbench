@@ -203,44 +203,6 @@ def api_amount(req: NoticeAmountIn, session: Session = DBSession) -> dict:
         return {"ok": False, "changed": False, "message": exc.message}
 
 
-@api_router.post(
-    "/api/m03/actions/stat",
-    response_model=dict,
-    responses={200: {"model": NoticeAmountActionResponse}},
-)
-def api_stat(req: NoticeAmountIn, session: Session = DBSession) -> dict:
-    """**统计金额手改**（§4.5.3）—— 上限 = 审批金额；超额**拦截并保留原值**；**留痕**；欠款**实时重算**。
-
-    ⚠️ 与 PRG `POST /m03/notices/stat` **共用** `notice_actions.apply_stat_change` ——
-       本文件只做「取数 → 判定 → 落库 → 回 JSON」，⛔ **不重复、不另写任何判定或文案**。
-    ⚠️ 值没变时 `ok=True, changed=False`（**什么都没做**，§4.2.7）—— 前端也照常提示那句中文。
-    """
-    from app.core.identity import current_operator
-    from app.mod03_notice.notice_actions import apply_stat_change
-
-    try:
-        trace, message = apply_stat_change(
-            session, req.notice_id, field=req.field, value=req.value,
-            changed_by=current_operator(),
-        )
-    except MustReportError as exc:
-        return {"ok": False, "changed": False, "message": exc.message}
-
-    if trace is None:
-        return {"ok": True, "changed": False, "message": message}
-
-    return {
-        "ok": True,
-        "changed": True,
-        "notice_id": req.notice_id,
-        "field": req.field,
-        "before": str(trace.before),
-        "after": str(trace.after),
-        "label": trace.label,
-        "message": message,
-    }
-
-
 class ManualSaveIn(BaseModel):
     """**手动行新增 / 编辑**的入参（§4.2.6）—— 字段名与表单向**同一套**（⛔ 不为前端改名）。
 

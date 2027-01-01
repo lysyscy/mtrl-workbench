@@ -22,8 +22,7 @@ interface Entry {
   pending: Partial<Record<SubtableKind, SubtableOperation>>;
   unresolved: Partial<Record<SubtableKind, Unresolved>>;
   recoveryErrors: Partial<Record<SubtableKind, string>>;
-  busy: boolean; referenceUnknown: boolean; restored: boolean;
-  referenceError: string;
+  busy: boolean; restored: boolean;
   error: string; feedback: string; storageWarning: string;
   deleting: Deletion | null; focus: Focus | null;
 }
@@ -32,7 +31,6 @@ interface Options {
   write: (contractId: number, operation: SubtableOperation) => Promise<number | null>;
   lookup: (requestId: string) => Promise<{ status: 'not_found' } | { status: 'completed'; result: Record<string, unknown> }>;
   refresh: (contractId: number) => Promise<void>;
-  reference: (contractId: number, noticeId: number) => Promise<void>;
   announce: (message: string) => void;
 }
 function emptyDraft(kind: SubtableKind, historyDate: string) {
@@ -68,13 +66,13 @@ export class ContractSubtableWorkspace {
     let entry = this.entries.get(id);
     if (!entry) {
       entry = { historyDate, drafts: { supplier: emptyDraft('supplier', historyDate), trade: emptyDraft('trade', historyDate), payment: emptyDraft('payment', historyDate) },
-        pending: {}, unresolved: {}, recoveryErrors: {}, busy: false, referenceUnknown: false, referenceError: '', restored: false, error: '', feedback: '', storageWarning: '', deleting: null, focus: null };
+        pending: {}, unresolved: {}, recoveryErrors: {}, busy: false, restored: false, error: '', feedback: '', storageWarning: '', deleting: null, focus: null };
       this.entries.set(id, entry);
     }
     entry.historyDate = historyDate;
     return entry;
   }
-  private uncertain(entry: Entry) { return entry.referenceUnknown || Object.values(entry.unresolved).some(value => value !== 'not_found'); }
+  private uncertain(entry: Entry) { return Object.values(entry.unresolved).some(value => value !== 'not_found'); }
   private persist(id: number, entry: Entry) {
     if (!entry.restored || !this.accountId) return;
     const drafts: SubtableSnapshot['drafts'] = {};
@@ -88,7 +86,7 @@ export class ContractSubtableWorkspace {
     this.persist(id, entry);
     this.snapshot = { ...this.snapshot, [id]: { drafts: { ...entry.drafts }, busy: entry.busy,
       uncertain: this.uncertain(entry), dirty: kinds.some(kind => subtableDraftDirty(entry.drafts[kind])),
-      error: [...new Set([entry.referenceError, ...Object.values(entry.recoveryErrors), entry.error].filter(Boolean))].join(' '),
+      error: [...new Set([...Object.values(entry.recoveryErrors), entry.error].filter(Boolean))].join(' '),
       feedback: Object.values(entry.unresolved).includes('checking') ? '正在核对提交的保存结果…' : this.uncertain(entry) ? '' : entry.feedback,
       storageWarning: entry.storageWarning, deleting: entry.deleting, focus: entry.focus,
       retry: kinds.filter(kind => entry.unresolved[kind] === 'not_found') } };
@@ -200,26 +198,6 @@ export class ContractSubtableWorkspace {
         entry.feedback = `未取得${labels(entry, kind)}保存确认，正在核对本次结果…`; this.publish(id, entry);
         await this.confirm(id, entry, operation, epoch);
       }
-    } finally { if (this.valid(epoch)) { entry.busy = false; this.publish(id, entry); } }
-  };
-  reference = async (id: number, noticeId: number): Promise<'saved' | 'written' | 'unknown' | 'rejected' | 'blocked'> => {
-    const entry = this.entries.get(id);
-    if (!this.alive || !entry || entry.busy || this.uncertain(entry) || !this.options.allowed()) return 'blocked';
-    const epoch = this.epoch;
-    entry.busy = true; entry.error = ''; entry.feedback = ''; this.publish(id, entry);
-    let written = false;
-    try {
-      await this.options.reference(id, noticeId); written = true;
-      if (!this.valid(epoch)) return 'blocked';
-      await this.options.refresh(id);
-      if (!this.valid(epoch)) return 'blocked';
-      this.options.announce('已引用付款记录。'); return 'saved';
-    } catch (failure) {
-      if (!this.valid(epoch)) return 'blocked';
-      const known = rejected(failure); entry.referenceUnknown = !written && !known;
-      entry.error = `${written ? '已关联，明细重读失败，请刷新页面核对，勿重复引用。' : known ? '未关联。' : '关联结果待确认，请刷新页面核对，勿重复引用。'}${messageOf(failure)}`;
-      entry.referenceError = entry.referenceUnknown ? entry.error : '';
-      return written ? 'written' : known ? 'rejected' : 'unknown';
     } finally { if (this.valid(epoch)) { entry.busy = false; this.publish(id, entry); } }
   };
 }

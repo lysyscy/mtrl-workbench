@@ -150,7 +150,6 @@ def test_openapi_spec_exposes_all_whitelisted_module_contracts() -> None:
         ("get", "/api/m03/payment-preview"): "#/components/schemas/NoticePaymentPreviewResponse",
         ("post", "/api/m03/actions/category"): "#/components/schemas/NoticeCategoryActionResponse",
         ("post", "/api/m03/actions/amount"): "#/components/schemas/NoticeAmountActionResponse",
-        ("post", "/api/m03/actions/stat"): "#/components/schemas/NoticeAmountActionResponse",
         ("post", "/api/m03/actions/batch-pay"): "#/components/schemas/NoticeBatchPayResponse",
         ("get", "/api/m11/list"): "#/components/schemas/JcListResponse",
         ("get", "/api/m11/detail"): "#/components/schemas/JcDetailResponse",
@@ -221,7 +220,6 @@ def test_dict_endpoints_preserve_decimal_precision_in_extra_fields(monkeypatch: 
     dict_routes = {
         ("POST", "/api/m03/actions/category"),
         ("POST", "/api/m03/actions/amount"),
-        ("POST", "/api/m03/actions/stat"),
         ("POST", "/api/m03/actions/batch-pay"),
         ("GET", "/api/m03/payment-preview"),
         ("POST", "/api/m06/material"),

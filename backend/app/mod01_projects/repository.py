@@ -7,15 +7,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.core.errors import DataIntegrityError, MustReportError
+from app.core.errors import MustReportError
 from app.mod01_projects.domain import (
     StatusChange,
     apply_status_change,
     can_create_small,
+    next_placeholder,
     ordered,
     reorder,
 )
@@ -115,6 +117,14 @@ def warehouse_alias_map(session: Session) -> dict[str, str]:
     }
 
 
+def occupied_warehouses(session: Session, *, projects: list[Project] | None = None) -> set[str]:
+    """已占用的物理仓库名，含附属仓库，排除无仓库的壳。"""
+    rows = all_projects(session) if projects is None else projects
+    return {
+        clean for p in rows if (clean := str(getattr(p, "warehouse_name", "") or "").strip())
+    } | {clean for wh in warehouse_alias_map(session) if (clean := str(wh or "").strip())}
+
+
 def warehouse_group(session: Session, primary_warehouse: str) -> tuple[str, ...]:
     """某主仓库名对应的完整物理仓库集合（主仓库在前，附属仓库按绑定序在后）。"""
     primary = str(primary_warehouse or "").strip()
@@ -141,6 +151,40 @@ def _lock_warehouse_name(session: Session, warehouse_name: str) -> None:
     ).scalar()
     if not acquired:
         raise MustReportError(f"仓库「{wh}」正在被其他操作处理，请稍后刷新重试。")
+
+
+def _claim_warehouse_name(
+    session: Session,
+    warehouse_name: str,
+    *,
+    action: Literal["alias", "create", "promote"],
+    owner_project_id: int | None = None,
+) -> tuple[str, list[ProjectWarehouseAlias]]:
+    wh = str(warehouse_name or "").strip()
+    _lock_warehouse_name(session, wh)
+    projects = all_projects(session)
+    for other in projects:
+        if not wh or str(other.warehouse_name or "").strip() != wh:
+            continue
+        label = other.disp or other.warehouse_name or other.name_full or f"#{other.id}"
+        if action == "alias":
+            raise MustReportError(f"「{wh}」已是项目「{label}」的主仓库，不能绑定为附属仓库。")
+        reason = "不能重复建档" if action == "create" else "不能用于扶正"
+        raise MustReportError(f"仓库「{wh}」已是项目「{label}」的主仓库，{reason}。")
+
+    aliases = list_warehouse_aliases(session)
+    for row in aliases:
+        if str(row.warehouse_name or "").strip() != wh:
+            continue
+        if action != "alias":
+            reason = "不能单独建档" if action == "create" else "不能用于扶正"
+            raise MustReportError(f"仓库「{wh}」已作为附属仓库绑定到其他项目，{reason}。")
+        if row.project_id == owner_project_id:
+            raise MustReportError(f"「{wh}」已绑定为该项目的附属仓库。")
+        owner = next((p for p in projects if p.id == row.project_id), None)
+        label = (owner.disp or owner.warehouse_name or owner.name_full) if owner else f"#{row.project_id}"
+        raise MustReportError(f"「{wh}」已绑定到项目「{label}」，不能重复绑定。")
+    return wh, aliases
 
 
 def _trail_note(action: str, wh: str, clean_note: str, *, limit: int = 255) -> str:
@@ -174,24 +218,9 @@ def bind_warehouse_alias(
     if wh == str(project.warehouse_name):
         raise MustReportError(f"「{wh}」已是该项目的主仓库，无需重复绑定。")
 
-    _lock_warehouse_name(session, wh)
-
-    projects = all_projects(session)
-    by_id = {p.id: p for p in projects}
-    for other in projects:
-        if str(other.warehouse_name or "") == wh:
-            label = str(other.disp or other.warehouse_name or other.name_full or f"#{other.id}")
-            raise MustReportError(f"「{wh}」已是项目「{label}」的主仓库，不能绑定为附属仓库。")
-
-    existing_aliases = list_warehouse_aliases(session)
-    for row in existing_aliases:
-        if str(row.warehouse_name or "") == wh:
-            if row.project_id == project.id:
-                raise MustReportError(f"「{wh}」已绑定为该项目的附属仓库。")
-            owner = by_id.get(row.project_id)
-            label = str(owner.disp or owner.warehouse_name or owner.name_full) if owner else f"#{row.project_id}"
-            raise MustReportError(f"「{wh}」已绑定到项目「{label}」，不能重复绑定。")
-
+    wh, existing_aliases = _claim_warehouse_name(
+        session, wh, action="alias", owner_project_id=project.id
+    )
     before = [str(row.warehouse_name) for row in existing_aliases if row.project_id == project.id]
     alias = ProjectWarehouseAlias(
         project_id=project.id,
@@ -300,25 +329,8 @@ def get_project(session: Session, project_id: int, *, for_update: bool = False) 
 
 
 def next_placeholder_name(session: Session) -> str:
-    """占位仓库名 `未建仓-序号`（**事务内取号**，决策 5 / 链路 A）。
-
-    ⚠️ 唯一约束在仓库名上 ⇒ 取号后若撞名由数据库拦下（`DataIntegrityError`），不静默改写。
-    """
-    n = int(
-        session.execute(
-            select(func.count()).select_from(Project).where(
-                Project.warehouse_name.like(f"{PLACEHOLDER_PREFIX}%")
-            )
-        ).scalar_one()
-    )
-    for i in range(n + 1, n + 1000):
-        name = f"{PLACEHOLDER_PREFIX}{i:02d}"
-        exists = session.execute(
-            select(Project.id).where(Project.warehouse_name == name)
-        ).scalar_one_or_none()
-        if exists is None:
-            return name
-    raise DataIntegrityError("占位名取号失败（连续 1000 个都占用）")
+    """占位仓库名 `未建仓-N`（与同步建档共用同一取号出口，跳过已占用名）。"""
+    return next_placeholder(occupied_warehouses(session))
 
 
 def create_project(
@@ -344,12 +356,8 @@ def create_project(
 
     if project_type != TYPE_SHELL and not warehouse_name:
         warehouse_name = next_placeholder_name(session)   # 占位行（full_name 仍写全名 —— 扶正的钥匙）
-    elif warehouse_name:
-        clean_wh = str(warehouse_name).strip()
-        _lock_warehouse_name(session, clean_wh)
-        if clean_wh in warehouse_alias_map(session):
-            raise MustReportError(f"仓库「{clean_wh}」已作为附属仓库绑定到其他项目，不能单独建档。")
-        warehouse_name = clean_wh
+    if warehouse_name:
+        warehouse_name, _ = _claim_warehouse_name(session, warehouse_name, action="create")
 
     project = Project(
         project_type=project_type,
@@ -488,9 +496,7 @@ def promote_placeholder(
     real = (real_warehouse_name or "").strip()
     if not real:
         raise MustReportError("扶正目标仓库名为空 ⇒ 拒绝（不把真实名清成空）")
-    _lock_warehouse_name(session, real)
-    if real in warehouse_alias_map(session):
-        raise MustReportError(f"仓库「{real}」已作为附属仓库绑定到其他项目，不能用于扶正。")
+    real, _ = _claim_warehouse_name(session, real, action="promote")
     from app import project_lifecycle_registry as LIFECYCLE
     LIFECYCLE.run_before_promote(session, project.id, real)
     if str(project.disp or "") == old:

@@ -72,9 +72,12 @@ export function same(field: Field, a: string, b: string): boolean {
 
 export async function saveLedgerCell(project: number, row: LedgerRow, field: Field, text: string, signal: AbortSignal) {
   const remarkOnly = !row.editable && field === 'remark';
-  const result = await requestJson(remarkOnly ? '/m05/ledger/remark' : '/api/m05/history/save', { method: 'POST', signal,
-    headers: { 'Content-Type': remarkOnly ? 'application/x-www-form-urlencoded' : 'application/json' },
-    body: remarkOnly ? new URLSearchParams({ project_id: String(project), category: row.category, ym: row.month, remark: text.trim(), token: row.token }) : JSON.stringify(payload(project, { ...row, [field]: text })) });
+  const data = remarkOnly
+    ? { project_id: project, category: row.category, ym: row.month, remark: text.trim(), token: row.token }
+    : payload(project, { ...row, [field]: text });
+  const result = await requestJson(remarkOnly ? '/api/m05/ledger/remark' : '/api/m05/history/save', {
+    method: 'POST', signal, ...body(data),
+  });
   confirmWrite(record(result) && result.ok === true && (remarkOnly || typeof result.id === 'number' && Number.isSafeInteger(result.id) && result.id > 0), '保存结果未确认，请刷新核对后再试。');
 }
 export async function deleteLedgerRow(row: LedgerRow, signal: AbortSignal) {

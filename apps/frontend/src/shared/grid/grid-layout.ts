@@ -18,10 +18,16 @@ export interface TextGridColumn<T> {
 }
 
 const sizingKeys = ['width','initialWidth','minWidth','maxWidth','flex','initialFlex'] as const;
-function initialSizing<T>(columns:(ColDef<T>|ColGroupDef<T>)[]):(ColDef<T>|ColGroupDef<T>)[]{
+function initialSizing<T>(columns:(ColDef<T>|ColGroupDef<T>)[], prepared: boolean):(ColDef<T>|ColGroupDef<T>)[]{
   return columns.map(column=>{
-    if('children'in column)return {...column,children:initialSizing(column.children)};
-    const {width,flex,...rest}=column;return {...rest,...(width===undefined?{}:{initialWidth:width}),...(flex===undefined?{}:{initialFlex:flex??0})};
+    if('children'in column)return {...column,children:initialSizing(column.children, prepared)};
+    const {width,flex,...rest}=column;
+    if (prepared) {
+      delete rest.autoHeight;
+      delete rest.autoHeaderHeight;
+      if (rest.wrapText || rest.cellRenderer || rest.cellRendererSelector) rest.suppressAutoSize ??= true;
+    }
+    return {...rest,...(width===undefined?{}:{initialWidth:width}),...(flex===undefined?{}:{initialFlex:flex??0})};
   });
 }
 function retainSizing<T>(columns:(ColDef<T>|ColGroupDef<T>)[], previous:(ColDef<T>|ColGroupDef<T>)[]):(ColDef<T>|ColGroupDef<T>)[] {
@@ -30,27 +36,27 @@ function retainSizing<T>(columns:(ColDef<T>|ColGroupDef<T>)[], previous:(ColDef<
     if('children'in column){const group=previous.find(item=>'children'in item&&item.groupId===column.groupId&&item.headerName===column.headerName);return {...column,children:retainSizing(column.children,group&&'children'in group?group.children:[])};}
     const prior=old.get(column.colId??column.field);if(!prior)return column;
     const next={...column};for(const key of sizingKeys){delete next[key];const value=prior[key];if(typeof value==='number')next[key]=value;else if(key==='flex'&&value===null)next.flex=null;}
-    if(prior.context?.manualWidthBounds)next.context={...next.context,manualWidthBounds:prior.context.manualWidthBounds};
     return next;
   });
 }
-export function useRetainedGridColumns<T>(columns: (ColDef<T>|ColGroupDef<T>)[], root: RefObject<HTMLElement | null>, layoutKey: string|number = '') {
-  const [displayed, setDisplayed] = useState(()=>initialSizing(columns));
-  const applied = useRef({ columns, layoutKey });
+export function useRetainedGridColumns<T>(columns: (ColDef<T>|ColGroupDef<T>)[], root: RefObject<HTMLElement | null>, layoutKey: string|number = '', prepared = false) {
+  const [displayed, setDisplayed] = useState(()=>initialSizing(columns, prepared));
+  const applied = useRef({ columns, layoutKey, prepared });
   useLayoutEffect(() => {
-    if (applied.current.columns === columns && applied.current.layoutKey === layoutKey) return;
+    if (applied.current.columns === columns && applied.current.layoutKey === layoutKey && applied.current.prepared === prepared) return;
     const node = root.current; let frame = 0;
     const publish = () => {
       if (node?.contains(document.activeElement) && document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),select,textarea')) return;
       const changed = applied.current.layoutKey !== layoutKey;
-      setDisplayed(previous=>changed?initialSizing(columns):retainSizing(initialSizing(columns),previous));
-      applied.current = { columns, layoutKey };
+      const next = initialSizing(columns, prepared);
+      setDisplayed(previous => changed ? next : retainSizing(next, previous));
+      applied.current = { columns, layoutKey, prepared };
       node?.removeEventListener('focusout', released);
     };
     const released = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(publish); };
     node?.addEventListener('focusout', released); publish();
     return () => { cancelAnimationFrame(frame); node?.removeEventListener('focusout', released); };
-  }, [columns, root, layoutKey]);
+  }, [columns, root, layoutKey, prepared]);
   return displayed;
 }
 
@@ -158,6 +164,7 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     const grid = api;
     if (configured.current !== grid) {
       ready.current = false;
+      fitted.current = '';
       heights.current = { minimum, rows: new Map(), totals: new Map() };
       setState('preparing');
       grid.setGridOption('getRowHeight', p => p.data

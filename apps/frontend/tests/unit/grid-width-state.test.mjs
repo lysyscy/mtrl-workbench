@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindGridWidths, gridWidthKey, gridWidthPreferences } from '../../src/shared/grid/grid-width-state.ts';
-import { manualGridColumns, widthModeColumns } from '../../src/shared/grid/grid-manual-widths.ts';
+import { bindGridColumns, gridWidthKey, gridWidthPreferences } from '../../src/shared/grid/grid-width-state.ts';
+import { applyColumnSettingsToDefs } from '../../src/shared/grid/grid-column-settings-state.ts';
 import { allocateColumnWidths, bindContentColumnWidths, contentColumn } from '../../src/shared/grid/grid-content-widths.ts';
 
 const width = (id, pixels) => ({ id, kind: 'bounded', width: pixels });
@@ -54,9 +54,9 @@ function fixture(storage, owner = 'reader', scoped = true, scale = 1) {
     {field:'pick',minWidth:28*scale,maxWidth:28*scale,width:28*scale,resizable:false},
   ];
   const preferences=gridWidthPreferences(owner,'ledger',()=>storage);
-  let dragging=null,layoutRevision=0,base=scoped?manualGridColumns(original):original;
-  const ids=()=>new Set([...Object.keys(preferences.getWidths()),...(dragging?[dragging]:[])]);
-  let definitions=widthModeColumns(base,ids()),applyCalls=0;
+  let dragging=null,layoutRevision=0;
+  const compose=()=>scoped?applyColumnSettingsToDefs(original,null,{scale,savedWidths:preferences.getValue(),dragging}):original;
+  let definitions=compose(),applyCalls=0;
   const listeners = new Map(), states = new Map(definitions.map(c=>[c.field,{colId:c.field,width:c.initialWidth??c.width,flex:c.flex??c.initialFlex??null}]));
   const emit = (type, event) => { for (const listener of listeners.get(type)??[]) listener(event); };
   const column = id => ({getColDef:()=>definitions.find(c=>c.field===id),getColId:()=>id,getActualWidth:()=>states.get(id).width,getFlex:()=>states.get(id).flex});
@@ -74,18 +74,18 @@ function fixture(storage, owner = 'reader', scoped = true, scale = 1) {
     removeEventListener:(type,listener)=>listeners.get(type)?.delete(listener),
   };
   const render=()=>{
-    definitions=widthModeColumns(base,ids());
+    definitions=compose();
     // Like native AG, a new definition clamps actual widths before newColumnsLoaded.
     for(const def of definitions){const current=states.get(def.field);current.width=Math.max(def.minWidth??36,Math.min(def.maxWidth??Infinity,current.width));}
     emit('newColumnsLoaded',{});
   };
   const unsubscribe=preferences.subscribe(render);
-  const binding=bindGridWidths(api,{owner,table:'ledger',storage:()=>storage,scale:()=>scale,layoutKey:()=>`${scale}:${layoutRevision}`,activeDragId:()=>dragging,
-    dragFinished:()=>{dragging=null;render();},changed:(_custom,_error,reset)=>{if(reset){layoutRevision++;render();}}});
+  const binding=bindGridColumns(api,{preferences,scale:()=>scale,layoutKey:()=>`${scale}:${layoutRevision}`,activeDragId:()=>dragging,
+    dragFinished:()=>{dragging=null;render();},onReset:()=>{layoutRevision++;render();}});
   return {api,binding:{...binding,dispose:()=>{unsubscribe();binding.dispose();}},definition:id=>column(id).getColDef(),width:id=>states.get(id).width,
     applyCalls:()=>applyCalls,
     cancelDrag:(id,width)=>{binding.beginDrag(id);dragging=id;render();api.applyColumnState({state:[{colId:id,width,flex:null}]});emit('dragCancelled',{});},
-    reread:()=>{base=scoped?manualGridColumns(original):original;render();},
+    reread:()=>{render();},
     drag:(id,width)=>{
       binding.beginDrag(id);dragging=id;render();
       api.applyColumnState({state:[{colId:id,width,flex:null}]});

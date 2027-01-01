@@ -20,9 +20,13 @@
 
 from __future__ import annotations
 
-from app.mod01_projects.domain import DEFAULT_SMALL_KEYWORD, classify_name, norm_full_name
+from app.mod01_projects.domain import (
+    DEFAULT_SMALL_KEYWORD,
+    classify_name,
+    next_placeholder,
+    norm_full_name,
+)
 from app.mod01_projects.models import (
-    PLACEHOLDER_PREFIX,
     STATUS_ACTIVE,
     TYPE_NORMAL,
     TYPE_SHELL,
@@ -58,14 +62,6 @@ def warehouses_by_owner(warehouse_rows: list[dict] | None) -> dict[str, list[str
         if name not in bucket:
             bucket.append(name)
     return out
-
-
-def next_placeholder(taken: set[str] | frozenset[str]) -> str:
-    """下一个可用占位名 `未建仓-N`（N 从 1 起，**跳过已占用的**）。"""
-    n = 1
-    while f"{PLACEHOLDER_PREFIX}{n}" in taken:
-        n += 1
-    return f"{PLACEHOLDER_PREFIX}{n}"
 
 
 def plan_archive(
@@ -177,8 +173,7 @@ def counts_of(plan: dict | None) -> dict[str, int]:
     （`MANUAL_MULTI` ⇒ `m01` 的卡；`MANUAL_SHELL` ⇒ 建档向导）⇒ 回执**只报一个总数**时，
     用户没法知道该去哪 —— 实测他就按回执照去了 `m01`，而卡是空的（它只收多仓库那类）。
     ⭐ 拆数按 **`kind`** 认（⛔ 不看中文 `reason` —— 文案一改就静默失效，同 `recovery.py` 的纪律）。
-    ⚠️ 老记录 / 手工拼的条目可能**没有 `kind`** ⇒ 那两个数会**少于** `manual` —— 这不是 bug：
-    它们走的是"老记录"那条（读侧会如实报出来，见 `archive_pending.dropped_items`）。
+    ⚠️ 老记录 / 手工拼的条目可能**没有 `kind`** ⇒ 那两个数会**少于** `manual` —— 这是预期行为。
     """
     out = {k: len((plan or {}).get(k) or ()) for k in PLAN_KEYS}
     manual = (plan or {}).get("manual") or ()

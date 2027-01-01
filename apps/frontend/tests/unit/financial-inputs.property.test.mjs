@@ -291,13 +291,32 @@ test('A32 field permissions cover every ledger row kind, category, editability, 
 test('A32 read-only remarks submit the row scope and remark without sending financial fields', async t => {
   const sent = []
   t.mock.method(globalThis, 'fetch', async (path, init) => {
-    sent.push([path, init.method, Object.fromEntries(init.body)])
+    sent.push([path, init.method, new Headers(init.headers).get('Content-Type'), JSON.parse(init.body)])
     return Response.json({ ok: true })
   })
   const row = { row_kind: 'month', category: 'mechanical', editable: false, token: 'row-token', month: '2026-10',
     remark: '原备注', other_expense: '19.14', payment: '4.32' }
   await saveLedgerCell(9, row, 'remark', ' 新备注 ', new AbortController().signal)
-  assert.deepEqual(sent, [['/m05/ledger/remark', 'POST', {
-    project_id: '9', category: 'mechanical', ym: '2026-10', remark: '新备注', token: 'row-token',
+  assert.deepEqual(sent, [['/api/m05/ledger/remark', 'POST', 'application/json', {
+    project_id: 9, category: 'mechanical', ym: '2026-10', remark: '新备注', token: 'row-token',
   }]])
+})
+
+test('editable historical cells send JSON and require a positive integer receipt id', async t => {
+  const row = { row_kind: 'month', category: 'material', editable: true, token: 'v1', month: '2025-11',
+    record_id: 7, remark: '备注', other_expense: '19.14', payment: '4.32' }
+  let id = 7
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/m05/history/save')
+    assert.equal(init.method, 'POST')
+    assert.equal(new Headers(init.headers).get('Content-Type'), 'application/json')
+    assert.deepEqual(JSON.parse(init.body), {
+      id: 7, project_id: 9, category: 'material', entry_kind: 'month', cutoff_ym: '2025-11',
+      settle_amount: '19.14', paid_amount: '5.00', remark: '备注', token: 'v1',
+    })
+    return Response.json({ ok: true, id })
+  })
+  const save = () => saveLedgerCell(9, row, 'payment', '5.00', new AbortController().signal)
+  await save()
+  for (id of [undefined, 0, -1, 1.5, '7']) await assert.rejects(save(), /保存结果未确认/)
 })

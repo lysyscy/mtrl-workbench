@@ -53,7 +53,7 @@ test('grouped headers are detected and degrade safely without losing children', 
   assert.equal(applied.length, 2);
   assert.equal(applied[1].children.length, 2);
   assert.equal(applied[1].children[1].flex, null);
-  assert.equal(applied[1].children[1].width, 90);
+  assert.equal(applied[1].children[1].initialWidth, 90);
 });
 
 test('protected columns are excluded from configurable metadata and keep their original buckets', () => {
@@ -110,10 +110,10 @@ test('corrupted JSON and invalid payloads degrade safely to defaults', () => {
   const key = gridColumnSettingsKey('user-a', 'demo-table');
   storage.setItem(key, '{not-valid-json');
   const store = gridColumnSettingsStore('user-a', 'demo-table', () => storage);
-  assert.equal(store.getEntries(), null);
+  assert.equal(store.getValue(), null);
   assert.ok(store.getError().length > 0);
   const metas = extractColumnMeta(sampleColumns);
-  const reconciled = reconcileColumnSettings(metas, store.getEntries());
+  const reconciled = reconcileColumnSettings(metas, store.getValue());
   assert.equal(isColumnSettingsCustomized(metas, reconciled), false);
 });
 
@@ -168,25 +168,21 @@ test('dynamically pinning a flex column converts it to a concrete pixel width an
     ['code', 'name'],
   );
 
-  const actualWidths = new Map([['name', 216]]);
   const pinnedDefs = applyColumnSettingsToDefs(sampleColumns, pinned, {
     scale: 1,
     savedWidths: {},
-    actualWidths,
   });
   const namePinned = pinnedDefs.find(c => c.field === 'name');
   assert.equal(namePinned.pinned, 'left');
-  assert.equal(namePinned.width, 216);
+  assert.equal(namePinned.initialWidth, 120);
   assert.equal(namePinned.flex, null);
   assert.equal(namePinned.suppressAutoSize, true);
 
-  // Saved manual width takes precedence over actualWidths when pinning.
   const pinnedWithManual = applyColumnSettingsToDefs(sampleColumns, pinned, {
     scale: 1.25,
     savedWidths: { name: 200 },
-    actualWidths,
   });
-  assert.equal(pinnedWithManual.find(c => c.field === 'name').width, 250);
+  assert.equal(pinnedWithManual.find(c => c.field === 'name').initialWidth, 250);
 
   // Unpinning restores original initialFlex.
   const unpinned = setColumnPin(pinned, 'name', null);
@@ -227,14 +223,14 @@ test('column settings persistence syncs across instances and is independent from
   const customized = toggleColumnVisibility(reconcileColumnSettings(metas, null), 'remark');
   storeA.save(customized);
   assert.equal(notifications, 1);
-  assert.deepEqual(storeB.getEntries(), customized);
+  assert.deepEqual(storeB.getValue(), customized);
   assert.ok(storage.getItem(colStorageKey));
 
   // Resetting column settings clears only column settings, leaving manual widths untouched.
   storeB.reset();
   assert.equal(storage.getItem(colStorageKey), null);
   assert.equal(storage.getItem(widthStorageKey), JSON.stringify({ version: 1, widths: { name: 260 } }));
-  assert.equal(storeA.getEntries(), null);
+  assert.equal(storeA.getValue(), null);
 
   unsubA();
   unsubB();

@@ -57,6 +57,14 @@ def norm_full_name(name: str) -> str:
     return re.sub(r"\s+", " ", strip_trailing_code(name or "")).strip()
 
 
+def next_placeholder(taken: set[str] | frozenset[str]) -> str:
+    """下一个可用占位名 `未建仓-N`（N 从 1 起，跳过已占用的名称）。"""
+    n = 1
+    while f"{PLACEHOLDER_PREFIX}{n}" in taken:
+        n += 1
+    return f"{PLACEHOLDER_PREFIX}{n}"
+
+
 # ============================================================ §2.2.1 三类判定
 
 
@@ -500,7 +508,7 @@ def resolve_display(name_full: str, projects: list[Project]) -> str:
 
 __all__ = [
     "PLACEHOLDER_PREFIX", "TYPE_NORMAL", "TYPE_SHELL", "TYPE_SMALL",
-    "strip_trailing_code", "norm_full_name", "classify_name",
+    "strip_trailing_code", "norm_full_name", "next_placeholder", "classify_name",
     "OwnershipDecision", "OwnershipIndex", "resolve_ownership", "hit_keyword", "first_hit_keyword",
     "validate_keyword_in_doc", "append_keyword_dedup",
     "StatusChange", "apply_status_change", "can_create_small",

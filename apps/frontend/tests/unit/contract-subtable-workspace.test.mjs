@@ -14,7 +14,7 @@ afterEach(() => { delete globalThis.sessionStorage; });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const setup = (overrides = {}, account = 7) => new ContractSubtableWorkspace(account, {
   allowed: () => true, write: async () => 12, lookup: async () => ({ status: 'not_found' }),
-  refresh: async () => {}, reference: async () => {}, announce: () => {}, ...overrides,
+  refresh: async () => {}, announce: () => {}, ...overrides,
 });
 const operation = (kind, requestId) => ({ kind, requestId, action: 'add', date: '2026-10-01', amount: '1.25', rowId: null, at: 1 });
 function seed(operations) { writeSubtableSnapshot({ version: 1, accountId: 7, contractId: 42, operations, drafts: {} }); }
@@ -77,19 +77,6 @@ test('the synchronous owner lock prevents double submission and old account resu
   response.resolve(12); await pending;
   assert.equal(other.view(42).dirty, false);
   assert.ok(readSubtableSnapshot(7, 42).operations.supplier);
-});
-
-test('confirmation of a subtable operation does not clear an unrelated payment-reference unknown result', async () => {
-  seed({ payment: operation('payment', 'pending') });
-  let completed = false;
-  const workspace = setup({ lookup: async () => completed ? { status: 'completed', result: {} } : { status: 'not_found' },
-    reference: async () => { throw new TypeError('unknown link'); } });
-  await workspace.activate(42, '');
-  assert.equal(await workspace.reference(42, 5), 'unknown');
-  completed = true; await workspace.activate(42, '');
-  assert.equal(workspace.summary.uncertain, true);
-  assert.equal(readSubtableSnapshot(7, 42), null);
-  assert.match(workspace.view(42).error, /关联结果待确认/);
 });
 
 for (const next of ['completed', 'not_found']) test(`a failed side keeps its recovery guidance after another side is ${next}`, async () => {

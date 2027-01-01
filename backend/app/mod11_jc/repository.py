@@ -194,15 +194,6 @@ def payments_of_many(s: Session, contract_ids: list[int], *, include_dates: bool
     return out
 
 
-def notice_ids_used(s: Session) -> set[int]:
-    """**全库**已被引用过的通知书 id（§6.6.2「不分合同」的去重范围 · 判据 `ACC-JC-PAY-001/001-02`）。
-
-    ⭐ 这就是 `domain.dedup_blocked` 的**生产入参来源** —— 域层判"重复没重复"，仓储层只负责给全集。
-    """
-    stmt = select(JcPayment.notice_id).where(JcPayment.notice_id.is_not(None))
-    return {int(x) for x in s.execute(stmt).scalars().all() if x is not None}
-
-
 def project_id_by_key(s: Session, project_key: str) -> int | None:
     """**仓库名 → 档案 id**（写动作要 id，而前后端之间「项目」一律以**仓库名**为键 · §2.7.4）。
 
@@ -346,11 +337,7 @@ def delete_invoice(s: Session, invoice_id: int) -> int:
 
 def insert_payment(s: Session, *, contract_id: int, pay_date: str, amount,
                    source: str = SRC_MANUAL, notice_id=None) -> JcPayment:
-    """付款子表增行（手工录入 / 引用付款域）。
-
-    ⚠️ `notice_id` 带**全库唯一键**（`uq_jc_payment_notice`）⇒ 真重复了数据库会直接拒；
-    域层 `dedup_blocked` 只是**提前给一句好话**（⛔ 不是唯一防线）。
-    """
+    """新增手工付款或通知书关联，数据库唯一键保证同一通知书只关联一次。"""
     row = JcPayment(contract_id=int(contract_id), pay_date=str(pay_date or "")[:10],
                     amount=Decimal(str(amount or 0)), source=str(source),
                     notice_id=(int(notice_id) if notice_id not in (None, "") else None))
@@ -696,7 +683,7 @@ def set_party_kind(s: Session, name: str, kind: str) -> bool:
 
 __all__ = [
     "list_contracts", "contract_of", "invoices_of", "payments_of",
-    "invoices_of_many", "payments_of_many", "notice_ids_used", "project_choices",
+    "invoices_of_many", "payments_of_many", "project_choices",
     "project_id_by_key",
     "EDITABLE_COLS", "insert_contract", "set_tag", "set_tags", "update_contract",
 

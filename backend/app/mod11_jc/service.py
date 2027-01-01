@@ -480,11 +480,10 @@ def act_del_invoice(s: Session, *, invoice_id: int, request_id: str | None = Non
 def act_add_payment(s: Session, *, contract_id: int, date, amount,
                     source: str = SRC_MANUAL, notice_id=None,
                     request_id: str | None = None) -> dict:
-    """付款子表增行 —— **同款**校验（`D.payment_problem`）；引用付款域时先过**全库去重**。
-
-    ⚠️ 去重范围 = **全库、不分合同**（§6.6.2）⇒ 入参是 `R.notice_ids_used(s)` 的全集。
-    ⭐ 带 `request_id` 时幂等：重复请求回放原回执，⛔ 不重复付款。
-    """
+    """新增手工付款，重复请求回放原回执。"""
+    if str(source or SRC_MANUAL) != SRC_MANUAL or notice_id not in (None, ""):
+        return {"ok": False, "kind": "err",
+                "message": "通知书关联请使用付款通知书页关联入口，手工付款不接受通知书引用"}
     day = str(date or "").strip()
     bad = D.payment_problem(day, amount)
     if bad:
@@ -494,22 +493,14 @@ def act_add_payment(s: Session, *, contract_id: int, date, amount,
         return {"ok": False, "kind": "err", "message": D.MSG_REQUEST_BAD}
     money = D.parse_amount(amount)
     fields = dict(contract_id=int(contract_id or 0), date=day,
-                  amount=str(money), source=str(source or SRC_MANUAL),
-                  notice_id=str(notice_id if notice_id not in (None, "") else ""))
+                  amount=str(money), source=SRC_MANUAL, notice_id="")
     if key:
         R.lock_subtable_operations(s)
         hit = _replay(s, key=key, action=SUBOP_PAYMENT_ADD, **fields)
         if hit is not None:
             return hit
-    if notice_id not in (None, ""):
-        from app.mod03_notice import service as notices
-        notices.get_notice(s, int(notice_id), with_for_update=True)
-    if str(source) == SRC_NOTICE and D.dedup_blocked(
-            notice_id=notice_id, existing_notice_ids=R.notice_ids_used(s)):
-        return {"ok": False, "kind": "err",
-                "message": "该付款通知书已被引用过（全库去重，不分合同）"}
     row = R.insert_payment(s, contract_id=contract_id, pay_date=day,
-                           amount=money, source=source, notice_id=notice_id)
+                           amount=money, source=SRC_MANUAL, notice_id=None)
     result = {"ok": True, "kind": "ok", "id": int(row.id), "message": "已增付款行"}
     _remember(s, key=key, action=SUBOP_PAYMENT_ADD, result=result, fields=fields,
               row_id=int(row.id))
@@ -547,9 +538,7 @@ def act_del_payment(s: Session, *, payment_id: int, request_id: str | None = Non
 def act_link_notice(s: Session, *, notice_id: int, contract_id: int) -> dict:
     """**关联**：把这笔集采付款通知书关联到一张集采合同 ⇒ 写合同的**付款子表**（`source=notice`）。
 
-    ⭐ 判据 `ACC-JC-PAY-001/001-01`「两个方向写**同一份**关联记录、**双向可见**」——
-       本函数就是那两个方向（`m03` 侧「关联集采合同」与集采侧「从付款域引用 R8」）的**唯一落库口**；
-       `m03` 那边的"已关联"态由 `list_view._links_by_notice` **读同一张付款子表**得出 ⇒ 双向可见是**自然结果**。
+    合同与通知书页读取同一条付款子表关联记录。
     ⭐ 判据 `001-03`「一条通知书**只能关联一个合同**（换合同 = **先解绑再写新**）」⇒ 见下面第 1 步。
     ⚠️ **⛔ 不做金额校验**（判据 `001-04`：通知书金额与合同欠款不一致 ⇒ **只提示、不拦**）。
        注意这与"子表**手工录入**金额必须 > 0"**不冲突** —— 那条管的是**录入**，这里是**引用既有付款事实**：

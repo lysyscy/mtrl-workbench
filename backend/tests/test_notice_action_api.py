@@ -166,20 +166,14 @@ def test_API的统计列仍不含HTML():
     assert not any("<input" in str(v) for v in item.values())
 
 
-# ------------------------------------------------ `§19` 批 4 · S1：同上两条实质，改指 **JSON API**
-# 原委：壳的统计手改原来只在**前端本地**改值 + 本地留痕（不落库 ✗）⇒ 接真接口 `POST /api/m03/actions/stat`；
-# 旧页删除（授权 `D18`）后 PRG（上面那两条）随页消失，故**同样的实质**必须在新接口上有着落。
-
-
 @pytest.mark.parametrize('manual', [False, True])
-@pytest.mark.parametrize('action', ['stat', 'amount'])
-def test_API_统计手改落库并留痕(manual, action):
+def test_API_统计手改落库并留痕(manual):
     """**统计手改走 JSON API**：值真的落库 ＋ 留痕真的写进库（壳判「黄底」的唯一事实来源）。"""
     from app.mod03_notice.models import NoticeStatLog
 
     client, fake = _client([_notice(1, is_manual=manual)])
     fake.by_model.setdefault(NoticeStatLog, [])
-    r = client.post(f"/api/m03/actions/{action}",
+    r = client.post("/api/m03/actions/amount",
                     json={"notice_id": 1, "field": "stat_settle", "value": "8000"})
     assert r.status_code == 200, "JSON 动作 API 一律恒 200（成败看 `ok`）"
     body = r.json()
@@ -195,14 +189,13 @@ def test_API_统计手改落库并留痕(manual, action):
     assert "欠款已实时重算" in body["message"]
 
 
-@pytest.mark.parametrize('action', ['stat', 'amount'])
-def test_API_统计手改超上限被拦且保留原值(action):
+def test_API_统计手改超上限被拦且保留原值():
     """上限 = 审批金额（§4.5.3「按发票走、只能少不能多」）⇒ **拦下并保留原值**，且**不留痕**。"""
     from app.mod03_notice.models import NoticeStatLog
 
     client, fake = _client([_notice(1)])
     fake.by_model.setdefault(NoticeStatLog, [])
-    r = client.post(f"/api/m03/actions/{action}",
+    r = client.post("/api/m03/actions/amount",
                     json={"notice_id": 1, "field": "stat_paid", "value": "20000"})
     assert r.status_code == 200
     body = r.json()
@@ -213,14 +206,13 @@ def test_API_统计手改超上限被拦且保留原值(action):
     assert [x for x in fake.added if isinstance(x, NoticeStatLog)] == []         # 不留痕
 
 
-@pytest.mark.parametrize('action', ['stat', 'amount'])
-def test_API_统计手改值没变时说清什么都没做(action):
+def test_API_统计手改值没变时说清什么都没做():
     """§4.2.7：值没变 ⇒ **不做无意义的重算、不留空痕** —— 但要让用户看见「什么都没做」（不是静默）。"""
     from app.mod03_notice.models import NoticeStatLog
 
     client, fake = _client([_notice(1)])
     fake.by_model.setdefault(NoticeStatLog, [])
-    r = client.post(f"/api/m03/actions/{action}",
+    r = client.post("/api/m03/actions/amount",
                     json={"notice_id": 1, "field": "stat_settle", "value": "10000.00"})
     body = r.json()
     assert body["ok"] is True
@@ -229,22 +221,23 @@ def test_API_统计手改值没变时说清什么都没做(action):
     assert [x for x in fake.added if isinstance(x, NoticeStatLog)] == []
 
 
-def test_统计手改的API只许走唯一出口():
-    """⛔ **防分叉**：判定 / 落库 / 文案只许一份 —— JSON API 必须调
-    `notice_actions.apply_stat_change`，⛔ 不许内联 `repo.adjust_notice_stat`。
+@pytest.mark.parametrize(("notice_id", "field", "reason"), [
+    (1, "amount_paid", "请选择"), (2, "stat_paid", "不存在"),
+])
+def test_API_金额拒绝无效字段或不存在的通知书(notice_id, field, reason):
+    client, _ = _client([_notice(1)])
+    body = client.post("/api/m03/actions/amount", json={
+        "notice_id": notice_id, "field": field, "value": "10",
+    }).json()
+    assert body["ok"] is False and body["changed"] is False
+    assert reason in body["message"]
 
-    （本仓的老毛病："同一口径只做了一半" / "两份实现悄悄漂移" ⇒ 这条就是给它立的阀门。）
-    ⚠️ `§19` 批 4 · S4⑤：原先还查 PRG 那半边；旧页删净 ⇒ 观测面收敛到本 API。
-    """
-    from pathlib import Path
 
-    root = Path(__file__).resolve().parents[2]
-    api = (root / "backend" / "app" / "mod03_notice" / "notice_api_router.py").read_text(encoding="utf-8")
-    assert "apply_stat_change(" in api, "统计手改的 API 没走唯一出口"
-    assert "repo.adjust_notice_stat(" not in api, "API 内联了落库/判定（应共用唯一出口）"
-    assert "def apply_stat_change(" in (
-        root / "backend" / "app" / "mod03_notice" / "notice_actions.py"
-    ).read_text(encoding="utf-8"), "唯一出口本身没了"
+def test_API_旧统计入口已退役():
+    client, _ = _client([_notice(1)])
+    assert client.post("/api/m03/actions/stat", json={
+        "notice_id": 1, "field": "stat_paid", "value": "10",
+    }).status_code == 404
 
 
 # ------------------------------------------------ `§19` 批 4 · S2a：手动行新增/编辑走 **JSON API**

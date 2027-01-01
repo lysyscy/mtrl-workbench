@@ -43,7 +43,6 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from app.core.logging import get_logger
 from app.mod02_i8.browser_session import (
@@ -52,7 +51,7 @@ from app.mod02_i8.browser_session import (
     StrictTargetMismatch,
     _origin_of,
 )
-from app.mod02_i8.equipment_relay import EQUIPMENT_PATHS, require_equipment_request
+from app.mod02_i8.equipment_relay import enforce_equipment_gate
 
 logger = get_logger()
 
@@ -290,10 +289,10 @@ class BrowserBroker:
                 )
             if expected_generation is not None and connection.generation != expected_generation:
                 raise BrowserRelayUnavailable("浏览器已重新连接，本次操作已停止，请重新确认后发起。")
-            if equipment_sync or urlsplit(url).path in EQUIPMENT_PATHS:
-                if not equipment_sync or expected_generation is None or _origin_of(url) != connection.origin:
-                    raise StrictTargetMismatch("设备同步请求缺少匹配的连接范围，已停止发送。")
-                require_equipment_request(method, url, headers, body)
+            enforce_equipment_gate(
+                method, url, headers, body, equipment_sync=equipment_sync,
+                expected_generation=expected_generation, connection_origin=connection.origin,
+            )
             # 不透明唯一票：随机、不含时间戳/序号/对象地址（那些既会泄漏状态、又能被猜）。
             ticket = secrets.token_urlsafe(16)
             request = PendingRequest(

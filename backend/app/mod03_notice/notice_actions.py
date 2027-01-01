@@ -269,8 +269,7 @@ def apply_stat_change(
     value: object,
     changed_by: str,
 ) -> tuple[StatTrace | None, str]:
-    """**统计金额手改**（§4.5.3）的**唯一出口** —— PRG（`POST /m03/notices/stat`）与 JSON API
-    （`POST /api/m03/actions/stat`）**共用这一份**：⛔ 不许两份判定、不许两份文案。
+    """统计金额手改（§4.5.3）。
 
     分三层，各有各的主人（本函数只做"接线"）：
       · **判定**：`domain.adjust_stat` —— 四种拒绝（非法金额 / 非旁路字段 / **超上限** / 值没变）；
@@ -284,7 +283,9 @@ def apply_stat_change(
     from app.mod03_notice import repository as repo
     from app import payment_enrichment_registry as flow_service
 
-    notice = repo.get_notice(session, int(notice_id))
+    notice = repo.get_notice(
+        session, int(notice_id), with_for_update={"key_share": True}, populate_existing=True,
+    )
     if notice is None:
         raise MustReportError(f"通知书 {notice_id} 不存在")
 

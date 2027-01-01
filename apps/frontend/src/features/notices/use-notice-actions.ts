@@ -276,7 +276,7 @@ export function useNoticeActions({
       if (clear) clearSelection();
       await refresh();
       if (attention) announce(attention, true);
-      else if (path !== '/api/m03/actions/stat' && path !== '/api/m03/actions/manual-save') announce(text);
+      else if (path !== '/api/m03/actions/manual-save') announce(text);
       return true;
     } catch (failure) {
       if (mounted.current) setError(`${saved ? '操作已完成，但读取失败；请重读核对，勿重复操作。' : ''}${failure instanceof Error ? failure.message : '操作未完成，请重试。'}`);
