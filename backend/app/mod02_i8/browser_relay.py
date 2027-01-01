@@ -31,7 +31,6 @@ I8Client.request()  ──httpx──▶  BrowserRelayTransport.handle_request()
 
 from __future__ import annotations
 
-import base64
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -58,7 +57,7 @@ from app.mod02_i8.browser_session import (
 )
 from app.mod02_i8.client import I8Client, http_session_policy
 from app.mod02_i8.contract_source import DETAIL_PATH as CONTRACT_DETAIL_PATH, LIST_PATH as CONTRACT_LIST_PATH
-from app.mod02_i8.equipment_relay import EQUIPMENT_PATHS, WORKFLOW_HEADERS
+from app.mod02_i8.equipment_relay import resolve_equipment_request
 from app.mod02_i8.sources import WH_PARAMS
 
 logger = get_logger()
@@ -236,22 +235,23 @@ def expected_org_id() -> str:
     return match.group(1) if match else ""
 
 
-def _safe_headers(headers: httpx.Headers, *, equipment_sync: bool = False) -> dict[str, str]:
+def _safe_headers(headers: httpx.Headers, *, extra_allowed: frozenset[str] = frozenset()) -> dict[str, str]:
     """只保留白名单里的请求头（去敏：会话材料永远不出后端）。"""
+    allowed = _ALLOWED_HEADERS | extra_allowed
     out: dict[str, str] = {}
     for key, value in headers.items():
         lowered = key.lower()
-        if lowered in _BLOCKED_HEADERS or (
-            lowered not in _ALLOWED_HEADERS and not (equipment_sync and lowered in WORKFLOW_HEADERS)
-        ):
+        if lowered in _BLOCKED_HEADERS or lowered not in allowed:
             continue
         out[key] = value
     return out
 
 
-def _decode_reply(status: object, raw_headers: object, body_b64: object,
-                  declared_length: object = None, relay_failure: str | None = None) -> tuple[int, dict[str, str], bytes]:
-    """解浏览器回帖（base64 body + 可选长度声明）。形状不对 ⇒ 受控停止。
+def _validate_reply(
+    status: object, raw_headers: object, raw_body: object,
+    declared_length: object = None, relay_failure: str | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """校验浏览器回帖及可选的长度声明。形状不对 ⇒ 受控停止。
 
     ⛔ 不把原始字符串抛给用户、不把响应片段写日志 —— 失败一律给固定文案。
     """
@@ -278,14 +278,9 @@ def _decode_reply(status: object, raw_headers: object, body_b64: object,
         for key, value in raw_headers.items():
             if isinstance(key, str) and isinstance(value, str) and key.lower() not in _BLOCKED_HEADERS:
                 headers[key] = value
-    if not isinstance(body_b64, str):
+    if not isinstance(raw_body, bytes):
         raise StrictSessionUnavailable("浏览器回帖缺少响应体，本次已停止（未重试、未登录）。")
-    try:
-        body = base64.b64decode(body_b64.encode("ascii"), validate=True)
-    except (ValueError, UnicodeEncodeError):
-        raise StrictSessionUnavailable(
-            "浏览器回帖的响应体读取失败，本次已停止（未重试、未登录）。"
-        ) from None
+    body = raw_body
     if isinstance(declared_length, int) and not isinstance(declared_length, bool) \
             and declared_length >= 0 and declared_length != len(body):
         # 完整性：页面/扩展报的长度与实际字节数不一致 ⇒ 当作**没拿到可信结果**，停。
@@ -327,8 +322,8 @@ class BrowserRelayTransport(httpx.BaseTransport):
             raise StrictTargetMismatch(
                 "这次请求要去的地址不属于当前连接的 i8 站点，本次已停止（未发出去、未登录）。"
             )
-        equipment_request = self._equipment_sync and request.url.path in EQUIPMENT_PATHS
-        if not equipment_request:
+        decision = resolve_equipment_request(target, equipment_sync=self._equipment_sync)
+        if not decision.is_equipment_request:
             assert_readonly(request.method, target)
         body = request.read() if request.method not in ("GET", "HEAD") else b""
         if self._generation is None:
@@ -336,17 +331,17 @@ class BrowserRelayTransport(httpx.BaseTransport):
         pending = self.broker.enqueue(
             self._owner, self._device,
             method=request.method, url=target,
-            headers=_safe_headers(request.headers, equipment_sync=equipment_request), body=body,
+            headers=_safe_headers(request.headers, extra_allowed=decision.extra_headers), body=body,
             # ⚠️ 预算逐条透传（合同列表 200s / 详情 60s / 其余 30s）——
             #    ⛔ 别在这里统一成默认值，那就是拿 30s 截断 200s 的请求。
             timeout_seconds=_request_read_timeout(request) or RELAY_WAIT_SECONDS,
             expected_generation=self._generation,
-            equipment_sync=equipment_request,
+            equipment_sync=decision.is_equipment_request,
         )
         self.broker.wait(pending)
-        status, headers, content = _decode_reply(
+        status, headers, content = _validate_reply(
             pending.status, pending.reply_headers,
-            base64.b64encode(pending.reply_body).decode("ascii"),
+            pending.reply_body,
             # ⚠️ 长度核对用的是**浏览器自报**的那个数（`reply_declared_length`），
             #    不是本地算出来的长度 —— 否则"截断"永远检不出来。
             pending.reply_declared_length,
