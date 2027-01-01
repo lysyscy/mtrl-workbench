@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test, { beforeEach } from 'node:test';
 import { act, createElement, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useGridColumns } from '../../src/shared/grid/grid-columns.ts';
 import { gridColumnSettingsKey } from '../../src/shared/grid/grid-column-settings-state.ts';
 import { gridWidthKey } from '../../src/shared/grid/grid-width-state.ts';
+import { GridWidthOwner } from '../../src/shared/grid/grid-width-owner.ts';
 
 class Header extends EventTarget {
   contains() { return false; }
@@ -93,6 +95,69 @@ const defaults = [
   { field: 'code', width: 90 },
   { field: 'amount', width: 110 },
 ];
+
+globalThis.MockGrid = function AgGridReact({ columnDefs, onGridReady, onFirstDataRendered }) {
+  useLayoutEffect(() => {
+    const { api, load, emit } = fakeGrid();
+    load(columnDefs);
+    Object.assign(api, {
+      setGridOption() {}, getEditingCells: () => [], getPinnedBottomRowCount: () => 0,
+      isAnimationFrameQueueEmpty: () => true,
+      renderData: () => onFirstDataRendered({ api }),
+      autoSizeColumns() { api.fits++; }, resetRowHeights() { api.resets++; },
+      fits: 0, resets: 0,
+    });
+    onGridReady({ api });
+    return () => emit('gridPreDestroyed');
+  }, []);
+  return null;
+};
+
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    if (name === 'ag-grid-react') return { url: 'data:text/javascript,export const AgGridReact = globalThis.MockGrid', shortCircuit: true };
+    if (name === './grid-column-settings') return {
+      url: 'data:text/javascript,export const GridColumnSettingsTrigger = () => null', shortCircuit: true,
+    };
+    if (name === 'antd/es/button') return { url: 'data:text/javascript,export default "button"', shortCircuit: true };
+    return next(name, context);
+  },
+});
+const { ReadGrid, BusinessGrid } = await import('../../src/shared/grid/business-grid.tsx');
+hooks.deregister();
+delete globalThis.MockGrid;
+
+for (const [Grid, rows] of [[ReadGrid, [{}]], [ReadGrid, []], [BusinessGrid, [{}]]]) {
+  test(`${Grid.name} fits each new grid after an owner change ${rows.length ? 'with data' : 'without data'}`, async t => {
+    Object.assign(globalThis, {
+      MutationObserver: ResizeObserver, requestAnimationFrame: queueMicrotask, getComputedStyle: () => ({}),
+    });
+    document.createElement = tag => Object.assign(new Header(), {
+      nodeType: 1, tagName: tag.toUpperCase(), ownerDocument: document, style: {}, dataset: {}, clientWidth: 800,
+      appendChild() {}, removeChild() {}, setAttribute() {}, removeAttribute() {},
+      querySelector() { return this; }, querySelectorAll: () => [],
+    });
+    const react = createRoot(document.createElement('div'));
+    t.after(() => act(async () => react.unmount()));
+    const instances = [];
+    const props = {
+      table: t.name, rows, rowId: () => '1', scale: 1, domLayout: 'normal', singleLine: true,
+      columns: [{ field: 'code', width: 90 }], fitOnFirstRender: true,
+      grid: { onGridReady: ({ api }) => instances.push(api) },
+    };
+    for (const owner of ['alice', 'bob']) {
+      await act(async () => react.render(createElement(GridWidthOwner, { value: owner }, createElement(Grid, props))));
+      const api = instances.at(-1);
+      if (Grid === ReadGrid && rows.length) {
+        assert.equal(api.fits, 0, owner);
+        await act(async () => api.renderData());
+      }
+      assert.equal(api.fits, 1, owner);
+      if (Grid === ReadGrid) assert.equal(api.resets, 1, owner);
+    }
+    assert.equal(instances.length, 2);
+  });
+}
 
 async function mount(t, { columns = defaults, scale = 1, enabled = true, prepared = false, table = t.name } = {}) {
   const root = { current: new Header() };
@@ -223,6 +288,19 @@ test('a pinned automatic flex column keeps the measured pixels through scale and
   assert.equal(g.state('name').width, 186);
   await g.pin('name', null);
   assert.equal(g.state('name').flex, 2);
+});
+
+test('resetting a manually resized then pinned flex column matches a fresh grid', async t => {
+  const g = await mount(t, { prepared: true });
+  await g.start('memo');
+  await g.resize('memo', 310);
+  await g.pin('memo', 'right');
+  assert.equal(g.state('memo').width, 310);
+  await act(async () => g.widths.reset());
+  const fresh = await mount(t, { prepared: true });
+  assert.equal(fresh.state('memo').width, 120);
+  assert.equal(g.state('memo').pinned, 'right');
+  assert.equal(g.state('memo').width, fresh.state('memo').width);
 });
 
 test('scale updates the mounted grid without losing manual widths or pinned settings', async t => {

@@ -361,6 +361,16 @@ def test_equipment_sync_transport_forwards_workflow_headers_on_equipment_paths(b
 
 @pytest.mark.parametrize("case,kwargs", [
     (
+        "malformed_url_without_equipment_sync",
+        {
+            "url": "http://[bad/sup/customServer/save",
+            "headers": {"content-type": "application/x-www-form-urlencoded"},
+            "body": _valid_save_body(),
+            "expected_generation": 1,
+            "equipment_sync": False,
+        },
+    ),
+    (
         "missing_equipment_sync_flag",
         {
             "url": BASE + equipment_relay.SAVE,

@@ -135,7 +135,7 @@ export function bindGridColumns(api: GridApi, options: {
       unpinned.delete(colId);
       if (!pinned.has(colId)) {
         const definition = api.getColumn(colId)?.getColDef();
-        pinned.set(colId, definition?.flex === null ? width ?? undefined : undefined);
+        pinned.set(colId, definition?.flex === null && !Object.hasOwn(widths, colId) ? width ?? undefined : undefined);
       }
     }
     if (layout !== options.layoutKey()) {

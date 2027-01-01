@@ -164,6 +164,7 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     const grid = api;
     if (configured.current !== grid) {
       ready.current = false;
+      fitted.current = '';
       heights.current = { minimum, rows: new Map(), totals: new Map() };
       setState('preparing');
       grid.setGridOption('getRowHeight', p => p.data

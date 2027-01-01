@@ -34,8 +34,8 @@ class EquipmentRelayDecision:
 def is_equipment_path(raw_url: str) -> bool:
     try:
         path = urlsplit(raw_url).path
-    except ValueError:
-        return False
+    except ValueError as exc:
+        raise StrictTargetMismatch("浏览器中继请求地址无效，已停止发送。") from exc
     return path in EQUIPMENT_PATHS
 
 
@@ -49,7 +49,7 @@ def enforce_equipment_gate(
     method: str, raw_url: str, headers: Mapping[str, str], body: bytes, *,
     equipment_sync: bool, expected_generation: int | None, connection_origin: str,
 ) -> None:
-    if not equipment_sync and not is_equipment_path(raw_url):
+    if not is_equipment_path(raw_url) and not equipment_sync:
         return
     if not equipment_sync or expected_generation is None or _origin_of(raw_url) != connection_origin:
         raise StrictTargetMismatch("设备同步请求缺少匹配的连接范围，已停止发送。")
