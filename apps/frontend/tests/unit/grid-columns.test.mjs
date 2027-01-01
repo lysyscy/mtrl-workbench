@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module';
 import test, { beforeEach } from 'node:test';
 import { act, createElement, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { contentColumn } from '../../src/shared/grid/grid-content-widths.ts';
 import { useGridColumns } from '../../src/shared/grid/grid-columns.ts';
 import { gridColumnSettingsKey } from '../../src/shared/grid/grid-column-settings-state.ts';
 import { gridWidthKey } from '../../src/shared/grid/grid-width-state.ts';
@@ -44,6 +45,7 @@ function fakeGrid() {
     getColDef: () => byId.get(id),
     getActualWidth: () => states.get(id).width,
     getFlex: () => states.get(id).flex,
+    getMinWidth: () => 20,
   });
 
   function update(id, patch, current) {
@@ -103,11 +105,12 @@ globalThis.MockGrid = function AgGridReact({ columnDefs, onGridReady, onFirstDat
     Object.assign(api, {
       setGridOption() {}, getEditingCells: () => [], getPinnedBottomRowCount: () => 0,
       isAnimationFrameQueueEmpty: () => true,
+      emit, getDisplayedRowCount: () => 1,
       renderData: () => onFirstDataRendered({ api }),
       autoSizeColumns() { api.fits++; }, resetRowHeights() { api.resets++; },
       fits: 0, resets: 0,
     });
-    onGridReady({ api });
+    queueMicrotask(() => onGridReady({ api }));
     return () => emit('gridPreDestroyed');
   }, []);
   return null;
@@ -127,16 +130,53 @@ const { ReadGrid, BusinessGrid } = await import('../../src/shared/grid/business-
 hooks.deregister();
 delete globalThis.MockGrid;
 
+function mockGridDom() {
+  Object.assign(globalThis, {
+    MutationObserver: ResizeObserver, requestAnimationFrame: queueMicrotask, getComputedStyle: () => ({}),
+  });
+  document.createElement = tag => Object.assign(new Header(), {
+    nodeType: 1, tagName: tag.toUpperCase(), ownerDocument: document, style: {}, dataset: {}, clientWidth: 800,
+    appendChild() {}, removeChild() {}, setAttribute() {}, removeAttribute() {},
+    querySelector() { return this; }, querySelectorAll: () => [],
+  });
+}
+
+for (const Grid of [BusinessGrid, ReadGrid]) {
+  test(`${Grid.name} waits for content samples even when the measured width is unchanged`, async t => {
+    mockGridDom();
+    let api, layout, hasCell = false;
+    const create = document.createElement.bind(document);
+    document.createElement = tag => Object.assign(create(tag), {
+      getContext: () => ({measureText: text => ({width: text.length * 10})}),
+      setAttribute(name, value) { if (name === 'data-layout-state') layout = value; },
+      querySelector(selector) {
+        if (selector === '.ag-row:not(.ag-row-pinned) .ag-cell') return hasCell ? this : null;
+        if (selector.startsWith('.ag-body-vertical-scroll')) return null;
+        return this;
+      },
+      querySelectorAll: selector => selector === '.ag-header-cell[col-id]'
+        ? [{getAttribute: () => 'code', querySelector: () => null}] : [],
+    });
+    const react = createRoot(document.createElement('div'));
+    t.after(() => act(async () => react.unmount()));
+    const rows = [{code: '0123456789'}];
+    await act(async () => react.render(createElement(Grid, {
+      table: t.name, rows, rowId: () => '1', scale: 1, domLayout: 'normal', singleLine: true,
+      columns: [{field: 'code', ...contentColumn('bounded')}], contentWidths: {rows},
+      grid: {onGridReady: event => { api = event.api; }},
+    })));
+    if (Grid === ReadGrid) await act(async () => api.renderData());
+    assert.equal(layout, 'preparing');
+    hasCell = true;
+    await act(async () => api.emit(Grid === BusinessGrid ? 'firstDataRendered' : 'gridSizeChanged'));
+    assert.equal(layout, 'ready');
+    assert.equal(api.getColumn('code').getActualWidth(), 100);
+  });
+}
+
 for (const [Grid, rows] of [[ReadGrid, [{}]], [ReadGrid, []], [BusinessGrid, [{}]]]) {
   test(`${Grid.name} fits each new grid after an owner change ${rows.length ? 'with data' : 'without data'}`, async t => {
-    Object.assign(globalThis, {
-      MutationObserver: ResizeObserver, requestAnimationFrame: queueMicrotask, getComputedStyle: () => ({}),
-    });
-    document.createElement = tag => Object.assign(new Header(), {
-      nodeType: 1, tagName: tag.toUpperCase(), ownerDocument: document, style: {}, dataset: {}, clientWidth: 800,
-      appendChild() {}, removeChild() {}, setAttribute() {}, removeAttribute() {},
-      querySelector() { return this; }, querySelectorAll: () => [],
-    });
+    mockGridDom();
     const react = createRoot(document.createElement('div'));
     t.after(() => act(async () => react.unmount()));
     const instances = [];

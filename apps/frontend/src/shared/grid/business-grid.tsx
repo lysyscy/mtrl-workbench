@@ -7,7 +7,7 @@ import Button from 'antd/es/button';
 import { gridTheme, contentWidth, pageGridGeometry } from './grid';
 import { PreparedGrid, useGridPresentation } from './grid-presentation';
 import type { GridMeasurement } from './grid-presentation';
-import type { ColumnWidthData } from './grid-content-widths';
+import { contentFitEvents, type ColumnWidthData } from './grid-content-widths';
 import { useGridColumns } from './grid-columns';
 import { GridColumnSettingsTrigger } from './grid-column-settings';
 import { PageActivity } from '@/shared/ui/page-activity';
@@ -87,10 +87,15 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
   useEffect(()=>{if(api&&!rows.length)setRendered(true);},[api,rows.length]);
   useEffect(()=>{
     const node=root.current;if(!active||!node||!api||!rendered||ready)return;let cancelled=false,frame=0;
+    const retryFit=()=>setRetry(n=>n+1);
     const nextFrame=()=>new Promise<void>(resolve=>{frame=requestAnimationFrame(()=>resolve());});
     void (async()=>{try {
-      await fit(fitOnFirstRender);
+      const fitted = await fit(fitOnFirstRender);
       if(cancelled||api.isDestroyed())return;
+      if(!fitted){
+        for(const event of contentFitEvents)api.addEventListener(event,retryFit);
+        return;
+      }
       api.resetRowHeights();
       const renderedRows=()=>{
         if(domLayout!=='autoHeight')return true;
@@ -103,7 +108,10 @@ export function ReadGrid<T>({table,rows,columns,rowId,totals,label,scale:supplie
       do { await nextFrame(); if(cancelled||api.isDestroyed())return; } while(!api.isAnimationFrameQueueEmpty()||!renderedRows());
       setReady(true);setError('');
     } catch(failure) {if(!cancelled)setError(failure instanceof Error?failure.message:'表格尺寸准备失败，请重试。');}})();
-    return()=>{cancelled=true;cancelAnimationFrame(frame);};
+    return()=>{
+      cancelled=true;cancelAnimationFrame(frame);
+      if(!api.isDestroyed())for(const event of contentFitEvents)api.removeEventListener(event,retryFit);
+    };
   },[api,rendered,retry,active,ready,rows,rowId,domLayout,fit,fitOnFirstRender]);
   const {onGridReady,onFirstDataRendered,...options}=grid;
   return <div className={`business-grid-view ${className}`}>

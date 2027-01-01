@@ -193,7 +193,7 @@ test('filter clear reuses full widths; refreshed values, scale and manual widths
   const column = { getColDef:() => definition, getColId:() => 'text', getActualWidth:() => width, getMinWidth:() => 10 };
   const api = {getAllDisplayedColumns:() => [column], getEditingCells:() => editing ? [{}] : [], isDestroyed:() => false,
     addEventListener() {}, removeEventListener() {}, setColumnWidths:changes => { width = changes[0].newWidth; }};
-  const grid = {clientWidth:300, querySelector:() => null, querySelectorAll:() => []};
+  const grid = sampleGrid(['text']);
   const root = {clientWidth:300, contains:() => false, querySelector:s => s === '.ag-root' ? grid : null,
     addEventListener() {}, removeEventListener() {}};
   const globals = {
@@ -240,14 +240,28 @@ test('filter clear reuses full widths; refreshed values, scale and manual widths
   state.layoutKey = '1.4:1';
   binding.fit();
   assert.equal(width, 141);
+  manual = false;
+  state.layoutKey = '1.4:2';
+  assert.equal(binding.fit(), true);
+  assert.equal(width, 120);
 });
+
+function sampleGrid(ids) {
+  return {
+    clientWidth: 320,
+    headers: ids.map(id => ({getAttribute: () => id, querySelector: () => null})),
+    cell: {paddingLeft: '5px', paddingRight: '5px'},
+    querySelector(selector) { return selector === '.ag-row:not(.ag-row-pinned) .ag-cell' ? this.cell : null; },
+    querySelectorAll(selector) { return selector === '.ag-header-cell[col-id]' ? this.headers : []; },
+  };
+}
 
 function contentFixture(t, definitions, content) {
   const widths = new Map(Object.keys(definitions).map(id => [id, 0]));
   const columns = Object.entries(definitions).map(([id, definition]) => ({
     getColId: () => id, getActualWidth: () => widths.get(id), getMinWidth: () => 10, getColDef: () => definition,
   }));
-  const grid = {clientWidth: 320, querySelector: () => null, querySelectorAll: () => []};
+  const grid = sampleGrid(Object.keys(definitions));
   const root = new EventTarget();
   const elements = new Set();
   Object.assign(root, {
@@ -255,7 +269,7 @@ function contentFixture(t, definitions, content) {
     querySelector: selector => selector === '.ag-root' ? grid : null,
     contains: element => elements.has(element),
   });
-  let scheduled = 0;
+  let scheduled = 0, frame;
   const measureCalls = [];
   const document = {
     activeElement: null,
@@ -270,19 +284,23 @@ function contentFixture(t, definitions, content) {
   const restore = [];
   for (const [key, value] of Object.entries({
     document, Element,
-    requestAnimationFrame: () => ++scheduled, cancelAnimationFrame: () => {},
+    requestAnimationFrame: callback => { frame = callback; return ++scheduled; }, cancelAnimationFrame: () => {},
     ResizeObserver: class {disconnect() {}},
-    getComputedStyle: () => ({fontFamily: 'test', fontSize: '14px', fontWeight: '500'}),
+    getComputedStyle: element => element === grid.cell ? element : {fontFamily: 'test', fontSize: '14px', fontWeight: '500'},
   })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
     restore.push(() => { if (original) Object.defineProperty(globalThis, key, original); else delete globalThis[key]; });
   }
-  const api = {
+  const writes = [];
+  const api = Object.assign(new EventTarget(), {
+    getDisplayedRowCount: () => state.content.rows.length,
     getAllDisplayedColumns: () => columns, getEditingCells: () => [], isDestroyed: () => false,
-    addEventListener() {}, removeEventListener() {},
-    setColumnWidths: changes => changes.forEach(({key, newWidth}) => widths.set(key, newWidth)),
-  };
+    setColumnWidths(changes) {
+      writes.push(changes);
+      changes.forEach(({key, newWidth}) => widths.set(key, newWidth));
+    },
+  });
   const state = {active: true, scale: 1, layoutKey: 'test', dragging: null, content};
   const binding = bindContentColumnWidths(api, root, () => state, () => false);
   t.after(() => { binding.dispose(); restore.forEach(reset => reset()); });
@@ -291,8 +309,50 @@ function contentFixture(t, definitions, content) {
     Object.defineProperties(event, {target: {value: target}, relatedTarget: {value: relatedTarget}});
     root.dispatchEvent(event);
   };
-  return {document, state, grid, widths, binding, measureCalls, focusout, Element, scheduled: () => scheduled};
+  return {api, writes, flush: () => frame(), document, state, grid, widths, binding, measureCalls, focusout, Element, scheduled: () => scheduled};
 }
+
+test('mount waits for a header and a body sample before caching full widths', t => {
+  const rows = [{a: 'abcd', b: 'xyz'}];
+  const {api, grid, state, binding, writes, measureCalls, flush} = contentFixture(t, {
+    a: {field: 'a', ...contentColumn('bounded')},
+    b: {field: 'b', ...contentColumn('bounded')},
+  }, {rows, fullRows: rows});
+  const [header] = grid.headers;
+  grid.headers = [];
+  assert.equal(binding.fit(), false);
+  grid.headers = [header];
+  grid.cell = null;
+  assert.equal(binding.fit(), false);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(measureCalls, []);
+  grid.cell = {borderLeftWidth: '1px', borderRightWidth: '1px'};
+  state.active = false;
+  api.dispatchEvent(new Event('firstDataRendered'));
+  flush();
+  assert.deepEqual(writes, []);
+  state.active = true;
+  api.dispatchEvent(new Event('newColumnsLoaded'));
+  flush();
+  assert.deepEqual(writes, [[{key: 'a', newWidth: 42}, {key: 'b', newWidth: 32}]]);
+  grid.headers = [];
+  grid.cell = null;
+  assert.equal(binding.fit(), true);
+  assert.equal(writes.length, 1);
+});
+
+test('empty and fully filtered grids can fit without a body cell', t => {
+  const {api, grid, binding, state, widths} = contentFixture(t, {
+    a: {field: 'a', ...contentColumn('bounded')},
+  }, {rows: []});
+  grid.cell = null;
+  assert.equal(binding.fit(), true);
+  assert.equal(widths.get('a'), 10);
+  state.content = {rows: [{a: 'abcd'}]};
+  api.getDisplayedRowCount = () => 0;
+  assert.equal(binding.fit(), true);
+  assert.equal(widths.get('a'), 50);
+});
 
 test('20,306 cold rows produce the exact sorted p95 with one scan of each field', t => {
   const count = 20_306;

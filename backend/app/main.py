@@ -1,8 +1,6 @@
 """FastAPI 应用装配。
 
-⚠️ **中间件顺序**（工程坑 1.5-16）：**IP 白名单在内 · request_id 居中 · CORS 最外**。
-Starlette 的中间件是"**后 add 的先执行**"，所以实际 add 顺序必须写成：
-`CORS → request_id → IP 白名单`，运行时才得到「白名单最先拦住、CORS 最后套上」。
+中间件后注册先执行，IP 白名单最先检查，GZip 最后执行。
 
 ⚠️ **不引入反向代理**（D1=A）⇒ **一律不信任 `X-Forwarded-For`**，只认 TCP 对端地址，
 避免伪造头绕过白名单。
@@ -28,6 +26,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.core import session as SESS
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger, setup_logging
@@ -86,7 +88,7 @@ def _client_ip(request: Request) -> str:
 def _install_ip_allowlist(app: FastAPI) -> None:
     """应用层 IP 白名单（D1=A）。
 
-    `ALLOWED_IP_CIDRS` 为空时：dev 放行并记 warning；**prod 直接拒绝启动**（不接受"默认全放"）。
+    `ALLOWED_IP_CIDRS` 为空时：dev 放行；**prod 直接拒绝启动**（不接受"默认全放"）。
     """
     settings = get_settings()
     raw = (settings.allowed_ip_cidrs or "").strip()
@@ -97,43 +99,53 @@ def _install_ip_allowlist(app: FastAPI) -> None:
             "ALLOWED_IP_CIDRS 未配置 —— 非 dev 环境拒绝以「默认全放」启动（工程底线·安全）"
         )
 
-    @app.middleware("http")
-    async def ip_allowlist(request: Request, call_next):
-        if not networks:
-            return await call_next(request)
+    app.add_middleware(_IPAllowlist, networks=networks)
+
+
+class _IPAllowlist:
+    def __init__(self, app: ASGIApp, networks):
+        self.app = app
+        self.networks = networks
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.networks:
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
         host = _client_ip(request)
         try:
             addr = ip_address(host)
         except ValueError:
-            return JSONResponse({"code": "forbidden", "message": "来源地址非法"}, status_code=403)
-        if not any(addr in net for net in networks):
+            message = "来源地址非法"
+        else:
+            if any(addr in net for net in self.networks):
+                await self.app(scope, receive, send)
+                return
             get_logger().warning("IP 白名单拦截：{} {}", host, request.url.path)
-            return JSONResponse(
-                {"code": "forbidden", "message": "来源 IP 不在允许范围"},
-                status_code=403,
-            )
-        return await call_next(request)
+            message = "来源 IP 不在允许范围"
+        await JSONResponse({"code": "forbidden", "message": message}, status_code=403)(scope, receive, send)
+
+
+class _SessionLoader:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        SESS.set_current_name("")
+        try:
+            who = SESS.read(Request(scope).cookies.get(SESS.COOKIE_NAME))
+            if who:
+                SESS.set_current_name(who)
+            await self.app(scope, receive, send)
+        finally:
+            SESS.set_current_name("")
 
 
 def _install_session(app: FastAPI) -> None:
-    """把会话 cookie 解成唯一账号身份，放进 `core/session.py` 的 `ContextVar`。
-
-    ⚠️ 这是**登录态进业务字段的唯一通道**：`core/identity.current_operator()` 读那个
-       `ContextVar`（⛔ 业务模块一处都不用改 —— `identity.py` 模块头的承诺）。
-
-    ⚠️⚠️ **每个请求必须先清空再写入**：`ContextVar` 在**线程/任务复用**时会把上一个请求的值
-       带过来 ⇒ 一旦某请求没带 cookie（或 cookie 过期），它就会**继承上一个人的名字** ——
-       那种错**不报错**、只是留痕里的人名**是别人的**，是全系统最难查的一类。
-    """
-    from app.core import session as SESS
-
-    @app.middleware("http")
-    async def session_loader(request: Request, call_next):
-        SESS.set_current_name("")                              # ⚠️ 先清（见上）
-        who = SESS.read(request.cookies.get(SESS.COOKIE_NAME))
-        if who:
-            SESS.set_current_name(who)
-        return await call_next(request)
+    app.add_middleware(_SessionLoader)
 
 
 #: 「写动作」的方法集（未登录 ⇒ 一律拒）—— 读方法（GET/HEAD/OPTIONS）**不在**其中（§1.5.1「只能看」）
@@ -143,43 +155,46 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 AUTH_FREE_WRITE_PATHS = frozenset({"/m15/login", "/api/m15/logout"})
 
 
+class _AuthGate:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] in WRITE_METHODS:
+            request = Request(scope)
+            if request.url.path not in AUTH_FREE_WRITE_PATHS and not SESS.read(request.cookies.get(SESS.COOKIE_NAME)):
+                get_logger().warning("未登录拦截写动作：{} {}", request.method, request.url.path)
+                response = JSONResponse(
+                    {"code": "unauthorized", "message": "未登录：本系统未登录只能查看，改数据请先登录"},
+                    status_code=401,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def _install_auth_gate(app: FastAPI) -> None:
-    """⭐ **未登录 ⇒ 写动作一律拒**（《说明书》§1.5.1 · 2026-09-21 用户裁定「未登录 = 无身份」）。
-
-    ⚠️⚠️ 补它的理由（2026-09-25 用户报障「未登录状态什么都能做」）：原先**没有任何全局鉴权** ——
-       会话中间件只把 cookie 解成"当前登录用户"，**不拦任何请求**；唯一会拒的是 `mod15` 自己的写动作
-       （且返 200 + `ok:false`）⇒ 其余所有模块（付款 / 集采 / 材料 / 项目…）的写端点**零判定**。
-    ⚠️ **读一律放行**（口径原文 =「未登录**只能看**」）：⛔ 不要顺手改成"未登录只渲染登录页" ——
-       这会改变既定只读访问权限，须单独裁定。
-    ⚠️ 与 `_install_session` 共用 `SESS.read`：只接受v2账号票，旧标签票统一重登。
-       新票仍沿用会话票有效即放行的全局策略；角色与停用规则留在既有业务出口。
-    """
-    from app.core import session as SESS
-
-    @app.middleware("http")
-    async def auth_gate(request: Request, call_next):
-        if request.method not in WRITE_METHODS:
-            return await call_next(request)                    # 读：放行（"只能看"）
-        if request.url.path in AUTH_FREE_WRITE_PATHS:
-            return await call_next(request)                    # 登录 / 登出本身
-        if SESS.read(request.cookies.get(SESS.COOKIE_NAME)):
-            return await call_next(request)                    # 有有效会话票 ⇒ 正常走
-        get_logger().warning("未登录拦截写动作：{} {}", request.method, request.url.path)
-        return JSONResponse(
-            {"code": "unauthorized", "message": "未登录：本系统未登录只能查看，改数据请先登录"},
-            status_code=401,
-        )
+    app.add_middleware(_AuthGate)
 
 
-def _install_request_id(app: FastAPI) -> None:
-    @app.middleware("http")
-    async def request_id(request: Request, call_next):
-        rid = (request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12])[:64]
-        request.state.request_id = rid
+class _RequestId:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        rid = (Headers(scope=scope).get("X-Request-ID") or uuid.uuid4().hex[:12])[:64]
+        scope.setdefault("state", {})["request_id"] = rid
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Request-ID"] = rid
+            await send(message)
+
         with get_logger().contextualize(request_id=rid):
-            response = await call_next(request)
-        response.headers["X-Request-ID"] = rid
-        return response
+            await self.app(scope, receive, send_with_id)
 
 
 def _install_cors(app: FastAPI) -> None:
@@ -289,12 +304,7 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
 
-    # ⭐ 压缩（性能 P1 · 2026-09-19）：新壳 `index.html` 未压缩 ≈ 620 KB ⇒ 首屏白等；GZip 后 ≈ 1/5。
-    #    ⚠️ 位置：**最早 add ⇒ 最内层**（本文件 docstring 那条顺序规矩）—— 只压"真正进到应用"的
-    #    正常响应；被白名单拦掉的 403 不经它（本来就不必压）。⚠️ 它是**纯 ASGI** 中间件，
-    #    与外围的 `BaseHTTPMiddleware`（CORS / request_id / 白名单）叠加是安全组合。
-    #    `minimum_size` 以下不压：小响应压了反而更大（多一层 gzip 头）。
-    # Keep cold asset and large JSON reads responsive with the standard gzip level.
+    # GZip 会暂存响应头。文件首块前断连时，外围纯 ASGI 中间件允许下游无输出结束。
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
     # ⚠️ add 顺序 = CORS → audit → session → auth → request_id → 白名单（运行期执行顺序相反）
@@ -303,7 +313,7 @@ def create_app() -> FastAPI:
     install_audit_context(app)
     _install_session(app)
     _install_auth_gate(app)          # ⭐ §1.5.1「未登录 ⇒ 写动作一律拒」（2026-09-25 用户裁定 A）
-    _install_request_id(app)
+    app.add_middleware(_RequestId)
     _install_ip_allowlist(app)
     _install_error_handlers(app)
     app.include_router(home_router)
@@ -344,7 +354,6 @@ def create_app() -> FastAPI:
 
     @app.get("/static/theme.css", include_in_schema=False)
     def theme_css(request: Request) -> Response:
-        from app.core import session as SESS
         from app.core.db import session_scope
         from app.mod15_user import repository as USR
 

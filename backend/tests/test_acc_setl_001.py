@@ -20,6 +20,8 @@ import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
+
 from app.mod07_setl import domain as D
 from app.mod07_setl.models import SetlDetail
 from app.mod07_setl.service import build_page_data, parse_state
@@ -218,3 +220,10 @@ def test_对平判据按两位小数归一后判等且动态判定():
     # ⑥ 全部对平的月份 ⇒ `balance_ok` 为真（同一个口径，不再借页面）
     assert _data(period="2026-08")["balance_ok"] is True
     assert _data(period="2026-07")["balance_ok"] is False
+
+
+def test_warehouse_rejects_nonfinite_amount(tmp_path):
+    row = dict.fromkeys(_SE.HEADER_COLS, None)
+    row["期初金额"] = float("inf")
+    with pytest.raises(TypeError, match="期初金额.*非有限"):
+        _SE.write_warehouse_file([row], tmp_path / "warehouse.xlsx")

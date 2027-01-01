@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { ReactNode, RefObject } from 'react';
 import type { ColDef, ColGroupDef, GridApi, IRowNode } from 'ag-grid-community';
 import { textMeasurementContext } from '@/shared/ui/appearance-ready';
-import { gridTextEditor } from './grid-content-widths';
+import { fitRetryEvents, gridTextEditor } from './grid-content-widths';
 
 export interface TextGridColumn<T> {
   id: string;
@@ -139,7 +139,7 @@ export function applyGridRowHeights<T>(grid: GridApi<T>, rowId: (row: T) => stri
 export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, fit }: {
   root: RefObject<HTMLElement | null>; active: boolean; rows: T[]; totals: T[];
   scope: string; identity: string; columns: TextGridColumn<T>[]; rowId: (row: T) => string; minimum: number; headerMinimum: number;
-  fit?: () => void | Promise<void>;
+  fit?: () => boolean | Promise<boolean>;
 }) {
   const [measurement, setMeasurement] = useState<{ owner: symbol; content: ReactNode } | null>(null);
   const [api, attach] = useState<GridApi<T> | null>(null);
@@ -172,7 +172,7 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
         : rowSize.current.minimum);
       configured.current = grid;
     }
-    let disposed = false, version = 0, frame = 0, pendingEdit = false;
+    let disposed = false, version = 0, frame = 0, pendingEdit = false, pendingFit = false;
     const cancelled = (run: number) => disposed || run !== version || grid.isDestroyed();
     const editable = () => grid.getEditingCells().length > 0 || node.contains(document.activeElement) && document.activeElement?.matches(gridTextEditor);
     const waitForEditor = () => {
@@ -225,8 +225,11 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
       let host: HTMLDivElement | undefined;
       try {
         if (layoutChanged && fitted.current !== `${scope}:${identity}:${geometryStamp()}`) {
-          await fit?.();
-          if (cancelled(run) || !node!.clientWidth || waitForEditor()) return;
+          const success = await fit?.();
+          if (cancelled(run)) return;
+          pendingFit = success === false;
+          if (pendingFit) return;
+          if (!node!.clientWidth || waitForEditor()) return;
           fitted.current = `${scope}:${identity}:${geometryStamp()}`;
         }
         const displayed = grid.getAllDisplayedColumns();
@@ -425,6 +428,8 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     const appearance = new MutationObserver(() => { const next = getComputedStyle(node).font; if (next !== font) { font = next; schedule(); } });
     appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
     const resized = (event: { finished?: boolean }) => { if (event.finished) schedule(); };
+    const retryFit = () => { if (pendingFit) schedule(); };
+    for (const event of fitRetryEvents) grid.addEventListener(event, retryFit);
     grid.addEventListener('columnResized', resized);
     grid.addEventListener('columnVisible', schedule);
     grid.addEventListener('columnPinned', schedule);
@@ -433,7 +438,19 @@ export function useTextGridLayout<T>({ root, active, rows, totals, columns, rowI
     grid.addEventListener('cellEditingStopped', afterEdit);
     node.addEventListener('focusout', afterEdit);
     schedule();
-    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); appearance.disconnect(); grid.removeEventListener('columnResized', resized); grid.removeEventListener('columnVisible', schedule); grid.removeEventListener('columnPinned', schedule); grid.removeEventListener('columnMoved', schedule); grid.removeEventListener('cellEditingStopped', afterEdit); node.removeEventListener('focusout', afterEdit); };
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      appearance.disconnect();
+      for (const event of fitRetryEvents) grid.removeEventListener(event, retryFit);
+      grid.removeEventListener('columnResized', resized);
+      grid.removeEventListener('columnVisible', schedule);
+      grid.removeEventListener('columnPinned', schedule);
+      grid.removeEventListener('columnMoved', schedule);
+      grid.removeEventListener('cellEditingStopped', afterEdit);
+      node.removeEventListener('focusout', afterEdit);
+    };
   }, [api, active, root, rows, totals, columns, rowId, minimum, headerMinimum, scope, identity, retry,fit]);
   return { attach, state, error, measurement: measurement?.content ?? null, concealed: ready.current && appliedIdentity.current !== identity, retry: () => setRetry(n => n + 1) };
 }

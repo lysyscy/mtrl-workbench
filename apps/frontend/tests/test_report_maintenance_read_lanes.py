@@ -5,6 +5,8 @@ appears near its reserved box or retained result and offers a retry. Neither
 state stands in for a real empty result or a real zero count. Controls that need
 the read stay disabled while it is unknown. Other controls stay usable.
 """
+import re
+
 from playwright.sync_api import expect
 
 from test_preview import browser_page as browser_page
@@ -44,7 +46,7 @@ def test_big_month_read_keeps_its_reserved_table_box(server, browser_page):
     assert held, 'The actual first month read was not held'
 
     # The month filter is published and the page is not held by the local read.
-    expect(page.get_by_label('大表核算月', exact=True)).to_be_visible()
+    expect(page.get_by_role('button', name=re.compile(r'^大表核算月：\d{4}-\d{2}$'))).to_be_visible()
     expect(page.locator('.page-loading')).to_have_count(0)
     # One running read is announced once, in its own lane, over a reserved box.
     expect(page.locator('.big-read-status [role=status]')).to_have_count(1)

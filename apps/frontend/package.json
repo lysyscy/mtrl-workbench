@@ -26,7 +26,7 @@
     "antd": "6.7.5",
     "dayjs": "1.11.23",
     "decimal.js": "10.6.0",
-    "motion": "15.0.3",
+    "motion": "15.1.0",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",

@@ -10,6 +10,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
+
 from app.core.db import Base
 
 AUDIT_EXCLUDED_TABLES: frozenset[str] = frozenset({
@@ -98,19 +101,29 @@ def _on_session_tx_end(session: Session) -> None:
 
 
 def install_audit_context(app) -> None:
-    @app.middleware("http")
-    async def audit_context_middleware(request, call_next):
+    app.add_middleware(_AuditContext)
+
+
+class _AuditContext:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
         from app.core import session as SESS
 
         actor = SESS.current_name() or ""
-        rid = getattr(request.state, "request_id", "") or request.headers.get("X-Request-ID") or ""
+        rid = scope.get("state", {}).get("request_id", "") or Headers(scope=scope).get("X-Request-ID") or ""
+        path = scope.get("path", "")
         tokens = (
             actor_context.set(str(actor)[:128]),
             request_id_context.set(str(rid)[:64]),
-            route_context.set(request.url.path[:256]),
+            route_context.set(path[:256]),
         )
         try:
-            return await call_next(request)
+            await self.app(scope, receive, send)
         finally:
             actor_context.reset(tokens[0])
             request_id_context.reset(tokens[1])

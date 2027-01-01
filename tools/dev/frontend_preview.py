@@ -233,34 +233,54 @@ def prune(source_env, *, files_only=False):
 
 def install_preview_auto_login(app, *, port: int, account: str) -> None:
     from fastapi import Request
+    from starlette.datastructures import MutableHeaders
+    from starlette.responses import Response
     from app.core import session
 
     cookie_name = session.COOKIE_NAME
     logged_out_cookie = cookie_name + '_logged_out'
 
-    @app.middleware('http')
-    async def preview_auto_login(request: Request, call_next):
-        response = await call_next(request)
-        if request.headers.get('host') != f'127.0.0.1:{port}':
-            return response
-
+    def append_cookie(request, message):
         path = request.url.path
-        if request.method == 'POST' and path == '/api/m15/logout' and response.status_code == 200:
-            response.set_cookie(logged_out_cookie, '1', max_age=1800, httponly=True, samesite='lax')
-            return response
-
+        status = message['status']
+        headers_out = MutableHeaders(scope=message)
         headers = request.headers
-        if (request.method == 'GET'
+        if request.method == 'POST' and path == '/api/m15/logout' and status == 200:
+            response = Response()
+            response.set_cookie(logged_out_cookie, '1', max_age=1800, httponly=True, samesite='lax')
+        elif (request.method == 'GET'
                 and (path == '/preview' or path.startswith('/preview/'))
                 and path != '/preview/assets' and not path.startswith('/preview/assets/')
                 and headers.get('sec-fetch-mode') == 'navigate'
                 and headers.get('sec-fetch-dest') == 'document'
                 and headers.get('sec-fetch-site') in {'none', 'same-origin'}
-                and (response.status_code == 304 or
-                     (response.status_code == 200 and response.headers.get('content-type', '').startswith('text/html')))
+                and (status == 304 or
+                     (status == 200 and headers_out.get('content-type', '').startswith('text/html')))
                 and cookie_name not in request.cookies and logged_out_cookie not in request.cookies):
+            response = Response()
             response.set_cookie(cookie_name, session.make(account), httponly=True, samesite='lax')
-        return response
+        else:
+            return
+        for cookie in response.headers.getlist('set-cookie'):
+            headers_out.append('set-cookie', cookie)
+
+    class PreviewAutoLogin:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope['type'] != 'http' or (request := Request(scope)).headers.get('host') != f'127.0.0.1:{port}':
+                await self.app(scope, receive, send)
+                return
+
+            async def send_with_cookie(message):
+                if message['type'] == 'http.response.start':
+                    append_cookie(request, message)
+                await send(message)
+
+            await self.app(scope, receive, send_with_cookie)
+
+    app.add_middleware(PreviewAutoLogin)
 
 
 def main() -> None:

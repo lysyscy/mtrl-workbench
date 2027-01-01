@@ -1,4 +1,4 @@
-import type { ColDef, ColumnResizedEvent, GridApi } from 'ag-grid-community';
+import type { ColDef, Column, ColumnResizedEvent, GridApi } from 'ag-grid-community';
 import { textMeasurementContext } from '@/shared/ui/appearance-ready';
 
 type ColumnWidth = { id: string } & (
@@ -116,15 +116,16 @@ function createMeasure(scale: number, body: CSSStyleDeclaration, context: Canvas
   return { text, buttons, px } satisfies WidthMeasure;
 }
 
-function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: number, data: ColumnWidthData<T>) {
-  const grid = root.querySelector<HTMLElement>('.ag-root');
-  const context = textMeasurementContext();
-  if (!grid || !context) return new Map<string, ColumnWidth>();
-  const body = getComputedStyle(grid);
+function measureColumns<T>(api: GridApi<T>, grid: HTMLElement, displayed: Column[], scale: number, data: ColumnWidthData<T>) {
   const sample = grid.querySelector<HTMLElement>('.ag-row:not(.ag-row-pinned) .ag-cell');
-  const cellInsets = sample ? horizontalInsets(getComputedStyle(sample)) : 8 * scale + 2;
+  if (!sample && data.rows.length && api.getDisplayedRowCount() > 0) return;
   const headers = new Map([...grid.querySelectorAll<HTMLElement>('.ag-header-cell[col-id]')].map(element => [element.getAttribute('col-id'), element]));
-  const columns = api.getAllDisplayedColumns().flatMap(column => {
+  if (displayed.length && !headers.size) return;
+  const context = textMeasurementContext();
+  if (!context) return;
+  const body = getComputedStyle(grid);
+  const cellInsets = sample ? horizontalInsets(getComputedStyle(sample)) : 8 * scale + 2;
+  const columns = displayed.flatMap(column => {
     const definition = column.getColDef();
     const content = columnContent(definition);
     if (!content) return [];
@@ -175,6 +176,8 @@ function measureColumns<T>(api: GridApi<T>, root: HTMLElement, scale: number, da
   return new Map(results.map(width => [width.id, width]));
 }
 
+export const fitRetryEvents = ['firstDataRendered', 'newColumnsLoaded', 'gridSizeChanged', 'dragCancelled'] as const;
+export const contentFitEvents = [...fitRetryEvents, 'columnVisible', 'columnPinned'] as const;
 export const gridTextEditor = 'input:not([type=checkbox]):not([type=radio]), select, textarea';
 
 export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, view: () => {
@@ -196,14 +199,14 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
   let deferred = false;
   const editing = () => api.getEditingCells().length > 0 ||
     root.contains(document.activeElement) && document.activeElement?.matches(gridTextEditor);
-  function fit() {
+  function fit(): boolean {
     const { active, scale, layoutKey: key, content: data, dragging } = view();
-    if (disposed || !active || !data || dragging || api.isDestroyed() || !root.clientWidth) return;
-    if (editing()) { deferred = true; return; }
+    if (disposed || !active || !data || dragging || api.isDestroyed() || !root.clientWidth) return false;
+    if (editing()) { deferred = true; return false; }
     deferred = false;
     const displayed = api.getAllDisplayedColumns();
     const grid = root.querySelector<HTMLElement>('.ag-root');
-    if (!grid?.clientWidth) return;
+    if (!grid?.clientWidth) return false;
     const scrollbar = grid.querySelector<HTMLElement>('.ag-body-vertical-scroll:not(.ag-invisible):not(.ag-hidden)');
     const viewport = grid.clientWidth - (scrollbar?.offsetWidth ?? 0);
     const columns = displayed.map(column => column.getColDef());
@@ -217,7 +220,12 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
       fullSnapshot = undefined;
     }
     if (!snapshot || !matches(snapshot)) {
-      snapshot = fullSnapshot && matches(fullSnapshot) ? fullSnapshot : { data, key, columns, widths: measureColumns(api, root, scale, data) };
+      if (fullSnapshot && matches(fullSnapshot)) snapshot = fullSnapshot;
+      else {
+        const widths = measureColumns(api, grid, displayed, scale, data);
+        if (!widths) return false;
+        snapshot = { data, key, columns, widths };
+      }
     }
     const requested = snapshot;
     if (data.rows === data.fullRows) fullSnapshot = requested;
@@ -262,6 +270,7 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
         ? [{ key: id, newWidth }] : [];
     });
     if (changes.length) api.setColumnWidths(changes);
+    return true;
   }
   const schedule = () => {
     cancelAnimationFrame(frame);
@@ -273,8 +282,7 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     if (event.target instanceof Element && event.target.matches(gridTextEditor)
         && !(event.relatedTarget instanceof Element && root.contains(event.relatedTarget) && event.relatedTarget.matches(gridTextEditor))) afterEdit();
   };
-  const events = ['firstDataRendered', 'newColumnsLoaded', 'columnVisible', 'columnPinned', 'gridSizeChanged', 'dragCancelled'] as const;
-  for (const event of events) api.addEventListener(event, schedule);
+  for (const event of contentFitEvents) api.addEventListener(event, schedule);
   api.addEventListener('columnResized', resized);
   api.addEventListener('cellEditingStopped', afterEdit);
   root.addEventListener('focusout', releaseEditor);
@@ -288,7 +296,7 @@ export function bindContentColumnWidths<T>(api: GridApi<T>, root: HTMLElement, v
     observer.disconnect();
     root.removeEventListener('focusout', releaseEditor);
     if (!api.isDestroyed()) {
-      for (const event of events) api.removeEventListener(event, schedule);
+      for (const event of contentFitEvents) api.removeEventListener(event, schedule);
       api.removeEventListener('columnResized', resized);
       api.removeEventListener('cellEditingStopped', afterEdit);
     }

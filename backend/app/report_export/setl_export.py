@@ -157,6 +157,8 @@ def write_warehouse_file(df, path):
             v = row[col]
             if col in NUM_COLS and _is_missing(v):
                 v = None
+            elif isinstance(v, float) and not math.isfinite(v):
+                raise TypeError(f"结算导出第{i + 1}行 {col} 含非有限数值")
             ws.write(i, j, v, fmt)
     for letter, width in COL_WIDTHS.items():
         ws.set_column(f'{letter}:{letter}', width)

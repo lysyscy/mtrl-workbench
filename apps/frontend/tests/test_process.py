@@ -681,3 +681,4 @@ def test_difference_viewport_at_auto_height_boundary(server, browser_page, api, 
     expect(last).to_be_in_viewport()
     last.press('Enter')
     expect(page).to_have_url(re.compile(rf'/inventory\?row={count}$'))
+    expect(page.locator('.inventory-grid[data-layout-state="ready"]')).to_be_visible()

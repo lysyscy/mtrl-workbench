@@ -123,7 +123,7 @@ export function useGridColumns<T>({ table, columns, root, scale, active, content
     [active, scale, layoutRevision, revision, content?.rows, content?.totals, content?.fullRows, content?.readableTextWidth]);
   const fit = useCallback((includeFlex = false) => {
     binding.current?.fit(includeFlex);
-    return contentBinding.current?.fit();
+    return contentBinding.current?.fit() ?? true;
   }, []);
   const widths = { custom: Object.keys(savedWidths).length > 0, error: preferences.getError(), reset: preferences.reset };
   return { definitions, attach, strategy, fit, widths, settings, key: preferences.key };

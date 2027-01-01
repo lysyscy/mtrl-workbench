@@ -188,8 +188,12 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
     reads = {'/healthz', '/app', '/login', '/api/m15/users', '/api/m01/projects',
              '/api/m05/ledger', '/api/m05/ledger/export', '/api/m05/debt', '/api/m05/debt/export', '/api/m05/stats', '/api/m05/flows'}
     writes = {'/m15/login', '/api/m15/logout', '/api/m05/history/save', '/api/m05/history/delete', '/api/m05/ledger/remark'}
-    @app.middleware('http')
-    async def local_only(request, call_next):
+
+    from collections import deque
+    from fastapi import Request
+    from tools.dev.frontend_preview_browser_check import approved_notice_context
+
+    async def permits(request):
         path = request.url.path
         if full_app:
             # Full local business routes; live browser checks require a separately approved scope.
@@ -211,13 +215,40 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
         else:
             allowed = request.method in {'GET', 'HEAD'} and (path in reads or path.startswith(('/preview/', '/static/')))
             allowed = allowed or request.method == 'POST' and path in writes
-        if not allowed:
-            return JSONResponse(status_code=403, content={'ok': False, 'message': '此副本未授权外部动作。' if full_app else '隔离预览仅开放台账本地操作。'})
-        scoped_notice = (full_app and browser_notice_check is not None and
-                         request.method == 'POST' and path == '/api/m03/notices/fetch-jobs')
-        from tools.dev.frontend_preview_browser_check import approved_notice_context
-        with approved_notice_context(browser_notice_check) if scoped_notice else nullcontext():
-            return await call_next(request)
+        return allowed
+
+    class LocalOnly:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope['type'] != 'http':
+                await self.app(scope, receive, send)
+                return
+
+            # Replay only messages read by the notice check, then resume the live stream.
+            buffered = deque()
+
+            async def record():
+                message = await receive()
+                buffered.append(message)
+                return message
+
+            async def replay():
+                return buffered.popleft() if buffered else await receive()
+
+            request = Request(scope, record)
+            if not await permits(request):
+                reason = '此副本未授权外部动作。' if full_app else '隔离预览仅开放台账本地操作。'
+                response = JSONResponse(status_code=403, content={'ok': False, 'message': reason})
+                await response(scope, receive, send)
+                return
+            scoped_notice = (full_app and browser_notice_check is not None and
+                             request.method == 'POST' and request.url.path == '/api/m03/notices/fetch-jobs')
+            with approved_notice_context(browser_notice_check) if scoped_notice else nullcontext():
+                await self.app(scope, replay if buffered else receive, send)
+
+    app.add_middleware(LocalOnly)
     return app
 
 
