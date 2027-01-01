@@ -6,7 +6,7 @@ Configure the active i8 server address (`/api/m14/settings`), switch between **�
 
 ## How to get to it (user POV)
 
-Open **i8 接入层** at `/preview/i8` (or `/preview/i8#execution-records` to jump directly to the expanded **执行记录** section). Select an i8 server and click **保存**, toggle **取数方式** between **工作台直连** and **浏览器已有会话** (connecting or disconnecting the browser relay), filter **执行记录** by **读取范围** (`50`/`100`/`200`) and **动作**, or click **查看明细** / **查看原因** on a run row.
+Open **i8 接入层** at `/preview/i8` (or `/preview/i8#execution-records` to jump directly to the expanded **执行记录** section). Select an i8 server and click **保存**, toggle **取数方式** between **工作台直连** and **浏览器已有会话** (direct mode stops this page’s automatic connection). Use the explicit disconnect control to close the server relay. Filter **执行记录** by **读取范围** (`50`/`100`/`200`) and **动作**, or click **查看明细** / **查看原因** on a run row.
 
 ## Driving it with Playwright/pytest
 

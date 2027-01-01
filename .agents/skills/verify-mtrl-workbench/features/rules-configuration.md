@@ -10,7 +10,7 @@ Open **规则配置** at `/preview/rules`. Switch between **付款通知书** an
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_rules.py::test_actual_rules_and_anonymous_write_protection` to verify live rule listing and that anonymous sessions cannot mutate `/api/m14/rules` or `/api/m14/jc-ignore`. Run `apps/frontend/tests/test_rules.py::test_procurement_rule_create_search_filter_delete` for **集采台账** rule CRUD and cross-tab search, `test_actual_rule_edit_preserves_notice_exclusion_flags` for non-recompute edit guarantees, and `test_actual_rule_add_lost_response_never_resubmits` / `test_rejected_rule_stays_editable_and_confirmed_rule_retries_only_the_read` for uncertain-add recovery.
+Run `apps/frontend/tests/test_rules.py::test_actual_rules_and_anonymous_write_protection` to verify live rule listing and that anonymous sessions cannot mutate `/api/m14/rules` or `/api/m14/jc-ignore`. Run `apps/frontend/tests/test_rules.py::test_procurement_rule_create_search_filter_delete` for **集采台账** rule creation, filtering, deletion, and cross-tab search, `test_actual_rule_edit_preserves_notice_exclusion_flags` for non-recompute edit guarantees, and `test_actual_rule_add_lost_response_never_resubmits` / `test_rejected_rule_stays_editable_and_confirmed_rule_retries_only_the_read` for uncertain-add recovery.
 
 ## Gotchas
 

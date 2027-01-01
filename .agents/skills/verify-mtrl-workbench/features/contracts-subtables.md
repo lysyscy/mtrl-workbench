@@ -2,11 +2,13 @@
 
 ## Sub-features
 
-Single-cell on-demand edit procurement contracts (`ReadModeCell` for inline text/date/payment-term cells; `ContractPaymentMethod` for `payment_method`), select rows with native checkboxes, open supplier-invoice (**供应商发票子表** / **历史未结金额**) / trade-invoice / payment subtable modals (with warn-only 110% overage alerts), add and delete supplier/trade invoices and manual payments with `request_id` idempotent recovery (`/api/m11/subtable-operation?request_id=...`), reference payment notices via **从付款域引用** (`POST /api/m11/link`, without `request_id` lookup), scroll long invoice tables to the last row, and export standard/print workbooks.
+Single-cell on-demand edit procurement contracts (`ReadModeCell` for inline text/date/payment-term cells; `ContractPaymentMethod` for `payment_method`), select rows with native checkboxes, open supplier-invoice (**供应商发票子表** / **历史未结金额**) / trade-invoice / payment subtable modals (110% warnings apply only to supplier and trade invoices, excluding **历史未结金额**), add and delete supplier/trade invoices and manual payments with `request_id` idempotent recovery (`/api/m11/subtable-operation?request_id=...`), follow **已关联通知书** links from the payment subtable and manage associations in [付款通知书](notice-association.md), scroll long invoice tables to the last row, and export standard/print workbooks.
 
 ## How to get to it (user POV)
 
-Open **集采台账** at `/preview/contracts`. Click or focus-and-Enter a contract text/date/payment-term cell to edit (Enter or blur saves, Esc cancels; pressing Enter on empty `arch_no` fills the suggested number; picking a valid return date auto-commits and pointer-clicking opens the native date picker; `ContractPaymentMethod` saves on option change and closes without saving on blur; remarks support double-click full-text editing). Open supplier-invoice or payment subtables from the **子表** button next to the amount cell; for trade-company invoices, first click **显示贸易公司列** on a contract that has a trade company.
+Open **集采台账** at `/preview/contracts`. Click or focus-and-Enter a contract text/date/payment-term cell to edit (Enter or blur saves, Esc cancels; pressing Enter on empty `arch_no` fills the suggested number; picking a valid return date auto-commits and pointer-clicking opens the native date picker; `ContractPaymentMethod` saves on option change and closes without saving on blur; remarks support double-click full-text editing). Open supplier-invoice or payment subtables from the **子表** button next to the amount cell; for trade-company invoices, click **显示贸易公司列** in the toolbar, then **子表** on a row with a trade company.
+
+When included contracts disappear from an i8 fetch, use **只看 i8 已消失** to review retained rows and their subtables. `backend/tests/test_acc_jc_fetch_orch.py::test_missing_contract_scope_history_and_preserved_subtables` covers retention.
 
 ## Driving it with Playwright/pytest
 

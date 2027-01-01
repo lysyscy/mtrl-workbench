@@ -10,7 +10,7 @@ Open **收发结存与提取** at `/preview/settlement`. On **收发结存月报
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_settlement.py::test_real_settlement_row_amounts_and_natural_height` to verify live monthly settlement row amounts, totals, and auto-height grid geometry. Run `apps/frontend/tests/test_settlement.py::test_real_extract_annual_rows_follow_status` and `test_annual_first_visible_geometry_is_final_readonly` to verify **焊材 / 气体提取** status filtering and first-frame read-only layout stability. Use `apps/frontend/tests/test_i8_fetch_entrypoints.py::test_settlement_fetch_entry_and_shared_report_dialog` for the **抓取 i8…** dialog entry.
+Run `apps/frontend/tests/test_settlement.py::test_real_settlement_row_amounts_and_natural_height` to verify the first warehouse’s opening, receipt, issue, and closing amounts and a nonzero grid height. Run `apps/frontend/tests/test_settlement.py::test_real_extract_annual_rows_follow_status` and `test_annual_first_visible_geometry_is_final_readonly` to check the **全部** view (first warehouse and total for each nonempty annual table) and first-frame read-only layout stability. Use `apps/frontend/tests/test_i8_fetch_entrypoints.py::test_settlement_fetch_entry_and_shared_report_dialog` for the **抓取 i8…** dialog entry.
 
 ## Gotchas
 

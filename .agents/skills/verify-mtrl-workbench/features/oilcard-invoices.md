@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Register a manual amount, reconcile a lost reply (including cross-tab recovery), add the invoice number to the saved row, edit recharge ledger dates, and verify archive/linkage behavior.
+Register a manual amount, reconcile a lost reply (including recovery after switching tabs within the oil-card page), add the invoice number to the saved row, edit recharge ledger dates, and verify archive/linkage behavior.
 
 ## How to get to it (user POV)
 
@@ -10,7 +10,7 @@ Open **油卡管理** at `/preview/oilcard` (defaults to **油卡工作台**), s
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_oilcard_manual.py::test_manual_invoice_lost_reply_and_same_row_number`. Scope fields to the **手动增行** dialog and use **分配项目 1**, **分配账户 1**, and **登记已开金额**. Use `apps/frontend/tests/test_oilcard_manual.py` for recharge date entry, `apps/frontend/tests/test_contract_oilcard_read_lanes.py` for workbench tabs/keyboard navigation, `apps/frontend/tests/test_shared_controls.py` for archive drag-lock and transfer/manual-invoice calendar behavior, and `apps/frontend/tests/unit/oilcard-invoices.test.mjs` for `OilManualRegistration` recovery rules. Use `backend/tests/test_oilcard_invoices.py` (including `test_historical_manual_invoice_and_boundary_transfer_keep_original_facts`), `backend/tests/test_oilcard_fee_linkage.py`, and `backend/tests/test_oilcard_big_linkage.py` for originals, manual invoices, and linkage projections.
+Run `apps/frontend/tests/test_oilcard_manual.py::test_manual_invoice_lost_reply_and_same_row_number`. Scope fields to the **手动增行** dialog and use **分配项目 1**, **分配账户 1**, and **登记已开金额**. Use `apps/frontend/tests/test_oilcard_manual.py` for recharge date entry (requires a visible recharge or adjustment row), `apps/frontend/tests/test_contract_oilcard_read_lanes.py` for workbench tabs/keyboard navigation, `apps/frontend/tests/test_shared_controls.py` for archive drag-lock and transfer/manual-invoice calendar behavior, and `apps/frontend/tests/unit/oilcard-invoices.test.mjs` for `OilManualRegistration` recovery rules. Use `backend/tests/test_oilcard_invoices.py` (including `test_historical_manual_invoice_and_boundary_transfer_keep_original_facts`), `backend/tests/test_oilcard_fee_linkage.py`, and `backend/tests/test_oilcard_big_linkage.py` for originals, manual invoices, and linkage projections.
 
 ## Gotchas
 

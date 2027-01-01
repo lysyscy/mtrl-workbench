@@ -10,7 +10,7 @@ Open the home page at `/preview` (readable even before login; failed reads offer
 
 ## Driving it with Playwright/pytest
 
-Run `apps/frontend/tests/test_home.py::test_real_todo_counts_and_scope_links` (and `test_anonymous_home_uses_real_counts_and_narrow_links`). Find each `.home-tile` by its label (**归属待指定**, **集采未关联合同**, **撤单但有牵涉**). Compare `.home-tile-count` (backed by `GET /api/m03/notice-todos`), the destination `todo` query (`ownership`, `jc`, or `void`), and the filtered grid row count against `GET /api/m03/notice-list?period=`. For membership changes after payments or contract links, run `backend/tests/test_notice_list_source.py::test_home_todos_match_list_window_through_payment_and_link_changes` through the backend verification entry.
+Run `apps/frontend/tests/test_home.py::test_real_todo_counts_and_scope_links`. Find each `.home-tile` by its label (**归属待指定**, **集采未关联合同**, **撤单但有牵涉**). Compare `.home-tile-count` (backed by `GET /api/m03/notice-todos`), the destination `todo` query (`ownership`, `jc`, or `void`), and the filtered grid row count against `GET /api/m03/notice-list?period=`. `test_anonymous_home_uses_real_counts_and_narrow_links` checks counts and narrow-screen visibility of **去处理** without following the links. For membership changes after payments or contract links, run `backend/tests/test_notice_list_source.py::test_home_todos_match_list_window_through_payment_and_link_changes` through the backend verification entry.
 
 ## Gotchas
 
