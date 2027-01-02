@@ -13,7 +13,7 @@
 | 前端 | `pnpm --dir apps/frontend lint`、`pnpm --dir apps/frontend knip`、`pnpm --dir apps/frontend typecheck`、`pnpm --dir apps/frontend test:unit` |
 | 暂存检查 | `uv run --directory backend --locked prek run` |
 
-数据库测试须经 `tools/dev/backend_verify.py` 隔离运行；改到共享读出口、模型或主数据时，推 `master` 前跑上表两套 CI 同源全量命令（推后用 `gh run list --branch master --limit 3` 核结果）。**前端或界面改动交付用户验看时，默认直接完成 `--list` → `--prepare-build` → `tools/dev/frontend_preview.py --print-command`（固定 8065，占口先 `--stop --port 8065`）并附单行启动命令**（见[预览指南](docs/guides/frontend-preview.md)）。
+数据库测试须经 `tools/dev/backend_verify.py` 隔离运行；改到共享读出口、模型或主数据时，推 `master` 前跑上表两套 CI 同源全量命令（推后用 `gh run list --branch master --limit 3` 核结果）。**前端或界面改动交付用户验看时，默认先 `--list` 核对 `8065`**：若同工作树同 run 的 `8065` 预览已在运行且未改后端/迁移，直接 `--prepare-build` → `--reload-build` 零重启热切并请用户刷新浏览器（旧实例不支持热切时再回退重开）；否则完成 `--prepare-build` →（占口先 `--stop --port 8065`）→ `--print-command`（固定 `8065`）并附单行启动命令（见[预览指南](docs/guides/frontend-preview.md)）。
 
 ## 项目硬约束与独有约定
 

@@ -70,9 +70,11 @@ def isolated_database(source_env: Path | None = None, *, copy_source: bool = Fal
     if not guard.test_url:
         raise RuntimeError('缺少可确认的专用测试库配置')
     revision = 'head'
+    head_revision = None
     if copy_source:
-        from tools.dev.frontend_preview_copy import source_revision
+        from tools.dev.frontend_preview_copy import source_revision, head_migration
         revision = source_revision(source_url)
+        head_revision = head_migration()
     if preview_schema is not None and (not preview or not re.fullmatch(DISPOSABLE_SCHEMA_PREFIX + '[0-9a-f]{32}', preview_schema)):
         raise RuntimeError('可丢弃预览 schema 名称不符')
     prefix = 'frontend_preview_test_' if preview else 'backend_verify_'
@@ -108,14 +110,15 @@ def isolated_database(source_env: Path | None = None, *, copy_source: bool = Fal
             env['PGAPPNAME'] = schema
         migrate(env, revision, log=log)
         if copy_source:
-            from tools.dev.frontend_preview_copy import assert_upgrade_preserved, clone_from_source, schema_columns, schema_fingerprints
-            clone_from_source(source_url, guard.test_url, schema)
-            columns = schema_columns(guard.test_url, schema)
-            before = schema_fingerprints(guard.test_url, schema, columns=columns)
-            migrate(env, 'head', log=log)
-            check = assert_upgrade_preserved(guard.test_url, schema, before=before, columns=columns, from_revision=revision)
-            if not check['preserved']:
-                raise RuntimeError('目标升级改变了已复制业务数据；保留失败证据')
+            from tools.dev.frontend_preview_copy import assert_upgrade_preserved, clone_from_source
+            receipt = clone_from_source(source_url, guard.test_url, schema)
+            if head_revision is None or revision != head_revision:
+                columns = receipt['columns']
+                before = receipt['tables']
+                migrate(env, 'head', log=log)
+                check = assert_upgrade_preserved(guard.test_url, schema, before=before, columns=columns, from_revision=revision)
+                if not check['preserved']:
+                    raise RuntimeError('目标升级改变了已复制业务数据；保留失败证据')
         if preview:
             scoped = create_engine(guard.test_url, connect_args={'options': env['PGOPTIONS']})
             try:
@@ -178,8 +181,32 @@ def isolated_database(source_env: Path | None = None, *, copy_source: bool = Fal
 
 
 def migrate(env, revision, *, log=None):
-    subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'alembic', 'upgrade', revision],
-                   cwd=ROOT / 'backend', env=env, check=True, stdout=log, stderr=log)
+    from contextlib import redirect_stderr, redirect_stdout
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, pool
+
+    url = env.get('DATABASE_URL', '')
+    options = env.get('PGOPTIONS', '')
+    if not url:
+        subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'alembic', 'upgrade', revision],
+                       cwd=ROOT / 'backend', env=env, check=True, stdout=log, stderr=log)
+        return
+    cfg = Config(str(ROOT / 'backend/alembic.ini'))
+    cfg.set_main_option('script_location', str(ROOT / 'backend/alembic'))
+    cfg.attributes['skip_logging_config'] = True
+    connect_args = {'options': options} if options else {}
+    engine = create_engine(url, connect_args=connect_args, poolclass=pool.NullPool, hide_parameters=True)
+    try:
+        with engine.connect() as connection:
+            cfg.attributes['connection'] = connection
+            if log is not None:
+                with redirect_stdout(log), redirect_stderr(log):
+                    command.upgrade(cfg, revision)
+            else:
+                command.upgrade(cfg, revision)
+    finally:
+        engine.dispose()
 
 
 def prune(source_env, *, files_only=False):
@@ -316,6 +343,10 @@ def main() -> None:
     if args.prepare_build:
         from tools.dev.frontend_preview_server import prepare_build
         prepare_build(args)
+        return
+    if args.reload_build:
+        from tools.dev.frontend_preview_server import reload_build
+        reload_build(args)
         return
     if args.print_command:
         from tools.dev.frontend_preview_server import print_command

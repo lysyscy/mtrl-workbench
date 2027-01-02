@@ -46,7 +46,19 @@ Owner 回执中 `session_identity_verified_by` 固定为 `origin_only`。`declar
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run <run> --prepare-build <run>/work/<new-build>
 ```
 
-入口依次执行现有typecheck/build，保存日志与version清单，核HTML入口、src/public、依赖/构建配置输入及完整资源散列。可在旧实例运行时离线构建；待用清单不会改变旧owner的实际身份。最新产品还核后端/迁移与预览工具输入，纯文档提交不触发重建。运行时theme链接保留，不能把index中的运行期链接改成相对构建资源。
+入口依次执行现有typecheck/build，保存日志与version清单，核HTML入口、src/public、依赖/构建配置输入及完整资源散列。可在旧实例运行时离线构建；待用清单不会改变旧owner的实际身份。需要让正在运行的 `8065` 预览就地切换到新构建（不重建隔离库、不重启 Python 进程）时，再显式执行 `--reload-build`：
+
+```text
+backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --run <run> --reload-build
+```
+
+日常高频调样式时，也可在已启动 `8065` 隔离预览的前提下直接拉起 Vite HMR 代理（改 TSX/CSS 毫秒级生效，复用 `8065` 隔离库与外呼阻断）：
+
+```powershell
+$env:MTRL_API_ORIGIN='http://127.0.0.1:8065'; pnpm --dir apps/frontend dev
+```
+
+新建 `--copy-source --disposable` 隔离库采用进程内 Alembic 迁移、PostgreSQL 原生二进制 `COPY` 流式复制与库内摘要核验（源库已处于 `head` 时跳过冗余升级对比），在保持只读源库隔离与全表计数/摘要核验不变的前提下大幅缩短冷启动时间。最新产品还核后端/迁移与预览工具输入，纯文档提交不触发重建。运行时theme链接保留，不能把index中的运行期链接改成相对构建资源。
 
 输入声明包含组件`pnpm-workspace.yaml`与`patches`；完整预览身份另包含浏览器验证门。新增这些输入前生成的旧清单不再满足最新输入校验，应沿统一入口重建；不手工补写旧清单。已加载正式包可继续运行、保留原回退用途；正式切换与重启按[部署](deployment.md)独立授权执行。
 
@@ -73,9 +85,10 @@ backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --sour
 
 ## 实际核验与退出
 
-Agent 自动核验可在本次运行内启动可丢弃预览，检查结束后正常停止。前端或界面改动交付用户验看时（无论宿主是否回收后台进程），默认用 `--print-command` 生成并附上单行启动命令供用户一键粘贴运行，无需等用户追问；用户可在自己的 PowerShell 终端中运行，预览随该终端运行。
+Agent 自动核验可在本次运行内启动可丢弃预览，检查结束后正常停止。前端或界面改动交付用户验看时，先用 `--list` 核对 `8065` 与本次预览 run 目录（如 `.scratch/run-<id>`），再用 `--prepare-build` 完成前端离线构建：
 
-先确定本次预览 run 目录（如 `.scratch/run-<id>`），再用 `--prepare-build` 完成前端离线构建。若 `8065` 已被旧预览占用，先执行 `--stop --port 8065` 释放端口，再用同一 run 和 `--port 8065` 运行 `--print-command`。工具复用启动时对 run、来源和构建的校验，并检查当前端口占用。执行输出的原命令，确认 `/visual-version` 返回 HTTP 200 后再交付。
+- **同工作树、同 run 的 `8065` 预览已在运行，且本次未改后端 Python / Alembic 迁移**：**不要 `--stop --port 8065`**，直接执行 `frontend_preview.py --run <run> --reload-build` 将运行中的 `8065` 热切到最新构建（校验 `/visual-version` 更新），直接通知用户刷新浏览器验看即可（若旧进程过老不支持热切，再退回下述重开流程）。
+- **尚无活动 `8065` 预览、切换了工作树/run，或本次改了后端/迁移**：若 `8065` 已被旧预览占用，先执行 `--stop --port 8065` 释放端口，再用同一 run 和 `--port 8065` 运行 `--print-command` 生成并附上单行启动命令供用户在 PowerShell 终端中一键粘贴运行，无需等用户追问。工具复用启动时对 run、来源和构建的校验，并检查当前端口占用。执行输出的原命令，确认 `/visual-version` 返回 HTTP 200 后再交付。
 
 ```text
 backend/.venv/Scripts/python.exe -B -X utf8 tools/dev/frontend_preview.py --print-command --source-env <正式检出的.env> --run <run> --copy-source --disposable --port 8065

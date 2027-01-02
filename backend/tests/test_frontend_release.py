@@ -57,3 +57,31 @@ def test_complete_release_uses_react_without_exposing_old_shell(tmp_path, monkey
         assert client.get('/app/fees').content == (root/'index.html').read_bytes()
         assert client.get('/static/shell/core.js').status_code == 404
         assert client.get('/static/theme.css?surface=react').status_code == 200
+
+
+def test_hot_reload_swaps_release_and_ignores_invalid_target(tmp_path):
+    (tmp_path / 'v1').mkdir()
+    (tmp_path / 'v2').mkdir()
+    r1 = release(tmp_path / 'v1', base='/app')
+    r2 = release(tmp_path / 'v2', base='/app')
+    (r2 / 'assets/main.js').write_text('release-v2', encoding='utf-8')
+    (r2 / 'index.html').write_text('<script src="/app/assets/main.js"></script>v2', encoding='utf-8')
+    broken = tmp_path / 'broken'
+    broken.mkdir()
+
+    pointer = {'dir': str(r1)}
+    app = FastAPI()
+    install_frontend(
+        app,
+        str(r1),
+        lambda request, path, media: FileResponse(path, media_type=media, headers={'Cache-Control': 'no-cache'}),
+        base='/app',
+        resolve_dir=lambda: pointer['dir'],
+    )
+    with TestClient(app) as client:
+        assert client.get('/app/assets/main.js').text == 'release'
+        pointer['dir'] = str(r2)
+        assert client.get('/app/assets/main.js').text == 'release-v2'
+        assert b'v2' in client.get('/app/contracts').content
+        pointer['dir'] = str(broken)
+        assert client.get('/app/assets/main.js').text == 'release-v2'

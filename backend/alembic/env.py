@@ -17,12 +17,13 @@ from app.core.db import Base
 
 config = context.config
 
-if config.config_file_name is not None:
+if config.config_file_name is not None and not config.attributes.get("skip_logging_config"):
     fileConfig(config.config_file_name)
 
 # 连接串来源 = .env；⚠️ configparser 会做 % 插值，故把 % 转义
-_url = get_settings().database_url or ""
-config.set_main_option("sqlalchemy.url", _url.replace("%", "%%"))
+if not config.attributes.get("connection"):
+    _url = get_settings().database_url or ""
+    config.set_main_option("sqlalchemy.url", _url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
@@ -41,6 +42,18 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    existing = config.attributes.get("connection")
+    if existing is not None:
+        context.configure(
+            connection=existing,
+            target_metadata=target_metadata,
+            compare_type=True,
+            compare_server_default=True,
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+        return
+
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",

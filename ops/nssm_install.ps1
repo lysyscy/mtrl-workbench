@@ -20,7 +20,7 @@ $PythonExe  = Join-Path $BackendDir '.venv\Scripts\python.exe'
 $LogsDir    = Join-Path $RepoRoot 'var/log'
 $StdOut     = Join-Path $LogsDir 'server.out.log'
 $StdErr     = Join-Path $LogsDir 'server.err.log'
-$AppParams  = '-m uvicorn app.main:app --host 0.0.0.0 --port 8000'
+$AppParams  = '-B -X utf8 -m uvicorn app.main:app --host 0.0.0.0 --port 8000'
 if (-not (Test-Path -LiteralPath $PythonExe)) { Die "找不到 venv Python：$PythonExe" }
 if (-not (Test-Path -LiteralPath (Join-Path $BackendDir 'app\main.py'))) { Die "找不到 backend\app\main.py：$BackendDir" }
 
@@ -83,16 +83,17 @@ if ($LASTEXITCODE -ne 0) { Die "nssm install 失败（exit=$LASTEXITCODE）" }
 & $nssm set $ServiceName AppEnvironmentExtra  'PLAYWRIGHT_BROWSERS_PATH=C:\ProgramData\ms-playwright'
 
 Start-Service -Name $ServiceName
-Start-Sleep -Seconds 5
 $s = Get-Service -Name $ServiceName
+$s.WaitForStatus('Running', [TimeSpan]::FromSeconds(15))
 Say "服务状态=$($s.Status) / $($s.StartType)"
 if ($s.Status -ne 'Running') {
     if (Test-Path -LiteralPath $StdErr) { Get-Content -LiteralPath $StdErr -Tail 40 }
     Die '安装完成但服务未启动。'
 }
 $ok = $false
-foreach ($i in 1..10) {
-    try { if ((Invoke-WebRequest -Uri 'http://127.0.0.1:8000/app' -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $ok = $true; break } }
-    catch { Start-Sleep -Seconds 2 }
+$deadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $deadline) {
+    try { if ((Invoke-WebRequest -Uri 'http://127.0.0.1:8000/app' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } }
+    catch { Start-Sleep -Milliseconds 200 }
 }
 Say "GET /app 探活=$(if ($ok) { '200 OK' } else { '失败（查 var\log\server.err.log）' })"

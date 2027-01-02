@@ -7,12 +7,14 @@ param(
     [string] $RepoRoot    = '',
     [int]    $Tail        = 200,
     [ValidateRange(1,120)] [int] $WaitSec = 20,
-    [switch] $CheckOnly
+    [switch] $CheckOnly,
+    [switch] $Restart
 )
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 $LogsDir = Join-Path $RepoRoot 'var/log'
 if ($CheckOnly -and $Action -ne 'publish') { throw '-CheckOnly 仅用于 -Action publish' }
+if ($Restart -and $Action -ne 'publish') { throw '-Restart 仅用于 -Action publish' }
 
 function Line([string] $m) { Write-Host $m }
 function Assert-Admin {
@@ -92,7 +94,7 @@ function Do-Restart {
             $h = Invoke-WebRequest -Uri 'http://127.0.0.1:8000/healthz' -UseBasicParsing -TimeoutSec 3
             $a = Invoke-WebRequest -Uri 'http://127.0.0.1:8000/app' -UseBasicParsing -TimeoutSec 3
             if ($h.StatusCode -eq 200 -and $a.StatusCode -eq 200) { Line ("已重启 {0}：/healthz=200，/app=200" -f $ServiceName); return }
-        } catch { Start-Sleep -Milliseconds 500 }
+        } catch { Start-Sleep -Milliseconds 100 }
     } while ((Get-Date) -lt $deadline)
     throw "服务已重启，但 ${WaitSec}s 内探活 /healthz 与 /app 未就绪（查 var\log\server.err.log）"
 }
@@ -100,6 +102,7 @@ function Do-Publish {
     $py = Join-Path $RepoRoot 'backend/.venv/Scripts/python.exe'
     $argsList = @('-B', '-X', 'utf8', (Join-Path $RepoRoot 'ops/frontend_release.py'), 'publish', '--service-name', $ServiceName, '--wait-sec', "$WaitSec")
     if ($CheckOnly) { $argsList += '--check-only' }
+    if ($Restart) { $argsList += '--restart' }
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {

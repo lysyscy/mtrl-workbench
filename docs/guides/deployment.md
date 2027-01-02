@@ -18,10 +18,11 @@ ops\nssm\nssm.exe remove mtrl-workbench-server confirm
 ```text
 powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action publish -CheckOnly
 powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action publish
+powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action publish -Restart
 powershell -NoProfile -ExecutionPolicy Bypass -File ops/server_ctl.ps1 -Action restart
 ```
 
-`publish` 沿预览运行时的同一输入声明检查产品源码已全部提交；全部提交后以普通用户执行 `MTRL_FRONTEND_BASE=/app/` 的 `pnpm build` 输出到 `var/frontend/releases/<sha12>.tmp`，校验 `index.html`（含 `/app/assets/`、不含 `/preview/`）后原子切换至 `var/frontend/releases/<sha12>`；随后仅在 UAC 提权阶段停止服务、原子单行更新仓根 `.env` 的 `FRONTEND_APP_DIR`、启动服务并探活 `/healthz` 与 `/app`（核对返回字节与目标 `index.html` 一致）。`-Action restart` 直接重启 NSSM 服务并探活 `/healthz` 与 `/app`（不触碰 `.scratch/`；若前端源码已变，请改用 `-Action publish`）。`-CheckOnly` 仅用于 `publish`，严格只读：仅检查产品工作树干净与当前 `.env` 的 `FRONTEND_APP_DIR` 并输出 JSON，不写入磁盘、不创建 `.scratch/`、不构建前端。
+`publish` 沿预览运行时的同一输入声明检查产品源码已全部提交；全部提交后以普通用户执行 `MTRL_FRONTEND_BASE=/app/` 的 `pnpm build` 输出到临时目录，校验 `index.html`（含 `/app/assets/`、不含 `/preview/`）后原子切换至 `var/frontend/releases/<sha12>`。随后默认先尝试**零停机热切换**：检测 `127.0.0.1:8000/healthz` 在线后原子单行更新仓根 `.env` 的 `FRONTEND_APP_DIR`，运行中的 FastAPI 在下一次请求按 `.env` 修改时间校验并原子切换 `/app` 静态目录，探活 `/healthz` 与 `/app` 返回字节与目标 `index.html` 一致即完成发布（无需 UAC 与停服重启，回执标注 `"mode": "hot-reload"`）。若服务未运行、旧进程尚未支持热切换或显式传入 `-Restart`（对应 `ops/frontend_release.py --restart`），则自动回落至 UAC 提权阶段停止服务、更新 `.env`、启动服务并探活的标准重启切换。`-Action restart` 直接重启 NSSM 服务并探活 `/healthz` 与 `/app`（不触碰 `.scratch/`；后端 Python 代码变更需加载时使用 `-Action restart` 或 `-Action publish -Restart`）。`-CheckOnly` 仅用于 `publish`，严格只读：仅检查产品工作树干净与当前 `.env` 的 `FRONTEND_APP_DIR` 并输出 JSON，不写入磁盘、不创建 `.scratch/`、不构建前端。
 
 切换、启动或探活失败会返回非零，并自动恢复 `.env` 原 `FRONTEND_APP_DIR` 行且重启原服务，其他配置项原样保留。私有配置不写入回执。
 
@@ -64,7 +65,7 @@ i8 会话桥的浏览器安装、更新与连接核对见[扩展说明](../../ap
 
 ## React正式入口与界面回退
 
-`FRONTEND_APP_DIR`指向完整的`/app/`生产构建目录时，FastAPI在`/app`及其深链提供React，`/api`、登录与主题出口保持。旧壳已退役：该配置为空时只提供API及可选的隔离预览，`/app`返回404。配置在新进程加载，不在运行实例上改指针试切。`FRONTEND_PREVIEW_DIR`只管理`/preview`，不构成正式切换。完整候选的构建用`MTRL_FRONTEND_BASE=/app/`；预览构建保持默认`/preview/`，两种构建不可混用，启动检查入口基址及首页引用资源。
+`FRONTEND_APP_DIR`指向完整的`/app/`生产构建目录时，FastAPI在`/app`及其深链提供React，`/api`、登录与主题出口保持。旧壳已退役：该配置为空时只提供API及可选的隔离预览，`/app`返回404。当正式服务启动时已启用 `FRONTEND_APP_DIR`，运行期按仓根 `.env` 的修改时间检测该键变化并经完整基址与资源校验后原子热切 `/app` 静态目录（无效目录会被忽略并继续服务原有效版本）；后端 Python 改动或从空配置首次启用仍需经 `-Action restart` / `-Action publish -Restart` 加载新进程。`FRONTEND_PREVIEW_DIR`只管理`/preview`，不构成正式切换。完整候选的构建用`MTRL_FRONTEND_BASE=/app/`；预览构建保持默认`/preview/`，两种构建不可混用，启动及热切均检查入口基址及首页引用资源。
 
 发布前记录全部构建文件散列，使用正式检出内稳定的`var/frontend/releases/<版本>`目录，一次交付完整目录。界面回退切换到上一套完整React发布资源，保持已核后端、当前数据库和正常业务写入。清空`FRONTEND_APP_DIR`不再提供旧版界面；不能回退旧后端或恢复旧库快照覆盖正常新写入。
 

@@ -47,14 +47,64 @@ def projection(table):
     return select(*columns).order_by(*table.primary_key.columns)
 
 
+_EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
+
+
+def _schema_columns_on(connection, schema: str) -> dict[str, list[str]]:
+    rows = connection.execute(text('''
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = :schema
+        ORDER BY table_name, ordinal_position
+    '''), {'schema': schema}).all()
+    result: dict[str, list[str]] = {}
+    for table_name, col_name in rows:
+        if table_name != 'alembic_version':
+            result.setdefault(table_name, []).append(col_name)
+    return result
+
+
+def _projection_sql(schema: str, table_name: str, columns: list[str]) -> str:
+    exprs = []
+    for col in columns:
+        qcol = identifier(col)
+        if table_name == 'user_account' and col in {'password', 'i8_user', 'i8_password'}:
+            exprs.append(f"''::text AS {qcol}")
+        elif table_name == 'user_account' and col == 'account':
+            exprs.append(f"('preview-source-' || {identifier('id')}::text) AS {qcol}")
+        elif table_name == 'user_account' and col == 'status':
+            exprs.append(f"'已停用'::text AS {qcol}")
+        else:
+            exprs.append(qcol)
+    return f"SELECT {', '.join(exprs)} FROM {identifier(schema)}.{identifier(table_name)}"
+
+
+def _fingerprint_sql(connection, select_sql: str) -> tuple[int, str]:
+    """Compute deterministic row count + SHA-256 multiset digest directly inside PostgreSQL."""
+    sql = (
+        'SELECT count(*), '
+        f"coalesce(encode(sha256(convert_to(string_agg(h, E'\\n' ORDER BY h), 'UTF8')), 'hex'), '{_EMPTY_SHA256}') "
+        f'FROM (SELECT md5(row_to_json(_fp)::text) AS h FROM ({select_sql}) AS _fp) AS _hashes'
+    )
+    count, digest = connection.exec_driver_sql(sql).one()
+    return int(count), str(digest)
+
+
 def fingerprint(connection, statement):
-    digest = hashlib.sha256()
-    count = 0
-    for row in connection.execute(statement).mappings():
-        digest.update(json.dumps(dict(row), sort_keys=True, ensure_ascii=False, default=str).encode('utf-8'))
-        digest.update(b'\n')
-        count += 1
-    return count, digest.hexdigest()
+    compiled = statement.compile(dialect=connection.dialect, compile_kwargs={'literal_binds': True})
+    return _fingerprint_sql(connection, str(compiled))
+
+
+def _copy_table_binary_sql(source, target, select_sql: str, target_schema: str, table_name: str, columns: list[str]) -> None:
+    cols_sql = ','.join(identifier(col) for col in columns)
+    copy_out = f'COPY ({select_sql}) TO STDOUT (FORMAT BINARY)'
+    copy_in = f'COPY {identifier(target_schema)}.{identifier(table_name)} ({cols_sql}) FROM STDIN (FORMAT BINARY)'
+    src_raw = source.connection.driver_connection
+    dst_raw = target.connection.driver_connection
+    with src_raw.cursor() as src_cur, dst_raw.cursor() as dst_cur:
+        with src_cur.copy(copy_out) as reader, dst_cur.copy(copy_in) as writer:
+            for chunk in reader:
+                writer.write(chunk)
 
 
 def copy_snapshot(source, target, source_schema, target_schema):
@@ -95,36 +145,50 @@ def copy_snapshot(source, target, source_schema, target_schema):
                 raise RuntimeError('Copy would leave an external or omitted foreign key')
     names = ','.join(f'{identifier(target_schema)}.{identifier(name)}' for name in sorted(tables - {'alembic_version'}))
     target.exec_driver_sql('TRUNCATE TABLE ' + names + ' RESTART IDENTITY')
-    receipt = {'tables': {}, 'omitted': sorted(OMITTED), 'sequences': 0}
+    source_cols = _schema_columns_on(source, source_schema)
+    target_cols = _schema_columns_on(target, target_schema)
+    receipt = {'tables': {}, 'omitted': sorted(OMITTED), 'sequences': 0, 'columns': target_cols}
+    for name in sorted(OMITTED):
+        if name in target_cols:
+            receipt['tables'][name] = {'rows': 0, 'sha256': _EMPTY_SHA256}
     for name, _ in ordered:
         if name not in retained:
             continue
-        st = Table(name, MetaData(), schema=source_schema, autoload_with=source, resolve_fks=False)
-        tt = Table(name, MetaData(), schema=target_schema, autoload_with=target, resolve_fks=False)
-        if list(st.columns.keys()) != list(tt.columns.keys()):
+        scols = source_cols.get(name, [])
+        tcols = target_cols.get(name, [])
+        if scols != tcols:
             raise RuntimeError('Copy column sets differ')
-        statement = projection(st)
-        rows = source.execute(statement).mappings()
         self_fks = [fk for fk in si.get_foreign_keys(name, schema=source_schema) if fk['referred_table'] == name]
-        if self_fks:
-            pending = [dict(row) for row in rows]
-            inserted = set()
-            while pending:
-                keys = {tuple(row[col] for col in fk['referred_columns']) for row in pending for fk in self_fks}
-                ready = [row for row in pending if all(any(row[col] is None for col in fk['constrained_columns']) or tuple(row[col] for col in fk['constrained_columns']) not in keys or tuple(row[col] for col in fk['constrained_columns']) in inserted for fk in self_fks)]
-                if not ready:
-                    raise RuntimeError('Self-referential records cannot be safely ordered')
-                target.execute(tt.insert(), ready)
-                for row in ready:
-                    for fk in self_fks:
-                        inserted.add(tuple(row[col] for col in fk['referred_columns']))
-                ready_ids = {id(row) for row in ready}
-                pending = [row for row in pending if id(row) not in ready_ids]
-        else:
-            while batch := rows.fetchmany(500):
-                target.execute(tt.insert(), [dict(row) for row in batch])
-        expected = fingerprint(source, statement)
-        actual = fingerprint(target, select(*(tt.c[c.name] for c in st.columns)).order_by(*(tt.c[c.name] for c in st.primary_key.columns)))
+        select_sql = _projection_sql(source_schema, name, scols)
+        expected = _fingerprint_sql(source, select_sql)
+        if expected[0] == 0:
+            receipt['tables'][name] = {'rows': 0, 'sha256': _EMPTY_SHA256}
+            continue
+        target_sql = f"SELECT {', '.join(identifier(c) for c in scols)} FROM {identifier(target_schema)}.{identifier(name)}"
+        target.exec_driver_sql(f'ALTER TABLE {identifier(target_schema)}.{identifier(name)} DISABLE TRIGGER USER')
+        try:
+            if self_fks:
+                st = Table(name, MetaData(), schema=source_schema, autoload_with=source, resolve_fks=False)
+                tt = Table(name, MetaData(), schema=target_schema, autoload_with=target, resolve_fks=False)
+                rows = source.execute(projection(st)).mappings()
+                pending = [dict(row) for row in rows]
+                inserted = set()
+                while pending:
+                    keys = {tuple(row[col] for col in fk['referred_columns']) for row in pending for fk in self_fks}
+                    ready = [row for row in pending if all(any(row[col] is None for col in fk['constrained_columns']) or tuple(row[col] for col in fk['constrained_columns']) not in keys or tuple(row[col] for col in fk['constrained_columns']) in inserted for fk in self_fks)]
+                    if not ready:
+                        raise RuntimeError('Self-referential records cannot be safely ordered')
+                    target.execute(tt.insert(), ready)
+                    for row in ready:
+                        for fk in self_fks:
+                            inserted.add(tuple(row[col] for col in fk['referred_columns']))
+                    ready_ids = {id(row) for row in ready}
+                    pending = [row for row in pending if id(row) not in ready_ids]
+            else:
+                _copy_table_binary_sql(source, target, select_sql, target_schema, name, scols)
+        finally:
+            target.exec_driver_sql(f'ALTER TABLE {identifier(target_schema)}.{identifier(name)} ENABLE TRIGGER USER')
+        actual = _fingerprint_sql(target, target_sql)
         if expected != actual:
             raise RuntimeError('Copied row count or content digest differs')
         receipt['tables'][name] = {'rows': actual[0], 'sha256': actual[1]}
@@ -252,6 +316,20 @@ def restrict_copy_preview(app, *, full_app=False, browser_notice_check=None, pre
     return app
 
 
+def head_migration() -> str:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from tools.dev.workspace_paths import ROOT
+
+    config = Config(str(ROOT / 'backend/alembic.ini'))
+    config.set_main_option('script_location', str(ROOT / 'backend/alembic'))
+    script = ScriptDirectory.from_config(config)
+    heads = script.get_heads()
+    if len(heads) != 1:
+        raise RuntimeError('Migration chain must have a single head')
+    return heads[0]
+
+
 def source_revision(source_url):
     """Inspect the read-only source before preparing a compatible target."""
     from alembic.config import Config
@@ -283,9 +361,7 @@ def schema_columns(url, schema):
             connection.exec_driver_sql('SET TRANSACTION READ ONLY')
             if connection.exec_driver_sql('SELECT current_schema()').scalar_one() != schema:
                 raise RuntimeError('Column schema differs')
-            inspector = inspect(connection)
-            return {name: [column['name'] for column in inspector.get_columns(name, schema=schema)]
-                    for name in inspector.get_table_names(schema=schema) if name != 'alembic_version'}
+            return _schema_columns_on(connection, schema)
     finally:
         engine.dispose()
 
@@ -298,15 +374,16 @@ def schema_fingerprints(url, schema, *, tables=None, columns=None):
             connection.exec_driver_sql('SET TRANSACTION READ ONLY')
             if connection.exec_driver_sql('SELECT current_schema()').scalar_one() != schema:
                 raise RuntimeError('Fingerprint schema differs')
-            names = tables if tables is not None else set(inspect(connection).get_table_names(schema=schema)) - {'alembic_version'}
+            all_cols = columns if columns is not None else _schema_columns_on(connection, schema)
+            names = tables if tables is not None else sorted(all_cols)
             result = {}
             for name in sorted(names):
-                table = Table(name, MetaData(), schema=schema, autoload_with=connection, resolve_fks=False)
-                # Stable multiset ordering also covers tables without a primary key.
-                selected = [table.c[name] for name in columns[name]] if columns is not None else list(table.c)
-                rows = [json.dumps(dict(row), sort_keys=True, ensure_ascii=False, default=str)
-                        for row in connection.execute(select(*selected)).mappings()]
-                result[name] = {'rows': len(rows), 'sha256': hashlib.sha256(('\n'.join(sorted(rows))+'\n').encode('utf-8')).hexdigest()}
+                col_names = all_cols[name]
+                cols_sql = ','.join(identifier(col) for col in col_names)
+                count, digest = _fingerprint_sql(
+                    connection, f'SELECT {cols_sql} FROM {identifier(schema)}.{identifier(name)}'
+                )
+                result[name] = {'rows': count, 'sha256': digest}
             return result
     finally:
         engine.dispose()

@@ -33,6 +33,7 @@ def arguments():
     parser.add_argument('--disposable', action='store_true')
     command = parser.add_mutually_exclusive_group()
     command.add_argument('--prepare-build', type=Path)
+    command.add_argument('--reload-build', action='store_true', help='将活动预览热切换到最新 --prepare-build 产物（不重启库）')
     command.add_argument('--print-command', action='store_true', help='核验后输出单行 PowerShell 预览启动命令')
     command.add_argument('--stop', action='store_true')
     command.add_argument('--list', action='store_true')
@@ -159,7 +160,7 @@ def existing_environment(args, run, guard):
         engine.dispose()
 
 
-def application(args, run, env, owner, version, browser_notice_check=None):
+def application(args, run, env, owner, version, browser_notice_check=None, *, preview_dir_resolver=None):
     from app.core import config
     private = private_state_dir(ROOT) / run.name
     private.mkdir(parents=True, exist_ok=True)
@@ -206,7 +207,7 @@ def application(args, run, env, owner, version, browser_notice_check=None):
     from app.report_export import service as exports
     exports.EXPORT_ROOT = run / 'exports'
     from app.main import create_app
-    app = create_app()
+    app = create_app(preview_dir_resolver=preview_dir_resolver)
     if args.disposable and not args.existing and browser_notice_check is None:
         from tools.dev.frontend_preview import install_preview_auto_login
         install_preview_auto_login(app, port=owner['port'], account=owner['preview_account'])
@@ -248,6 +249,41 @@ def preflight_preview(args):
 def _powershell_path(path):
     escaped = str(path).replace("'", "''").replace('‘', '‘‘').replace('’', '’’')
     return f"'{escaped}'"
+
+
+def reload_build(args):
+    import httpx
+    import time
+    from tools.dev.frontend_preview_runtime import active_preview
+
+    run_dir = owned_run(args.run)
+    try:
+        version = read_json(run_dir / 'reports/version.json')
+    except FileNotFoundError:
+        raise RuntimeError(f'缺少构建版本清单，请对同一个 --run {run_dir} 执行 --prepare-build') from None
+    build = verify_build(version, root=ROOT)
+    if not build.is_relative_to(run_dir / 'work'):
+        raise RuntimeError(f'构建须属于本次运行，请对同一个 --run {run_dir} 执行 --prepare-build')
+    owner_path, owner = active_preview(root=ROOT)
+    if owner_path.parent != run_dir / 'reports':
+        raise RuntimeError('当前活动预览不属于此 --run，拒绝热切换')
+    reload_req = owner_path.parent / 'reload-request.json'
+    write_json(reload_req, {'process': owner['process'], 'build_path': str(build), 'index_sha256': version['index_sha256']})
+    port = owner['port']
+    deadline = time.monotonic() + 5.0
+    last_error = '尚未收到响应'
+    while time.monotonic() < deadline:
+        try:
+            resp = httpx.get(f'http://127.0.0.1:{port}/visual-version', timeout=1.0, trust_env=False)
+            if resp.status_code == 200 and resp.json().get('index_sha256') == version['index_sha256']:
+                print(json.dumps({'ok': True, 'port': port, 'build_path': str(build),
+                                  'index_sha256': version['index_sha256']}, ensure_ascii=False))
+                return
+            last_error = f'HTTP {resp.status_code}'
+        except (httpx.HTTPError, ValueError) as exc:
+            last_error = str(exc)
+        time.sleep(0.05)
+    raise RuntimeError(f'等待活动预览热切换超时（{last_error}；若旧预览未支持 --reload-build，请先 --stop 后重开）')
 
 
 def print_command(args):
@@ -341,16 +377,48 @@ def _serve(args, run, guard, version, browser_notice_check, reservation, path, s
             owner.pop('stopped_at', None)
             if browser_notice_check is not None:
                 owner['browser_notice_check'] = browser_notice_check.receipt()
-            app = application(args, run, env, owner, version, browser_notice_check)
+            reload_file = path.parent / 'reload-request.json'
+            active_build = {'path': version['build_path']}
+
+            def _apply_reload() -> None:
+                try:
+                    req = read_json(reload_file)
+                except FileNotFoundError:
+                    return
+                if req.get('process') != process:
+                    return
+                try:
+                    latest = read_json(run / 'reports/version.json')
+                    next_build = verify_build(latest, root=ROOT)
+                    if not next_build.is_relative_to(run / 'work'):
+                        return
+                    new_sources = product_sources()
+                    active_build['path'] = str(next_build)
+                    owner.update(
+                        source_commit=latest['source_commit'],
+                        product_sources=new_sources,
+                        product_digest=hashlib.sha256(json.dumps(new_sources, sort_keys=True).encode()).hexdigest(),
+                        index_sha256=latest['index_sha256'],
+                        build_path=str(next_build),
+                    )
+                    write_json(path, owner)
+                finally:
+                    reload_file.unlink(missing_ok=True)
+
+            app = application(
+                args, run, env, owner, version, browser_notice_check,
+                preview_dir_resolver=lambda: active_build['path'],
+            )
             write_json(path, owner)
             import uvicorn
             server = uvicorn.Server(uvicorn.Config(app, log_level='warning', access_log=False))
             finished = threading.Event()
             def watch():
-                while not finished.wait(.2):
+                while not finished.wait(.1):
                     if _stop_requested(stop, process):
                         server.should_exit = True
                         return
+                    _apply_reload()
             thread = threading.Thread(target=watch, daemon=True)
             thread.start()
             try:

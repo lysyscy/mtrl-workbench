@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from email.utils import parsedate_to_datetime
 from ipaddress import ip_address, ip_network
 from pathlib import Path
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -293,7 +293,46 @@ def _static_file(request: Request, path: Path, media_type: str) -> Response:
     return response
 
 
-def create_app() -> FastAPI:
+def _env_frontend_app_dir_resolver():
+    """Watch config.ENV_FILE by stat() and return updated FRONTEND_APP_DIR when .env changes."""
+    from dotenv import dotenv_values
+    from app.core import config as core_config
+
+    env_path = core_config.ENV_FILE
+
+    def _stat_sig(path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    last_sig = _stat_sig(env_path)
+    last_val: str | None = None
+
+    def _resolve() -> str | None:
+        nonlocal last_sig, last_val
+        sig = _stat_sig(env_path)
+        if sig is None or sig == last_sig:
+            return last_val
+        last_sig = sig
+        try:
+            parsed = dotenv_values(env_path)
+        except OSError:
+            return last_val
+        raw = next((v for k, v in parsed.items() if k and k.upper() == "FRONTEND_APP_DIR"), None)
+        value = (raw or "").strip()
+        if value:
+            candidate = Path(value)
+            if not candidate.is_absolute():
+                candidate = (env_path.parent / candidate).resolve()
+            last_val = str(candidate)
+        return last_val
+
+    return _resolve
+
+
+def create_app(*, preview_dir_resolver: Callable[[], str | None] | None = None) -> FastAPI:
     setup_logging()
     settings = get_settings()
 
@@ -372,15 +411,30 @@ def create_app() -> FastAPI:
     # 正式入口只挂载完整 React 发布包；空配置用于 API / 隔离预览，不恢复旧壳。
     if settings.frontend_app_dir:
         from app.core.frontend import install_frontend
-        install_frontend(app, settings.frontend_app_dir, _static_file, base='/app')
+        install_frontend(
+            app,
+            settings.frontend_app_dir,
+            _static_file,
+            base='/app',
+            resolve_dir=_env_frontend_app_dir_resolver(),
+        )
 
     # ⚠️ 根路径 `/` 已由 `home_router` 接管（**302 → `/app`** —— 看板已进壳），**别再注册第二个 `/`** ——
     #    FastAPI 按注册顺序匹配（先注册的赢），多注册一个会让人以为是它在生效。
 
     from app.core.frontend import install_preview
-    install_preview(app, settings.frontend_preview_dir, _static_file)
+    install_preview(app, settings.frontend_preview_dir, _static_file, resolve_dir=preview_dir_resolver)
 
     return app
 
 
-app = create_app()
+_DEFAULT_APP: FastAPI | None = None
+
+
+def __getattr__(name: str) -> object:
+    global _DEFAULT_APP
+    if name == "app":
+        if _DEFAULT_APP is None:
+            _DEFAULT_APP = create_app()
+        return _DEFAULT_APP
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

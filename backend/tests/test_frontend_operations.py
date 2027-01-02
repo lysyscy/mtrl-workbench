@@ -497,3 +497,41 @@ def test_server_ctl_show_frontend_dir_strips_quotes_and_inline_comments(
         check=True,
     )
     assert res.stdout.strip() == f"前端目录：{expected}"
+
+
+def test_try_hot_reload_publishes_without_service_restart_and_prunes(tmp_path: Path) -> None:
+    releases = tmp_path / "var/frontend/releases"
+    r1, r2, r3 = (_make_build(releases / (c * 12), f"v{c}") for c in ("1", "2", "3"))
+    for idx, d in enumerate((r1, r2, r3), start=1):
+        os.utime(d, (1000 + idx, 1000 + idx))
+    env_path = tmp_path / ".env"
+    env_path.write_text(f"FRONTEND_APP_DIR={r2.as_posix()}\n", encoding="utf-8")
+
+    def fake_get(path: str) -> httpx.Response:
+        if path == "/healthz":
+            return httpx.Response(200)
+        return httpx.Response(200, content=(Path(release.read_frontend_app_dir(env_path)) / "index.html").read_bytes())
+
+    result = release.try_hot_reload(tmp_path, r3, "3" * 40, wait_sec=0.1, http_get=fake_get)
+    assert result is not None
+    assert result["status"] == "published" and result["mode"] == "hot-reload"
+    assert result["pruned"] == ["1" * 12]
+    assert not r1.exists() and r2.is_dir() and r3.is_dir()
+
+
+def test_try_hot_reload_restores_env_when_running_service_stays_stale(tmp_path: Path) -> None:
+    old_dir = _make_build(tmp_path / "var/frontend/releases/111111111111", "old")
+    new_dir = _make_build(tmp_path / "var/frontend/releases/222222222222", "new")
+    env_path = tmp_path / ".env"
+    original = f"FRONTEND_APP_DIR={old_dir.as_posix()}\r\n".encode("utf-8")
+    env_path.write_bytes(original)
+
+    def stale_get(path: str) -> httpx.Response:
+        if path == "/healthz":
+            return httpx.Response(200)
+        return httpx.Response(200, content=(old_dir / "index.html").read_bytes())
+
+    result = release.try_hot_reload(tmp_path, new_dir, "2" * 40, wait_sec=0.05, http_get=stale_get)
+    assert result is None
+    assert env_path.read_bytes() == original
+    assert not (tmp_path / "var/state/frontend-release/current.json").exists()

@@ -231,6 +231,58 @@ def elevate(args: list[str]) -> int:
         result_path.unlink(missing_ok=True)
 
 
+def try_hot_reload(
+    root: Path,
+    release_dir: Path,
+    commit: str,
+    *,
+    wait_sec: float = 2.0,
+    http_get: Callable[[str], httpx.Response] | None = None,
+) -> dict[str, object] | None:
+    """Switch a running service's /app release in-place without NSSM restart when supported."""
+    env_path = root / ".env"
+    if not env_path.is_file():
+        return None
+    expected_index = validate_build_dir(release_dir)
+    prev_val = read_frontend_app_dir(env_path)
+    prev_dir = (root / prev_val).resolve() if prev_val else None
+
+    def _check_live(getter: Callable[[str], httpx.Response]) -> bool:
+        try:
+            return getter("/healthz").status_code == 200
+        except (httpx.HTTPError, OSError):
+            return False
+
+    def _attempt(getter: Callable[[str], httpx.Response]) -> dict[str, object] | None:
+        if not _check_live(getter):
+            return None
+        _, prev_line = update_frontend_app_dir(env_path, release_dir.resolve())
+        try:
+            probe_http(expected_index, min(wait_sec, 2.0), get=getter)
+        except RuntimeError:
+            update_frontend_app_dir(env_path, prev_val, raw_line=prev_line)
+            return None
+        removed: list[str] = []
+        try:
+            removed = prune_releases(root / "var/frontend/releases", release_dir, prev_dir)
+        except OSError as exc:
+            print(f"清理旧发布目录失败: {exc}", file=sys.stderr)
+        receipt = root / "var/state/frontend-release/current.json"
+        payload = {
+            "commit": commit,
+            "release_dir": release_dir.resolve().as_posix(),
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "mode": "hot-reload",
+        }
+        _atomic_write_text(receipt, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        return {"status": "published", **payload, "pruned": removed, "receipt": receipt.as_posix()}
+
+    if http_get is not None:
+        return _attempt(http_get)
+    with httpx.Client(base_url="http://127.0.0.1:8000", timeout=0.5, trust_env=False) as client:
+        return _attempt(client.get)
+
+
 def probe_http(expected_index: bytes, wait_sec: float, *, get: Callable[[str], httpx.Response] | None = None) -> None:
     if get is None:
         with httpx.Client(base_url="http://127.0.0.1:8000", timeout=3, trust_env=False) as client:
@@ -249,7 +301,7 @@ def probe_http(expected_index: bytes, wait_sec: float, *, get: Callable[[str], h
             last = str(exc)
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"HTTP 探活超时: {last}") from None
-            time.sleep(min(0.25, max(0.01, wait_sec)))
+            time.sleep(min(0.05, max(0.01, wait_sec)))
 
 
 def prune_releases(releases_dir: Path, active: Path, previous: Path | None = None) -> list[str]:
@@ -325,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--service-name", default="mtrl-workbench-server")
     parser.add_argument("--wait-sec", type=int, default=20)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--restart", action="store_true", help="强制通过重启服务切换，跳过零停机热切换")
     parser.add_argument("--apply-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--commit", help=argparse.SUPPRESS)
     parser.add_argument("--result-file", type=Path, help=argparse.SUPPRESS)
@@ -351,6 +404,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             release_dir = build_release(ROOT, sha12)
+            if not args.restart:
+                hot = try_hot_reload(ROOT, release_dir, commit, wait_sec=min(args.wait_sec, 2.0))
+                if hot is not None:
+                    _emit({"ok": True, **hot}, result_file=result_file)
+                    return 0
         else:
             if not args.commit:
                 raise ValueError("--apply-dir 须配合 --commit 使用")
