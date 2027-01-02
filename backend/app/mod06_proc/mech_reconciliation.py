@@ -159,10 +159,12 @@ def annual_values(history, effective, category, *, through=None):
         for ym, fields in reference.items():
             if values.get(ym) is None and fields.get(column) is not None:
                 values[ym] = fields[column]
+    effective_base = history.get('effective_base', {})
     for row in effective:
         value = row['values'].get(column)
         basis = row.get('sources', {}).get(column, {}).get('basis', {})
-        if value is not None or ('amount' in basis and basis['amount'] is None):
+        initial = effective_base.get(row['ym'], {}).get(column)
+        if value is not None or ('amount' in basis and basis['amount'] is None) or initial is not None:
             values[row['ym']] = value
     return {ym: to_money(value) for ym, value in values.items()
             if value not in (None, '') and (through is None or ym <= through)}

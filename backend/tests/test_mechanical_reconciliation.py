@@ -809,11 +809,13 @@ def test_cycle_and_bill_overrides_preserve_monthly_identity_and_real_details(ses
 def test_annual_archive_reference_and_explicit_clears():
     history = {'base_month': '2026-09', 'annual_rows': [{'category': 'zero', 'source': {'year': 2026},
                'cells': {'C': '9999', 'D': '10', 'O': '20', 'P': '30', 'AA': '40', 'AH': '99'}}],
-               'reference_at': {'2026-09': {'2026-03': {'mech_2': '72'}}},
-               'reference_months': {'2026-03': {'mech_2': '71'}},
+               'reference_at': {'2026-09': {'2026-03': {'mech_2': '72'}, '2026-02': {'mech_2': '4850.00'}}},
+               'reference_months': {'2026-03': {'mech_2': '71'}, '2026-02': {'mech_2': '4850.00'}},
+               'effective_base': {'2026-02': {'mech_2': '4850.00'}},
                'original_months': {'2025-05': {'mech_2': '60', 'mech_3': '61'}}}
     effective = [{'ym': '2025-01', 'values': {'mech_2': '2'}}, {'ym': '2025-05', 'values': {'mech_2': None},
-                  'sources': {'mech_2': {'basis': {'amount': None}}}}]
+                  'sources': {'mech_2': {'basis': {'amount': None}}}},
+                 {'ym': '2026-02', 'values': {'mech_2': None}}]
     amounts = R.annual_values(history, effective, 'zero')
     assert amounts == {k: Decimal(v) for k, v in [('2023-02', 99), ('2025-01', 2), ('2025-12', 20),
                                                    ('2026-01', 30), ('2026-03', 72), ('2026-12', 40)]}
