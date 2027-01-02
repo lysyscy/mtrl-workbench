@@ -6,7 +6,7 @@
 
 - 改业务或查字段含义：[当前需求](docs/requirements.md)。
 - 理解结构与跨域关系：[架构](docs/architecture.md)。
-- 开发协作、选测与保存：[贡献指南](CONTRIBUTING.md)；编码约束：[编码规范](CODING_STANDARDS.md)；专项隔离：[验证参考](docs/guides/development-and-verification.md)。部署、服务身份和配置：[部署指南](docs/guides/deployment.md)；恢复：[数据库备份](docs/guides/database-backup.md)。
+- 验证命令、核心约束与入口索引：[AGENTS](AGENTS.md)；专项隔离：[验证参考](docs/guides/development-and-verification.md)。部署、服务身份和配置：[部署指南](docs/guides/deployment.md)；恢复：[数据库备份](docs/guides/database-backup.md)。
 - Agent 按 [AGENTS](AGENTS.md) 的动作入口读取。
 
 ## 仓库地图
