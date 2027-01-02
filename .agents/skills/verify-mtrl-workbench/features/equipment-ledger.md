@@ -8,7 +8,7 @@ Switch across the three coordinated ledgers: the desktop 3-column **设备分布
 
 Open **设备台账** at `/preview/equipment`. Switch between **设备分布** (filter via **分布范围** or `搜索设备或项目`, click a row to edit in the right **设备详情** inspector), **租赁表** (open draft months, triage pending items, adjust project/line rental, and toggle **确认本月租赁费** / **取消确认（解锁）**), and **盘点表** (**在用工具** / **周转材料**), or trigger the workbook download for each tab.
 
-On narrower screens, details open in a drawer. When the scope rail is hidden, use **切换项目**.
+On narrower screens, details open in a drawer. When the scope rail or rental project queue is hidden, use **切换项目**.
 
 ## Driving it with Playwright/pytest
 
@@ -16,4 +16,4 @@ Run `apps/frontend/tests/test_equipment_ui.py::test_equipment_tabs_and_fixed_wor
 
 ## Gotchas
 
-Physical scrap synchronizes distribution and asset book deductions directly (there is no separate financial write-off step); if `in_rental == 'yes'`, scrapping in a draft month creates a `scrap_stop` pending decision. A month without a rental row before the latest recorded month follows historical stop-rental handling. Other unopened months raise a conflict. Confirm/unconfirm applies to any existing rental month with lines (confirmed months lock edits until unlocked via **取消确认（解锁）**), while `>= 2026-12` governs whether unopened months project as `'unconfirmed'` into `mech_0` (draft months project as `'unconfirmed'` starting at `2026-11`). External i8 equipment sync fails closed in ordinary disposable `/preview` via blanked i8 env/credentials and the modal's `config.data?.ready` disable check.
+Physical scrap synchronizes distribution and asset book deductions directly (there is no separate financial write-off step); if `in_rental == 'yes'`, scrapping in a draft month creates a `scrap_stop` pending decision. A month without a rental row before the latest recorded month — or an already-confirmed month — follows historical stop-rental handling. Other unopened months raise a conflict. Confirm/unconfirm applies to any existing rental month with lines (confirmed months lock edits until unlocked via **取消确认（解锁）**), while `>= 2026-12` governs whether unopened months project as `'unconfirmed'` into `mech_0` (draft months project as `'unconfirmed'` starting at `2026-11`). `test_equipment_tabs_and_fixed_workbook_downloads` falls back to `latest_month` when the default current calendar month has `month_exists: false` (since **导出租赁 Excel** is intentionally disabled on unopened months). External i8 equipment sync fails closed in ordinary disposable `/preview` via blanked i8 env/credentials, the `config.data?.ready` disable check on **一键补同步 i8**, and click-time `runWhenReady` gating on **i8 同步与来源**.

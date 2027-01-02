@@ -6,7 +6,7 @@ Edit historical monthly process material cells (`<= 2025-11` without inventory d
 
 ## How to get to it (user POV)
 
-Open **过程资料** at `/preview/process` (defaults to **表② 调整后表**). Click or focus-and-Enter/Space an editable historical cell to enter single-cell edit mode (Enter or blur saves, Esc cancels; no F2 shortcut; adjusted cells show `.process-adjusted` fill/corner triangle with hidden `aria-describedby` **与原表不同** on editable cells and `title`/`aria-label` on non-editable cells), or use **增加历史月份** / **批量导出**. Switch to **差异表** to inspect discrepancies and click **定位原行** to navigate back to the corresponding inventory record.
+Open **过程资料** at `/preview/process` (defaults to **表② 调整后表**). Click or focus-and-Enter/Space an editable historical cell to enter single-cell edit mode (Enter or blur saves, Esc cancels; no F2 shortcut; adjusted cells show `.process-adjusted` fill/corner triangle with hidden `aria-describedby` **与原表不同** on editable cells and `title`/`aria-label` on non-editable cells), or use **增加历史月份** / **增加月份** / **批量导出（先选项目）…**. Switch to **差异表** to inspect discrepancies and click **定位原行** to navigate back to the corresponding inventory record.
 
 ## Driving it with Playwright/pytest
 

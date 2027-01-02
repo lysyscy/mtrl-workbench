@@ -95,7 +95,7 @@ def request_path(request):
     return urlparse(request.url).path
 
 
-def test_equipment_tabs_and_fixed_workbook_downloads(server, browser_page):
+def test_equipment_tabs_and_fixed_workbook_downloads(server, browser_page, api):
     page, _ = browser_page
     open_page(page, server, 'equipment', '设备台账', authenticated=False)
     expect(page.get_by_text('未登录，只读', exact=True)).to_be_visible()
@@ -122,14 +122,23 @@ def test_equipment_tabs_and_fixed_workbook_downloads(server, browser_page):
             expect(page.get_by_role(role, name=re.compile('对账'))).to_have_count(0)
         export = button(page.get_by_role('tabpanel'), label)
         expect(export).to_be_visible()
-        expect(export).to_be_enabled(timeout=30000)
         filename = {
             '设备分布': '设备分布总表.xlsx',
             '盘点表': '流动资产盘点表.xlsx',
         }.get(name)
         if name == '租赁表':
-            month = page.get_by_label('租赁月份', exact=True).input_value()
+            month_input = page.get_by_label('租赁月份', exact=True)
+            month = month_input.input_value()
+            rental = rental_data(api, month)
+            if not rental['month_exists']:
+                latest = rental.get('latest_month')
+                assert latest, '真实副本至少需要一个已开账的租赁月份'
+                month_input.fill(latest)
+                month_input.press('Enter')
+                expect(month_input).to_have_value(latest)
+                month = latest
             filename = f'{month}分公司租赁费.xlsx'
+        expect(export).to_be_enabled(timeout=30000)
         with page.expect_download(timeout=60000) as event:
             export.click()
         download = event.value

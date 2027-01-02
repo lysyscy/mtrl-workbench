@@ -8,7 +8,7 @@ Single-cell on-demand edit procurement contracts (`ReadModeCell` for inline text
 
 Open **集采台账** at `/preview/contracts`. Click or focus-and-Enter a contract text/date/payment-term cell to edit (Enter or blur saves, Esc cancels; pressing Enter on empty `arch_no` fills the suggested number; picking a valid return date auto-commits and pointer-clicking opens the native date picker; `ContractPaymentMethod` saves on option change and closes without saving on blur; remarks support double-click full-text editing). Open supplier-invoice or payment subtables from the **子表** button next to the amount cell; for trade-company invoices, click **显示贸易公司列** in the toolbar, then **子表** on a row with a trade company.
 
-When included contracts disappear from an i8 fetch, use **只看 i8 已消失** to review retained rows and their subtables. `backend/tests/test_acc_jc_fetch_orch.py::test_missing_contract_scope_history_and_preserved_subtables` covers retention.
+When included contracts disappear from an i8 fetch (`missingCount > 0`), the alert banner exposes **只看 i8 已消失** (clicking it clears the tag filter to review all `missing_in_i8` rows and their subtables). `backend/tests/test_acc_jc_fetch_orch.py::test_missing_contract_scope_history_and_preserved_subtables` covers retention.
 
 ## Driving it with Playwright/pytest
 

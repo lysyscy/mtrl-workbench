@@ -6,7 +6,7 @@ Review prioritized reconciliation queues across **报表核对**, **i8 内部核
 
 ## How to get to it (user POV)
 
-Open **机械费** at `/preview/mechanical` (defaults to **表1 公司汇总**, where rental-company internal-rent editing lives; **导出台账…** is available on **表1 公司汇总**, **表2 零租明细**, and **表3 包月明细**). Switch to **核对工作台** to toggle between **报表核对**, **i8 内部核对**, and **通知书核对**, select a project from the prioritized queue, inspect monthly/notice differences (cleared or offset items collapse into **已对平 / 已抵消月份（N 个月）** on **报表核对** / **i8 内部核对**, or **已对平与抵消 N 组** on **通知书核对**), and record or revoke reconciling items (**跨月抵消**, **补齐累计起点**, **忽略此单差额**, **i6历史数据**, and **抓取 i8** are only shown on **报表核对** / **i8 内部核对**).
+Open **机械费** at `/preview/mechanical` (defaults to **表1 公司汇总**, where rental-company internal-rent editing lives; **导出台账…** is available on **表1 公司汇总**, **表2 零租明细**, and **表3 包月明细**). Switch to **核对工作台** to toggle between **报表核对**, **i8 内部核对**, and **通知书核对**, select a project from the prioritized queue (projects with `i8_source_status === 'missing'` promote to tier 2 with `最近 i8 全量抓取未返回` and surface top/desk alerts), inspect monthly/notice differences (cleared or offset items collapse into **已对平 / 已抵消月份（N 个月）** on **报表核对** / **i8 内部核对**, or **已对平与抵消 N 组** on **通知书核对**), and record or revoke reconciling items (**跨月抵消**, **补齐累计起点**, **忽略此单差额**, **i6历史数据**, and **抓取 i8** are only shown on **报表核对** / **i8 内部核对**).
 
 ## Driving it with Playwright/pytest
 
