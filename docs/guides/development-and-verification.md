@@ -34,7 +34,7 @@ React 视觉与交互约束回 [DESIGN.md](../../DESIGN.md)。旧 HTML/JS 壳及
 
 操作前核对[工具边界](../../tools/README.md)，提交时不得跳过钩子。
 
-默认新运行由 `tools/dev/workspace_paths.py` 统一写入主检出 `.scratch/run-<run-id>/<kind>`；路径以回执为准。后端隔离验证的日志和报告留在本轮 `.scratch/run-<run-id>/`；预览候选使用本轮 `work/`，成功关闭后自动释放 `work/`，失败保留现场待查。生产发布回执写入 `var/state/frontend-release/current.json`。`.scratch/` 结论归位后及时清空，闲置超过 14 天的目录自动移入 `D:\_quarantine` 留存 14 天后清理。删除/移动仍核绝对路径、链接边界、实际用途与恢复依据。
+默认新运行由 `tools/dev/workspace_paths.py` 统一写入主检出 `.scratch/run-<run-id>/<kind>`；路径以回执为准。后端隔离验证的日志和报告留在本轮 `.scratch/run-<run-id>/`；预览候选使用本轮 `work/`，成功关闭后自动释放 `work/`，失败保留现场待查。生产发布回执写入 `var/state/frontend-release/current.json`。`.scratch/` 结论归位后及时清空，闲置超过 14 天的目录自动移入 `D:\AppData\quarantine` 留存 14 天后清理。删除/移动仍核绝对路径、链接边界、实际用途与恢复依据。
 
 [暂存检查](../../AGENTS.md#从仓根验证)首次运行会为 Betterleaks 下载并构建 Go 依赖，Windows 需要 Git Bash。修复器改动文件后，核对差异并重新暂存。
 

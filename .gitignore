@@ -50,3 +50,18 @@ desktop.ini
 .workbuddy/
 .codebuddy/
 .cindy-worktrees/
+
+# Impeccable local runtime state (keep shared config/design/surfaces/ignore rules tracked)
+/.impeccable/config.local.json
+/.impeccable/hook.*.json
+/.impeccable/audit/*
+!/.impeccable/audit/ignore.md
+/.impeccable/critique/*
+!/.impeccable/critique/ignore.md
+/.impeccable/live/*
+!/.impeccable/live/config.json
+/.impeccable/questions/
+/.impeccable/mocks/
+/.impeccable/review/
+/.impeccable/build/
+/.impeccable/reference/

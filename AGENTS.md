@@ -19,7 +19,7 @@
 
 - **分层与数据**：`core` 经 `core_bindings` 注入 loader，业务包跨模块调 service，手写 SQL 守表归属；操作人用 `core/identity.py::current_operator`；金额唯一出口 `core/money.py`、`numeric(18,2)`（禁 `float`/整数分列）；月份过滤用日期闭区间（展示可用 `substr`）；模型写在业务包 `models.py` 以外时核对 `models_registry` 加载，缺默认值/约束先修模型。
 - **收尾与提交**：本仓已授权改动完成验证与审查后，精确逐路径暂存并跑真实钩子，由主控合并至 `master`、推送并核远端 SHA（当次限制优先）；`ops/init_db.sql` 按既有裁定保留，不推导新增凭据公开授权。
-- **临时区**：本机临时探索与自动工具输出（`.scratch/run-<id>/`）统一放 `.scratch/`（已忽略、排除格式/静态扫描、仍受密钥扫描覆盖；结论归位后及时清空，闲置 14 天自动移入 `D:\_quarantine` 留存 14 天清理）。
+- **临时区**：本机临时探索与自动工具输出（`.scratch/run-<id>/`）统一放 `.scratch/`（已忽略、排除格式/静态扫描、仍受密钥扫描覆盖；结论归位后及时清空，闲置 14 天自动移入 `D:\AppData\quarantine` 留存 14 天清理）。
 
 ## 按需查阅
 
