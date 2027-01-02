@@ -16,4 +16,4 @@ FastAPI 承载业务，PostgreSQL 保存事实，NSSM 托管现行单 worker 服
 
 ## React 表格与更新边界
 
-改账号工作区、页面保活、表格布局、列宽或刷新时，读[React 工作区与表格架构](architecture/frontend.md)；界面设计和交互规则仍由[前端设计](guides/frontend-design.md)持有。
+改账号工作区、页面保活、表格布局、列宽或刷新时，读[React 工作区与表格架构](architecture/frontend.md)；界面视觉与交互红线归[DESIGN.md](../DESIGN.md)持有。

@@ -106,25 +106,26 @@ Spacing: group-small 8px, group 16px, section 24px
 Radius: input var(--radius-input, 6px), card var(--radius-card, 8px), inner var(--radius-inner, 6px), tag 4px
 North Star: "材料科专业案台"
 Rules:
-- The 语义稳定 Rule. 成功、警告、危险、信息和类别各自使用专用角色。重要状态同时通过文字、位置或形状表达。
-- The 完整数值 Rule. 不借字号、排版或省略改变金额精度、单位和业务口径；自动布局保护完整金额/合计及指定标识，用户主动手调列宽的例外按原规范执行。
-- The 平稳表面 Rule. 普通背景、边界和间距负责分组，浮层用层叠、边界及必要阴影区分前后关系，不给每张业务卡片增加独立悬浮层。
+- The 桌面与鼠标基线 Rule. 仅验桌面四档（2560/1920/1440/960），无手机端；鼠标基线，禁退役快捷键与方向键拦截。
+- The 唯一主色与完整数值 Rule. 同工作区唯一 `type="primary"` 右置；自动布局严禁裁断金额、合计与标识。
+- The 静默保存与三模式弹窗 Rule. 逐格保存全程静默禁整页弃稿钮；弹窗走 `BusinessModal`（compact/scroll-body/pane）。
 Elevation:
-- 轻表面: 现有低阴影角色（--shadow）；并非普通容器默认都使用。
-- 定位浮层: 菜单、选择面板及时间面板（--shadow-pop）。
-- 业务弹窗: 较高层的对话框（--shadow-md），背景遮罩沿--mask。
-- (+1 more)
+- 轻表面：--shadow（非普通容器默认使用）。
+- 定位浮层：菜单、选择与时间面板（--shadow-pop）。
+- (+2 more)
 Don't:
-- Don't 复制业务配色表、让主色换义或只靠颜色表达重要状态。
-- Don't 为密度缩小文字、自动隐藏必要字段或在自动布局裁断金额。
-- Don't 把指定页面的单行策略推广到全站，或擅自恢复用户已放开的手调列宽限制。
-- Don't 为正常逐格保存增加闪动、布局跳变或持续成功提示。
-- Don't 恢复已退役的自定义业务快捷键、跨格导航或专用键盘焦点模式。
-Map: docs/guides/frontend-design.md
-Map: docs/requirements.md
-Map: PRODUCT.md
+- Don't 按移动端（390×844）改造或验收桌面工作台，或超出桌面四档视口（2560×1440@1.12× / 1920×1080@1.0× / 1440×900@1.4× / 960×1000@1.0×）做无依据适配。
+- Don't 恢复已退役的自定义业务快捷键、全站自写 Tab 跨格导航、方向键选择或专用键盘焦点模式（机械费明细本行 `Tab` 除外）。
+- Don't 在同一活动工作区放置多个 `type="primary"` 主色按钮、使用旧 `className="primary"`，或用底部悬浮批量条遮挡数据行。
+- Don't 为密度缩小文字、自动隐藏必要列或在自动布局中裁断金额、合计及指定单据标识。
+- Don't 为正常逐格保存增加闪动、布局跳变、持续成功提示或整页弃稿按钮，或绕过 `BusinessModal` 三模式（compact/scroll-body/pane）私改 `.ant-modal-body` 滚动。
+- Don't 复制色值表、把指定页面的单行策略推广到全站，或只靠颜色表达重要状态。
 Map: backend/app/core/ui_theme.py
 Map: backend/app/mod15_user/domain.py
-Map: apps/frontend/src/shared/ui/ui.css
+Map: apps/frontend/src/app/ui-provider.tsx
+Map: docs/requirements.md
+Map: PRODUCT.md
 Map: apps/frontend/src/app/page-layout.css
+Map: apps/frontend/src/shared/ui/ui.css
+Map: apps/frontend/src/shared/ui/business-modal.css
 Full: .impeccable/design-full.md (read a section when you need its detail)

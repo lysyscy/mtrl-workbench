@@ -27,7 +27,7 @@
 |---|---|
 | 业务、金额、归属或权限 | [当前需求](docs/requirements.md) |
 | 共享结构、写入/审计或刷新链 | [架构](docs/architecture.md) |
-| 界面与文案 | [前端设计](docs/guides/frontend-design.md) |
+| 界面视觉与交互红线 | [DESIGN.md](DESIGN.md)（单页布局归[需求分册](docs/requirements.md)） |
 | React 隔离构建与 8065 预览 | [预览指南](docs/guides/frontend-preview.md) |
 | 浏览器功能验收与路由映射 | [工作台验收技能](.agents/skills/verify-mtrl-workbench/SKILL.md) |
 | 数据库/浏览器专项检查与隔离参数 | [验证参考](docs/guides/development-and-verification.md) |
