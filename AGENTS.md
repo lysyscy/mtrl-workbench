@@ -13,20 +13,21 @@
 | 前端 | `pnpm --dir apps/frontend lint`、`pnpm --dir apps/frontend knip`、`pnpm --dir apps/frontend typecheck`、`pnpm --dir apps/frontend test:unit` |
 | 暂存检查 | `uv run --directory backend --locked prek run` |
 
-数据库测试须经 `tools/dev/backend_verify.py` 隔离运行；改到共享读出口、模型或主数据时，推 `master` 前跑上表两套 CI 同源全量命令（推后用 `gh run list --branch master --limit 3` 核结果）。**前端或界面改动交付用户验看时，默认先 `--list` 核对 `8065`**：若同工作树同 run 的 `8065` 预览已在运行且未改后端/迁移，直接 `--prepare-build` → `--reload-build` 零重启热切并请用户刷新浏览器（旧实例不支持热切时再回退重开）；否则完成 `--prepare-build` →（占口先 `--stop --port 8065`）→ `--print-command`（固定 `8065`）并附单行启动命令（见[预览指南](docs/guides/frontend-preview.md)）。
+数据库测试须经 `tools/dev/backend_verify.py` 隔离运行；改到共享读出口、模型或主数据时，推 `master` 前跑上表两套 CI 同源全量命令（推后用 `gh run list --branch master --limit 3` 核结果）。前端或界面改动交付用户验看时固定复用 `8065`（同工作树同 run 仅改前端时优先热切不重启），具体 `--list`/`--prepare-build`/`--reload-build`/`--print-command` 步骤见[预览指南](docs/guides/frontend-preview.md#实际核验与退出)。
 
 ## 项目硬约束与独有约定
 
-- **分层与数据**：`core` 经 `core_bindings` 注入 loader，业务包跨模块调 service，手写 SQL 守表归属；操作人用 `core/identity.py::current_operator`；金额唯一出口 `core/money.py`、`numeric(18,2)`（禁 `float`/整数分列）；月份过滤用日期闭区间（展示可用 `substr`）；模型写在业务包 `models.py` 以外时核对 `models_registry` 加载，缺默认值/约束先修模型。
+- **数据口径**：金额计算走 `core/money.py`（禁整数分列）；月份过滤用日期闭区间（展示可用 `substr`）。
 - **收尾与提交**：本仓已授权改动完成验证与审查后，精确逐路径暂存并跑真实钩子，由主控合并至 `master`、推送并核远端 SHA（当次限制优先）；`ops/init_db.sql` 按既有裁定保留，不推导新增凭据公开授权。
-- **临时区**：本机临时探索与自动工具输出（`.scratch/run-<id>/`）统一放 `.scratch/`（已忽略、排除格式/静态扫描、仍受密钥扫描覆盖；结论归位后及时清空，闲置 14 天自动移入 `D:\AppData\quarantine` 留存 14 天清理）。
+- **临时区**：本机临时探索与自动工具输出统一放 `.scratch/run-<id>/`（已忽略、仍受密钥扫描），结论归位后及时清空；清理与自动隔离规则见[验证参考](docs/guides/development-and-verification.md#工具与产物)。
 
 ## 按需查阅
 
 | 动作 | 权威入口 |
 |---|---|
 | 业务、金额、归属或权限 | [当前需求](docs/requirements.md) |
-| 共享结构、写入/审计或刷新链 | [架构](docs/architecture.md) |
+| 后端结构、运行、写入与审计 | [架构](docs/architecture.md) |
+| React 工作区、保活与表格架构 | [前端架构](docs/architecture/frontend.md) |
 | 界面视觉与交互红线 | [DESIGN.md](DESIGN.md)（单页布局归[需求分册](docs/requirements.md)） |
 | React 隔离构建与 8065 预览 | [预览指南](docs/guides/frontend-preview.md) |
 | 浏览器功能验收与路由映射 | [工作台验收技能](.agents/skills/verify-mtrl-workbench/SKILL.md) |

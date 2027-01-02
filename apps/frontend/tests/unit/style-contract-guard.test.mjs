@@ -36,3 +36,27 @@ test('style contract: styles.css loads every component sheet and only main impor
   }
   assert.deepEqual(componentImports, [['app/main.tsx', './styles.css']]);
 });
+
+test('style contract: only business-modal.css styles .ant-modal-body and only business-modal.tsx imports antd Modal', () => {
+  const modalBodyOverrides = sheets
+    .filter(file => file !== 'shared/ui/business-modal.css')
+    .filter(file => /\.ant-modal-body\b/.test(css(file)));
+  assert.deepEqual(
+    modalBodyOverrides,
+    [],
+    `Use BusinessModal layout ("compact" | "scroll-body" | "pane") instead of overriding .ant-modal-body in: ${modalBodyOverrides.join(', ')}`,
+  );
+
+  const rawModalImports = files
+    .filter(file => /\.tsx?$/.test(file) && file !== 'shared/ui/business-modal.tsx')
+    .filter(file => {
+      const source = read(file);
+      return /\bfrom\s+['"]antd\/(?:es|lib)\/modal['"]/.test(source)
+        || /\bimport\s*\{[^}]*\bModal\b[^}]*\}\s*from\s*['"]antd['"]/.test(source);
+    });
+  assert.deepEqual(
+    rawModalImports,
+    [],
+    `Use shared/ui/business-modal.tsx (BusinessModal) instead of importing antd Modal directly in: ${rawModalImports.join(', ')}`,
+  );
+});
