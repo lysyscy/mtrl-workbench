@@ -6,8 +6,8 @@ import Button from 'antd/es/button';
 import { ApiError, record, requestJson } from '@/shared/api/api';
 import { BoundedGrid } from '@/shared/grid/bounded-grid';
 import type { BoundedGridMetrics } from '@/shared/grid/bounded-grid';
-import { numberColumnWidth } from '@/shared/grid/grid';
-import type { PaymentContextRow } from './payment-context';
+import { fullTextWidth, numberColumnWidth } from '@/shared/grid/grid';
+import { termWarnings, type PaymentContextRow } from './payment-context';
 import { money } from './notices-api';
 
 function ContractMaterial({ id }: { id: number }) {
@@ -20,10 +20,11 @@ function ContractMaterial({ id }: { id: number }) {
 }
 interface InvoiceView {
   id: string; first: boolean; project: string; amount: string; contractId: number | undefined;
-  invoice: string; term: string; deadline: string;
+  material: string | undefined; contractNo: string; invoice: string; term: string; deadline: string;
 }
 const invoiceId = (item: InvoiceView) => item.id;
 function MaterialCell({data}: ICellRendererParams<InvoiceView>) {
+  if (data?.material !== undefined) return <span>{data.material || '未填写材料名'}</span>;
   return data?.contractId === undefined ? null : <ContractMaterial id={data.contractId}/>;
 }
 
@@ -32,19 +33,21 @@ export const PaymentTerms = memo(function PaymentTerms({rows,notices,amount,scal
   height?: number | undefined; onMetrics?: (metrics: BoundedGridMetrics) => void;
 }) {
   const byId = useMemo(() => new Map(notices.map(row => [row.notice_id, row])), [notices]);
+  const showContractNo = useMemo(() => rows.some(row => (row.contracts?.length ?? 0) > 1 || termWarnings(row).length > 1), [rows]);
   const invoices = useMemo(() => rows.flatMap(row => {
-    const warning = row.term_warning;
-    if (!warning) return [];
+    const warnings = termWarnings(row);
     const notice = byId.get(row.notice_id);
-    return warning.invoices.map((invoice, index) => ({
-      id: row.notice_id+':'+invoice.invoice_id, first: index === 0,
+    return warnings.flatMap((warning, group) => warning.invoices.map((invoice, index) => ({
+      id: [row.notice_id, warning.contract_id, invoice.invoice_id].join(':'), first: index === 0 && group === 0,
       project: index === 0 ? notice?.project_display || '—' : '',
-      contractId: index === 0 ? row.contract_id : undefined,
+      contractId: index === 0 ? warning.contract_id : undefined,
+      material: index === 0 ? warning.material_name : undefined,
+      contractNo: index === 0 && showContractNo ? warning.contract_no || (warning.contract_id ? String(warning.contract_id) : '—') : '',
       invoice: invoice.invoice_date, term: index === 0 ? warning.payment_term : '',
       deadline: invoice.remind_through || '日期范围以外', amount: '',
       notice: index === 0 ? notice : undefined,
-    }));
-  }), [rows, byId]);
+    })));
+  }), [rows, byId, showContractNo]);
   const display = useMemo(() => invoices.map(item => {
     if (!item.first) return item;
     const value = item.notice ? amount(item.notice) : null;
@@ -52,12 +55,16 @@ export const PaymentTerms = memo(function PaymentTerms({rows,notices,amount,scal
   }), [invoices, amount]);
   const bounds = useMemo(() => numberColumnWidth(display.map(item => item.amount), scale), [display, scale]);
   const {initialWidth, minWidth} = bounds, maxWidth = 'maxWidth' in bounds ? bounds.maxWidth : undefined;
+  const contractColumns = useMemo<ColDef<InvoiceView>[]>(() => showContractNo
+    ? [{ field: 'contractNo', headerName: '合同号', ...fullTextWidth(['合同号', ...invoices.map(item => item.contractNo)], scale) }]
+    : [], [showContractNo, invoices, scale]);
   const columns = useMemo<ColDef<InvoiceView>[]>(() => [
     {field:'project',headerName:'付款项目'},
+    ...contractColumns,
     {field:'contractId',colId:'material',headerName:'合同材料名',cellRenderer:MaterialCell},
     {field:'amount',headerName:'本条付款金额',initialWidth,minWidth,...(maxWidth === undefined ? {} : {maxWidth}),cellClass:'money'},
     {field:'invoice',headerName:'发票日期',cellDataType:'text'}, {field:'term',headerName:'账期'}, {field:'deadline',headerName:'提醒截止',cellDataType:'text'},
-  ], [initialWidth, minWidth, maxWidth]);
+  ], [initialWidth, minWidth, maxWidth, contractColumns]);
   if (!display.length) return null;
   return <section className="payment-terms" aria-label="账期提醒"><div className="payment-terms-heading"><strong>未满账期</strong><span>可继续付款</span></div>
     <p>依据录入发票日期计算提醒截止，日期真实性需人工核对；不代表准确应付款日或到期可付金额。</p>

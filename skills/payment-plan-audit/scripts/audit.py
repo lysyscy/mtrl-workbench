@@ -451,7 +451,12 @@ def compare(plan, snapshot, project_map=None, confirmed_method_rows=(), *,
         row['method_prefill'] = ''
         method_problem = ('工作台集采合同付款方式上下文缺失，请重新取得系统快照核实'
                           if n and 'jc_contract' not in n else None)
-        if contract and row['pay_method']:
+        if contract and contract.get('method_conflict'):
+            if row['pay_method'] and row['row'] in confirmed:
+                row['method_exception_confirmed'] = True
+            else:
+                method_problem = '多合同付款方式冲突，待人工核实'
+        elif contract and row['pay_method']:
             method = contract.get('payment_method') or ''
             cno = contract.get('contract_no') or ''
             suffix = f'（{cno}）' if cno else ''

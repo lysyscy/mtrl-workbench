@@ -56,6 +56,8 @@ def write(cell, content):
 
 
 def method_note(row):
+    if ((row.get('system') or {}).get('jc_contract') or {}).get('method_conflict'):
+        return '多合同付款方式冲突，待人工核实'
     if row['pay_method_raw']:
         return f"方式“{row['pay_method_raw']}”待确认"
     candidates = row.get('method_candidates', [])

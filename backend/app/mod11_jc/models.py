@@ -4,7 +4,7 @@
 **§6.4.2**（发票子表：两张同款「发票日期 ＋ 金额」· 一合同 1..N 张）· **§6.4.3**（付款子表：0/1/N ·
 每条标明**来源**、引用付款域时记通知书 id 用于**去重**）· **§6.4.4**（欠款 = 结算 − 付款 ·
 **合同级实时、不拆月度**）· **§6.5.3**（**两态**标记 —— `TAIL-97` 2026-09-25 用户裁定**取消「待确认」**）·
-**§6.6.2**（付款引用：全库去重 · 一对一）。
+**§6.6.2**（付款引用按合同和通知书组合去重）。
 
 ⭐ **§6.4.1 的 19 个字段里只有 14 个落库** —— 其余按口径**一律现场算**（落库就是第二份真相）：
 
@@ -18,9 +18,7 @@
 ⚠️ **两张发票子表合成一张表**（`kind = supplier | trade`）：§6.4.2 明确「两张子表**同款同规则**」
    ⇒ 一张表 ＋ `kind` 列**天然保证两侧同一套逻辑**；⛔ 别拆成两张表（那样同一套规则要写、要判两遍）。
 
-⚠️ **付款子表的 `notice_id` 带全库唯一键**：§6.6.2「同一笔付款通知书**只能被引用一次**（**不分合同、全库去重**）」
-   ⇒ 那条口径的**机器化落点就是 `uq_jc_payment_notice`**；⚠️ SQLite / PG 都允许多个 `NULL`
-   （手工录入的付款没有通知书 id ⇒ 不参与去重）。
+同一合同内通知书唯一。多合同按分配顺序共享一笔通知书的统计付款。
 
 `method`仅保留历史数据库兼容；新约定使用payment_term/payment_method，不转换旧自由文本。
 
@@ -159,15 +157,12 @@ class JcInvoice(Base):
 class JcPayment(Base):
     """集采**付款子表**一行（手工录入 / 从付款域引用 · §6.4.3）。
 
-    ⭐ **全库去重**（§6.6.2）：同一笔付款通知书只能被引用一次 ⇒ `uq_jc_payment_notice`。
-       ⚠️ 注意它**不分合同** —— 去重范围是全库，不是"同一张合同内"。
-    ⚠️ 关联是**一对一**（一条通知书只关联一个合同；换合同 = 先解绑旧的再写新的）—— 由域层保证；
-       本表靠唯一键把"重复引用"从**数据层**就挡掉（⛔ 不指望调用方自觉）。
+    手工付款和单合同关联不设分配金额。
     """
 
     __tablename__ = "jc_payment"
     __table_args__ = (
-        UniqueConstraint("notice_id", name="uq_jc_payment_notice"),
+        UniqueConstraint("contract_id", "notice_id", name="uq_jc_payment_contract_notice"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -177,6 +172,8 @@ class JcPayment(Base):
     pay_date: Mapped[str] = mapped_column(String(10), default="")                        # 付款日期
     amount: Mapped[Decimal] = mapped_column(MONEY, default=0)                              # 付款金额
     source: Mapped[str] = mapped_column(String(8), index=True, default=SRC_MANUAL)       # manual | notice
+    alloc_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    alloc_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     notice_id: Mapped[int | None] = mapped_column(
         # ⚠️ 命名外键；通知书被删 ⇒ 置空（但保留这条付款事实，⛔ 不跟着删）
         ForeignKey("payment_notice.id", ondelete="SET NULL", name="fk_jc_payment_notice"),

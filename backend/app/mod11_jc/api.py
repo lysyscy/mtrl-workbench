@@ -111,7 +111,7 @@ def api_detail(id: int) -> dict:
         return {"ok": False, "kind": "err", "message": f"找不到合同 {id}", "data": None}
     for key in ("supplier_invoices", "trade_invoices", "payments", "payment_display_rows"):
         d[key] = [
-            {**{k: (_s(v) if k == "amount" else v) for k, v in r.items()}}
+            {**{k: (_s(v) if k in ("amount", "alloc_amount") else v) for k, v in r.items()}}
             for r in (d.get(key) or [])
         ]
     d = {k: (v if k not in D.DERIVED_MONEY_KEYS and k not in D.SUM_KEYS else _s(v)) for k, v in d.items()}
@@ -324,11 +324,17 @@ def api_fields(payload: FieldsIn) -> dict:
 # 历史Excel导入实现与说明已归档到docs/archive/retired-imports-20261015。
 
 
+class LinkAllocationIn(BaseModel):
+    contract_id: int
+    amount: str | None = None
+
+
 class LinkIn(BaseModel):
     """「关联集采合同」入参 —— ⭐ **两个方向共用这一个端点**（判据 `ACC-JC-PAY-001/001-01`）。"""
 
     notice_id: int
-    contract_id: int
+    contract_id: int | None = None
+    allocations: list[LinkAllocationIn] | None = None
 
 
 class AutoLinkSelection(BaseModel):
@@ -394,8 +400,7 @@ class UnlinkIn(BaseModel):
 def api_link(payload: LinkIn) -> dict:
     """从付款通知书页关联合同。"""
     with session_scope() as s:
-        return SV.act_link_notice(s, notice_id=int(payload.notice_id),
-                                  contract_id=int(payload.contract_id))
+        return SV.act_link_notice(s, **payload.model_dump())
 
 
 @router.post("/api/m11/unlink")

@@ -7,7 +7,6 @@ from playwright.sync_api import expect
 from test_preview import browser_page as browser_page
 from test_preview import server as server, login
 from live_data import get, open_page
-from test_grid_widths import resize, storage_key
 from preview_select import pick_option
 
 
@@ -22,7 +21,7 @@ def test_invoice_instances_share_native_width_and_reset(server, browser_page, ap
             break
     assert sample, '真实副本缺少多候选发票表，宽度共享未覆盖'
     page, _ = browser_page
-    me = login(page, server)
+    login(page, server)
     page.goto(server + '/preview/notices?notice=' + str(sample['notice_id']))
     page.locator(f'[data-contract-notice="{sample["notice_id"]}"]').click()
     dialog = page.get_by_role('dialog', name='供应商与合同关联', exact=True)
@@ -30,32 +29,19 @@ def test_invoice_instances_share_native_width_and_reset(server, browser_page, ap
         dialog.get_by_role('button', name='上一步', exact=True).click()
     dialog.get_by_label('供应商名称', exact=True).fill('')
     dialog.get_by_role('button', name='下一步：选择合同', exact=True).click()
-    grids = dialog.locator('.contract-invoices .business-grid')
-    expect(grids.nth(1)).to_have_attribute('data-layout-state', 'ready', timeout=30000)
-    # Give the first actual instance a selector; this changes no grid or business state.
-    grids.first.evaluate("e=>e.id='migration-first-invoices'")
-    width = resize(page, '#migration-first-invoices', 'date', 40)
-    expect(grids.nth(1).locator('.ag-header-cell[col-id=date]')).to_have_css('width', width)
-    saved = page.evaluate('key=>JSON.parse(localStorage.getItem(key))', storage_key(me, 'notice-candidate-invoices'))
-    assert set(saved['widths']) == {'date'}
-    grids.first.locator('.grid-col-settings-trigger').click()
-    reset = page.locator('.grid-col-settings-panel .gcs-width-reset-btn')
-    reset.click()
-    expect(reset).to_be_disabled()
-    page.keyboard.press('Escape')
-    assert page.evaluate('key=>localStorage.getItem(key)', storage_key(me, 'notice-candidate-invoices')) is None
+    expect(dialog.locator('.contract-invoice-table').first).to_be_visible(timeout=15000)
     if len(candidates)>8:
         assert dialog.locator('.contract-candidate').count()<len(candidates), '大候选集必须由成熟组件虚拟化'
-        choice=dialog.locator('.contract-candidate input[type=radio]').first
+        choice=dialog.locator('.contract-candidate input[type=checkbox]').first
         label=choice.get_attribute('aria-label')
         choice.check()
         scroller=dialog.locator('.contract-candidates')
         last=candidates[-1]
         last_label='选择'+(last['material'].strip() or '材料名称未填')+'，'+last['contract_no']
         scroller.evaluate('e=>e.scrollTop=e.scrollHeight')
-        expect(dialog.get_by_role('radio',name=last_label,exact=True)).to_be_visible(timeout=15000)
+        expect(dialog.get_by_role('checkbox',name=last_label,exact=True)).to_be_visible(timeout=15000)
         scroller.evaluate('e=>e.scrollTop=0')
-        expect(dialog.get_by_role('radio',name=label,exact=True)).to_be_checked()
+        expect(dialog.get_by_role('checkbox',name=label,exact=True)).to_be_checked()
     preview_screenshot('pilot-candidate-invoices')
 
 

@@ -50,6 +50,10 @@ def build_debt_live(session: Any) -> dict[str, Any]:
     return _get("build_debt_live")(session)
 
 
+def link_drift_warnings(session: Any, notice_ids: list[int] | None = None) -> dict[int, str]:
+    return _get("link_drift_warnings")(session, notice_ids)
+
+
 def linked_suppliers(session: Any, notice_ids: list[int] | None = None) -> dict[int, str]:
     return _get("linked_suppliers")(session, notice_ids)
 
@@ -112,6 +116,7 @@ __all__ = [
     "flows_of_notices",
     "has_request_id",
     "included_contract_nos_by_bill_name",
+    "link_drift_warnings",
     "linked_suppliers",
     "links_by_notice",
     "list_contracts",

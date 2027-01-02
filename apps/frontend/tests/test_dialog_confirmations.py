@@ -81,6 +81,9 @@ def test_discard_confirmation_reuses_contract_content_and_size(server,browser_pa
     size=confirmation.locator('.project-dialog').bounding_box()
     assert abs(size['width']-reference_size['width'])<1,(size,reference_size)
     assert abs(size['height']-reference_size['height'])<1,(size,reference_size)
+    assert 360 <= size['width'] <= 660, size
+    pad=confirmation.locator('.project-dialog').evaluate("e => { const s=getComputedStyle(e); return [parseFloat(s.paddingTop), parseFloat(s.paddingRight), parseFloat(s.paddingBottom), parseFloat(s.paddingLeft)]; }")
+    assert all(value >= 16 for value in pad), pad
     keep.click()
     expect(field).to_have_value('临时筛选（未保存）')
     dialog.get_by_role('button',name='取消',exact=True).click()

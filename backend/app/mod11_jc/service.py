@@ -31,7 +31,7 @@ from app.mod11_jc.models import (
     JcInvoice,
     JcPayment,
 )
-from app.core.money import sum_money
+from app.core.money import ZERO, sum_money, to_money
 
 
 def included_contract_nos_by_bill_name(s: Session) -> dict[str, tuple[str, ...]]:
@@ -104,40 +104,37 @@ def build_list(s: Session, *, tags: list[str] | None = None, arch: str = "",
 
 def payment_display_rows(s: Session, payments: list[dict]) -> list[dict]:
     """统计与实付一致才按笔展示；关联与合同金额仍用原始付款行。"""
-    from app.mod05_flow import service as flows
+    from app.mod03_notice import service as notices
 
-    ids = [int(p["notice_id"]) for p in payments if p["source"] == SRC_NOTICE and p["notice_id"] is not None]
-    by_notice: dict[int, list] = {}
-    for f in flows.flows_of_notices(s, ids):
-        if f.status == "effective" and f.notice_id is not None:
-            by_notice.setdefault(f.notice_id, []).append(f)
+    ids = sorted({p["notice_id"] for p in payments if p["source"] == SRC_NOTICE and p["notice_id"] is not None})
+    links = R.allocations_by_notice(s, ids)
+    stats = notices.stat_paid_of_many(s, ids)
+    by_notice = R.effective_flows(s, ids)
+    slices = {nid: D.split_notice_flows(live, links[nid]) for nid, live in by_notice.items()
+              if sum_money(f["amount"] for f in live) == (stats.get(nid) or ZERO)}
     out = []
     for p in payments:
         if p["source"] != SRC_NOTICE:
             out.append({**p, "display_kind": "manual"})
             continue
-        live = by_notice.get(p["notice_id"], [])
-        if not live and p["amount"] == 0:
-            continue
-        if live and p["amount"] == sum_money(f.amount for f in live):
-            out.extend({**p, "date": f.pay_date, "amount": f.amount,
-                        "flow_id": f.id, "display_kind": "flow"} for f in live)
-        else:
-            out.append({**p, "display_kind": "stat", "mismatch": True})
+        nid = p["notice_id"]
+        split = len(links.get(nid, [])) > 1
+        if nid in slices:
+            out.extend({**p, "date": f["pay_date"], "amount": f["amount"], "flow_id": f["id"],
+                        "display_kind": "flow", "is_split": split} for f in slices[nid][p["contract_id"]])
+        elif p["amount"] or by_notice.get(nid):
+            out.append({**p, "display_kind": "stat", "mismatch": True, "is_split": split})
     return out
 
 
 def notice_payment_effect(s: Session, notice_id: int) -> dict | None:
-    """读取关联合同的付款合计，供撤销事务前后回执使用。"""
-    link = R.payment_of_notice(s, notice_id)
-    if link is None:
+    links = R.link_details_by_notice(s, [notice_id]).get(notice_id, [])
+    if not links:
         return None
-    c = R.contract_of(s, link.contract_id)
-    if c is None:
-        raise MustReportError("关联的集采合同不存在，请刷新页面")
-    amounts = D.contract_amounts(trade_co=c.trade_co, invoices=R.invoices_of(s, c.id),
-                                 payments=R.payments_of(s, c.id))
-    return {"contract_id": c.id, "pay_sum": amounts["pay_sum"]}
+    payments = R.payments_of_many(s, [link["contract_id"] for link in links], include_dates=False)
+    contracts = [{"contract_id": link["contract_id"], "contract_no": link["contract_no"],
+                  "pay_sum": D.pay_sum(payments[link["contract_id"]])} for link in links]
+    return {"contract_id": contracts[0]["contract_id"], "pay_sum": contracts[0]["pay_sum"], "contracts": contracts}
 
 
 def _link_candidates(s: Session, notice_ids: list[int], *, supplier: str | None = None,
@@ -161,6 +158,10 @@ def _link_candidates(s: Session, notice_ids: list[int], *, supplier: str | None 
         current = next(iter(links.get(nid, [])), None)
         rows = D.pick_candidates(contracts=contracts, project_key=key,
                                  supplier=notice.jc_supplier if supplier is None else supplier, current_id=current) if notice else []
+        included = {r["id"] for r in rows}
+        missing = set(links.get(nid, [])) - included
+        if missing:
+            rows.extend(c for c in contracts if c["id"] in missing)
         yield {'notice_id': nid, 'notice': notice, 'project_key': key, 'current_contract_id': current,
                'rows': [{**r, 'project_seq': sequences.get(r['id'])} for r in rows]}
 
@@ -180,8 +181,12 @@ def link_recommendations(s: Session, notice_id: int, *, supplier: str | None = N
         return {'ok': False, 'message': '找不到可关联的集采通知书'}
     key, current, rows = context['project_key'], context['current_contract_id'], context['rows']
     read_only = notice.category != 'jc' or notice.excluded or notice.i8_revoked
+    linked = R.payments_of_notice(s, notice_id)
+    current_links = [{"contract_id": p.contract_id, "alloc_order": p.alloc_order,
+                      "alloc_amount": str(p.alloc_amount) if p.alloc_amount is not None else None} for p in linked]
     if read_only:
-        rows = [r for r in rows if r['id'] == current]
+        current_ids = {p.contract_id for p in linked}
+        rows = [r for r in rows if r['id'] in current_ids]
     actual_supplier = next((r['supplier'] for r in rows if r['id'] == current), notice.jc_supplier)
     ids = [r['id'] for r in rows]
     invoices = R.invoices_of_many(s, ids)
@@ -197,8 +202,11 @@ def link_recommendations(s: Session, notice_id: int, *, supplier: str | None = N
         row['supplier_uninvoiced'] = row['contract_amt'] - row['inv_sum']
         row['trade_uninvoiced'] = (row['trade_contract_amt'] - row['trade_inv_sum']
                                     if row['trade_contract_amt'] is not None else None)
-        linked = [{'code': prior[nid].bill_no, 'amount': prior[nid].amount_approved}
-                  for nid in row['notice_ids'] if nid in prior]
+        linked = [
+            {'code': prior[int(p['notice_id'])].bill_no,
+             'amount': p['alloc_amount'] if p.get('alloc_amount') is not None else prior[int(p['notice_id'])].amount_approved}
+            for p in paid if p.get('notice_id') is not None and int(p['notice_id']) in prior
+        ]
         row['recommendation'] = D.recommend_link(amount=notice.amount_approved, title=(notice.fields or {}).get('BillName', ''),
                                          remark=(notice.fields or {}).get('Remark', ''),
                                          contract_no=row['contract_no'], trade_co=row['trade_co'],
@@ -207,7 +215,7 @@ def link_recommendations(s: Session, notice_id: int, *, supplier: str | None = N
             row['recommendation']['reasons'] = []
     rows.sort(key=lambda r: (not bool(r['date']), r['date'], r['id']))
     return {'ok': True, 'notice_amount': str(notice.amount_approved), 'current_contract_id': current,
-            'notice_title': (notice.fields or {}).get('BillName', ''),
+            'current_links': current_links, 'notice_title': (notice.fields or {}).get('BillName', ''),
             'supplier': actual_supplier, 'read_only': bool(read_only), 'project_key': key, 'rows': rows}
 
 
@@ -535,51 +543,73 @@ def act_del_payment(s: Session, *, payment_id: int, request_id: str | None = Non
 
 # ---------------------------------------------------------------- 付款域双向引用（`M5-5`）
 
-def act_link_notice(s: Session, *, notice_id: int, contract_id: int) -> dict:
-    """**关联**：把这笔集采付款通知书关联到一张集采合同 ⇒ 写合同的**付款子表**（`source=notice`）。
-
-    合同与通知书页读取同一条付款子表关联记录。
-    ⭐ 判据 `001-03`「一条通知书**只能关联一个合同**（换合同 = **先解绑再写新**）」⇒ 见下面第 1 步。
-    ⚠️ **⛔ 不做金额校验**（判据 `001-04`：通知书金额与合同欠款不一致 ⇒ **只提示、不拦**）。
-       注意这与"子表**手工录入**金额必须 > 0"**不冲突** —— 那条管的是**录入**，这里是**引用既有付款事实**：
-       关联只记录关系；读取时动态取通知书**统计付款金额**，零值保持零，不回退审批金额。
-    """
+def act_link_notice(s: Session, *, notice_id: int, contract_id: int | None = None,
+                    allocations: list[dict] | None = None) -> dict:
     from app.mod03_notice import service as notices
-    from app.mod11_jc.models import JcContract
 
+    def error(message: str) -> dict:
+        return {"ok": False, "kind": "err", "message": message}
+
+    if (contract_id is None) == (allocations is None) or allocations == []:
+        return error("请选择合同或提供分配明细，两者只能选一项")
+    ids = [a["contract_id"] for a in allocations] if allocations else [int(contract_id or 0)]
     s.flush()
-    notice = notices.get_notice(s, int(notice_id), with_for_update=True, populate_existing=True)
+    notice = notices.get_notice(s, notice_id, with_for_update=True, populate_existing=True)
     if notice is None:
-        return {"ok": False, "kind": "err", "message": f"找不到付款通知书 {notice_id}"}
-    contract = s.get(JcContract, int(contract_id))
-    if contract is None:
-        return {"ok": False, "kind": "err", "message": f"找不到集采合同 {contract_id}"}
-    if notice.category != 'jc' or notice.excluded or notice.i8_revoked:
-        return {"ok": False, "kind": "err", "message": "仅有效集采通知书可新增或更换关联；已有关系仍可查看、解除"}
-    if notice.ownership_id is None or notice.ownership_id != contract.project_id:
-        return {"ok": False, "kind": "err", "message": "只能关联本通知书所属项目的合同，请重读核对项目归属"}
+        return error(f"找不到付款通知书 {notice_id}")
+    if notice.category != "jc" or notice.excluded or notice.i8_revoked:
+        return error("仅有效集采通知书可新增或更换关联；已有关系仍可查看、解除")
+    contracts = R.contracts_for_link(s, ids)
+    for cid in ids:
+        if cid not in contracts:
+            return error(f"找不到集采合同 {cid}")
+        if notice.ownership_id is None or contracts[cid].project_id != notice.ownership_id:
+            return error("只能关联本通知书所属项目的合同，请重读核对项目归属")
 
-    # 1) **一对一**：换合同 ⇒ 先把旧的那条关联记录摘掉（判据 `001-03`「先解绑再写新」）
-    old = R.payment_of_notice(s, notice_id)
-    moved_from = None
-    if old is not None:
-        if int(old.contract_id) == int(contract_id):
-            notice.jc_auto_link_blocked = False
-            return {"ok": True, "kind": "ok", "contract_id": int(contract_id), "changed": False,
-                    "message": f"这行通知书已经关联在集采合同 #{contract_id} 上（未重复关联）"}
-        moved_from = int(old.contract_id)
-        R.delete_payment(s, old.id)
+    first = contracts[ids[0]]
+    supplier = first.supplier.strip()
+    target: list[tuple[int, Decimal | None]] = [(first.id, None)]
+    if allocations and len(allocations) > 1:
+        if any(c.tag != TAG_IN for c in contracts.values()):
+            return error("多合同分配只能选择纳入台账的合同")
+        if not supplier or any(c.supplier.strip() != supplier for c in contracts.values()):
+            return error("多合同分配须选择同一非空供应商的合同")
+        try:
+            target = list(D.validate_link_allocations(notice.amount_approved, [
+                (a["contract_id"], to_money(a.get("amount"))) for a in allocations]))
+        except ValueError as exc:
+            return error(str(exc))
 
+    old = R.payments_of_notice(s, notice_id)
+    changed = [(p.contract_id, p.alloc_amount) for p in old] != target
     notice.jc_auto_link_blocked = False
-    row = _insert_notice_link(s, notice, contract)
-    return {"ok": True, "kind": "ok", "changed": True, "payment_id": int(row.id),
-            "contract_id": int(contract_id), "moved_from": moved_from,
-            "message": (f"已从集采合同 #{moved_from} 改关联到 #{contract_id}"
-                        if moved_from else f"已关联到集采合同 #{contract_id}")}
+    notice.jc_supplier = supplier
+    if changed:
+        for p in old:
+            R.delete_payment(s, p.id)
+    result = {"ok": True, "kind": "ok", "changed": changed, "contract_id": first.id}
+    if len(target) == 1:
+        if not changed:
+            return {**result, "message": f"这行通知书已经关联在集采合同 #{first.id} 上（未重复关联）"}
+        moved_from = old[0].contract_id if len(old) == 1 else None
+        row = _insert_notice_link(s, notice, first)
+        msg = (f"已从集采合同 #{moved_from} 改关联到 #{first.id}" if moved_from
+               else f"已改为仅关联集采合同 #{first.id}" if len(old) > 1
+               else f"已关联到集采合同 #{first.id}")
+        return {**result, "payment_id": row.id, "moved_from": moved_from, "message": msg}
+
+    details = []
+    for index, (cid, amount) in enumerate(target, 1):
+        if changed:
+            R.insert_payment(s, contract_id=cid, pay_date="", amount=ZERO, source=SRC_NOTICE,
+                             notice_id=notice.id, alloc_amount=amount, alloc_order=index)
+        details.append({"contract_id": cid, "amount": str(amount), "order": index})
+    return {**result, "contract_ids": ids, "allocations": details,
+            "message": f"已关联 {len(ids)} 份集采合同" if changed else "合同分配未变化"}
 
 
 def _insert_notice_link(s: Session, notice, contract) -> JcPayment:
-    notice.jc_supplier = contract.supplier
+    notice.jc_supplier = contract.supplier.strip()
     return R.insert_payment(s, contract_id=contract.id, pay_date="",
                             amount=0, source=SRC_NOTICE, notice_id=notice.id)
 
@@ -745,18 +775,19 @@ def act_unlink_notice(s: Session, *, notice_id: int) -> dict:
     from app.mod03_notice import service as notices
     s.flush()
     notice = notices.get_notice(s, int(notice_id), with_for_update=True, populate_existing=True)
-    old = R.payment_of_notice(s, notice_id)
-    if old is None:
+    old = R.payments_of_notice(s, notice_id)
+    if not old:
         return {"ok": False, "kind": "err", "message": "这行通知书当前没有关联集采合同"}
-    cid = int(old.contract_id)
+    cid = int(old[0].contract_id)
     contract = R.contract_of(s, cid)
     if notice is not None:
         notice.jc_auto_link_blocked = True
         if contract is not None:
             notice.jc_supplier = contract.supplier
-    R.delete_payment(s, old.id)
+    for payment in old:
+        R.delete_payment(s, payment.id)
     return {"ok": True, "kind": "ok", "contract_id": cid,
-            "message": f"已取消与集采合同 #{cid} 的关联（两侧同时解除）"}
+            "message": f"已解除 {len(old)} 份集采合同关联"}
 
 
 # ---------------------------------------------------------------- 导出（`M5-9`）
@@ -867,7 +898,7 @@ __all__ = ["project_references",
     "subtable_operation", "subtable_account",
     "act_link_notice", "act_unlink_notice", "auto_link_plan", "act_auto_link",
     "party_kinds", "act_set_party_kind",
-    "list_contracts", "links_by_notice",
+    "list_contracts", "links_by_notice", "link_drift_warnings", "payment_contexts", "notice_payment_effect",
 ]
 
 
@@ -896,24 +927,62 @@ def project_references(session, project_id, warehouse, *, lock=False):
 
 def payment_contexts(s: Session, notice_ids: list[int], pay_date: str = "") -> dict:
     """合同付款约定与提醒事实；复用现有结算/付款/欠款口径。"""
-    links = R.links_by_notice(s, notice_ids)
-    ids = sorted({cid for linked in links.values() for cid in linked})
+    from app.mod03_notice import service as notices
+
+    links = R.link_details_by_notice(s, notice_ids)
+    ids = {item["contract_id"] for linked in links.values() for item in linked}
     if not ids:
         return {}
-    invoices = R.invoices_of_many(s, ids)
-    payments = R.payments_of_many(s, ids)
+    stats = notices.stat_paid_of_many(s, list(links))
+    invoices = R.invoices_of_many(s, sorted(ids))
+    payments = R.payments_of_many(s, sorted(ids), include_dates=False)
     rows = {r["id"]: r for r in R.list_contracts(s) if r["id"] in ids}
     result = {}
     for nid, linked in links.items():
-        c = rows.get(linked[0])
-        if not c:
-            continue
-        cid = c["id"]
-        amounts = D.contract_amounts(trade_co=c["trade_co"], invoices=invoices.get(cid, []), payments=payments.get(cid, []))
-        result[nid] = {"contract_id": cid, "contract_no": c["contract_no"],
-                       "payment_term": c["payment_term"], "contract_payment_method": c["payment_method"],
-                       "contract_amounts": {"settlement": str(amounts["settle"]) if amounts["settle"] else None,
-                                            "paid": str(amounts["pay_sum"])},
-                       "term_warning": D.payment_term_warning(payment_term=c["payment_term"], trade_co=c["trade_co"],
-                           invoices=invoices.get(cid, []), debt=amounts["debt"], pay_date=pay_date)}
+        entries, warnings, settlements, paid = [], [], [], []
+        for link in linked:
+            cid = link["contract_id"]
+            c = rows[cid]
+            amounts = D.contract_amounts(trade_co=c["trade_co"], invoices=invoices[cid], payments=payments[cid])
+            settlements.append(amounts["settle"])
+            paid.append(amounts["pay_sum"])
+            warning = D.payment_term_warning(payment_term=c["payment_term"], trade_co=c["trade_co"],
+                                             invoices=invoices[cid], debt=amounts["debt"], pay_date=pay_date)
+            identity = {k: link[k] for k in ("contract_id", "contract_no", "material_name")}
+            if warning:
+                warnings.append({**identity, **warning})
+            entries.append({**identity, "alloc_order": link["alloc_order"],
+                            "alloc_amount": str(link["alloc_amount"]) if link["alloc_amount"] is not None else None,
+                            "payment_term": c["payment_term"], "payment_method": c["payment_method"],
+                            "contract_amounts": {"settlement": str(amounts["settle"]) if amounts["settle"] else None,
+                                                 "paid": str(amounts["pay_sum"])}, "term_warning": warning})
+        method, conflict = D.merge_contract_payment_methods([e["payment_method"] for e in entries])
+        aggregate = {"settlement": str(sum_money(settlements)) if all(v and v > ZERO for v in settlements) else None,
+                     "paid": str(sum_money(paid))}
+        result[nid] = {"contract_id": entries[0]["contract_id"],
+                       "contract_no": "、".join(e["contract_no"] for e in entries if e["contract_no"]),
+                       "payment_term": " / ".join(e["payment_term"] for e in entries if e["payment_term"]),
+                       "contract_payment_method": method, "method_conflict": conflict, "contracts": entries,
+                       "contract_amounts": aggregate if len(entries) > 1 else entries[0]["contract_amounts"],
+                       "notice_paid": str(stats.get(nid) or ZERO), "term_warnings": warnings,
+                       "term_warning": next((e["term_warning"] for e in entries if e["term_warning"]), None)}
     return result
+
+
+def link_drift_warnings(s: Session, notice_ids: list[int] | None = None) -> dict[int, str]:
+    from app.mod03_notice import service as notices
+
+    multi = {nid: items for nid, items in R.link_details_by_notice(s, notice_ids).items() if len(items) > 1}
+    if not multi:
+        return {}
+    warnings = {}
+    for notice in notices.get_notices_by_ids(s, list(multi)):
+        items = multi[notice.id]
+        reasons = []
+        if sum_money(item["alloc_amount"] or ZERO for item in items) != notice.amount_approved:
+            reasons.append("合同分配合计与审批金额不一致")
+        if any(item["tag"] != TAG_IN for item in items):
+            reasons.append("关联合同已标为不纳入")
+        if reasons:
+            warnings[notice.id] = "；".join(reasons)
+    return warnings

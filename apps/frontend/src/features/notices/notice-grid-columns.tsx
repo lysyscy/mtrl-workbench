@@ -37,6 +37,7 @@ const noticeDraftFields: Partial<Record<string, keyof Draft>> = {
   doc_date: 'doc_date', bill_no: 'bill_no', project_display: 'ownership_id', category_label: 'category', bill_name: 'bill_name',
   biz_type: 'biz_type', payee: 'payee', amount_approved: 'amount_approved', stat_settle: 'stat_settle', stat_paid: 'stat_paid', approve_status: 'approve_status',
 };
+const linkLabel = (row: NoticeRow) => !row.has_link ? '未关联合同' : row.link_count > 1 ? `已关联 ${row.link_count} 份合同` : '已关联合同';
 const revocationHint = (row: NoticeRow) => row.is_revoked && (row.has_link || cents(row.amount_paid) > 0n) ? '请先撤销付款 / 解绑关联' : '';
 
 function noticeCell(sync: Parameters<typeof createDomCellRenderer<NoticeRow>>[0]['render']) {
@@ -354,7 +355,7 @@ export function useNoticeColumns({
       field: key, headerName: ['单据名称', '业务类型', '收款单位', '集采实际供应商', '录入人'][index]!,
       ...(key === 'jc_supplier' ? contentColumn<NoticeRow>('demand', (row, measure, pinned) => {
         if (pinned || (row.category !== 'jc' || row.is_excluded || row.is_revoked) && !row.has_link) return measure.text('—');
-        return measure.text(row.jc_supplier || '选择供应商与合同', { size: 12 }) + measure.text(row.has_link ? '已关联合同' : '未关联合同', { size: 12 }) + measure.px(18) + 2;
+        return measure.text(row.jc_supplier || '选择供应商与合同', { size: 12 }) + measure.text(linkLabel(row), { size: 12 }) + measure.px(18) + 2 + (row.jc_link_warning ? noticeTagWidth('待核对分配', measure) : 0);
       }) : contentColumn(key === 'biz_type' || key === 'input_by' ? 'bounded' : 'demand')),
       ...(key === 'jc_supplier' ? { cellRenderer: noticeCell((gui, { data: row, node }) => {
         if (!row || node.rowPinned || ((row.category !== 'jc' || row.is_excluded || row.is_revoked) && !row.has_link)) {
@@ -369,7 +370,13 @@ export function useNoticeColumns({
           onClick: () => current.current.open('link', row),
         });
         if (button.firstElementChild instanceof HTMLSpanElement) syncEllipsisSpan(button.firstElementChild, { text });
-        noticeElement(button, 'small', 1).textContent = row.has_link ? '已关联合同' : '未关联合同';
+        noticeElement(button, 'small', 1).textContent = linkLabel(row);
+        if (row.jc_link_warning) {
+          const tag = noticeElement(button, 'span', 2);
+          tag.className = 'notice-tag rule';
+          tag.textContent = '待核对分配';
+          tag.title = row.jc_link_warning;
+        } else button.children[2]?.remove();
       }) } : key === 'payee' ? { cellRenderer: NoticePayee } : key === 'bill_name' ? { cellRenderer: NoticeText } : {}),
     })),
     ...moneyKeys.map((key): ColDef<NoticeRow> => {

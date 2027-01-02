@@ -26,6 +26,8 @@ def validate_changes(preview):
         contract = c.get('jc_contract')
         if contract is not None and (not isinstance(contract, dict) or type(contract.get('id')) is not int
                 or contract['id'] <= 0 or not isinstance(contract.get('contract_no'), str)
+                or type(contract.get('method_conflict', False)) is not bool
+                or not isinstance(contract.get('contracts', []), list)
                 or contract.get('payment_method') not in ('', *PAY_METHODS)):
             raise ValueError('回写清单的合同约定无效')
         if type(c.get('method_exception_confirmed', False)) is not bool:
@@ -54,6 +56,8 @@ def apply_changes(conn, preview):
         contract = contracts.get(c['id'])
         if contract != c.get('jc_contract'):
             raise ValueError(f"关联合同或付款约定已变化：{c['bill_no']}；须重新核对，整批未写入")
+        if contract and contract.get('method_conflict') and c.get('method_exception_confirmed') is not True:
+            raise ValueError('多合同付款方式冲突，须确认例外后再回写')
         if (contract and not is_compatible_pay_method(contract['payment_method'], c['new'])
                 and c.get('method_exception_confirmed') is not True):
             raise ValueError(f"合同付款方式待核实：{c['bill_no']}；须确认例外后再回写")

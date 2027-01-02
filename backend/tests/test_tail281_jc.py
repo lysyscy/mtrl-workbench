@@ -31,7 +31,9 @@ def test_display_and_revoke_receipt(monkeypatch, rollback_db):
         s.flush()
         assert S.act_link_notice(s, notice_id=n.id, contract_id=c.id)['ok']
         link = R.payment_of_notice(s, n.id)
-        assert S.build_detail(s, c.id)['payment_display_rows'] == []
+        assert link is not None
+        initial = S.build_detail(s, c.id)
+        assert initial is not None and initial['payment_display_rows'] == []
         assert n.id in S.build_list(s)['rows'][-1]['notice_ids']
         assert not S.act_del_payment(s, payment_id=link.id)['ok']
         f1 = flows.create_flow(s, notice_id=n.id, project_id=p.id, amount=300, pay_date='2026-10-02')
@@ -41,17 +43,24 @@ def test_display_and_revoke_receipt(monkeypatch, rollback_db):
         json.dumps(jc_api.api_detail(c.id))
         assert len(R.payments_of(s, c.id)) == 1
         r = flow_api.api_revoke(f2.id, reason='正常撤销', changed_by='测试')
-        assert r['jc_effect'] == {'contract_id': c.id, 'before': '500.00', 'after': '300.00', 'protected': False}
+        assert r['jc_effect'] == {'contract_id': c.id, 'before': '500.00', 'after': '300.00', 'protected': False,
+                                  'contracts': [{'contract_id': c.id, 'contract_no': c.contract_no,
+                                                 'before': '500.00', 'after': '300.00'}]}
         apply_stat_change(s, notice_id=n.id, field='stat_paid', value='450', changed_by='测试')
         d = S.build_detail(s, c.id)
+        assert d is not None
         assert d['pay_sum'] == Decimal('450') and d['debt'] == Decimal('550')
         assert len(d['payment_display_rows']) == 1 and d['payment_display_rows'][0]['amount'] == Decimal('450')
         r = flow_api.api_revoke(f1.id, reason='保护人工值', changed_by='测试', stat_choice='keep')
-        assert r['jc_effect'] == {'contract_id': c.id, 'before': '450.00', 'after': '450.00', 'protected': True}
+        assert r['jc_effect'] == {'contract_id': c.id, 'before': '450.00', 'after': '450.00', 'protected': True,
+                                  'contracts': [{'contract_id': c.id, 'contract_no': c.contract_no,
+                                                 'before': '450.00', 'after': '450.00'}]}
         # 统计0却有实付必须保留差异可见性；全撤销且统计0才隐藏。
         apply_stat_change(s, notice_id=n.id, field='stat_paid', value='0', changed_by='测试')
         flows.create_flow(s, notice_id=n.id, project_id=p.id, amount=100, pay_date='2026-10-04')
-        rows = S.build_detail(s, c.id)['payment_display_rows']
+        updated = S.build_detail(s, c.id)
+        assert updated is not None
+        rows = updated['payment_display_rows']
         assert len(rows) == 1 and rows[0]['amount'] == 0 and rows[0]['mismatch']
         manual = S.act_add_payment(s, contract_id=c.id, date='2026-10-05', amount='123')
         assert manual['ok']

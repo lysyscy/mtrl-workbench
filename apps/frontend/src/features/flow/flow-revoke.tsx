@@ -24,7 +24,12 @@ export function FlowRevoke({ flow, blocked, close, completed }: { flow: Flow; bl
       const result=await requestJson(`/api/m05/flows/${flow.id}/revoke?${params}`,{method:'POST'});
       if (!record(result) || result.flow_id !== flow.id || result.status !== 'revoked') throw new ApiError('撤销结果未确认，请重新读取核对。');
       const effect=record(result.jc_effect) ? result.jc_effect : null;
-      completed(flow.notice_id,`已撤销流水 ${flow.flow_no || '—'}。${effect ? `集采付款金额 ${money(String(effect.before))} → ${money(String(effect.after))} 元。${effect.protected ? '已保留人工统计付款金额。' : ''}` : ''}`);
+      const contracts = effect && Array.isArray(effect.contracts)
+        ? effect.contracts.filter((c): c is Record<string, unknown> => record(c)) : [];
+      const effectText = !effect ? '' : contracts.length > 1
+        ? `集采付款金额：${contracts.map(c => `${String(c.contract_no || `#${String(c.contract_id ?? '')}`)} ${money(String(c.before))} → ${money(String(c.after))} 元`).join('；')}。${effect.protected ? '已保留人工统计付款金额。' : ''}`
+        : `集采付款金额 ${money(String(effect.before))} → ${money(String(effect.after))} 元。${effect.protected ? '已保留人工统计付款金额。' : ''}`;
+      completed(flow.notice_id,`已撤销流水 ${flow.flow_no || '—'}。${effectText}`);
       close();
       void resetNoticeTodos(client);
       try { await client.invalidateQueries({predicate:query=>query.queryKey[0]!=='flow-revoke'}, {throwOnError:true}); }

@@ -1,26 +1,74 @@
-import { ApiError, assertAmountText, cents, decimal, record, requestJson } from '@/shared/api/api';
+import * as v from 'valibot';
+import { ApiError, cents, decimal, record, requestJson } from '@/shared/api/api';
 import { body } from './notices-api';
 
-interface InvoiceReminder { invoice_id: number; invoice_date: string; remind_through: string | null }
-interface TermWarning { message: string; payment_term: string; max_days: number; pay_date: string; invoice_side: 'supplier' | 'trade'; invoices: InvoiceReminder[] }
-interface ContractAmounts { settlement: string | null; paid: string }
-export interface PaymentContextRow {
-  notice_id: number; default_pay_method: string; default_pay_method_source: 'plan' | 'contract' | 'fallback';
-  contract_id?: number; contract_no?: string; payment_term?: string; contract_payment_method?: string; term_warning: TermWarning | null;
-  contract_amounts?: ContractAmounts;
+const integer = v.pipe(v.number(), v.safeInteger());
+const amount = v.pipe(v.string(), v.regex(/^-?\d+(?:\.\d{1,2})?$/));
+const amounts = v.object({ settlement: v.nullable(amount), paid: amount });
+const identity = { contract_id: integer, contract_no: v.string(), material_name: v.string() };
+
+function contextSchema(date: string) {
+  const warning = v.object({
+    message: v.string(), payment_term: v.string(), max_days: v.pipe(v.number(), v.integer(), v.minValue(0)),
+    pay_date: v.literal(date), invoice_side: v.picklist(['supplier','trade']),
+    invoices: v.pipe(v.array(v.object({
+      invoice_id: integer, invoice_date: v.string(), remind_through: v.nullable(v.string()),
+    })), v.nonEmpty()),
+  });
+  const contract = v.object({
+    ...identity, alloc_order: v.pipe(integer, v.minValue(0)), alloc_amount: v.nullable(amount),
+    payment_term: v.string(), payment_method: v.string(), contract_amounts: amounts, term_warning: v.nullable(warning),
+  });
+  return v.object({
+    notice_id: integer, default_pay_method: v.string(), default_pay_method_source: v.picklist(['plan','contract','fallback']),
+    contract_id: v.optional(integer), contract_no: v.optional(v.string()), payment_term: v.optional(v.string()),
+    contract_payment_method: v.optional(v.string()), contract_amounts: v.optional(amounts), term_warning: v.nullable(warning),
+    contracts: v.optional(v.array(contract)), notice_paid: v.optional(amount), method_conflict: v.optional(v.boolean()),
+    term_warnings: v.optional(v.array(v.object({ ...warning.entries, ...identity }))),
+  });
 }
+export type PaymentContextRow = v.InferOutput<ReturnType<typeof contextSchema>>;
 export interface PaymentContext { available: boolean; rows: PaymentContextRow[] }
 
+export function termWarnings(row: PaymentContextRow) {
+  return row.term_warnings?.length ? row.term_warnings : (row.term_warning ? [{ ...row.term_warning, contract_id: row.contract_id,
+    contract_no: row.contract_no, material_name: undefined }] : []);
+}
+
+function waterfall(total: bigint, caps: bigint[]) {
+  let remaining = total > 0n ? total : 0n;
+  return caps.map((cap, i) => {
+    const paid = i === caps.length - 1 || remaining < cap ? remaining : cap;
+    remaining -= paid;
+    return paid;
+  });
+}
+
 export function settlementWarnings(rows: PaymentContextRow[], proposed: ReadonlyMap<number, string>) {
+  type ContractAmounts = v.InferOutput<typeof amounts>;
   const contracts = new Map<number, { number: string; amounts: ContractAmounts; proposed: bigint }>();
+  function add(id: number, number: string | undefined, amounts: ContractAmounts, value: bigint) {
+    const contract = contracts.get(id);
+    if (contract) contract.proposed += value;
+    else contracts.set(id, { number: number || String(id), amounts, proposed: value });
+  }
   for (const row of rows) {
     const amount = proposed.get(row.notice_id);
-    if (amount === undefined || row.contract_id === undefined || !row.contract_amounts) continue;
+    if (amount === undefined) continue;
     const value = cents(amount);
     const proposedAmount = value > 0n ? value : 0n;
-    const contract = contracts.get(row.contract_id);
-    if (contract) contract.proposed += proposedAmount;
-    else contracts.set(row.contract_id, { number: row.contract_no || String(row.contract_id), amounts: row.contract_amounts, proposed: proposedAmount });
+    if (row.contracts && row.contracts.length > 1) {
+      const entries = [...row.contracts].sort((a,b) => a.alloc_order - b.alloc_order);
+      const caps = entries.map(entry => cents(entry.alloc_amount!));
+      const paid = cents(row.notice_paid ?? '0');
+      const before = waterfall(paid, caps), after = waterfall(paid + proposedAmount, caps);
+      entries.forEach((entry, i) => {
+        const delta = after[i]! - before[i]!;
+        if (delta > 0n) add(entry.contract_id, entry.contract_no, entry.contract_amounts, delta);
+      });
+    } else if (row.contract_id !== undefined && row.contract_amounts) {
+      add(row.contract_id, row.contract_no, row.contract_amounts, proposedAmount);
+    }
   }
   return Array.from(contracts).flatMap(([id, {number, amounts, proposed}]) => {
     const settlement = amounts.settlement ? cents(amounts.settlement) : 0n;
@@ -35,20 +83,18 @@ export async function readPaymentContext(ids: number[], date: string, methods: s
   try { value = await requestJson('/api/m03/payment-context', { method: 'POST', ...body({ ids, pay_date: date }), ...(signal ? { signal } : {}) }); }
   catch (error) { if (error instanceof ApiError && error.status === 404) return { available: false, rows: [] }; throw error; }
   const incomplete = () => new ApiError('合同账期读取不完整，请重试。');
-  if (!record(value) || value.ok !== true || value.pay_date !== date || !Array.isArray(value.rows)) throw incomplete();
+  if (!record(value) || value.ok !== true || value.pay_date !== date || !v.is(v.array(contextSchema(date)), value.rows)) throw incomplete();
   const seen = new Set<number>();
   for (const row of value.rows) {
-    if (!record(row) || typeof row.notice_id !== 'number' || !Number.isSafeInteger(row.notice_id) || !ids.includes(row.notice_id) || seen.has(row.notice_id) || typeof row.default_pay_method !== 'string' || !methods.includes(row.default_pay_method) || !['plan','contract','fallback'].includes(String(row.default_pay_method_source))) throw incomplete();
+    if (!ids.includes(row.notice_id) || seen.has(row.notice_id) || !methods.includes(row.default_pay_method)) throw incomplete();
     seen.add(row.notice_id);
-    if (row.contract_id !== undefined && (!Number.isSafeInteger(row.contract_id) || !['contract_no','payment_term','contract_payment_method'].every(k => typeof row[k] === 'string'))) throw incomplete();
-    if (row.contract_amounts !== undefined) {
-      if (!record(row.contract_amounts) || row.contract_id === undefined) throw incomplete();
-      assertAmountText(row.contract_amounts.paid);
-      if (row.contract_amounts.settlement !== null) assertAmountText(row.contract_amounts.settlement);
-    }
-    const warning = row.term_warning;
-    if (warning !== null && (!record(warning) || typeof warning.message !== 'string' || typeof warning.payment_term !== 'string' || !Number.isInteger(warning.max_days) || Number(warning.max_days) < 0 || warning.pay_date !== date || !['supplier','trade'].includes(String(warning.invoice_side)) || !Number.isSafeInteger(row.contract_id) || !Array.isArray(warning.invoices) || !warning.invoices.length || !warning.invoices.every(i => record(i) && Number.isSafeInteger(i.invoice_id) && typeof i.invoice_date === 'string' && (i.remind_through === null || typeof i.remind_through === 'string')))) throw incomplete();
+    if (row.contract_id !== undefined && (row.contract_no === undefined || row.payment_term === undefined || row.contract_payment_method === undefined)) throw incomplete();
+    if (row.contract_id === undefined && (row.contract_amounts || row.term_warning)) throw incomplete();
+    const entries = row.contracts;
+    if (entries && entries.length > 1 && (entries.some(entry => !entry.alloc_amount || cents(entry.alloc_amount) <= 0n) ||
+        new Set(entries.map(entry => entry.contract_id)).size !== entries.length ||
+        new Set(entries.map(entry => entry.alloc_order)).size !== entries.length)) throw incomplete();
   }
   if (ids.some(id => !seen.has(id))) throw new ApiError('部分通知书已不在付款记录中，请关闭并重新勾选核对。');
-  return { available: true, rows: value.rows as PaymentContextRow[] };
+  return { available: true, rows: value.rows };
 }

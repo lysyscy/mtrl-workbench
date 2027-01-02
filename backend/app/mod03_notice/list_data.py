@@ -35,6 +35,7 @@ def _row_dict(row) -> dict:
 
     return {
         "notice_id": row.notice_id,
+        "link_count": row.link_count,
         "doc_date": row.doc_date,
         "bill_no": row.bill_no,
         "project_display": row.project_display or row.project_name,

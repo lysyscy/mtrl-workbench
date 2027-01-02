@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import any_ids
 from app.core.errors import MustReportError
-from app.core.money import ZERO, try_money
+from app.core.money import ZERO, sum_money, try_money
 from app.mod01_projects import service as PS
 from app.mod01_projects.domain import norm_full_name
 from app.mod11_jc import domain as D          # ⚠️ 只**调**它的出口（三态归一 / 判定），⛔ 不在本层复写逻辑
@@ -45,10 +45,26 @@ def plan_audit_contexts(conn, *, lock=False):
         conn.exec_driver_sql('LOCK TABLE jc_contract, jc_payment IN SHARE ROW EXCLUSIVE MODE')
     columns = {c['name'] for c in inspector.get_columns('jc_contract')}
     method = 'c.payment_method' if 'payment_method' in columns else "'' AS payment_method"
-    rows = conn.execute(text('SELECT p.notice_id,c.id,c.contract_no,' + method +
-        ' FROM jc_payment p JOIN jc_contract c ON c.id=p.contract_id WHERE p.notice_id IS NOT NULL')).mappings()
-    return {int(r['notice_id']): {'id': r['id'], 'contract_no': r['contract_no'], 'payment_method': r['payment_method']}
-            for r in rows}
+    payment_columns = {c['name'] for c in inspector.get_columns('jc_payment')}
+    alloc = 'p.alloc_amount' if 'alloc_amount' in payment_columns else 'NULL AS alloc_amount'
+    order = ', p.alloc_order, p.id' if 'alloc_order' in payment_columns else ''
+    rows = conn.execute(text(f'SELECT p.notice_id,c.id,c.contract_no,{method},{alloc} '
+        'FROM jc_payment p JOIN jc_contract c ON c.id=p.contract_id WHERE p.notice_id IS NOT NULL '
+        f'ORDER BY p.notice_id{order}')).mappings()
+    grouped: dict[int, list[dict]] = {}
+    for r in rows:
+        grouped.setdefault(int(r['notice_id']), []).append({
+            'id': r['id'], 'contract_no': r['contract_no'], 'payment_method': r['payment_method'],
+            'alloc_amount': str(r['alloc_amount']) if r['alloc_amount'] is not None else None})
+    result: dict[int, dict] = {}
+    for nid, items in grouped.items():
+        if len(items) == 1:
+            result[nid] = {k: items[0][k] for k in ('id', 'contract_no', 'payment_method')}
+        else:
+            merged, conflict = D.merge_contract_payment_methods([c['payment_method'] for c in items])
+            result[nid] = {'id': items[0]['id'], 'contract_no': '、'.join(c['contract_no'] for c in items if c['contract_no']),
+                           'payment_method': merged, 'method_conflict': conflict, 'contracts': items}
+    return result
 
 
 def included_contract_nos_by_bill_name(s: Session) -> dict[str, tuple[str, ...]]:
@@ -166,31 +182,63 @@ def invoices_of_many(s: Session, contract_ids: list[int]) -> dict[int, list[dict
     return out
 
 
+def allocations_by_notice(s: Session, notice_ids: list[int]) -> dict[int, list[D.LinkAllocation]]:
+    grouped: dict[int, list[D.LinkAllocation]] = {}
+    if notice_ids:
+        stmt = (select(JcPayment.notice_id, JcPayment.contract_id, JcPayment.alloc_amount, JcPayment.alloc_order)
+                .where(JcPayment.notice_id == any_ids(notice_ids)).order_by(JcPayment.alloc_order, JcPayment.id))
+        for nid, cid, amount, order in s.execute(stmt):
+            if nid is not None:
+                grouped.setdefault(nid, []).append(D.LinkAllocation(cid, amount, order))
+    return grouped
+
+
+def effective_flows(s: Session, notice_ids: list[int]) -> dict[int, list[dict]]:
+    from app.mod05_flow import service as flows
+
+    grouped: dict[int, list[dict]] = {}
+    for f in flows.flows_of_notices(s, notice_ids):
+        if f.status == "effective" and f.notice_id is not None:
+            grouped.setdefault(f.notice_id, []).append({"id": f.id, "pay_date": f.pay_date, "amount": f.amount})
+    return grouped
+
+
 def payments_of_many(s: Session, contract_ids: list[int], *, include_dates: bool = True) -> dict[int, list[dict]]:
-    """批量取付款子表。列表只汇总金额和关联，不需要实付日期。"""
-    ids = [int(i) for i in contract_ids]
-    if not ids:
-        return {}
+    """即使只查一张合同，也按通知书全部关联顺序分配统计付款。"""
     from app.mod03_notice import service as notices
     from app.mod05_flow import service as flows
 
+    if not contract_ids:
+        return {}
     stmt = (select(JcPayment.contract_id, JcPayment.id, JcPayment.source, JcPayment.notice_id,
-                   JcPayment.pay_date, JcPayment.amount)
-            .where(JcPayment.contract_id == any_ids(ids)).order_by(JcPayment.contract_id, JcPayment.id))
+                   JcPayment.pay_date, JcPayment.amount, JcPayment.alloc_amount, JcPayment.alloc_order)
+            .where(JcPayment.contract_id == any_ids(contract_ids)).order_by(JcPayment.contract_id, JcPayment.id))
     rows = s.execute(stmt).all()
     notice_ids = sorted({int(r.notice_id) for r in rows if r.notice_id is not None})
-    # 两个主人各批量读取一次，调用次数不随合同/通知书数量增长。
     stats = notices.stat_paid_of_many(s, notice_ids)
+    split_ids = sorted({r.notice_id for r in rows if r.notice_id is not None and r.alloc_amount is not None})
+    links = allocations_by_notice(s, split_ids)
+    for r in rows:
+        if r.notice_id is not None and r.alloc_amount is None:
+            links[r.notice_id] = [D.LinkAllocation(r.contract_id, None, 0)]
+    paid = {nid: D.allocate_notice_paid(stats.get(nid) or ZERO, items) for nid, items in links.items()}
     dates = flows.latest_effective_dates(s, notice_ids) if include_dates else {}
-    out: dict[int, list[dict]] = {i: [] for i in ids}
-    for contract_id, payment_id, source, notice_id, pay_date, amount in rows:
-        linked = source == SRC_NOTICE
-        payment = {"id": payment_id}
+    split_dates = {}
+    if include_dates:
+        for nid, live in effective_flows(s, split_ids).items():
+            if sum_money(f["amount"] for f in live) == (stats.get(nid) or ZERO):
+                for cid, slices in D.split_notice_flows(live, links[nid]).items():
+                    split_dates[nid, cid] = slices[-1]["pay_date"] if slices else ""
+    out: dict[int, list[dict]] = {i: [] for i in contract_ids}
+    for r in rows:
+        cid, nid = r.contract_id, r.notice_id
+        linked = r.source == SRC_NOTICE
+        payment = {"id": r.id, "contract_id": cid, "source": r.source, "notice_id": nid,
+                   "amount": paid.get(nid, {}).get(cid, ZERO) if linked else r.amount,
+                   "alloc_amount": r.alloc_amount, "alloc_order": r.alloc_order, "split_count": len(links.get(nid, []))}
         if include_dates:
-            payment["date"] = (dates.get(notice_id) or "") if linked else pay_date
-        payment.update(amount=Decimal(str(stats.get(notice_id) or 0)) if linked else amount,
-                       source=source, notice_id=notice_id)
-        out[contract_id].append(payment)
+            payment["date"] = split_dates.get((nid, cid), dates.get(nid) or "") if linked else r.pay_date
+        out[cid].append(payment)
     return out
 
 
@@ -336,10 +384,11 @@ def delete_invoice(s: Session, invoice_id: int) -> int:
 
 
 def insert_payment(s: Session, *, contract_id: int, pay_date: str, amount,
-                   source: str = SRC_MANUAL, notice_id=None) -> JcPayment:
-    """新增手工付款或通知书关联，数据库唯一键保证同一通知书只关联一次。"""
+                   source: str = SRC_MANUAL, notice_id=None, alloc_amount: Decimal | None = None, alloc_order: int = 0) -> JcPayment:
+    """新增手工付款或通知书关联，同一合同与通知书组合唯一。"""
     row = JcPayment(contract_id=int(contract_id), pay_date=str(pay_date or "")[:10],
                     amount=Decimal(str(amount or 0)), source=str(source),
+                    alloc_amount=alloc_amount, alloc_order=alloc_order,
                     notice_id=(int(notice_id) if notice_id not in (None, "") else None))
     s.add(row)
     s.flush()
@@ -442,16 +491,13 @@ FETCH_ONLY_WHEN_BLANK: tuple[str, ...] = ("material_name",)
 FETCH_BY_PARTY_COLS: tuple[str, ...] = ("contract_amt", "trade_contract_amt", "trade_co")
 
 
-def payment_of_notice(s: Session, notice_id: int) -> JcPayment | None:
-    """按**通知书 id** 取那条**关联记录**（`source=notice` 的付款子表行）—— 「一对一」与「解绑」的定位口。
+def payments_of_notice(s: Session, notice_id: int) -> list[JcPayment]:
+    return list(s.scalars(select(JcPayment).where(JcPayment.notice_id == notice_id)
+                          .order_by(JcPayment.alloc_order, JcPayment.id)))
 
-    ⭐ 关联关系**不另建表**：它就在这张付款子表里 ⇒ 这是"两个方向写同一份记录"的机器化落点。
-    ⚠️ 全库唯一键 `uq_jc_payment_notice` 保证**最多一条** ⇒ `first()` 不是"随便挑一条"。
-    """
-    nid = int(notice_id) if notice_id not in (None, "") else None
-    if nid is None:
-        return None
-    return s.execute(select(JcPayment).where(JcPayment.notice_id == nid)).scalars().first()
+
+def payment_of_notice(s: Session, notice_id: int) -> JcPayment | None:
+    return next(iter(payments_of_notice(s, notice_id)), None)
 
 
 def existing_contract_nos(s: Session, nos: list[str]) -> set[str]:
@@ -684,6 +730,7 @@ def set_party_kind(s: Session, name: str, kind: str) -> bool:
 __all__ = [
     "list_contracts", "contract_of", "invoices_of", "payments_of",
     "invoices_of_many", "payments_of_many", "project_choices",
+    "payments_of_notice", "link_details_by_notice", "allocations_by_notice", "effective_flows",
     "project_id_by_key",
     "EDITABLE_COLS", "insert_contract", "set_tag", "set_tags", "update_contract",
 
@@ -835,7 +882,7 @@ def links_by_notice(session, notice_ids: list[int] | None = None) -> dict[int, l
     stmt = select(JcPayment.notice_id, JcPayment.contract_id).where(JcPayment.notice_id.is_not(None))
     if notice_ids is not None:
         stmt = stmt.where(JcPayment.notice_id == any_ids(notice_ids))
-    for nid, cid in session.execute(stmt).all():
+    for nid, cid in session.execute(stmt.order_by(JcPayment.alloc_order, JcPayment.id)).all():
         if nid is not None:
             grouped.setdefault(int(nid), []).append(int(cid))
     return grouped
@@ -849,4 +896,23 @@ def linked_suppliers(session, notice_ids: list[int] | None = None) -> dict[int, 
         JcContract, JcPayment.contract_id == JcContract.id).where(JcPayment.notice_id.is_not(None))
     if notice_ids is not None:
         stmt = stmt.where(JcPayment.notice_id == any_ids(notice_ids))
-    return {int(nid): str(supplier or '') for nid, supplier in session.execute(stmt)}
+    result = {}
+    for nid, supplier in session.execute(stmt.order_by(JcPayment.alloc_order, JcPayment.id)):
+        result.setdefault(int(nid), str(supplier or '').strip())
+    return result
+
+
+def link_details_by_notice(session, notice_ids: list[int] | None = None) -> dict[int, list[dict]]:
+    if notice_ids is not None and not notice_ids:
+        return {}
+    stmt = (select(JcPayment.notice_id, JcPayment.contract_id, JcPayment.alloc_amount, JcPayment.alloc_order,
+                   JcContract.contract_no, JcContract.supplier, JcContract.tag, JcContract.material_name)
+            .join(JcContract, JcPayment.contract_id == JcContract.id).where(JcPayment.notice_id.is_not(None))
+            .order_by(JcPayment.alloc_order, JcPayment.id))
+    if notice_ids is not None:
+        stmt = stmt.where(JcPayment.notice_id == any_ids(notice_ids))
+    grouped: dict[int, list[dict]] = {}
+    for row in session.execute(stmt):
+        item = row._asdict()
+        grouped.setdefault(item.pop("notice_id"), []).append(item)
+    return grouped

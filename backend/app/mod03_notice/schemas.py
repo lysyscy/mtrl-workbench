@@ -316,6 +316,7 @@ class NoticeItemOut(ApiResponseBase):
     exclude_source: str
     exclude_rule_hint: str
     jc_contract_warning: str
+    jc_link_warning: str = ""
     is_revoked: bool
     is_manual: bool
     edited_fields: list[str]
@@ -326,6 +327,7 @@ class NoticeItemOut(ApiResponseBase):
     stat_paid: MoneyStr
     has_effective_flow: bool
     has_any_flow: bool
+    link_count: int = 0
     has_link: bool
     is_overpaid: bool
     missing_in_i8: bool = False

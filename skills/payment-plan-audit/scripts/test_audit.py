@@ -629,3 +629,23 @@ def test_jc_supplier_indexes_jc_flows_and_flags_unlinked_jc_notice(inputs, monke
     notes, _, _ = instructions(plan)
     assert '工作台未关联集采合同，付款方式待核实' in notes[3]
     assert '（河南国烨实业发展有限公司）历史上付过承兑（最近2026-08-20）' in notes[3]
+
+
+def test_multi_contract_method_requires_explicit_confirmation(inputs):
+    from annotate import method_note
+
+    source, snapshot = inputs
+    contract = dict(id=61, contract_no='A、B', payment_method='现汇', method_conflict=False,
+                    contracts=[dict(id=61, payment_method='现汇'), dict(id=62, payment_method='')])
+    snapshot['notices'][0]['jc_contract'] = contract
+    preview = compare(read_plan(source, '2026-10'), snapshot)
+    assert any(c['bill_no'] == 'A' and not c['method_exception_confirmed'] for c in preview['changes'])
+    contract.update(payment_method='', method_conflict=True)
+    contract['contracts'][1]['payment_method'] = '银行承兑'
+    plan = read_plan(source, '2026-10')
+    preview = compare(plan, snapshot)
+    assert all(c['bill_no'] != 'A' for c in preview['changes'])
+    assert '多合同付款方式冲突，待人工核实' in plan['rows'][0]['input_issues']
+    assert method_note(plan['rows'][0]) == '多合同付款方式冲突，待人工核实'
+    preview = compare(read_plan(source, '2026-10'), snapshot, confirmed_method_rows=[3])
+    assert next(c for c in preview['changes'] if c['bill_no'] == 'A')['method_exception_confirmed']

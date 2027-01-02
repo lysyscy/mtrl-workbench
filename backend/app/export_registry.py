@@ -19,15 +19,27 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from types import ModuleType
 from typing import Any
 
-_REG: dict[str, ModuleType | Callable[..., bytes]] = {}
+
+@dataclass(frozen=True, slots=True)
+class _LazyBinding:
+    loader: Callable[[], Any]
+
+
+_REG: dict[str, ModuleType | Callable[..., bytes] | _LazyBinding] = {}
 
 
 def register(name: str, module: ModuleType | Callable[..., bytes]) -> None:
     """填表（**只有装配层**该调 —— `app/export_bindings.py::register_all`）。⛔ 业务包不许调。"""
     _REG[name] = module
+
+
+def register_lazy(name: str, loader: Callable[[], Any]) -> None:
+    """延迟注册导出件：首次 `get(name)` 时按需加载，避免进程启动时提前导入 openpyxl 等重依赖。"""
+    _REG[name] = _LazyBinding(loader)
 
 
 def get(name: str) -> Any:
@@ -38,7 +50,11 @@ def get(name: str) -> Any:
             f"导出件「{name}」没有注册 —— 装配层必须先注册（`app.export_bindings.register_all()`）；"
             f"当前已注册：{sorted(_REG) or '（空）'}"
         )
+    if isinstance(mod, _LazyBinding):
+        resolved = mod.loader()
+        _REG[name] = resolved
+        return resolved
     return mod
 
 
-__all__ = ["get", "register"]
+__all__ = ["get", "register", "register_lazy"]

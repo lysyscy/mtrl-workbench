@@ -8,7 +8,7 @@
 - **§6.4.4** —— **欠款 = 结算 − 付款** · **合同级实时、不拆月度**；
 - **§6.5.3** —— **两态**（`纳入台账` / `不纳入`）· ⭐ **抓来即「纳入台账」**（`TAIL-97` 2026-09-25 取消
   「待确认」）· ⛔ **人工标记不被抓取覆盖**（"标了不纳入就不许改回来"这条铁律**保留**）；
-- **§6.6.2** —— 付款引用：**全库去重** · **一对一** · ⚠️ **不做金额校验**（不一致**只提示、不拦截**）；
+- **§6.6.2** —— 单合同引用不校验金额，多合同分配合计须等于审批金额；
 - **§2.7.4** —— 项目**候选键 = 仓库名**（比较 / 筛选一律用它）。
 
 [用户2026-10-23] 账期与合同付款方式独立维护，其余条件保留备注；旧method仅作历史兼容。
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from itertools import combinations
@@ -26,7 +27,7 @@ import re
 from typing import Any, Literal
 
 from app.mod05_flow.models import PAY_METHODS
-from app.core.money import ZERO, amount_text, require_positive, sub_money, sum_money
+from app.core.money import ZERO, amount_text, require_positive, sub_money, sum_money, to_money
 from app.core.timing import parse_iso_date
 from app.mod11_jc.models import (
     KIND_SUPPLIER,
@@ -330,6 +331,8 @@ __all__ = [
     "settle_amount", "debt_amount", "contract_amounts",
     "normalize_tag", "tag_after_fetch",
     "pick_candidates", "recommend_link",
+    "LinkAllocation", "allocate_notice_paid", "split_notice_flows",
+    "merge_contract_payment_methods", "validate_link_allocations",
     "match_notice_contract",
     "MSG_REQUEST_BAD", "MSG_REQUEST_TAKEN",
     "request_key", "request_hash", "subtable_operation_of", "subtable_operation_missing",
@@ -636,3 +639,56 @@ def payment_term_warning(*, payment_term, trade_co, invoices, debt, pay_date):
     return ({"message": "该合同存在未满账期的发票，请核对本次付款", "payment_term": term,
              "max_days": maximum, "pay_date": day.isoformat(), "invoice_side": side, "invoices": evidence}
             if evidence else None)
+
+
+@dataclass(frozen=True)
+class LinkAllocation:
+    contract_id: int
+    alloc_amount: Decimal | None
+    alloc_order: int
+
+
+def allocate_notice_paid(stat_paid: Decimal, links: Sequence[LinkAllocation]) -> dict[int, Decimal]:
+    if len(links) == 1 and links[0].alloc_amount is None:
+        return {links[0].contract_id: to_money(stat_paid)}
+    remaining = max(to_money(stat_paid), ZERO)
+    paid = {}
+    for index, link in enumerate(sorted(links, key=lambda item: (item.alloc_order, item.contract_id))):
+        take = remaining if index == len(links) - 1 else min(remaining, link.alloc_amount or ZERO)
+        paid[link.contract_id] = take
+        remaining -= take
+    return paid
+
+
+def split_notice_flows(flows: Sequence[dict], links: Sequence[LinkAllocation]) -> dict[int, list[dict]]:
+    if len(links) == 1 and links[0].alloc_amount is None:
+        return {links[0].contract_id: [dict(f) for f in flows]}
+    slices: dict[int, list[dict]] = {link.contract_id: [] for link in links}
+    previous = dict.fromkeys(slices, ZERO)
+    total = ZERO
+    for flow in sorted(flows, key=lambda f: (f["pay_date"], f["id"])):
+        total += to_money(flow["amount"])
+        current = allocate_notice_paid(total, links)
+        for cid, paid in current.items():
+            delta = paid - previous[cid]
+            if delta:
+                slices[cid].append({**flow, "amount": delta})
+        previous = current
+    return slices
+
+
+def merge_contract_payment_methods(methods: Sequence[str]) -> tuple[str, bool]:
+    distinct = {method.strip() for method in methods if method.strip()}
+    return (next(iter(distinct)), False) if len(distinct) == 1 else ("", bool(distinct))
+
+
+def validate_link_allocations(notice_amount: Decimal, allocations: Sequence[tuple[int, Decimal]]) -> list[tuple[int, Decimal]]:
+    normalized = [(cid, to_money(amount)) for cid, amount in allocations]
+    if len(normalized) >= 2:
+        if len({cid for cid, _ in normalized}) != len(normalized):
+            raise ValueError("同一合同不能重复分配")
+        if any(amount <= ZERO for _, amount in normalized):
+            raise ValueError("每份分配金额必须大于零")
+        if sum_money(amount for _, amount in normalized) != to_money(notice_amount):
+            raise ValueError("分配金额合计必须等于通知书审批金额")
+    return normalized

@@ -74,6 +74,12 @@ def _build_debt_live(session):
     return flow_service.build_debt_live(session)
 
 
+def _link_drift_warnings(session, notice_ids=None):
+    from app.mod11_jc import service as contracts
+
+    return contracts.link_drift_warnings(session, notice_ids)
+
+
 def _linked_suppliers(session, notice_ids=None):
     from app.mod11_jc import service as contracts
 
@@ -161,6 +167,7 @@ def register_all() -> None:
     PAY_REG.register("create_flow", _create_flow)
     PAY_REG.register("build_debt_live", _build_debt_live)
 
+    PAY_REG.register("link_drift_warnings", _link_drift_warnings)
     PAY_REG.register("linked_suppliers", _linked_suppliers)
     PAY_REG.register("included_contract_nos_by_bill_name", _included_contract_nos_by_bill_name)
     PAY_REG.register("links_by_notice", _links_by_notice)

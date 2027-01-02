@@ -331,7 +331,11 @@ def api_revoke(
             after = jc.notice_payment_effect(s, nid)
             if after is None:
                 raise MustReportError("集采合同关联已变化，请刷新页面")
-            result["jc_effect"] = {"contract_id": before["contract_id"],
+            after_paid = {c["contract_id"]: c["pay_sum"] for c in after["contracts"]}
+            contracts = [{"contract_id": c["contract_id"], "contract_no": c["contract_no"],
+                          "before": str(c["pay_sum"]), "after": str(after_paid[c["contract_id"]])}
+                         for c in before["contracts"]]
+            result["jc_effect"] = {"contract_id": before["contract_id"], "contracts": contracts,
                                    "before": str(before["pay_sum"]), "after": str(after["pay_sum"]),
                                    "protected": protected and stat_choice != "auto"}
         else:

@@ -166,8 +166,11 @@ def payment_context(session, *, ids: list[int], pay_date: str) -> dict:
         planned = notice.planned_pay_method or ""
         method = c.get("contract_payment_method", "")
         unpaid = to_money(notice.amount_approved) - effective_total(payments.get(int(notice.id), []))
+        if c and (unpaid <= 0 or notice.excluded or notice.i8_revoked):
+            c = {**c, "term_warning": None, "term_warnings": [],
+                 "contracts": [{**entry, "term_warning": None} for entry in c.get("contracts", [])]}
         result.append({"notice_id": int(notice.id), **c,
                        "default_pay_method": default_pay_method(planned, method),
                        "default_pay_method_source": "plan" if planned else "contract" if method else "fallback",
-                       "term_warning": c.get("term_warning") if unpaid > 0 and not notice.excluded and not notice.i8_revoked else None})
+                       "term_warning": c.get("term_warning")})
     return {"ok": True, "pay_date": day, "rows": result}

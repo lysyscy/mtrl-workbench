@@ -444,6 +444,7 @@ def _api_item(rec: dict, *, consume=False) -> dict:
         "exclude_source": row.exclude_source,
         "exclude_rule_hint": row.exclude_rule_hint,
         "jc_contract_warning": row.jc_contract_warning,
+        "jc_link_warning": row.jc_link_warning,
         "is_revoked": bool(row.i8_revoked),
         "is_manual": bool(row.is_manual),
         "edited_fields": list(row.edited_fields or ()),
@@ -455,6 +456,7 @@ def _api_item(rec: dict, *, consume=False) -> dict:
         "has_effective_flow": bool(row.effective_flows),
         "has_any_flow": bool(row.flows),
         "has_link": bool(row.has_link),
+        "link_count": row.link_count,
         # ⭐ `P4` 超付（§4.4.6）：**判定在后端**（`NoticeRow.is_overpaid`），壳侧只负责把
         #    「超付」标记渲出来 —— ⛔ 壳里不许再算一遍 `amount_paid > amount_approved`。
         "is_overpaid": bool(row.is_overpaid),

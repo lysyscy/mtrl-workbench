@@ -52,6 +52,12 @@ class JcInvoiceItemOut(ApiResponseBase):
 
 
 class JcPaymentItemOut(ApiResponseBase):
+    contract_id: int
+    notice_id: int | None = None
+    alloc_amount: MoneyStr | None = None
+    alloc_order: int = 0
+    split_count: int = 0
+    is_split: bool = False
     id: int | None = None
     date: str = ""
     amount: MoneyStr | None = None

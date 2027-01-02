@@ -4,13 +4,22 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import re
 
-from openpyxl.utils import get_column_letter
-
 from app.core.errors import MustReportError
 from app.core.money import ZERO, to_money
 from app.core.payment_contracts import MECHANICAL_NOTICE_START_MONTH as NOTICE_START_MONTH
 from app.mod06_proc.notice_matching import match_notices
 from app.mod06_proc.workbench_view import source_row
+
+
+def get_column_letter(col_idx: int) -> str:
+    if col_idx < 1:
+        raise ValueError(f'Invalid column index {col_idx}')
+    letters: list[str] = []
+    n = col_idx
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters.append(chr(65 + rem))
+    return ''.join(reversed(letters))
 
 CUTOFF = '2025-11'
 RELATIONS = ('report', 'internal', 'notice')

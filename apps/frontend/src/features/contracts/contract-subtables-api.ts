@@ -4,7 +4,8 @@ import { body, cents } from '@/shared/api/api';
 
 export type SubtableKind = 'supplier' | 'trade' | 'payment';
 export interface InvoiceRow { id: number; kind: 'supplier' | 'trade'; date: string; amount: string }
-interface PaymentRow { id: number; date: string; amount: string; source: 'manual' | 'notice'; notice_id: number | null }
+interface PaymentRow { id: number; date: string; amount: string; source: 'manual' | 'notice'; notice_id: number | null;
+  alloc_amount?: string | null; alloc_order?: number; split_count?: number; is_split?: boolean }
 export interface PaymentDisplayRow extends PaymentRow { display_kind: 'manual' | 'flow' | 'stat'; flow_id?: number; mismatch?: boolean }
 interface SubtableDetail {
   id: number; supplier: string; trade_co: string | null; inv_sum: string; trade_inv_sum: string; settle: string; pay_sum: string; debt: string;
@@ -14,6 +15,9 @@ const id = (value: unknown): value is number => typeof value === 'number' && Num
 const amount = (value: unknown): value is string => typeof value === 'string' && /^-?\d+(?:\.\d{1,2})?$/.test(value);
 function payment(value: unknown): value is PaymentRow {
   return record(value) && id(value.id) && typeof value.date === 'string' && amount(value.amount) &&
+    (value.alloc_amount == null || amount(value.alloc_amount)) &&
+    [value.alloc_order, value.split_count].every(n => n === undefined || typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) &&
+    (value.is_split === undefined || typeof value.is_split === 'boolean') &&
     (value.source === 'manual' && value.notice_id === null || value.source === 'notice' && id(value.notice_id));
 }
 function invoices(kind: InvoiceRow['kind']) {

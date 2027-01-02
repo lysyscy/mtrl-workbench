@@ -71,11 +71,13 @@ class NoticeRow:
     exclude_source: str = EXCLUDE_NONE
     exclude_rule_hint: str = ""
     jc_contract_warning: str = ""
+    jc_link_warning: str = ""
     i8_revoked: bool = False
     is_manual: bool = False                 # 手动新增行 ⇒ 「操作」列才有编辑 / 删除（§4.2.6）
     ownership_id: int | None = None
     project_display: str = ""               # 归属项目的展示名（由调用方注入）
     flows: tuple = ()                       # 该行**全部**流水（含已撤销）—— 撤销 / 查看关联要用
+    link_count: int = 0
     has_link: bool = False                  # 是否有关联集采合同（`MOD-11` 落地前恒 False）
     edited_fields: tuple = ()               # 已被人工手改过的统计字段（判据 = **留痕**，§4.2.7 / R8 的"已改"态）
     jc_supplier: str = ""                   # 集采实际供应商（人工录入 / 自动匹配确认；**不被 i8 导入覆盖**，§4.2.7）
@@ -198,9 +200,11 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
     if flows_of is None:
         flows_of = _flows_by_notice(session, notice_ids)
     suppliers = {}
+    drift = {}
     included_jc_contracts: dict[str, tuple[str, ...]] = {}
     if links_of is None:
         from app import payment_enrichment_registry as contracts
+        drift = contracts.link_drift_warnings(session, notice_ids)
         suppliers = contracts.linked_suppliers(session, notice_ids)
         included_jc_contracts = contracts.included_contract_nos_by_bill_name(session)
         links_of = _links_by_notice(session, notice_ids)
@@ -228,6 +232,8 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
                 {"payee": n.payee, "fields": n.fields},
                 included_jc_contracts,
             )
+        link_count = len(links_of(int(n.id)) or ())
+        jc_link_warning = drift.get(int(n.id), "")
         rows.append(
             NoticeRow(
                 notice_id=int(n.id),
@@ -248,11 +254,12 @@ def build_rows(session, *, flows_of=None, links_of=None, traces_of=None, notice_
                 exclude_source=str(n.exclude_source or EXCLUDE_NONE),
                 exclude_rule_hint=hint,
                 jc_contract_warning=jc_warning,
+                jc_link_warning=jc_link_warning,
                 i8_revoked=bool(n.i8_revoked),
                 is_manual=bool(getattr(n, "is_manual", False)),
                 ownership_id=n.ownership_id,
                 flows=flows,
-                has_link=bool(links_of(int(n.id))),
+                link_count=link_count, has_link=link_count > 0,
                 edited_fields=tuple(manual_edited_fields(traces_of(int(n.id)), int(n.id))),
                 # ⛔ **不许漏装**：`list_data._row_dict` 已改为直取本字段（不再 `getattr` 兜空）——
                 #    漏装会当场 `AttributeError` 变红，而不是静默变成空串（那会让「点采用」把值清空）。
